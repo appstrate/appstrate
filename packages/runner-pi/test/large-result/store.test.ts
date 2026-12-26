@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   createLargeResultStore,
+  largeResults,
   spillTextIfOverBudget,
   type LargeResultOwner,
 } from "../../src/large-result/index.ts";
@@ -75,17 +76,21 @@ describe("createLargeResultStore", () => {
     expect(store.read({ ...turn }, record.uri)?.text).toBe("user A's result");
   });
 
-  it("bounds each store on its own: a full one never refuses another's write", () => {
-    const runs = createLargeResultStore({ maxBytesPerOwner: 100, maxTotalBytes: 100 });
-    const chat = createLargeResultStore({ maxBytesPerOwner: 100, maxTotalBytes: 100 });
-    runs.open(run).blobStore.put(bytes(100));
-    expect(() => runs.open({ ...run, id: "run_2" }).blobStore.put(bytes(1))).toThrow(
-      /every scope together/,
-    );
+  it("gives each surface of the process its share: a full one never refuses the other's", () => {
+    const MIB = 1024 * 1024;
     const turn: LargeResultOwner = { kind: "chat", orgId: "org_a", userId: "usr_a", id: "turn_1" };
-    chat.open(turn).blobStore.put(bytes(100));
-    expect(chat.bytesUsed()).toBe(100);
-    expect(runs.bytesUsed()).toBe(100);
+    const turns = Array.from({ length: 16 }, (_, at) => ({ ...turn, id: `turn_${at}` }));
+    try {
+      for (const each of turns) largeResults.open(each).blobStore.put(bytes(16 * MIB));
+      const late = { ...turn, id: "turn_late" };
+      turns.push(late);
+      expect(() => largeResults.open(late).blobStore.put(bytes(1))).toThrow(/every scope together/);
+      largeResults.open(run).blobStore.put(bytes(64 * MIB));
+      expect(largeResults.bytesUsed()).toBe((256 + 64) * MIB);
+    } finally {
+      for (const owner of [...turns, run]) largeResults.dispose(owner);
+    }
+    expect(largeResults.bytesUsed()).toBe(0);
   });
 
   it("evicts an owner's least recently used blobs to stay under its own bound", () => {
@@ -131,6 +136,17 @@ describe("createLargeResultStore", () => {
     const record = store.open(run).blobStore.put(bytes(10));
     store.dispose(run);
     expect(store.read(run, record.uri)).toBeNull();
+    expect(store.bytesUsed()).toBe(0);
+  });
+
+  it("keeps nothing of a result that comes after dispose, through a scope still held", () => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+    const held = store.open(run);
+    store.dispose(run);
+    const late = spillTextIfOverBudget("q".repeat(INLINE_CAP_TOKENS * 4), held, {
+      mimeType: "text/plain",
+    });
+    expect(late?.type).toBe("text");
     expect(store.bytesUsed()).toBe(0);
   });
 });

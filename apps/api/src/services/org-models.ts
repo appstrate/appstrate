@@ -76,7 +76,7 @@ import {
 import { readSettingLevels, type SpacePackageSettings } from "./package-settings.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
-import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
+import { getModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
 import { refusesApiKey } from "./model-providers/refused-key.ts";
 import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
@@ -380,8 +380,6 @@ interface ServingOutcome<T extends ConnectionCandidate> {
   dead: boolean;
   /** Some ORGANIZATION candidate is dead but listed. */
   deadOrg: boolean;
-  /** Some SUBSCRIPTION candidate is dead but listed: a reconnect of it would serve. */
-  deadSubscription: boolean;
   /** Some candidate is suspended: resuming it would serve. */
   suspended: boolean;
 }
@@ -406,7 +404,6 @@ async function pickServing<T extends ConnectionCandidate>(
   let exhausted: ServingOutcome<T>["served"] = null;
   let dead = false;
   let deadOrg = false;
-  let deadSubscription = false;
   let suspended = false;
   for (const [index, connection] of ranked.entries()) {
     const s = await reads.state(connection, exhausted !== null);
@@ -414,7 +411,7 @@ async function pickServing<T extends ConnectionCandidate>(
       const served = { connection, creds: s.creds };
       const alone = exhausted === null && index === ranked.length - 1;
       if (alone || !isSetAside(await reads.setAside(connection), modelId)) {
-        return { served, dead, deadOrg, deadSubscription, suspended };
+        return { served, dead, deadOrg, suspended };
       }
       exhausted ??= served;
     }
@@ -422,10 +419,9 @@ async function pickServing<T extends ConnectionCandidate>(
     if (s === "dead") {
       dead = true;
       if (connection.ownerUserId === null) deadOrg = true;
-      if (isOAuthModelProvider(connection.providerId)) deadSubscription = true;
     }
   }
-  return { served: exhausted, dead, deadOrg, deadSubscription, suspended };
+  return { served: exhausted, dead, deadOrg, suspended };
 }
 
 /** The connections of these configurations of the org. */
@@ -1176,8 +1172,6 @@ export interface ResolvedModel extends Pick<
   credentialSource: ModelPayer | null;
   /** The member whose own credential serves the call — set iff credentialSource === "user". */
   payerUserId?: string;
-  /** Set on an unserved model: one of the caller's subscription connections is dead, a reconnect would serve. */
-  deadSubscription?: true;
   /** Set on an unserved model: a connection that would serve the caller is suspended. */
   suspendedConnection?: true;
   /** Set on an unserved model of a configuration: which side's connections would serve it. */
@@ -1638,13 +1632,7 @@ async function resolveDbModel(
         `operator remove the configuration.`,
     );
   }
-  const { served, deadOrg, deadSubscription, suspended } = await serving(
-    orgId,
-    row,
-    payerUserId,
-    true,
-    viaProxy,
-  );
+  const { served, deadOrg, suspended } = await serving(orgId, row, payerUserId, true, viaProxy);
   if (served) {
     return buildResolvedModel(row, {
       ...served.creds,
@@ -1664,7 +1652,6 @@ async function resolveDbModel(
   return {
     ...unserved,
     providedBy: row.providedBy,
-    ...(deadSubscription ? { deadSubscription: true as const } : {}),
     ...(suspended ? { suspendedConnection: true as const } : {}),
   };
 }

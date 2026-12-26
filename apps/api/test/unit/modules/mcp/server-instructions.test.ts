@@ -14,13 +14,14 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { OPERATION_INDEX_HEADING } from "../../../../src/lib/operation-index.ts";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
   INSUFFICIENT_SCOPES_REMEDIES,
 } from "@appstrate/core/integration";
 import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import { buildServerInstructions, unionSurface } from "../../../../src/modules/mcp/router.ts";
 import { START_RUN_LONG_POLL_RESUME } from "../../../../src/modules/mcp/tools.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { instructionsFor, orgSpace, orgWideInstructionsFor } from "./helpers.ts";
@@ -315,6 +316,42 @@ describe("MCP server instructions — named operations follow their grant", () =
   });
 });
 
+describe("MCP server instructions — served to a run", () => {
+  const spaces = [
+    orgSpace("spc_mine", "Mine", "admin", true, [
+      ...permissions,
+      "agents:write",
+      "integrations:read",
+    ]),
+  ];
+  const served = (audience: "run" | "client") => {
+    const held = unionSurface(spaces);
+    const instructions = buildServerInstructions(
+      spaces[0]!.permissions,
+      undefined,
+      audience === "run" ? { ...held, runs: false, composes: false } : held,
+      audience,
+      { reachable: spaces, current: spaces[0]! },
+    );
+    return instructions.slice(0, instructions.indexOf(OPERATION_INDEX_HEADING));
+  };
+
+  it("says that nobody answers, and sends it to neither a connect link nor the server's `start_run`", () => {
+    const told = served("run");
+    expect(told).toContain("Nobody answers you during the run");
+    expect(told).toContain("your own `start_run` tool");
+    expect(told).not.toContain("initiateIntegrationConnect");
+    expect(told).not.toContain("connect_url");
+    expect(told).not.toContain("wait: 0");
+  });
+
+  it("says none of it to a client", () => {
+    const told = served("client");
+    expect(told).not.toContain("Nobody answers you during the run");
+    expect(told).toContain("initiateIntegrationConnect");
+  });
+});
+
 describe("MCP server instructions — run guidance", () => {
   // Rule 1: an act the caller's set makes structurally impossible is ABSENT,
   // not contradicted. `start_run` is declared on `McpSurface.runs`, so every
@@ -497,7 +534,7 @@ describe("buildServerInstructions grounding", () => {
 //
 // Only the tokens a model branches on are pinned: the order, the personal space for an inline run
 // and a new package, the three cases a space cannot serve and their remedies, and never switching
-// silently. The chat layer states none of it (`prompt-invariants.test.ts`).
+// silently. The chat's own rules state none of it.
 
 describe("MCP server instructions — org-wide space choice", () => {
   const AUTHOR = ["mcp:read", "mcp:invoke", "runs:read", "agents:run", "agents:write"];
@@ -613,7 +650,11 @@ describe("MCP server instructions — org-wide space choice", () => {
         cards ? "do NOT paste the link" : "Give the caller that `connect_url`",
       );
       expect(text).toContain("with or without a `connect_url`");
-      expect(text).toContain("team spaces with launch permission: spc_team.");
+      expect(text).toContain(
+        cards
+          ? "the team spaces whose `can` holds `inline_runs`"
+          : "team spaces with launch permission: spc_team.",
+      );
       expect(text).toContain("name that space alongside connecting one's own");
     }
   });

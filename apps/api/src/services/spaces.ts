@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { and, asc, eq, inArray, isNotNull, lt } from "drizzle-orm";
-import type { InferSelectModel } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import {
@@ -30,7 +29,7 @@ import {
 import { settleToolReviews } from "./integration-tool-review.ts";
 import { readDeletedIntegrationNotices } from "./state/notifications.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
-import { countInProgressRuns } from "./state/runs.ts";
+import { countInProgressRuns, lockRunAdmission } from "./state/runs.ts";
 import {
   nothingUnshared,
   unshareConnectionsOfOwnersWithoutAccess,
@@ -43,8 +42,8 @@ import { applyDefaultTransition } from "./space-integration-defaults-service.ts"
 import { adminPinsInForce } from "./admin-pins-in-force.ts";
 import { defaultsInForce } from "./defaults-in-force.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
-
-type SpaceRow = InferSelectModel<typeof spaces>;
+import type { SpaceRow } from "./space-lookup.ts";
+import { eraseAssistant, lockConversationsOf, type ErasedAssistant } from "./assistant/erase.ts";
 
 // `.strictObject`, not `.object`: `settings` is written as a TOTAL replacement
 // (`updateSpace` below), so a stripped unknown key is not ignored — it erases
@@ -201,11 +200,12 @@ function personalSpaceNotDeletable() {
   );
 }
 
-/** The refusal every space deletion shares: the run cascade must not fire under a live run. */
-function spaceHasActiveRuns() {
-  return conflict(
+/** What a deletion, a sweep and a conversion refuse alike: they erase runs, never a live one. */
+async function assertNoRunInProgress(tx: Tx, orgId: string, spaceId: string): Promise<void> {
+  if ((await countInProgressRuns(tx, { orgId, spaceId })) === 0) return;
+  throw conflict(
     "space_has_active_runs",
-    "Cannot delete this space while runs are in progress. Cancel them or wait for them to finish.",
+    "Runs are in progress in this space. Cancel them or wait for them to finish.",
   );
 }
 
@@ -223,6 +223,9 @@ export async function deleteSpace(
   spaceId: string,
 ): Promise<{ removedShares: ConnectionShare[] }> {
   const deletion = await db.transaction(async (tx) => {
+    // Before the organization row, as an erasure (`eraseAssistant`) takes it: both then write
+    // conversations, this one to detach those opened here.
+    await lockRunAdmission(tx, orgId);
     const space = await lockSpaceForDeletion(tx, orgId, spaceId);
     return deleteLockedSpace(tx, orgId, space, "request");
   });
@@ -295,9 +298,7 @@ async function deleteLockedSpace(
   // workspace objects are enqueued for deletion mid-flight. For EVERY actor,
   // the sweeper included: an orphaned space with a live run is a state to
   // wait out, and the sweeper logs the refusal and retries next pass.
-  if ((await countInProgressRuns(tx, { orgId, spaceId })) > 0) {
-    throw spaceHasActiveRuns();
-  }
+  await assertNoRunInProgress(tx, orgId, spaceId);
 
   // A homed package's write authority IS this space (`packages.home_space_id`,
   // `ON DELETE RESTRICT`), so the row cannot follow the space out. Re-homing
@@ -437,8 +438,22 @@ export function assertSpaceAdminAct(
   caller: { userId: string | null; orgRole: OrgRole },
   act: SpaceAdminAct,
 ): void {
+  const isOwner = caller.userId !== null && space.ownerUserId === caller.userId;
+  const administersOrg = hasFullAccess(caller.orgRole);
+  if (space.ownerUserId !== null && !isOwner && !(space.orphanedAt !== null && administersOrg)) {
+    throw notFound(`Space '${space.id}' not found in this organization`);
+  }
+
+  if (act !== "delete") assertOrphanedPersonal(space, act);
+  else if (space.ownerUserId !== null) throw personalSpaceNotDeletable();
+}
+
+/** Refuses a team space, then one whose owner is still a member: it is their private workspace. */
+function assertOrphanedPersonal<S extends Pick<SpaceRow, "ownerUserId" | "orphanedAt">>(
+  space: S,
+  act: Exclude<SpaceAdminAct, "delete">,
+): asserts space is S & { ownerUserId: string; orphanedAt: Date } {
   if (space.ownerUserId === null) {
-    if (act === "delete") return;
     throw conflict(
       "space_not_personal",
       act === "convert-to-team"
@@ -446,18 +461,7 @@ export function assertSpaceAdminAct(
         : "Only a personal space is swept; this is a team space.",
     );
   }
-
-  const isOwner = caller.userId !== null && space.ownerUserId === caller.userId;
-  const administersOrg = hasFullAccess(caller.orgRole);
-  if (!isOwner && !(space.orphanedAt !== null && administersOrg)) {
-    throw notFound(`Space '${space.id}' not found in this organization`);
-  }
-
-  if (act === "delete") throw personalSpaceNotDeletable();
   if (space.orphanedAt === null) {
-    // Its owner is still a member of the organization, so this is their live
-    // private workspace. Only reachable for the owner themselves — anybody
-    // else got the 404 above.
     throw conflict(
       "personal_space_not_orphaned",
       "This personal space still has an owner in the organization.",
@@ -478,6 +482,10 @@ export function assertSpaceAdminAct(
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
+ * What the space holds stays, but for what was the person's alone: their assistant, conversations,
+ * the runs of both and the space's inline runs are erased in the same transaction
+ * ({@link eraseAssistant}).
+ *
  * The team space takes `name` in the same write: a personal space's stored name is never shown.
  *
  * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
@@ -490,14 +498,26 @@ export function assertSpaceAdminAct(
  * under the row lock.
  *
  * @throws 404 when the space is not in `orgId`; 409 when it is a team space or
- *   still has an owner in the organization.
+ *   still has an owner in the organization, or while a run is in progress there.
  */
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
   name: string,
-): Promise<{ space: SpaceRow; memberPinsCleared: PurgedMemberPin[] }> {
+): Promise<{ space: SpaceRow; memberPinsCleared: PurgedMemberPin[]; erased: ErasedAssistant }> {
   return db.transaction(async (tx) => {
+    const owned = await personalSpaceFacts(tx, orgId, spaceId);
+    await lockRunAdmission(tx, orgId);
+    if (owned?.assistantPackageId) {
+      await tx
+        .select({ id: packages.id })
+        .from(packages)
+        .where(eq(packages.id, owned.assistantPackageId))
+        .for("update");
+    }
+    await lockOrgGovernanceKey(tx, orgId, "exclusive");
+    await lockOrganizationRow(tx, orgId);
+    if (owned?.ownerUserId) await lockConversationsOf(tx, orgId, owned.ownerUserId);
     await lockGovernanceEnteringTeam(tx, orgId, spaceId);
     // The space row, "no key update": it excludes every reader and writer of the owner and the
     // orphan stamp (they take "share" or stronger), not a foreign key's insert.
@@ -512,19 +532,18 @@ export async function convertPersonalSpaceToTeam(
       .limit(1)
       .for("no key update");
     if (!current) throw notFound("Space not found");
-    if (current.ownerUserId === null) {
-      throw conflict("space_not_personal", "This space is already a team space.");
-    }
-    if (current.orphanedAt === null) {
-      throw conflict(
-        "personal_space_not_orphaned",
-        "This personal space still has an owner in the organization.",
-      );
-    }
+    assertOrphanedPersonal(current, "convert-to-team");
 
+    await assertNoRunInProgress(tx, orgId, spaceId);
+    const erased = await eraseAssistant(tx, { orgId, spaceId, userId: current.ownerUserId });
     const [space] = await tx
       .update(spaces)
-      .set({ name, ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
+      .set({
+        name,
+        ownerUserId: null,
+        orphanedAt: null,
+        updatedAt: new Date(),
+      })
       .where(eq(spaces.id, spaceId))
       .returning();
     await tx
@@ -560,25 +579,39 @@ export async function convertPersonalSpaceToTeam(
       );
       memberPinsCleared.push(...done.memberPinsCleared);
     }
-    return { space: space!, memberPinsCleared };
+    return { space: space!, memberPinsCleared, erased };
   });
+}
+
+/** Whose personal space it is, before any lock: what tells which rows to lock. */
+async function personalSpaceFacts(tx: Tx, orgId: string, spaceId: string) {
+  const [space] = await tx
+    .select({ ownerUserId: spaces.ownerUserId, assistantPackageId: spaces.assistantPackageId })
+    .from(spaces)
+    .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }));
+  return space;
 }
 
 /** How long an orphaned personal space is kept before the sweeper empties it. */
 export const PERSONAL_SPACE_GRACE_DAYS = 30;
 
+/** The window of a space orphaned before this instant has closed at `now`. */
+export function personalSpaceCutoff(now: Date): Date {
+  return new Date(now.getTime() - PERSONAL_SPACE_GRACE_DAYS * 86_400_000);
+}
+
 /** Orphaned personal spaces whose window has closed. */
 export async function listSweepablePersonalSpaces(now = new Date()) {
-  const cutoff = new Date(now.getTime() - PERSONAL_SPACE_GRACE_DAYS * 86_400_000);
   return db
     .select({ id: spaces.id, orgId: spaces.orgId, ownerUserId: spaces.ownerUserId })
     .from(spaces)
-    .where(and(isNotNull(spaces.ownerUserId), lt(spaces.orphanedAt, cutoff)))
+    .where(and(isNotNull(spaces.ownerUserId), lt(spaces.orphanedAt, personalSpaceCutoff(now))))
     .orderBy(asc(spaces.orphanedAt));
 }
 
 /**
- * Empty a personal space of the packages it HOMES and then delete it.
+ * Empty a personal space of the packages it HOMES and then delete it, its owner's assistant,
+ * conversations and their runs first ({@link eraseAssistant}).
  *
  * A homed package's write authority is this space (§6.9), so it cannot follow
  * the space out and `deleteSpace` refuses while one exists. The question is
@@ -614,8 +647,12 @@ export async function listSweepablePersonalSpaces(now = new Date()) {
  * that selected this space is a separate read, so a `convert-to-team` can commit
  * in between; the row is re-read `FOR UPDATE` and both facts re-asserted under
  * the lock, or the sweep would empty the TEAM space that conversion just saved.
- * Its locks are {@link deleteSpace}'s ({@link lockSpaceForDeletion}), taken once, after the
- * packages it homes.
+ * Its locks, in the order of `docs/architecture/ASSISTANT.md` § "Lock order": the admission of runs,
+ * the packages it homes, the organization row, what it erases ({@link lockConversationsOf}), then
+ * {@link deleteSpace}'s ({@link lockSpaceForDeletion}).
+ *
+ * The sweeper passes `orphanedBefore`: an owner who came back and left again since the listing has
+ * a new window.
  *
  * @throws 404 when the space is not in `orgId`; 409 `space_not_personal`,
  *   `personal_space_not_orphaned`, `space_has_active_runs` or
@@ -625,11 +662,15 @@ export async function listSweepablePersonalSpaces(now = new Date()) {
 export async function emptyAndDeletePersonalSpace(
   orgId: string,
   spaceId: string,
+  orphanedBefore?: Date,
 ): Promise<{
   counts: { rehomedPackages: number; deletedPackages: number };
+  erased: ErasedAssistant;
   removedShares: ConnectionShare[];
 }> {
   const swept = await db.transaction(async (tx) => {
+    const owned = await personalSpaceFacts(tx, orgId, spaceId);
+    await lockRunAdmission(tx, orgId);
     // `packages` before the organization row, as the activation doors take them: the packages
     // re-homed or deleted below first, exclusively and in id order.
     await tx
@@ -638,23 +679,25 @@ export async function emptyAndDeletePersonalSpace(
       .where(and(eq(packages.orgId, orgId), eq(packages.homeSpaceId, spaceId)))
       .orderBy(asc(packages.id))
       .for("update");
+    await lockOrganizationRow(tx, orgId);
+    if (owned?.ownerUserId) await lockConversationsOf(tx, orgId, owned.ownerUserId);
     const current = await lockSpaceForDeletion(tx, orgId, spaceId);
-    if (current.ownerUserId === null) {
-      throw conflict("space_not_personal", "Only a personal space is swept; this is a team space.");
-    }
-    if (current.orphanedAt === null) {
+    assertOrphanedPersonal(current, "sweep");
+    if (orphanedBefore && current.orphanedAt >= orphanedBefore) {
       throw conflict(
         "personal_space_not_orphaned",
-        "This personal space still has an owner in the organization.",
+        "The owner of this personal space came back since, and left again less than " +
+          `${PERSONAL_SPACE_GRACE_DAYS} days ago.`,
       );
     }
 
     // Before ANY package mutation, and the same predicate `deleteSpace` ends on:
     // reaching its refusal with the drafts already deleted is the failure this
     // ordering exists to rule out.
-    if ((await countInProgressRuns(tx, { orgId, spaceId })) > 0) {
-      throw spaceHasActiveRuns();
-    }
+    await assertNoRunInProgress(tx, orgId, spaceId);
+
+    // Its assistant is never re-homed, wherever it is placed: it goes before the packages are read.
+    const erased = await eraseAssistant(tx, { orgId, spaceId, userId: current.ownerUserId });
 
     // The destination of every re-homing below, read ONCE and under a lock: an
     // organization has exactly one default space (`idx_spaces_one_default`),
@@ -726,11 +769,12 @@ export async function emptyAndDeletePersonalSpace(
       await readDeletedIntegrationNotices(tx, orgId, deletedPackageIds);
     return {
       counts: { rehomedPackages, deletedPackages: deletedPackageIds.length },
+      erased,
       removedShares,
       clientsSwept,
     };
   });
   await recordClientsSweptHome(orgId, swept.clientsSwept);
   await settleToolReviews({ orgId });
-  return { counts: swept.counts, removedShares: swept.removedShares };
+  return { counts: swept.counts, erased: swept.erased, removedShares: swept.removedShares };
 }

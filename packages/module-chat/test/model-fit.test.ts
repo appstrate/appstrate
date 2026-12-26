@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { derivePiCompactionSettings } from "@appstrate/runner-pi";
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from "@appstrate/core/token-budget";
-import { TURN_PDF_MAX_BYTES } from "../src/attachment-limits.ts";
+import { TURN_PDF_MAX_BYTES } from "@appstrate/runner-pi/file-input";
 import {
   draftCrossesThreshold,
   estimateDraftTokens,

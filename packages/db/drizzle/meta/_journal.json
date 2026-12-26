@@ -1058,6 +1058,13 @@
       "when": 1798056218436,
       "tag": "0150_run_interaction_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "7",
+      "when": 1798056338436,
+      "tag": "0151_chat_messages_as_runs",
+      "breakpoints": true
     }
   ]
 }

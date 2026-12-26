@@ -15,18 +15,24 @@ const MESSAGE_FIELDS = [
 export type MessageRun = Pick<EnrichedRun, (typeof MESSAGE_FIELDS)[number]>;
 
 /** Exported for its test. */
-export function runConversationQuery(orgId: string | null, key: string) {
+export function runConversationQuery(orgId: string | null, key: string, messages = false) {
+  const among = { conversation_id: key, include_messages: messages || undefined };
   return queryOptions({
-    queryKey: runConversationKeys.of(orgId, key),
-    queryFn: ({ signal }) =>
-      readOrgRuns<MessageRun>(orgId, { conversation_id: key }, MESSAGE_FIELDS, signal),
+    queryKey: runConversationKeys.of(orgId, key, messages),
+    queryFn: ({ signal }) => readOrgRuns<MessageRun>(orgId, among, MESSAGE_FIELDS, signal),
   });
 }
 
-/** Every message of the conversations `keys` (`conversationKey`), newest first, in their order. */
-export function useRunConversations(keys: readonly string[]) {
+/**
+ * Every message of the conversations `keys` (`conversationKey`), newest first, in their order:
+ * those of the reader's chat only with `messages`, as the list whose lines count them.
+ */
+export function useRunConversations(keys: readonly string[], messages?: boolean) {
   const orgId = useCurrentOrgId();
   return useQueries({
-    queries: keys.map((key) => ({ ...runConversationQuery(orgId, key), enabled: !!orgId })),
+    queries: keys.map((key) => ({
+      ...runConversationQuery(orgId, key, messages),
+      enabled: !!orgId,
+    })),
   });
 }

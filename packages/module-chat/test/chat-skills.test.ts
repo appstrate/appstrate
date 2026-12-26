@@ -3,7 +3,10 @@
 /** The skill picker's pure rules. */
 
 import { describe, expect, it } from "bun:test";
-import { CHAT_SKILLS_CONTENT_BUDGET_CHARS, type PinnedSkill } from "../src/skills.ts";
+import {
+  CHAT_SKILLS_CONTENT_BUDGET_CHARS,
+  type PinnedSkill,
+} from "@appstrate/shared-types/chat/skills";
 import {
   canResetSkills,
   citedSkillIds,

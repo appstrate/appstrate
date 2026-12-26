@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Button } from "@appstrate/ui/components/button";
-import type { CatalogueSource } from "../commands.ts";
+import type { CatalogueSource } from "@appstrate/shared-types/chat/commands";
 import { useChatHost } from "./runtime-context.ts";
 
 export function CatalogueReadNotice({

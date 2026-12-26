@@ -10,6 +10,9 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { registerUser, createOrg, type AuthResult, type OrgResult } from "../helpers/seed.ts";
 import { createApiClient, createOrgOnlyClient, type ApiClient } from "../helpers/api-client.ts";
+import { ALL_SPACES, addressesOf } from "../helpers/addresses.ts";
+import { stubConversation } from "../helpers/chat-path.ts";
+import type { TranscriptEntry } from "../helpers/chat-transcript.ts";
 
 import type { ViewAsOrgRole } from "@appstrate/core/permissions";
 
@@ -39,6 +42,8 @@ interface BrowserFixtures {
   browserCtx: BrowserContext;
   apiClient: ApiClient;
   orgOnlyClient: ReturnType<typeof createOrgOnlyClient>;
+  /** Opens the page on a conversation holding `turns` (`stubConversation`). */
+  openChat: (...turns: TranscriptEntry[][]) => ReturnType<typeof stubConversation>;
 }
 
 /**
@@ -90,6 +95,14 @@ export const test = base.extend<BrowserFixtures>({
 
   async orgOnlyClient({ request, browserCtx }, use) {
     await use(createOrgOnlyClient(request, browserCtx.auth.cookie, browserCtx.org.orgId));
+  },
+
+  async openChat({ authedPage, orgOnlyClient, browserCtx: { org } }, use) {
+    await use(async (...turns) => {
+      const chat = await stubConversation(authedPage, orgOnlyClient, org.orgId, turns);
+      await authedPage.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+      return chat;
+    });
   },
 });
 

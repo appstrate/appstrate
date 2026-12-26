@@ -61,6 +61,12 @@ describe("spaceSwitchTarget", () => {
     expect(spaceSwitchTarget(at("/o/acme/s/spc_1/chat"), "all")).toBe("/o/acme/s/all/chat");
   });
 
+  it("keeps My assistant open: it is the same from every space", () => {
+    const from = { pathname: "/o/acme/s/spc_1/assistant", search: "", hash: "" };
+    expect(spaceSwitchTarget(from, "spc_2")).toBe("/o/acme/s/spc_2/assistant");
+    expect(spaceSwitchTarget(from, "all")).toBe("/o/acme/s/all/assistant");
+  });
+
   it("keeps an open conversation that belongs to the new scope", () => {
     expect(spaceSwitchTarget(at("/o/acme/s/all/chat/chs_1"), "spc_2", ["spc_1", "spc_2"])).toBe(
       "/o/acme/s/spc_2/chat/chs_1",

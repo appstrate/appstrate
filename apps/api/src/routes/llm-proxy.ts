@@ -18,16 +18,14 @@
  * (`@appstrate/runner-pi`), the one table that also builds the base URL chat
  * and the CLI point their vendor clients at — the three used to spell the
  * convention out separately and drift silently. Adding a family is a table row
- * plus an adapter in the `adapters` map below; the mount loop needs no edit, and
- * no route is hand-mounted beside it.
+ * plus an adapter in the `ADAPTERS` map (`services/llm-proxy/call.ts`); the mount
+ * loop needs no edit, and no route is hand-mounted beside it.
  *
  * Subscription shapes are NOT served here:
  *   - OAuth-subscription models (`claude-code`, `codex`) never flow through this
- *     proxy. Chat drives them via the in-process Pi engine
- *     (packages/module-chat/src/pi-chat/engine.ts); a run's loop, hosted by the
- *     platform, reads its token through the run's OAuth door and calls the provider
- *     itself. In both paths `pi-ai` emits the provider's
- *     own subscription request shape — the platform forges nothing. See
+ *     proxy. The loop of a run or of a conversation's message, hosted by the
+ *     platform, reads its token and calls the provider itself: `pi-ai` emits the
+ *     provider's own subscription request shape — the platform forges nothing. See
  *     docs/architecture/SUBSCRIPTION_COMPLIANCE.md.
  *   - The generic gateway (`proxyLlmCall`) therefore refuses an
  *     OAuth-subscription model with `LlmProxyUnsupportedSubscriptionError`.
@@ -46,7 +44,8 @@
  * A platform run on an API-key model — platform-provided or the org's own —
  * reaches the same pipeline at `/internal/llm-proxy/<api>/*` with its run token,
  * dispatched in process by the loop this platform hosts and answered 404 to any
- * request over a socket — see {@link createRunLlmProxyRouter}.
+ * request over a socket — see {@link createRunLlmProxyRouter}. A conversation's message needs no
+ * credential: `inProcessLlmProxy` (`services/llm-proxy/call.ts`).
  *
  * Observability:
  *   - `X-Run-Id` request header (optional) pins
@@ -61,7 +60,6 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { logger } from "../lib/logger.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { bodyLimit } from "../middleware/body-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
@@ -77,35 +75,11 @@ import {
 import { isServedByLlmProxy, requireAttributableRun } from "../services/state/runs.ts";
 import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
 import { enforceSystemProxyAdmission } from "../services/system-proxy-admission.ts";
-import { recordLlmLatency } from "@appstrate/core/telemetry";
-import {
-  proxyLlmCall,
-  LlmProxyModelApiMismatchError,
-  LlmProxyUnsupportedModelError,
-  LlmProxyUnsupportedSubscriptionError,
-} from "../services/llm-proxy/core.ts";
-import { openaiCompletionsAdapter } from "../services/llm-proxy/openai.ts";
-import { openaiResponsesAdapter } from "../services/llm-proxy/openai-responses.ts";
-import { anthropicMessagesAdapter } from "../services/llm-proxy/anthropic.ts";
-import { mistralConversationsAdapter } from "../services/llm-proxy/mistral.ts";
-import { googleGenerativeAiAdapter } from "../services/llm-proxy/google.ts";
-import type { LlmProxyAdapter } from "../services/llm-proxy/types.ts";
+import { PROXIED_API_SHAPES, serveLlmProxyCall } from "../services/llm-proxy/call.ts";
 import { buildLlmProxyPrincipal } from "../services/llm-proxy/types.ts";
 import { getLlmProxyLimits, type LlmProxyLimits } from "../services/proxy-limits.ts";
 import type { AppEnv } from "../types/index.ts";
 import { verifyRunToken } from "../lib/verify-run-token.ts";
-import { issuingChatSessionId } from "../lib/actor.ts";
-
-// Protocol family → adapter; the paths come from `LLM_PROXY_ROUTES`.
-const ADAPTERS: Record<ProxiedApiShape, LlmProxyAdapter> = {
-  "openai-completions": openaiCompletionsAdapter,
-  "openai-responses": openaiResponsesAdapter,
-  "anthropic-messages": anthropicMessagesAdapter,
-  "mistral-conversations": mistralConversationsAdapter,
-  "google-generative-ai": googleGenerativeAiAdapter,
-};
-
-const PROXIED_API_SHAPES = Object.keys(ADAPTERS) as ProxiedApiShape[];
 
 export function createLlmProxyRouter() {
   const router = new Hono<AppEnv>();
@@ -124,10 +98,6 @@ export function createLlmProxyRouter() {
     );
   }
 
-  // No subscription SDK gateway: oauth-subscription chat now runs on the single
-  // generic in-process Pi chat engine owned by `@appstrate/module-chat`, which
-  // resolves the real token + baseUrl through `ctx.services` and drives Pi
-  // inline — there is no per-provider credential-injection proxy to mount here.
   return router;
 }
 
@@ -157,7 +127,7 @@ export function createRunLlmProxyRouter() {
         throw forbidden("This run's inference is not served by the platform LLM proxy");
       }
       const orgId = run.orgId;
-      return proxyAndLog(c, apiShape, limits, {
+      return serveLlmProxyCall(c, apiShape, limits, {
         principal: { kind: "run", orgId },
         payerUserId: run.payerUserId,
         runCredentialId: run.modelCredentialId,
@@ -187,11 +157,6 @@ async function handleProxy(
   const orgId = c.get("orgId");
   const userId = c.get("user").id;
   const principal = buildLlmProxyPrincipal({ apiKeyId, orgId, userId });
-
-  // Chat attribution rides the VALIDATED loopback bearer's claims (never a
-  // caller-supplied header — that would let any proxy caller stamp spend onto
-  // an arbitrary session).
-  const chatSessionId = issuingChatSessionId(c);
 
   const runIdHeader = c.req.header("X-Run-Id");
   const runId = runIdHeader && runIdHeader.length > 0 ? runIdHeader : null;
@@ -225,114 +190,14 @@ async function handleProxy(
         // bypass, and the seam now gates every run-context system call.
         runOrigin: runAttribution.runOrigin,
       } as const)
-    : c.get("firstPartyLoopback")
-      ? ({ context: "chat", sessionId: chatSessionId } as const)
-      : null;
+    : null;
 
-  return proxyAndLog(c, apiShape, limits, {
+  return serveLlmProxyCall(c, apiShape, limits, {
     principal,
     payerUserId: requestPayerUserId(c),
     runId,
-    chatSessionId,
+    chatSessionId: null,
     presetId: c.req.param(LLM_PROXY_PRESET_PARAM),
     beforeUpstream: (resolved) => enforceSystemProxyAdmission({ orgId, resolved, usageContext }),
   });
-}
-
-/** The caller-specific half of a proxy call; the rest is shared by both entries. */
-type ProxyCaller = Pick<
-  Parameters<typeof proxyLlmCall>[0],
-  | "principal"
-  | "payerUserId"
-  | "runCredentialId"
-  | "runId"
-  | "chatSessionId"
-  | "presetId"
-  | "beforeUpstream"
->;
-
-/**
- * Read the body, run the shared pipeline, log and time the call, and map the
- * proxy's client-validation refusals onto 400s.
- */
-async function proxyAndLog(
-  c: Context<AppEnv>,
-  apiShape: ProxiedApiShape,
-  limits: LlmProxyLimits,
-  caller: ProxyCaller,
-): Promise<Response> {
-  const adapter = ADAPTERS[apiShape];
-  const orgId = caller.principal.orgId;
-  const buf = await c.req.arrayBuffer();
-  if (buf.byteLength === 0) {
-    throw invalidRequest("Request body is empty");
-  }
-  const rawBody = new Uint8Array(buf);
-
-  const started = Date.now();
-  try {
-    const response = await proxyLlmCall({
-      ...caller,
-      adapter,
-      requestId: c.get("requestId"),
-      incomingHeaders: c.req.raw.headers,
-      rawBody,
-      maxRequestBytes: limits.max_request_bytes,
-    });
-
-    const durationMs = Date.now() - started;
-    logger.info("llm-proxy call", {
-      requestId: c.get("requestId"),
-      authMethod: caller.principal.kind === "run" ? "run_token" : c.get("authMethod"),
-      apiKeyId: caller.principal.kind === "api_key" ? caller.principal.apiKeyId : undefined,
-      userId: caller.principal.kind === "run" ? undefined : caller.principal.userId,
-      orgId,
-      apiShape: adapter.apiShape,
-      runId: caller.runId,
-      status: response.status,
-      durationMs,
-    });
-
-    // 4xx/5xx upstream replies are tagged `error.type` by the recorder
-    // (status-code string, OTel semconv); 2xx points carry no error attribute.
-    recordLlmLatency(durationMs, {
-      api_shape: adapter.apiShape,
-      status: response.status,
-    });
-
-    return response;
-  } catch (err) {
-    // Client-validation rejections are thrown before any upstream call, so
-    // they must NOT pollute the upstream-latency histogram. Record latency
-    // only for errors from an actual upstream attempt.
-    if (err instanceof LlmProxyUnsupportedModelError) {
-      throw invalidRequest(err.message);
-    }
-    if (err instanceof LlmProxyUnsupportedSubscriptionError) {
-      // The backing provider id is masked in the caller-facing message
-      // (alias masking) — log it server-side for diagnosability.
-      logger.warn("llm-proxy: rejected OAuth-subscription model", {
-        providerId: err.providerId,
-        orgId,
-      });
-      throw invalidRequest(err.message, "model");
-    }
-    if (err instanceof LlmProxyModelApiMismatchError) {
-      // Same: for an aliased preset the message hides `actual` — keep the
-      // full mismatch detail in server logs.
-      logger.warn("llm-proxy: model/endpoint apiShape mismatch", {
-        presetId: err.presetId,
-        expected: err.expected,
-        actual: err.actual,
-        orgId,
-      });
-      throw invalidRequest(err.message, "model");
-    }
-    // No `status`: the upstream attempt produced no response, which the
-    // recorder tags as `error.type: "_OTHER"` (semconv fallback value).
-    recordLlmLatency(Date.now() - started, {
-      api_shape: adapter.apiShape,
-    });
-    throw err;
-  }
 }

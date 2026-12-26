@@ -15,8 +15,9 @@
  * All scopes together are bounded too: a write that could pass that bound is
  * refused, and the spill then cuts the text. A scope lives until
  * {@link LargeResultStore.dispose}: its owner disposes it when the loop ends.
- * Each {@link createLargeResultStore} has its own bounds: a surface that must
- * not be crowded out by another gets an instance of its own.
+ *
+ * The process has one store, {@link largeResults}, with a share per surface:
+ * neither the chat nor the runs can crowd the other out of it.
  */
 
 import { BlobStore } from "./blob-store.ts";
@@ -41,7 +42,7 @@ export interface LargeResultStore {
   open(owner: LargeResultOwner): ToolOutputBudgetDeps;
   /** The text behind `uri` when `owner` produced it, else `null`. */
   read(owner: LargeResultOwner, uri: string): ResourceText | null;
-  /** Drop the owner's blobs and budget. */
+  /** Drop the owner's blobs and budget; a scope still held refuses every later write. */
   dispose(owner: LargeResultOwner): void;
   /** Bytes held by every scope. */
   bytesUsed(): number;
@@ -80,15 +81,38 @@ export function createLargeResultStore(options: {
     },
     dispose(owner) {
       const key = keyOf(owner);
-      scopes.get(key)?.blobStore.clear();
+      scopes.get(key)?.blobStore.close();
       scopes.delete(key);
     },
     bytesUsed: () => pool.used,
   };
 }
 
+const MIB = 1024 * 1024;
+
+/**
+ * What each surface keeps: `run`, one run, and all of them; `chat`, one turn, and every turn. A
+ * result of Appstrate's own tools is 2 MiB at most for either (`LOOP_RESULT_MAX_BYTES`): 32 of
+ * them for a run, eight for a turn. Past its own bound an owner loses its oldest links, and a
+ * result over it, or over its surface's, is cut.
+ */
+const shares: Record<LargeResultOwner["kind"], LargeResultStore> = {
+  run: createLargeResultStore({ maxBytesPerOwner: 64 * MIB, maxTotalBytes: 512 * MIB }),
+  chat: createLargeResultStore({ maxBytesPerOwner: 16 * MIB, maxTotalBytes: 256 * MIB }),
+};
+
+/** The large results of every loop this process hosts. */
+export const largeResults: LargeResultStore = {
+  open: (owner) => shares[owner.kind].open(owner),
+  read: (owner, uri) => shares[owner.kind].read(owner, uri),
+  dispose: (owner) => shares[owner.kind].dispose(owner),
+  bytesUsed: () => shares.run.bytesUsed() + shares.chat.bytesUsed(),
+};
+
 /** A {@link BlobStore} whose bytes also count against a bound shared by every scope. */
 class PooledBlobStore extends BlobStore {
+  private closed = false;
+
   constructor(
     ownerId: string,
     private readonly maxOwnBytes: number,
@@ -98,6 +122,7 @@ class PooledBlobStore extends BlobStore {
   }
 
   override put(bytes: Uint8Array, options?: Parameters<BlobStore["put"]>[1]) {
+    if (this.closed) throw new Error("Large-result store: the loop of this scope has ended");
     const before = this.bytesUsed();
     // The store evicts its own blobs to stay under its bound, so this is the most a put can add.
     const growth = Math.max(0, Math.min(bytes.byteLength, this.maxOwnBytes - before));
@@ -112,8 +137,9 @@ class PooledBlobStore extends BlobStore {
     return record;
   }
 
-  override clear(): void {
+  close(): void {
+    this.closed = true;
     this.pool.used -= this.bytesUsed();
-    super.clear();
+    this.clear();
   }
 }

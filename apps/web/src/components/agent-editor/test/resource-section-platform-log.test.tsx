@@ -35,7 +35,7 @@ function renderSection(entries: ResourceEntry[], listed?: string[]): string {
       emptyLabel="—"
       selectedEntries={entries}
       onChange={() => {}}
-      toolPolicySpaceId={null}
+      homeSpaceId={null}
     />,
     { queryClient, spanning: false },
   );

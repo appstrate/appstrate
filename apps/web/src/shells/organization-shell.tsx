@@ -17,7 +17,7 @@ import { PlaceholderRows } from "../components/loading-skeletons";
 import { OrgPagesOutlet } from "../components/route-gate";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useRouteHandle } from "../hooks/use-route-handle";
-import { useCatalogueLibrary } from "../hooks/use-library";
+import { catalogueRows, useCatalogueLibrary } from "../hooks/use-library";
 import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
 import {
@@ -79,7 +79,7 @@ function CatalogueGroup({ ready, asList }: RailGroupsContext) {
   const view = (onCatalogue && catalogueViewOf(search)) || "discover";
   // A sheet marks its package's kind.
   const activeKind = catalogueKindAt(rest, (id) =>
-    CATALOGUE_KINDS.find((kind) => library?.packages[kind]?.some((row) => row.id === id)),
+    CATALOGUE_KINDS.find((kind) => catalogueRows(library, kind)?.some((row) => row.id === id)),
   );
   return (
     <RailGroup title={title}>
@@ -92,7 +92,7 @@ function CatalogueGroup({ ready, asList }: RailGroupsContext) {
               icon: PACKAGE_TYPE_ICON[kind],
             }}
             label={t(CATALOGUE_KIND_TITLE_KEY[kind], { ns: "settings" })}
-            count={library?.packages[kind]?.length}
+            count={catalogueRows(library, kind)?.length}
             active={activeKind === kind}
             asList={asList}
           />

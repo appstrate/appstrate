@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The model that answers a message: the conversation's own, else the assistant's, else the
+ * organization's, and what calls it.
+ */
+
+import type { ModelChoice, ModelGenerationSettings } from "@appstrate/core/model-generation";
+import {
+  chosenModel,
+  ModelGenerationError,
+  reconcileModelGenerationSettings,
+  resolveModelGenerationSettings,
+} from "@appstrate/core/model-generation";
+import { isModelSelectable } from "@appstrate/core/model-selectable";
+import type { UsageRejection } from "@appstrate/core/module";
+import type { OrgModelInfo } from "@appstrate/shared-types";
+import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
+import {
+  createPiOAuthModelBinding,
+  createPiProxyModelBinding,
+  type ResolvedPiChatModelBinding,
+} from "@appstrate/runner-pi/model-binding";
+import { conflict, invalidRequest } from "../../lib/errors.ts";
+import { choosableModel } from "../assistant/settings.ts";
+import { loadModel, modelNeedsReconnection, requireBoundModel } from "../org-models.ts";
+import { inProcessLlmProxy } from "../llm-proxy/call.ts";
+import { buildLlmProxyPrincipal } from "../llm-proxy/types.ts";
+import { inferenceRouteOf } from "../run-launcher/subscription-run-policy.ts";
+import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
+import { enforceSystemProxyAdmission } from "../system-proxy-admission.ts";
+import type { MessageClaim } from "./claim.ts";
+import type { ConversationModel } from "./conversation.ts";
+import { checkUsageAllowed, resolveServedModel } from "./model-access.ts";
+
+/** A row of the organization's list, its backing included. */
+type ListedModel = OrgModelInfo & Required<{ apiShape: string; modelId: string }>;
+
+const isUsable = (model: OrgModelInfo): model is ListedModel =>
+  model.enabled !== false && model.apiShape !== null && CHAT_USABLE_FAMILIES.has(model.apiShape);
+
+/** The listed model `modelId` names, or the default one; a refusal names what to do about it. */
+export function pickModel(models: readonly OrgModelInfo[], modelId?: string): ListedModel {
+  const usable = models.filter(isUsable);
+  if (usable.length === 0 && models.some((m) => m.enabled !== false)) {
+    throw invalidRequest(
+      "No chat-usable model is configured. Connect an API-key model (Anthropic, OpenAI, Mistral, Google) or a Claude Code subscription in Settings › Organization settings › Models.",
+    );
+  }
+  // Without it a gone-dead org default would be picked and fail deep inside the provider with an
+  // opaque error. The picker (`ui/`) renders those rows instead of hiding them.
+  const pool = usable.filter(isModelSelectable);
+  const chosen = modelId
+    ? pool.find((m) => m.id === modelId)
+    : (pool.find((m) => m.is_default) ?? pool[0]);
+  if (chosen) return chosen;
+  // A dead model is one the person HAS: neither "configure a model" nor "not an enabled model"
+  // names the fix. Covers the pinned dead id and the case where every model is dead.
+  const dead = modelId ? usable.some((m) => m.id === modelId) : usable.length > 0;
+  if (dead) {
+    throw invalidRequest(
+      "The selected model can no longer serve inference: its credential must be reconnected (Settings › Me here › My model keys for your own, Settings › Organization settings › Models for the organization's).",
+    );
+  }
+  throw invalidRequest(
+    modelId
+      ? `Model "${modelId}" is not an enabled model on this instance.`
+      : "No enabled model is configured (Settings › Organization settings › Models).",
+  );
+}
+
+export interface PickedModel {
+  model: ListedModel;
+  generation: ModelGenerationSettings;
+  /** What the conversation keeps from this message on; absent fields stay as they are. */
+  choose: ConversationModel;
+  /** The conversation's or the assistant's model, passed over because it serves this person no more. */
+  passedOver?: string;
+}
+
+/**
+ * The model of a message and its settings. A model the request names is refused when it cannot
+ * serve; one kept by the conversation or the assistant is passed over for the next in order, and
+ * its settings with it.
+ */
+export function pickMessageModel(
+  models: readonly OrgModelInfo[],
+  {
+    request,
+    conversation,
+    assistant,
+  }: Record<"request" | "conversation" | "assistant", ModelChoice>,
+): PickedModel {
+  const asked = request.modelId ? pickModel(models, request.modelId) : undefined;
+  const choose: PickedModel["choose"] = {
+    ...(asked ? { modelId: asked.id } : {}),
+    ...(request.generation !== undefined
+      ? { generation: request.generation }
+      : asked && asked.id !== conversation.modelId
+        ? { generation: null }
+        : {}),
+  };
+  const own: ModelChoice = { ...conversation, ...choose };
+  const chosen = chosenModel(own, assistant, (id) =>
+    models.some((m) => m.id === id && isUsable(m) && isModelSelectable(m)),
+  );
+  const model = pickModel(models, chosen.modelId ?? undefined);
+  const wanted = own.modelId || assistant.modelId;
+  return {
+    model,
+    generation: fittedSettings(model, chosen.generation, request.generation !== undefined),
+    choose,
+    ...(wanted && wanted !== chosen.modelId ? { passedOver: nameOf(models, wanted) } : {}),
+  };
+}
+
+const nameOf = (models: readonly OrgModelInfo[], id: string): string =>
+  models.find((m) => m.id === id)?.label ?? id;
+
+/** `settings` as `model` takes them: refused when just asked, dropped when kept from before. */
+function fittedSettings(
+  model: ListedModel,
+  settings: ModelGenerationSettings | null | undefined,
+  asked: boolean,
+): ModelGenerationSettings {
+  if (!asked) return reconcileModelGenerationSettings(settings ?? {}, model.generation);
+  try {
+    return resolveModelGenerationSettings({
+      capabilities: model.generation,
+      override: settings ?? {},
+    });
+  } catch (error) {
+    if (error instanceof ModelGenerationError) throw invalidRequest(error.message);
+    throw error;
+  }
+}
+
+/** Refuses a model `userId` cannot have a conversation answered by, and settings it does not take. */
+export async function judgeModelChoice(
+  orgId: string,
+  userId: string,
+  { modelId, generation }: ModelChoice,
+): Promise<void> {
+  if (!modelId) return;
+  const model = await choosableModel(orgId, userId, modelId, "model_id");
+  if (!isUsable(model)) {
+    throw invalidRequest(`Model '${modelId}' cannot answer a conversation`, "model_id");
+  }
+  if (generation) fittedSettings(model, generation, true);
+}
+
+export interface MessageModel {
+  binding: ResolvedPiChatModelBinding;
+  /** What the message's run records of what serves it. */
+  columns: MessageClaim["model"];
+  /** The binding the conversation's title is written with: its spend is the conversation's alone. */
+  titleBinding: ResolvedPiChatModelBinding;
+  /** The credential of a subscription's calls, for the usage row of the title. */
+  subscriptionCredentialId: string | null;
+}
+
+export type MessageModelOutcome = { rejection: UsageRejection } | { model: MessageModel };
+
+const needsReconnection = () =>
+  conflict(
+    "needs_reconnection",
+    "The selected model's subscription credential expired or was revoked.",
+  );
+
+/** What calls the picked model for the message `runId`, once its use is admitted. */
+export async function bindMessageModel(
+  { model: listed, generation }: PickedModel,
+  message: { orgId: string; userId: string; chatSessionId: string; runId: string },
+): Promise<MessageModelOutcome> {
+  const { orgId, userId, chatSessionId, runId } = message;
+  const resolved = await loadModel(orgId, listed.id, userId);
+  if (!resolved) {
+    if (await modelNeedsReconnection(orgId, listed.id, userId)) throw needsReconnection();
+    // The list offered it a moment ago: it was switched off or deleted since.
+    throw invalidRequest("The selected model is no longer available.", "modelId");
+  }
+  const model = requireBoundModel(resolved, userId);
+  const { credentialSource, aliased } = model;
+  const [rejection, served] = await Promise.all([
+    checkUsageAllowed({ orgId, sessionId: chatSessionId, credentialSource }),
+    resolveServedModel(orgId, model),
+  ]);
+  if (rejection) return { rejection };
+  if (!served) throw needsReconnection();
+  const { subscription, connectionLabel } = served;
+  const columns: MessageClaim["model"] = {
+    modelLabel: model.label,
+    modelSource: credentialSource,
+    modelId: model.aliasId,
+    inferenceRoute: inferenceRouteOf(model),
+    modelCost: model.cost ?? null,
+    // An alias hides its backing, its connection included.
+    modelCredentialId: aliased ? null : (model.credentialId ?? null),
+    modelConnectionLabel: connectionLabel ?? null,
+    payerUserId: model.payerUserId ?? null,
+    generationConfig: generation,
+  };
+  const proxied = (
+    spender: Pick<Parameters<typeof inProcessLlmProxy>[0], "principal" | "runId" | "chatSessionId">,
+  ) =>
+    inProcessLlmProxy({
+      ...spender,
+      payerUserId: columns.payerUserId ?? null,
+      runCredentialId: columns.modelCredentialId ?? null,
+      presetId: listed.id,
+      // Admitted above, once for the message whatever its number of calls.
+      beforeUpstream: (called) =>
+        enforceSystemProxyAdmission({
+          orgId,
+          resolved: called,
+          usageContext: { context: "chat" },
+        }),
+    });
+  const bind = (dispatch: typeof fetch): ResolvedPiChatModelBinding => {
+    if (subscription) {
+      const { accessToken, requests } = subscription;
+      return { ...createPiOAuthModelBinding({ ...model, accessToken }, listed), requests };
+    }
+    const origin = IN_PROCESS_PLATFORM_ORIGIN;
+    const binding = createPiProxyModelBinding({ model: listed, origin, dispatch });
+    if (!binding) {
+      throw invalidRequest(`Model family "${listed.apiShape}" is not supported by the chat.`);
+    }
+    return binding;
+  };
+  return {
+    model: {
+      binding: bind(proxied({ principal: { kind: "run", orgId }, runId, chatSessionId: null })),
+      columns,
+      titleBinding: bind(
+        proxied({
+          principal: buildLlmProxyPrincipal({ apiKeyId: undefined, orgId, userId }),
+          runId: null,
+          chatSessionId,
+        }),
+      ),
+      subscriptionCredentialId: subscription?.credentialId ?? null,
+    },
+  };
+}

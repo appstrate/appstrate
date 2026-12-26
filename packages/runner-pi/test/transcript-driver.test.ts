@@ -524,6 +524,26 @@ describe("transcript driver — tool responses", () => {
     expect(messages("tool")[0]!.parts[0]).toMatchObject({ response: boundContent(result, 64) });
   });
 
+  it("records a pointer for the bytes only the model is given, and how the platform shows it", () => {
+    const { session, messages } = drive();
+    const pointer = [{ type: "text", text: "[image image/png, 8 bytes, read for this turn]" }];
+    const presentation = {
+      call: "proxied_request",
+      method: "GET",
+      subject: { kind: "integration", id: "@a/b" },
+    };
+    toolEnd(session, "c", {
+      content: [{ type: "image", mimeType: "image/png", data: "QUJDREVGR0g=" }],
+      persistedContent: pointer,
+      presentation,
+      details: {},
+    });
+    expect(messages("tool")[0]!.parts[0]).toMatchObject({
+      response: { content: pointer },
+      presentation,
+    });
+  });
+
   it("records what the model reads of a result, without the details Pi keeps beside it", () => {
     const { session, messages } = drive();
     const content = [{ type: "text", text: "3 rows" }];

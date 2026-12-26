@@ -29,6 +29,7 @@ import {
 } from "./package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
 import { assertRunSizeAllowed } from "./run-limits.ts";
+import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 
 /** A merge-patch of the organization's level: an absent field is left as stored. */
 export interface OrgSettingsPatch {
@@ -65,6 +66,7 @@ export async function readOrgPackageSettings(
  * `oauth-clients.ts`'s lock order), then the settings row. Both states, equal if nothing was written.
  */
 export async function updateOrgPackageSettings(
+  writer: AgentWriter,
   orgId: string,
   packageId: string,
   patch: OrgSettingsPatch,
@@ -73,6 +75,7 @@ export async function updateOrgPackageSettings(
   if (patch.runSize) assertRunSizeAllowed(patch.runSize);
 
   return db.transaction(async (tx) => {
+    await assertAssistantWrite(writer, packageId, tx);
     await lockPlaceablePackage(tx, orgId, packageId, "share");
     const { generationConfig, values, ...columns } = patch;
     const merged = async () => {
@@ -296,12 +299,14 @@ export type ResetTarget = { setting: ColumnSetting } | { setting: "value"; field
  * input value is the agent's data, so a `value` reset records none).
  */
 export async function resetSpaceSettings(
+  writer: AgentWriter,
   orgId: string,
   packageId: string,
   spaceIds: readonly string[],
   target: ResetTarget,
 ): Promise<ResetSpace[]> {
   return db.transaction(async (tx) => {
+    await assertAssistantWrite(writer, packageId, tx);
     await lockPlaceablePackage(tx, orgId, packageId, "share");
     const { modelId: orgModelId } = await readOrgPackageSettings(orgId, packageId, tx);
     const rows = await tx

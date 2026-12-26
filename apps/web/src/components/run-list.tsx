@@ -48,6 +48,8 @@ interface RunListProps {
   agent?: string;
   period?: RunPeriod;
   unread?: boolean;
+  /** Also the messages of the reader's own conversations. */
+  messages?: boolean;
   /** Only the messages of conversations, or only the other runs. */
   inConversation?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
@@ -78,6 +80,7 @@ export function RunList({
   agent,
   period,
   unread,
+  messages,
   inConversation,
   spanning = false,
   spaces,
@@ -104,6 +107,7 @@ export function RunList({
     search: querySearch || undefined,
     period,
     unread,
+    messages,
     inConversation,
   };
   const query = useRuns({ ...request, level: levels?.level });
@@ -130,7 +134,10 @@ export function RunList({
   // An unfolded sub-run is another agent's, whatever the list is of.
   const agentName = useRunAgentName({ spanning });
   const agentIdentity = useRunAgentIdentity(spanning);
-  const unfolding = useUnfoldedRuns(runs, { roots: rootsOnly || scheduleId != null });
+  const unfolding = useUnfoldedRuns(runs, {
+    roots: rootsOnly || scheduleId != null,
+    chat: messages,
+  });
   const allColumns = useRunColumns({
     agentName,
     agentIdentity,

@@ -113,13 +113,13 @@ List endpoints return an envelope:
 
 Some also return `total`. The style depends on the resource, and the operation's parameters tell you which:
 
-| Style    | Parameters               | Used by                                                                                                                                                                                              |
-| -------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Offset   | `limit`, `offset`        | `/api/integrations`, `/api/connection-requests`                                                                                                                                                      |
-| Cursor   | `limit`, `startingAfter` | `/api/runs`, `/api/agents/{scope}/{name}/runs`, `/api/schedules/{id}/runs`, `/api/end-users`, `/api/files`, `/api/notifications`, `/api/webhooks/{id}/deliveries`, `/api/orgs/{orgId}/chat/sessions` |
-| Sequence | `after`, `limit`         | `/api/runs/{id}/transcript`, `/api/orgs/{orgId}/chat/sessions/{id}/transcript`                                                                                                                       |
+| Style    | Parameters               | Used by                                                                                                                                                           |
+| -------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Offset   | `limit`, `offset`        | `/api/integrations`, `/api/connection-requests`                                                                                                                   |
+| Cursor   | `limit`, `startingAfter` | `/api/runs`, `/api/agents/{scope}/{name}/runs`, `/api/schedules/{id}/runs`, `/api/end-users`, `/api/files`, `/api/notifications`, `/api/webhooks/{id}/deliveries` |
+| Sequence | `after`, `limit`         | `/api/runs/{id}/transcript`                                                                                                                                       |
 
-`limit` defaults to 20 on most lists and is capped at 100. Some lists differ: integrations and chat sessions default to 100, and a transcript defaults to 200 and goes up to 1000. Each operation states its own default and cap. A value out of range is a `400` naming the parameter.
+`limit` defaults to 20 on most lists and is capped at 100. Some lists differ: integrations default to 100, and a transcript defaults to 200 and goes up to 1000. Each operation states its own default and cap. A value out of range is a `400` naming the parameter.
 
 When another page follows, the response carries an RFC 8288 `Link` header with `rel="next"`, `/api/files` included (Preview). Offset lists also send `rel="prev"`, `first` and `last` where they apply. A generic client can follow `next` until it disappears, whatever the body shape. Cursor values are resource ids: pass the `id` of the last item you received.
 

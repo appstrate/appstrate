@@ -343,7 +343,6 @@ export function createCredentialProxyRouter() {
               connectionId,
               integrationId,
               actor,
-              runId,
               method,
               host: templateHost(target),
               outcome,

@@ -29,7 +29,7 @@
  * | member session                               | `startingAfter` naming a file it cannot read   | no pivot: the page starts at the head                     |
  * | owner session                                | every team space (preset `admin`)              | every row                                                 |
  * | API key pinned to Un, scopes `files:read` + `runs:read-all` | Un only, ceiling applied        | every Un row, `capabilities.delete` false                 |
- * | chat loopback bearer (user, ceiling)         | the session's reach, capped by the ceiling     | ceiling `files:read` → own rows only                      |
+ * | message bearer (user, ceiling)         | the session's reach, capped by the ceiling     | ceiling `files:read` → own rows only                      |
  *
  * The reach every list shares is in `cross-space-reads.test.ts`; the MCP door
  * in `modules/mcp/test/integration/org-reads.test.ts`.
@@ -48,7 +48,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedApiKey, seedPackage, seedRun, seedSpace, seedSpaceGrant } from "../../helpers/seed.ts";
-import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
+import { enteringSpace, messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 
@@ -210,8 +210,12 @@ describe("GET /api/orgs/{orgId}/files", () => {
     ...extra,
   });
 
-  async function list(headers: Record<string, string>, query = ""): Promise<FilePage> {
-    const res = await app.request(path(query), { headers });
+  async function list(
+    headers: Record<string, string>,
+    query = "",
+    env?: object,
+  ): Promise<FilePage> {
+    const res = await app.request(path(query), { headers }, env);
     expect(res.status, await res.clone().text()).toBe(200);
     return (await res.json()) as FilePage;
   }
@@ -422,16 +426,15 @@ describe("GET /api/orgs/{orgId}/files", () => {
     expect(page.data.every((file) => !file.capabilities.delete)).toBe(true);
   });
 
-  it("caps the chat's loopback bearer with the permissions it carries", async () => {
-    const loopback = (permissions: string[]) =>
-      memberLoopbackHeaders(member, owner.orgId, permissions);
-    const full = await list(loopback(["files:read", "runs:read-all", "files:delete"]));
-    expect(ids(full)).toEqual(pick(...memberRows));
-    // Without `runs:read-all` in its ceiling, the supervision arms drop out everywhere.
-    const capped = await list(loopback(["files:read"]));
-    expect(ids(capped)).toEqual(
-      pick("unMemberOutput", "deuxMemberOutput", "deuxMemberChat", "defaultMemberOutput"),
+  it("caps a chat message with the permissions it carries, in the space it enters", async () => {
+    const inUn = (permissions: string[]) =>
+      list(messageHeaders(member, owner.orgId, { permissions }), "", enteringSpace(s.un));
+    const full = await inUn(["files:read", "runs:read-all", "files:delete"]);
+    expect(ids(full)).toEqual(
+      pick("unOwnerOutput", "unOwnerUpload", "unMemberOutput", "unDetached"),
     );
+    // Without `runs:read-all` in its ceiling, the supervision arms drop out.
+    expect(ids(await inUn(["files:read"]))).toEqual(pick("unMemberOutput"));
   });
 
   describe("GET /api/orgs/{orgId}/files/{id}", () => {

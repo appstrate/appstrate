@@ -12,7 +12,7 @@ import { forbidden } from "../lib/errors.ts";
 import { apiKeyOrgScopeGuard } from "./guards.ts";
 import { orgHalfFor, resolveViewAs } from "../lib/view-as.ts";
 import { principalGrants } from "../lib/principal-permissions.ts";
-import { getOrgMember } from "../services/organizations.ts";
+import { getOrgMembership } from "../services/organizations.ts";
 import type { AppEnv } from "../types/index.ts";
 
 /** Non-membership is `next()`, not a throw: the route's own guard decides the status. */
@@ -32,7 +32,7 @@ async function orgPathContext(c: Context<AppEnv>, next: Next) {
   // the membership row's full role set would be a privilege escalation.
   if (c.get("authMethod") !== "session" && !c.get("deferOrgResolution")) return next();
 
-  const member = await getOrgMember(orgId, c.get("user").id);
+  const member = await getOrgMembership(orgId, c.get("user").id);
   if (!member) return next();
 
   const role = member.role;
@@ -42,6 +42,8 @@ async function orgPathContext(c: Context<AppEnv>, next: Next) {
   const { orgPermissions, effective } = orgHalfFor(c, orgId, role, await principalGrants(c, orgId));
   c.set("orgId", orgId);
   c.set("orgRole", role);
+  c.set("orgSlug", member.slug);
+  c.set("orgName", member.name);
   c.set("orgPermissions", orgPermissions);
   c.set("permissions", effective);
   return next();

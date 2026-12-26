@@ -13,6 +13,7 @@ import { useNestedRunReading } from "../src/transcript/nested-run-reading.ts";
 import type { NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
 import {
+  PATH_CHANGED,
   transcriptStreamRefusal,
   useTranscript,
   type TranscriptReading,
@@ -184,6 +185,152 @@ describe("useTranscript's message in progress", () => {
     expect(probe.read().complete).toBe(false);
     expect(probe.read().live.map((message) => message.message)).toEqual(["m2"]);
     expect(probe.read().entries.map((entry) => entry.id)).toEqual(["1", "2"]);
+    probe.unmount();
+  });
+});
+
+describe("useTranscript on a path that changed", () => {
+  const entry = (id: string) => ({ ...ENTRY, id });
+  const ids = (probe: ReturnType<typeof mount>) => probe.read().entries.map(({ id }) => id);
+  const openStream = () =>
+    new Response(new ReadableStream({ start: () => {} }), {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+
+  /** The stored transcript, by page of two: `path` is the one the server now holds. */
+  function pages(path: { ids: string[] }) {
+    const asked: (string | null)[] = [];
+    const loadPage = async (after: string | null) => {
+      asked.push(after);
+      if (after !== null && !path.ids.includes(after)) return PATH_CHANGED;
+      const from = after === null ? 0 : path.ids.indexOf(after) + 1;
+      const data = path.ids.slice(from, from + 2).map(entry);
+      return { data, hasMore: from + 2 < path.ids.length };
+    };
+    return { asked, loadPage };
+  }
+
+  it("reads again from the start on the stream's path_changed, what is held kept until then", async () => {
+    const path = { ids: ["1", "2", "3"] };
+    const { asked, loadPage } = pages(path);
+    let connections = 0;
+    let change: () => void = () => {};
+    globalThis.fetch = (async () => {
+      connections += 1;
+      if (connections > 1) return openStream();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          change = () => {
+            controller.enqueue(new TextEncoder().encode("event: path_changed\ndata: {}\n\n"));
+            controller.close();
+          };
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+    const seen: string[] = [];
+    let release: () => void = () => {};
+    let held = false;
+    const probe = mount(
+      source({
+        loadPage: async (after) => {
+          if (held) await new Promise<void>((resolve) => (release = resolve));
+          return loadPage(after);
+        },
+      }),
+    );
+    await until(() => connections === 1);
+    expect(ids(probe)).toEqual(["1", "2", "3"]);
+
+    path.ids = ["1", "7", "8", "9"];
+    held = true;
+    asked.length = 0;
+    act(() => change());
+    for (let page = 0; page < 2; page++) {
+      const before = release;
+      await until(() => release !== before);
+      seen.push(ids(probe).join(), probe.read().status);
+      release();
+    }
+    await until(() => connections === 2);
+    expect(asked).toEqual([null, "7"]);
+    // Never a mix of both paths, nor an empty thread between them.
+    expect(seen).toEqual(["1,2,3", "ready", "1,2,3", "ready"]);
+    expect(ids(probe)).toEqual(["1", "7", "8", "9"]);
+    probe.unmount();
+  });
+
+  it("reads again from the start when the entry it resumes after is of another path", async () => {
+    const path = { ids: ["1", "2"] };
+    const { asked, loadPage } = pages(path);
+    streamAnswers(() => new Response("{}", { status: 403 }));
+    const probe = mount(source({ loadPage }));
+    await until(() => probe.read().status === "error");
+    path.ids = ["1", "5"];
+    streamAnswers(openStream);
+    act(() => probe.read().retry());
+    await until(() => probe.read().status === "ready");
+    expect(asked).toEqual([null, "2", null]);
+    expect(ids(probe)).toEqual(["1", "5"]);
+    probe.unmount();
+  });
+
+  it("reads once a change its stream and its reader both tell, and says when it has", async () => {
+    const path = { ids: ["1", "2"] };
+    const { asked, loadPage } = pages(path);
+    streamAnswers(openStream);
+    const probe = mount(source({ loadPage }));
+    await until(() => probe.read().status === "ready");
+    path.ids = ["1", "7", "8"];
+    asked.length = 0;
+    const held: string[] = [];
+    const say = (entries: readonly PublicTranscriptEntry[]) =>
+      void held.push(entries.map(({ id }) => id).join());
+    act(() => {
+      void probe.read().reload().then(say);
+      void probe.read().reload().then(say);
+    });
+    await until(() => held.length === 2);
+    expect(held).toEqual(["1,7,8", "1,7,8"]);
+    expect(asked).toEqual([null, "7"]);
+
+    // Done: the next change is read again.
+    path.ids = ["1", "9"];
+    act(() => void probe.read().reload());
+    await until(() => ids(probe).join() === "1,9");
+    probe.unmount();
+  });
+
+  it("ends a reading that failed on what was held, and reads again when asked", async () => {
+    const path = { ids: ["1", "2"] };
+    const { loadPage } = pages(path);
+    let fails = false;
+    streamAnswers(openStream);
+    const probe = mount(
+      source({
+        loadPage: async (after) => {
+          if (fails) throw Object.assign(new Error("refused"), { status: 403 });
+          return loadPage(after);
+        },
+      }),
+    );
+    await until(() => probe.read().status === "ready");
+    path.ids = ["1", "7"];
+    fails = true;
+    let held: string | null = null;
+    act(
+      () =>
+        void probe
+          .read()
+          .reload()
+          .then((entries) => (held = entries.map(({ id }) => id).join())),
+    );
+    await until(() => held !== null);
+    expect(held!).toBe("1,2");
+    expect(probe.read().status).toBe("error");
+    fails = false;
+    act(() => void probe.read().reload());
+    await until(() => ids(probe).join() === "1,7");
     probe.unmount();
   });
 });

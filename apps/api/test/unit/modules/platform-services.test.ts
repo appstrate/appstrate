@@ -37,19 +37,23 @@ describe("ModuleInitContext.services — platform service wiring", () => {
     expect(typeof services.http.rateLimit).toBe("function");
   });
 
-  it("wires in-process dispatch (inProcess.dispatch — chat caller-context + model reads)", () => {
-    expect(typeof services.inProcess.dispatch).toBe("function");
-  });
-
-  it("wires the subscription-chat channel (resolveChatModel + recordChatUsage + checkUsageAllowed)", () => {
-    expect(typeof services.resolveChatModel).toBe("function");
-    expect(typeof services.recordChatUsage).toBe("function");
-    expect(typeof services.checkUsageAllowed).toBe("function");
-  });
-
-  it("wires the chat file seam (resolveChatAttachment + cleanupSessionFiles)", () => {
-    expect(typeof services.resolveChatAttachment).toBe("function");
-    expect(typeof services.cleanupSessionFiles).toBe("function");
+  it("wires the messages of a conversation (chatMessages — sole consumer: the chat module)", () => {
+    const { chatMessages } = services;
+    for (const service of Object.values(chatMessages)) expect(typeof service).toBe("function");
+    expect(Object.keys(chatMessages).sort()).toEqual([
+      "commands",
+      "judgeModelChoice",
+      "path",
+      "remove",
+      "replyOrigin",
+      "runStatusChanged",
+      "send",
+      "showVersion",
+      "start",
+      "states",
+      "stop",
+      "transcript",
+    ]);
   });
 
   it("wires the audit trail (audit.record — module mutations reach audit_events)", () => {

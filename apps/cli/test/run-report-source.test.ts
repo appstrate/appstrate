@@ -445,6 +445,24 @@ describe("startReportSession — integration readiness", () => {
     );
   });
 
+  it("says any other refusal in its own words, with its code", async () => {
+    stub = installStubFetch(() =>
+      Response.json(
+        {
+          status: 409,
+          code: "assistant_not_launchable_here",
+          detail: "A personal assistant runs on the platform alone.",
+        },
+        { status: 409 },
+      ),
+    );
+    const err = await session().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReportStartError);
+    expect((err as ReportStartError).responseSnippet).toBe(
+      "A personal assistant runs on the platform alone. (assistant_not_launchable_here)",
+    );
+  });
+
   it("summarises a refusal body longer than the raw-display cut", async () => {
     const body = JSON.stringify({
       type: "https://docs.appstrate.dev/errors/missing-integration-connection",

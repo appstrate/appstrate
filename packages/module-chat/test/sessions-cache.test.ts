@@ -11,24 +11,17 @@ import {
   startTurnRow,
   sessionsSearchQueryKey,
   flattenSessions,
+  patchSession,
   patchSessionsCache,
   type SessionHistory,
   type SessionsCache,
   type SessionSummary,
 } from "../src/ui/sessions.ts";
+import { NO_MODEL_CHOICE } from "../src/ui/model-choice.ts";
 import { requestAnswering, transportOver } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
-const row = (id: string): SessionSummary => ({
-  id,
-  title: null,
-  generating: false,
-  active_runs: 0,
-  unread: false,
-  updatedAt: "2026-09-02T10:00:00.000Z",
-  spaceId: "spc_a",
-  restricted: false,
-  space_ids: ["spc_a"],
-});
+const row = (id: string) => sessionRow({ id, unread: false, spaceId: "spc_a" });
 
 const twoPages = (): SessionsCache => ({
   pages: [
@@ -51,6 +44,29 @@ describe("session-list cache", () => {
     );
     expect(next!.pages.map((p) => p.data.map((s) => s.id))).toEqual([["a", "b"], []]);
     expect(next!.pageParams).toEqual([undefined, "b"]);
+  });
+
+  it("writes a conversation read in its detail and in every list, whatever the filter", () => {
+    const client = new QueryClient();
+    const unread = (id: string) => ({ ...row(id), unread: true });
+    const lists = [
+      sessionsQueryKey("org_1", null),
+      sessionsQueryKey("org_1", "spc_a"),
+      sessionsSearchQueryKey("org_1", null, "x"),
+    ];
+    for (const key of lists)
+      client.setQueryData<SessionsCache>(key, {
+        pages: [{ data: [unread("a"), unread("b")], hasMore: false }],
+        pageParams: [undefined],
+      });
+    client.setQueryData(sessionQueryKey("org_1", "a"), unread("a"));
+    patchSession(client, "org_1", "a", (session) => ({ ...session, unread: false }));
+    for (const key of lists)
+      expect(
+        flattenSessions(client.getQueryData<SessionsCache>(key)!).map((s) => s.unread),
+      ).toEqual([false, true]);
+    expect(client.getQueryData<SessionSummary>(sessionQueryKey("org_1", "a"))!.unread).toBe(false);
+    client.clear();
   });
 
   it("leaves an absent cache absent unless seeded", () => {
@@ -105,7 +121,11 @@ describe("a turn starting, in the open filter's list", () => {
   it("makes the row of the conversation the turn creates, with its origin as its only space", () => {
     const next = startTurnRow(twoPages(), {
       id: "new",
-      created: { originSpaceId: "spc_b", restricted: true },
+      created: {
+        originSpaceId: "spc_b",
+        restricted: true,
+        model: { model_id: "mdl_opus", generation: null },
+      },
       now: NOW,
     });
     expect(next!.pages[0]!.data[0]).toEqual({
@@ -117,12 +137,14 @@ describe("a turn starting, in the open filter's list", () => {
       space_ids: ["spc_b"],
       generating: true,
       active_runs: 0,
+      model_id: "mdl_opus",
+      generation: null,
       updatedAt: NOW,
     });
     expect(
       startTurnRow(undefined, {
         id: "new",
-        created: { originSpaceId: null, restricted: false },
+        created: { originSpaceId: null, restricted: false, model: NO_MODEL_CHOICE },
         now: NOW,
       })!.pages[0]!.data[0]!.space_ids,
     ).toEqual([]);
@@ -138,6 +160,8 @@ describe("a turn starting, in the open filter's list", () => {
 describe("a conversation's read", () => {
   const history: SessionHistory = {
     ...row("chs_1"),
+    head_turn_id: null,
+    versions: [],
     skills: {
       skillDiscovery: true,
       pins: [{ id: "@acme/tone", status: "injected", chars: 120 }],

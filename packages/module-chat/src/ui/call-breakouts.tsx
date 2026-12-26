@@ -3,13 +3,15 @@
 /**
  * What a call of the conversation keeps in view under its activity's line, whatever the fold (the
  * shared renderer's `breakout` slot): the connect card of a connect kickoff or of a launch refused
- * for a missing connection, the link to a package the call created, the chip of a skill it read.
+ * for a missing connection, the link to a package the call created, the chip of a skill it read, the
+ * memory it wrote, the card of the settings it proposes to change.
  * Every other call keeps nothing: its line says it all.
  */
 
 import * as React from "react";
 import { ArrowUpRightIcon } from "lucide-react";
 import { ActivityId, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { platformOwnName } from "@appstrate/ui/transcript/tool-presentation";
 import { unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
@@ -21,9 +23,10 @@ import {
   packageCreatedByOperation,
   type CreatedPackage,
 } from "./package-created.ts";
-import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
+import { connectPackageIdOf, isConnectOperation } from "@appstrate/core/connect-offer";
 import { callPhase, callSpaceOf } from "./chat-call.ts";
 import { SkillReadBreakout } from "./skill-load.tsx";
+import { MemoryBreakout } from "./memory-line.tsx";
 
 function InvokeOperationBreakout({ item }: { item: ToolCallItem }) {
   const opId = asRecordOrNull(item.arguments)?.operation_id;
@@ -127,6 +130,18 @@ function RunConnectOffers({ item }: { item: ToolCallItem }) {
 
 const RunConnectOffersBreakout = React.memo(RunConnectOffers);
 
+/** The card is the host's, drawn from what the platform stored: the call only says which one. */
+function ProposalBreakout({ item }: { item: ToolCallItem }) {
+  const { ProposalCard } = useChatHost();
+  const answer =
+    item.state === "success" ? asRecordOrNull(unwrapToolResult(item.response?.response)) : null;
+  return typeof answer?.proposal_id === "string" ? (
+    <ProposalCard proposalId={answer.proposal_id} />
+  ) : null;
+}
+
+const MemoryWriteBreakout = React.memo(MemoryBreakout);
+
 const BREAKOUTS: Partial<Record<string, React.ComponentType<{ item: ToolCallItem }>>> = {
   invoke_operation: React.memo(InvokeOperationBreakout),
   import_package_file: React.memo(ImportPackageBreakout),
@@ -134,10 +149,14 @@ const BREAKOUTS: Partial<Record<string, React.ComponentType<{ item: ToolCallItem
   continue_run: RunConnectOffersBreakout,
   read_resource: React.memo(SkillReadBreakout),
   read: React.memo(SkillReadBreakout),
+  note: MemoryWriteBreakout,
+  edit_note: MemoryWriteBreakout,
+  pin: MemoryWriteBreakout,
+  propose_settings: React.memo(ProposalBreakout),
 };
 
 /** What `item` keeps in view; nothing for most calls. */
 export function CallBreakout({ item }: { item: ToolCallItem }) {
-  const Breakout = BREAKOUTS[item.name];
+  const Breakout = BREAKOUTS[platformOwnName(item.name)];
   return Breakout ? <Breakout item={item} /> : null;
 }

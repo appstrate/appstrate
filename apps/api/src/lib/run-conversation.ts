@@ -2,13 +2,24 @@
 
 /**
  * The conversations held with runs (`previous_response_id`), as conditions on `runs`. The opener is
- * the earliest run and names no conversation. A chat session is another thing (`own-conversation.ts`).
+ * the earliest run and names no conversation. A chat session is another thing (`own-conversation.ts`),
+ * though its messages, for the one reader of them, continue one another as any run does.
  */
 
 import { and, eq, exists, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { readAgentInteractionMode } from "@appstrate/core/validation";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
+
+/**
+ * The Conversation mark of an agent's saved manifest, as a column of `packages`: what a run records
+ * when it is created, whatever version it executes. Never the whole manifest, which can be large.
+ */
+export const savedInteractionMode = sql`${packages.draftManifest} -> '_meta'`.mapWith(
+  (meta: unknown) =>
+    readAgentInteractionMode({ _meta: packages.draftManifest.mapFromDriverValue(meta as never) }),
+);
 
 /** The id of the run that opened the conversation, which may be deleted. */
 export const conversationKey = sql<string>`coalesce(${runs.conversationId}, ${runs.id})`;
@@ -19,9 +30,9 @@ export function runsOfConversation(key: string | AnyPgColumn): SQL {
 }
 
 /**
- * Whether a run is a message: its agent is marked, it continues a run, or one of `readable`
- * continues it. Never NULL, so `not()` is its complement. The inner `runs` is wrapped: `readable` is
- * written on `runs` and would capture the outer row.
+ * Whether a run is a message: its agent is marked, it is one of a chat session, it continues a run,
+ * or one of `readable` continues it. Never NULL, so `not()` is its complement. The inner `runs` is
+ * wrapped: `readable` is written on `runs` and would capture the outer row.
  */
 export function inConversation(readable: SQL): SQL {
   const continuing = db
@@ -32,6 +43,7 @@ export function inConversation(readable: SQL): SQL {
     .as("continuing");
   return or(
     sql`${runs.interactionMode} is not distinct from 'conversation'`,
+    isNotNull(runs.messageSessionId),
     isNotNull(runs.conversationId),
     exists(
       db

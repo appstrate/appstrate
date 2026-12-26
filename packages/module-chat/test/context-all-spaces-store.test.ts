@@ -3,7 +3,7 @@
 /**
  * The composer's every-space context switch, client side: a per-user preference, ON unless that
  * user turned it off, bound with the composer's other preferences. The server half is
- * `chat-stream-handler.test.ts` ("what the spaces hold").
+ * `chat-message.test.ts` of `apps/api`.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";

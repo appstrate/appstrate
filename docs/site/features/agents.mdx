@@ -142,7 +142,7 @@ The platform validates manifests on every write path.
 - when the run has a sandbox, its environment (ephemeral container, network access, timeout, workspace layout);
 - the skills the agent declares, each with its whole `SKILL.md` (Preview); those marked `on_demand`, and those another skill depends on, by `description` with the address the agent reads them at when it needs them (see [Skills](/features/skills#using-a-skill-in-an-agent));
 - a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` (Preview) before its first call to that integration;
-- the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run;
+- the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run. The images and PDFs among them go to the model as such when it can read them ([What the model sees](/features/files#what-the-model-sees)) (Preview);
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
 - the **Output Format**, with the full schema, when `output.schema` is declared;
@@ -209,12 +209,13 @@ The `output` tool exists exactly when `output.schema` is declared, as a non-empt
 
 ## Capabilities
 
-| Capability                                                          | Where it is declared                                                                           | Page                                                |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Skills                                                              | `dependencies.skills` and `skills_configuration`                                               | [Skills](/features/skills)                          |
-| Integrations (third-party APIs and MCP servers behind a connection) | `dependencies.integrations` and `integrations_configuration`                                   | [Integrations](/integrations/how-integrations-work) |
-| Platform tools (`log`, `note`, `pin`, …)                            | `dependencies.integrations` (`@appstrate/platform`) and its `integrations_configuration` tools | [Tools](/features/tools)                            |
-| Memory                                                              | `note` / `pin` tools and the `recall_memory` tool                                              | [Memory](/features/memory)                          |
+| Capability                                                          | Where it is declared                                                                           | Page                                                 |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Skills                                                              | `dependencies.skills` and `skills_configuration`                                               | [Skills](/features/skills)                           |
+| Integrations (third-party APIs and MCP servers behind a connection) | `dependencies.integrations` and `integrations_configuration`                                   | [Integrations](/integrations/how-integrations-work)  |
+| Platform tools (`log`, `note`, `pin`, …)                            | `dependencies.integrations` (`@appstrate/platform`) and its `integrations_configuration` tools | [Tools](/features/tools)                             |
+| Acting in Appstrate with your rights (Preview)                      | The same selection, tool by tool, for an agent of your personal space                          | [Tools](/features/tools#tools-that-act-in-appstrate) |
+| Memory                                                              | `note` / `pin` tools and the `recall_memory` tool                                              | [Memory](/features/memory)                           |
 
 Attachment is **manifest-only**: edit the draft, then publish a version. There is no separate endpoint to attach a skill or a tool.
 

@@ -136,6 +136,7 @@ test("the desktop's settings button opens the panel the phone's \"+\" opens, wit
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("composer-panel-skills")).toBeVisible();
     await expect(panel.getByTestId("composer-limit-item")).toBeVisible();
+    await expect(panel.getByTestId("composer-assistant-settings")).toBeVisible();
     // Escape closes the top level.
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();

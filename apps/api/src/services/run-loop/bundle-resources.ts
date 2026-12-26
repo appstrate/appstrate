@@ -26,14 +26,12 @@ import {
   MAX_SOURCE_BYTES,
   boundedSourceRead,
   type LargeResultOwner,
-  type createLargeResultStore,
+  type LargeResultStore,
 } from "@appstrate/runner-pi/large-result";
 import { readExactBytes } from "../files.ts";
 import { isTextShapedMime, normalizeMime } from "../mime-policy.ts";
 import { downloadRunFileStream } from "../run-workspace-storage.ts";
 import type { FileReference } from "../run-launcher/types.ts";
-
-type LargeResultStore = ReturnType<typeof createLargeResultStore>;
 
 /** The text of a resource, as `read_resource` serves it. */
 export interface ResourceText {

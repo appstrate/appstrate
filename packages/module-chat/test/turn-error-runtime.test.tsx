@@ -15,13 +15,12 @@
 import { describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { ThreadPrimitive } from "@assistant-ui/react";
-import { conflict } from "@appstrate/core/api-errors";
+import { ApiError, conflict } from "@appstrate/core/api-errors";
 
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
-import { MessageError } from "../src/ui/thread.tsx";
-import { chatCapacityError } from "../src/pi-chat/concurrency.ts";
-import { turnRefusalOf } from "../src/turn-error.ts";
+import { MessageError } from "../src/ui/message-error.tsx";
+import { turnRefusalOf } from "@appstrate/shared-types/chat/turn-error";
 import type { ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { ThreadRuntime, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
@@ -65,14 +64,14 @@ function failedTurn(data: Record<string, unknown>): readonly ChatThreadMessage[]
   ]);
 }
 
-/** The 402 body `usageRejectionResponse` (`src/chat-stream.ts`) answers with. */
-const usageRefusal = (code: string) => ({
-  type: "https://docs.appstrate.dev/errors/usage-not-allowed",
-  title: "Usage not allowed",
-  status: 402,
-  detail: "English prose for API consumers.",
-  code,
-});
+/** The 402 of a send a module's usage check refuses, as the API's error handler serializes it. */
+const usageRefusal = (code: string) =>
+  new ApiError({
+    status: 402,
+    code,
+    title: "Usage not allowed",
+    detail: "English prose for API consumers.",
+  }).toProblemDetail("req_1");
 
 describe("a failed chat turn, through the real assistant-ui runtime", () => {
   it("names an exhausted credit quota, with no retry", () => {
@@ -91,7 +90,7 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
   });
 
   it("names a dead model credential, with no retry", () => {
-    // The 409 `chat-stream.ts` throws, serialized as the API's error handler does.
+    // The 409 of a send on a revoked subscription, serialized as the API's error handler does.
     const body = conflict("needs_reconnection", "Credential revoked.").toProblemDetail("req_1");
     const html = renderTurn(refusedSend(body));
     expect(html).toContain("turn.error.needsReconnection");
@@ -99,12 +98,19 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
     expect(html).not.toContain("common:btn.retry");
   });
 
-  it("names a pre-stream 429 as rate limiting, and offers a retry", () => {
-    // The capacity cap, serialized as the API's error handler does.
-    const html = renderTurn(refusedSend(chatCapacityError().toProblemDetail("req_1")));
-    expect(html).toContain("turn.error.rateLimited");
+  it("says the chat is full, not the model rate-limited, and offers a retry", () => {
+    // The seats' refusal (`chatCapacityError` of the API), serialized as its error handler does.
+    const body = new ApiError({
+      status: 429,
+      code: "chat_capacity",
+      title: "Too Many Requests",
+      detail: "The chat service is temporarily at capacity. Retry shortly.",
+      retryAfter: 5,
+    }).toProblemDetail("req_1");
+    const html = renderTurn(refusedSend(body));
+    expect(html).toContain("common:apiError.chat_capacity");
     expect(html).toContain("common:btn.retry");
-    expect(html).not.toContain("turn.error.unknown");
+    expect(html).not.toContain("turn.error.rateLimited");
   });
 
   it("names an in-stream rate limit, and offers a retry", () => {

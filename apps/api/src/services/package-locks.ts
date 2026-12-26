@@ -32,8 +32,10 @@ export async function lockPackageVersions(tx: DbOrTx, packageId: string): Promis
 export function withPackageDraftLock<T>(
   packageId: string,
   work: (tx: Db) => Promise<T>,
+  /** A transaction to join: the lock is then held until it ends. */
+  executor: DbOrTx = db,
 ): Promise<T> {
-  return db.transaction(async (tx) => {
+  return executor.transaction(async (tx) => {
     await lockPackageDraft(tx, packageId);
     return work(tx);
   });

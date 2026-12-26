@@ -80,7 +80,7 @@ export const LLM_PROXY_ROUTES = {
   },
 } as const satisfies Record<string, LlmProxyRoute>;
 
-/** Where the proxy is mounted for API callers (API key, OIDC, chat loopback). */
+/** Where the proxy is mounted for API callers (API key, OIDC). */
 export const LLM_PROXY_MOUNT = "/api/llm-proxy";
 
 /**
@@ -104,7 +104,7 @@ export function isProxiedApiShape(apiShape: string): apiShape is ProxiedApiShape
  * Model id and base URL a vendor client reaches the proxy with, or null when the
  * shape is not proxyable.
  *
- * The operator may include a trailing slash in CHAT_SELF_ORIGIN. Trim it before joining paths.
+ * The origin may be an operator's setting with a trailing slash. Trim it before joining paths.
  */
 export function llmProxyClientTarget(
   origin: string,

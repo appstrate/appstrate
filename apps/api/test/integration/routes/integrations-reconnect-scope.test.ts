@@ -36,7 +36,7 @@ import {
   type TestContext,
   memberContext,
 } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
 import {
   seedApiKey,
@@ -845,9 +845,14 @@ describe("an org-scoped row reconnects through an org client", () => {
 
 describe("a chat bearer creates a connection as wide as its conversation", () => {
   const bearer = (restricted: boolean) =>
-    loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
-      permissions: ["integrations:connect", "integrations:read"],
+    messageHeaders(ctx, ctx.orgId, {
+      permissions: [
+        "chat:read",
+        "chat:write",
+        "mcp:read",
+        "integrations:connect",
+        "integrations:read",
+      ],
       spaceIds: [ctx.defaultSpaceId],
       restricted,
     });

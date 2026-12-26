@@ -48,7 +48,7 @@ Both are optional. An unset temperature is left to the provider. An unset reason
 
 - **On an agent.** Open the agent, then the **Model** section of its **Configuration** tab (it needs `agents:configure`). The values apply to every run of the agent in that space.
 - **For one run or one schedule.** The **Run with options…** dialog and the schedule form carry the same controls. Empty fields inherit the agent's defaults.
-- **In the chat.** Open the model picker, then the **Configuration** button on a model's row.
+- **In the chat.** Open the model picker, then the **Configuration** button on a model's row. The choice is kept with the conversation (Preview).
 - **Through the API.** `generation` on `PATCH /api/agents/{scope}/{name}/model` and on the run request, and `generation_config_override` on schedules, each with `temperature` and `reasoning_level`. See [Agents](/features/agents#model-and-generation-settings) and [Runs](/features/runs).
 - **From an agent that launches runs** (Preview). The `start_run` tool takes a `modelId` and a `reasoning_level`, from the chat, an [MCP client](/using-appstrate/mcp-clients) or [another run](/features/child-runs).
 
@@ -65,6 +65,8 @@ The model form (**Settings › Organization settings › Models**) has no temper
 - A setting the model does not support is disabled and reads **Unsupported**.
 - Some models cannot combine a custom temperature with reasoning. A temperature is then not kept alongside a level other than `off`.
 - When you switch model in a form, a value the new model refuses is cleared.
+
+Whether a model reads images decides what it gets of a run's input files: see [What the model sees](/features/files#what-the-model-sees) (Preview).
 
 The capabilities come from the model catalog and follow its updates. A model the catalog has no record of, such as one behind a custom endpoint, has unknown temperature support, so temperature stays available.
 

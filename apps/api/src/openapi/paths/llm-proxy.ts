@@ -114,8 +114,7 @@ const baseResponses = {
       "a model backed by an OAuth subscription (use an API-key model), or a body over " +
       "the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). " +
       "`usage_context_required` — a platform-provided model " +
-      "called without a valid `X-Run-Id` or the first-party chat loopback while a metering " +
-      "module is loaded.",
+      "called without a valid `X-Run-Id` while a metering module is loaded.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },

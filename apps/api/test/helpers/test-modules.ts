@@ -50,3 +50,17 @@ export async function restoreDiscoveredModules(): Promise<void> {
   resetModules();
   await loadModulesFromInstances([...discovered], buildModuleInitContext());
 }
+
+/** Runs `test` with `modules` as the platform's, in that order. */
+export async function withModules(
+  modules: readonly AppstrateModule[],
+  test: () => Promise<void>,
+): Promise<void> {
+  resetModules();
+  try {
+    await loadModulesFromInstances([...modules], buildModuleInitContext());
+    await test();
+  } finally {
+    await restoreDiscoveredModules();
+  }
+}

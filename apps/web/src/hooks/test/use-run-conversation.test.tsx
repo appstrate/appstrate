@@ -45,6 +45,16 @@ describe("a conversation's read", () => {
     }
   });
 
+  it("asks for the reader's chat messages where the list holds them, apart from the read without", async () => {
+    get.mockResolvedValue({ data: { data: [], hasMore: false } });
+    const queryClient = new QueryClient();
+    await queryClient.fetchQuery(runConversationQuery("org_1", "a"));
+    await queryClient.fetchQuery(runConversationQuery("org_1", "a", true));
+    const asked = (get.mock.calls as Asked[]).map(([, { params }]) => params.query);
+    expect(asked.map((query) => query.include_messages)).toEqual([undefined, true]);
+    for (const query of asked) expect(String(query.fields)).toContain("message_session_id");
+  });
+
   /** The conversations a frame has read again, the messages of `run_1` being on screen. */
   function moved(over: Partial<RunUpdateEvent>) {
     const queryClient = new QueryClient();

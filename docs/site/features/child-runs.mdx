@@ -10,7 +10,7 @@ description: How an agent launches other runs from its own loop, waits for them,
 
 A **child run** is a run that another run launched. It lets an agent split its work: hand one part to another agent, or run several parts at the same time, then use the results. An agent gets the ability by selecting the `start_run` and `cancel_run` [platform tools](/features/tools#platform-tools).
 
-A child run acts as the same member or end-user as its parent, in the same space, and is paid by the same payer. It is a run like any other, with its own status, transcript, files and cost.
+A child run acts as the same member or end-user as its parent, in the same space unless the call [names another](#in-another-space), and is paid by the same payer. It is a run like any other, with its own status, transcript, files and cost.
 
 The two tools exist only on runs whose loop the platform hosts, never on a [remote run](/features/runs#remote-runs). A space administrator can block them like any other tool.
 
@@ -30,6 +30,10 @@ The agent's `start_run` takes the arguments of the [MCP server](/using-appstrate
 | `wait`                       | A boolean, `true` by default. The MCP server's argument of the same name is a number of seconds.                                                                                                     |
 
 A file passed to a child must be one its member or end-user may read in this space, or one the calling run received or published.
+
+### In another space
+
+The `start_run` of a run that holds the [tools that act in Appstrate](/features/tools#tools-that-act-in-appstrate) also takes `space_id`: the child then runs in that space. It has the rights the person has there, the connections that space gives them, and a sandbox of its own if it needs one. It stays in the tree of its parent, which waits for it and cancels it like any other child. Without `space_id`, the child runs in its parent's space.
 
 ## Get the result
 

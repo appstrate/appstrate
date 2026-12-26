@@ -13,24 +13,29 @@
  * - the calls of one assistant message that launched runs are one block ({@link RunsBlock}), where
  *   the first stands: runs launched together, never a step of an activity;
  * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
- *   warning or an error stays in view, a line of its own;
+ *   warning, an error, and what the agent did itself (its words, a file it published, its output)
+ *   stay in view, a line each;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
  * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
  *   a step telling runs ended gives that call how its run ended;
- * - a call of the platform's `log` tool is no line: the `log` step it writes holds its words. One
- *   that failed wrote none, and is drawn;
+ * - a call that wrote a step of its own is no line, the step says it: the platform's `log` (its
+ *   words), `publish_file` (the file's name), `output`. One that failed wrote none, and is drawn;
  * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
- *   ({@link ClientResultItem}): what this run was given, never a call it made.
+ *   ({@link ClientResultItem}): what this run was given, never a call it made;
+ * - a question the assistant asks the person is a block of its own too, and the step opening the
+ *   message their answer starts is no line: the answer says it.
  *
  * A filter or a search in force folds and hides nothing: the reader is looking for lines.
  */
 
 import { platformToolName } from "@appstrate/core/integration";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
+import { questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
 import {
+  QUESTION_ANSWERED_REASON,
   RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
   type PublicTranscriptEntry,
@@ -88,7 +93,7 @@ export interface ReasoningItem {
 
 /**
  * `interrupted`: no response came and none will (its transcript stopped growing). `handed_over`:
- * the external tool's caller executes it, its result opening the next run.
+ * the external tool's caller executes it, or the person answers it, and that opens the next run.
  */
 export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
@@ -108,6 +113,8 @@ export interface ToolCallItem {
   lookup: boolean;
   /** The tool is external: the run's caller executes it. */
   client?: true;
+  /** The assistant asks the person. */
+  question?: true;
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
   launched?: RunLaunchedStepData;
@@ -124,6 +131,8 @@ export interface ClientResultItem {
   callId: string;
   /** The tool's name. */
   name: string;
+  /** What the person answered to the question the run before asked: no external tool's result. */
+  answer?: QuestionOutcome;
   response: ToolResponsePart;
 }
 
@@ -183,8 +192,8 @@ interface TranscriptProgress {
   /** It still grows: a call without its response is still running. */
   running: boolean;
   /**
-   * Its run ended `success`, the one end that hands the unanswered calls of external tools over. A
-   * conversation makes no such call.
+   * Its run ended `success`, the one end that hands over the unanswered calls of external tools and
+   * the assistant's question.
    */
   succeeded?: boolean;
   /**
@@ -195,13 +204,13 @@ interface TranscriptProgress {
 }
 
 function callState(
-  call: Pick<ToolCallPart, "client">,
+  call: Pick<ToolCallItem, "client" | "question">,
   response: ToolResponsePart | undefined,
   { running, succeeded }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
     if (running) return "running";
-    return call.client && succeeded ? "handed_over" : "interrupted";
+    return (call.client || call.question) && succeeded ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
@@ -214,13 +223,22 @@ function callState(
 
 const LOG_CALL = platformToolName("log");
 
-/** A call the `log` step it writes stands for, from its start on: drawn, it would flash. */
+/** The runner's own tools whose success writes a step, by the step's type. */
+const RUNNER_CALL_STEPS: ReadonlyMap<string, string> = new Map([
+  ["publish_file", "file_published"],
+  ["output", "output"],
+]);
+
+const AGENT_STEPS: ReadonlySet<string> = new Set(["log", ...RUNNER_CALL_STEPS.values()]);
+
+/**
+ * A call the step it wrote stands for. A `log` call from its start on: it was never announced, so
+ * drawn, it would flash.
+ */
 function saidByItsStep(item: TranscriptItem): boolean {
-  return (
-    item.kind === "tool" &&
-    item.name === LOG_CALL &&
-    (item.state === "running" || item.state === "success")
-  );
+  if (item.kind !== "tool" || item.client) return false;
+  if (item.name === LOG_CALL) return item.state === "running" || item.state === "success";
+  return RUNNER_CALL_STEPS.has(item.name) && item.state === "success";
 }
 
 /** The run's launch timings: a record to look up, which tells the reader of a run nothing. */
@@ -245,6 +263,11 @@ function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
         return record ? [record] : [];
       })
     : [];
+}
+
+/** Whether `step` opens the message that a person's answer to a question starts. */
+export function opensOnAnswer(step: StepEntry): boolean {
+  return step.type === "reprompt" && asRecordOrNull(step.data)?.reason === QUESTION_ANSWERED_REASON;
 }
 
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */
@@ -279,7 +302,10 @@ export function transcriptItems(
 
   const items: TranscriptItem[] = [];
   const toolItem = (
-    call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup" | "client">,
+    call: Pick<
+      ToolCallPart,
+      "id" | "name" | "arguments" | "presentation" | "lookup" | "client" | "question"
+    >,
     entryId: string,
   ): ToolCallItem => {
     const answered = responses.get(call.id);
@@ -297,6 +323,7 @@ export function transcriptItems(
       ...(presentation ? { presentation } : {}),
       lookup: call.lookup === true,
       ...(call.client ? { client: true } : {}),
+      ...(call.question ? { question: true } : {}),
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
       ...(runEnded ? { runEnded } : {}),
@@ -306,7 +333,7 @@ export function transcriptItems(
 
   for (const entry of entries) {
     if (entry.kind === "step") {
-      if (entry.type !== "turn_end" && entry.type !== "run_launched") {
+      if (entry.type !== "turn_end" && entry.type !== "run_launched" && !opensOnAnswer(entry)) {
         items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
       }
       continue;
@@ -392,12 +419,14 @@ export function transcriptItems(
         // A response is drawn with its call; one whose call is not held stands alone.
         for (const part of entry.parts) {
           if (part.name !== undefined) {
+            const answer = questionOutcome(part.response);
             items.push({
               kind: "client_result",
               id: `client_result:${part.id}`,
               entryId: entry.id,
               callId: part.id,
               name: part.name,
+              ...(answer ? { answer } : {}),
               response: part,
             });
             continue;
@@ -478,11 +507,11 @@ export function isAgentLog(item: TranscriptItem): boolean {
   return item.kind === "step" && item.step.type === "log";
 }
 
-/** A step folds among its neighbours unless it warns, fails or is the agent's words. */
+/** A step folds among its neighbours unless it warns, fails or is the agent's own act. */
 function foldable(item: TranscriptItem): item is StepItem {
   return (
     item.kind === "step" &&
-    !isAgentLog(item) &&
+    !AGENT_STEPS.has(item.step.type) &&
     (item.step.level === "info" || item.step.level === "debug")
   );
 }
@@ -509,7 +538,7 @@ export function transcriptBlocks(
       }
     } else if (
       item.kind === "reasoning" ||
-      (item.kind === "tool" && !item.client) ||
+      (item.kind === "tool" && !item.client && !item.question) ||
       item.kind === "preparing"
     ) {
       if (last?.kind === "activity") last.items.push(item);
@@ -680,7 +709,7 @@ export function toolCallOutcome(item: Pick<ToolCallItem, "response" | "state">):
 
 /** What an external tool answered. */
 export function externalToolResult(item: ClientResultItem): unknown {
-  return toolOutputOf(item.response.response);
+  return item.answer ?? toolOutputOf(item.response.response);
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -708,6 +737,13 @@ const ALERT_REASON_KEYS: Record<string, string> = {
   deadline: "transcript.step.child_run_alert.deadline",
 };
 
+/** The warnings worded here; any other says its stored message. */
+const WARNING_KEYS: Record<string, string> = {
+  appstrate_tools_not_given: "transcript.step.warning.appstrate_tools_not_given",
+  appstrate_tools_unavailable: "transcript.step.warning.appstrate_tools_unavailable",
+  model_fallback: "transcript.step.warning.model_fallback",
+};
+
 /** A run as a step names it: its name, else its agent's id, else its own. */
 function runName(run: Record<string, unknown>): string | undefined {
   return stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
@@ -729,8 +765,9 @@ function endedRunsText(
 
 /**
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
- * warning's or an error's message, a published file's name); an error leads with its category, and
- * a step telling runs ended reads as those runs ({@link endedRunsText}).
+ * warning's or an error's message, a published file's name), but the warnings of
+ * {@link WARNING_KEYS}; an error leads with its category, and a step telling runs ended reads as
+ * those runs ({@link endedRunsText}).
  */
 export function stepText(
   step: StepEntry,
@@ -767,6 +804,11 @@ export function stepText(
       const reason = ALERT_REASON_KEYS[stringOf(data.reason) ?? ""];
       const parts = [runName(asRecordOrNull(data.run) ?? {}), reason && t(reason)];
       detail = parts.filter(Boolean).join(" · ") || undefined;
+      break;
+    }
+    case "warning": {
+      const key = WARNING_KEYS[stringOf(data.code) ?? ""];
+      detail = key ? t(key) : (stringOf(data.message) ?? stringOf(data.code));
       break;
     }
     case "compaction":

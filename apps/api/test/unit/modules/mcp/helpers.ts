@@ -41,7 +41,7 @@ export function instructionsFor(permissions: Iterable<string>, rendersCards = fa
     deriveMcpSurface(set, undefined, { type: "user", id: "user_1" }, true, {
       credentialProxyOpen: true,
     }),
-    rendersCards,
+    rendersCards ? "chat" : "client",
   );
 }
 
@@ -69,10 +69,16 @@ export function orgSpace(
 /** The instructions an org-wide connection reaching `spaces` is served (the first is the entered one). */
 export function orgWideInstructionsFor(spaces: readonly McpSpace[], rendersCards = false): string {
   const union = new Set(spaces.flatMap((space) => [...space.permissions]));
-  return buildServerInstructions(union, undefined, unionSurface(spaces), rendersCards, {
-    reachable: spaces,
-    current: spaces[0]!,
-  });
+  return buildServerInstructions(
+    union,
+    undefined,
+    unionSurface(spaces),
+    rendersCards ? "chat" : "client",
+    {
+      reachable: spaces,
+      current: spaces[0]!,
+    },
+  );
 }
 
 /** The handlers that ignore `extra` take this typed placeholder. */

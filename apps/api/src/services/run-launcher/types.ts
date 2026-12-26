@@ -9,6 +9,7 @@ import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
 import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
+import type { PiRunnerOptions } from "@appstrate/runner-pi";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 
 export type { ToolMeta, TokenUsage };
@@ -32,6 +33,8 @@ export interface FileReference {
   size: number;
   /** A file of an earlier turn of the conversation the run continues, not one of its input. */
   givenBack?: true;
+  /** For a file given back: the earlier run it was an input of; absent when a run published it. */
+  inputOf?: string;
 }
 
 /**
@@ -69,6 +72,10 @@ export interface AppstrateRunPlan {
   runToken: string;
   /** Wall-clock budget of the run loop, in seconds. */
   timeout: number;
+  /** Most model calls of the loop, the last one without tools (`PiRunnerOptions.maxModelCalls`). */
+  maxModelCalls?: number;
+  /** `answer`: the end of `timeout` ends the run normally, with what it wrote. */
+  onDeadline?: PiRunnerOptions["onDeadline"];
   /** Who receives the run's result, when the launch says it: its row tells a chat and a run only. */
   launchedBy?: RunLauncher;
   /** The tools the application that launched it executes itself; absent when it declared none. */

@@ -68,6 +68,7 @@ export type StudioRest =
   | "dashboard"
   | "chat"
   | `chat/${string}`
+  | "assistant"
   | "runs"
   | "files"
   | `files/${string}`

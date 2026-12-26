@@ -18,9 +18,9 @@ export type RouteAccess = {
   /** Under « Tous les espaces » it opens where some space admits it; in a space, that space decides. */
   readonly spansSpaces?: true;
   /**
-   * A package's page: its content answers from any space where the package is placed and the
-   * reader holds the read (RBAC spec §6.8), so it opens where some space admits it, in a space
-   * too. What it does in the working space gates itself there.
+   * Opens where some space admits it, in a space too: a package's page, whose content answers from
+   * any space where the package is placed and the reader holds the read (RBAC spec §6.8), and the
+   * reader's own assistant. What it does in the working space gates itself there.
    */
   readonly readsAcrossSpaces?: true;
 } & (

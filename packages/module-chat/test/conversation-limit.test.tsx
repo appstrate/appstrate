@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ import {
 import { useSessions, useSessionDetail } from "../src/ui/use-sessions.ts";
 import { transportOf, transportOver } from "./fake-request.ts";
 import { DEFAULT_STORED_SKILLS } from "../src/ui/chat-skills.ts";
-import { conversationScope, testHost } from "./test-host.ts";
+import { conversationScope, sessionRow, testHost } from "./test-host.ts";
 
 /** The assistant-ui runtime the attach button reads. */
 function Runtime({ children }: { children: ReactNode }) {
@@ -106,17 +106,7 @@ describe("when the limit is on offer", () => {
 describe("changing the limit of an existing conversation", () => {
   function conversation(spaceId: string | null, touched: string[], restricted = false) {
     const qc = new QueryClient();
-    const row: SessionSummary = {
-      id: "chs_1",
-      title: "Title",
-      generating: false,
-      active_runs: 0,
-      unread: false,
-      updatedAt: "",
-      spaceId,
-      restricted,
-      space_ids: touched,
-    };
+    const row = sessionRow({ title: "Title", spaceId, restricted, space_ids: touched });
     const detailKey = sessionQueryKey("org_1", row.id);
     const listKey = sessionsQueryKey("org_1", "spc_a");
     function seed(changes: Partial<SessionSummary>) {
@@ -124,6 +114,8 @@ describe("changing the limit of an existing conversation", () => {
         ...row,
         ...changes,
         skills: DEFAULT_STORED_SKILLS,
+        head_turn_id: null,
+        versions: [],
         createdAt: "",
         usage: { input_tokens: 0, output_tokens: 0 },
         cost: null,
@@ -477,8 +469,10 @@ describe("the tools panel's limit rows", () => {
     scope: ConversationScope,
     actingSpaceIds: string[],
     body: ReactNode = <ComposerToolsPanel />,
+    assistantSettings: ReactElement | null = null,
   ) {
     const host = testHost({
+      assistantSettings,
       t: (key, options) => (options ? `${key}|${String(options.name)}` : key),
       actingSpaceIds,
       renderSpaces: (ids, options) =>
@@ -499,6 +493,19 @@ describe("the tools panel's limit rows", () => {
       </QueryClientProvider>,
     );
   }
+
+  it("ends on the link to the assistant's settings, where the host gives one", () => {
+    const rows = (link: ReactElement | null) =>
+      entry(conversationScope(), ["spc_a", "spc_b"], undefined, link);
+    const out = rows(<a href="/assistant" />);
+    expect(out).toMatch(
+      /<a href="\/assistant" class="[^"]*min-h-12[^"]*" data-testid="composer-assistant-settings">/,
+    );
+    expect(out.indexOf("composer.assistantSettings")).toBeGreaterThan(
+      out.indexOf("composer-context-all-spaces-item"),
+    );
+    expect(rows(null)).not.toContain("composer.assistantSettings");
+  });
 
   it("toggle: limits in one click, naming the space", () => {
     const out = entry(conversationScope({ originSpaceId: "spc_a" }), ["spc_a", "spc_b"]);

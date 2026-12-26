@@ -102,6 +102,7 @@ import {
 import { lockIntegrationGovernance, type GovernanceChange } from "./governance-levels.ts";
 import { placedSql } from "./package-activation.ts";
 import { SANDBOX_BACKEND_MISSING_DETAIL } from "./orchestrator/sandbox-backends.ts";
+import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
@@ -324,11 +325,13 @@ interface SetPinInput {
  * the member pins it masks are purged.
  */
 export async function upsertIntegrationPin(
+  writer: AgentWriter,
   scope: SpaceScope,
   integrationId: string,
   input: SetPinInput,
 ): Promise<PinWrite> {
   return upsertPin({
+    writer,
     scope,
     agentPackageId: input.agentPackageId,
     integrationId,
@@ -487,6 +490,7 @@ export async function applyAdminPinTransition(
  * implies are one transaction, every statement on `tx`.
  */
 async function upsertPin(args: {
+  writer: AgentWriter;
   scope: SpaceScope;
   agentPackageId: string;
   integrationId: string;
@@ -494,16 +498,18 @@ async function upsertPin(args: {
   userIdValue: string | null;
   allowAdditionalConnections: boolean;
   validateOpts: { allowOwnedBy?: string };
+  executor?: DbOrTx;
 }): Promise<PinWrite> {
-  const { scope, agentPackageId, integrationId, connectionIds, userIdValue } = args;
+  const { scope, agentPackageId, integrationId, connectionIds, userIdValue, executor = db } = args;
   const allow = args.allowAdditionalConnections;
-  await assertAgentActiveHere(scope, agentPackageId);
+  await assertAssistantWrite(args.writer, agentPackageId, executor);
+  await assertAgentActiveHere(scope, agentPackageId, executor);
 
   const ids = sql`ARRAY[${sql.join(
     connectionIds.map((id) => sql`${id}`),
     sql`, `,
   )}]::uuid[]`;
-  return db.transaction(async (tx) => {
+  return executor.transaction(async (tx) => {
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
     // Behind the governance a client leaving the space takes, so a target it withdrew is refused.
     await validatePinTargets(scope, integrationId, connectionIds, args.validateOpts, tx);
@@ -615,19 +621,22 @@ async function assertMemberPinBinds(
  * ({@link removeOwnAdminPin}), else that member's ({@link removeNamingLayer}).
  */
 export async function deletePin(
+  writer: AgentWriter,
   scope: SpaceScope,
   agentPackageId: string,
   integrationId: string,
   userId: string | null,
+  executor: DbOrTx = db,
 ): Promise<GovernanceChange<PinState>> {
   if (userId === null) {
-    return db.transaction(async (tx) => {
+    return executor.transaction(async (tx) => {
       await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
-      return removeOwnAdminPin(tx, scope, agentPackageId, integrationId);
+      return removeOwnAdminPin(tx, writer, scope, agentPackageId, integrationId);
     });
   }
   const pin = { spaceId: scope.spaceId, agentPackageId, integrationId };
-  return removeNamingLayer(pinLayer(pin, userId), async (tx) => {
+  const remove = async (tx: Tx) => {
+    await assertAssistantWrite(writer, agentPackageId, tx);
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
     const [row] = await tx
       .delete(integrationPins)
@@ -637,7 +646,8 @@ export async function deletePin(
         allowAdditionalConnections: integrationPins.allowAdditionalConnections,
       });
     return { previous: row ?? null, memberPinsCleared: [] };
-  });
+  };
+  return removeNamingLayer(pinLayer(pin, userId), remove, executor);
 }
 
 /**
@@ -647,10 +657,12 @@ export async function deletePin(
  */
 export async function removeOwnAdminPin(
   tx: Tx,
+  writer: AgentWriter,
   scope: SpaceScope,
   agentPackageId: string,
   integrationId: string,
 ): Promise<GovernanceChange<PinState>> {
+  await assertAssistantWrite(writer, agentPackageId, tx);
   const [row] = await tx
     .delete(integrationPins)
     .where(pinKey(scope, agentPackageId, integrationId, null))
@@ -680,8 +692,12 @@ export async function removeOwnAdminPin(
  * runs nowhere. {@link isPackageActiveHere} is the ONE rule and carries the org
  * boundary in its own query — which is why the message now matches the check.
  */
-async function assertAgentActiveHere(scope: SpaceScope, agentPackageId: string): Promise<void> {
-  if (!(await isPackageActiveHere(scope, agentPackageId))) {
+async function assertAgentActiveHere(
+  scope: SpaceScope,
+  agentPackageId: string,
+  executor: DbOrTx,
+): Promise<void> {
+  if (!(await isPackageActiveHere(scope, agentPackageId, executor))) {
     throw notFound(`Agent '${agentPackageId}' is not active in this space`);
   }
 }
@@ -748,10 +764,14 @@ interface UpsertMemberPinInput {
  * `previous` is the set it replaced (`null` when there was none).
  */
 export async function upsertMemberPin(
+  writer: AgentWriter,
   scope: SpaceScope,
   input: UpsertMemberPinInput,
+  executor?: DbOrTx,
 ): Promise<{ previous: string[] | null; pin: PinSummary }> {
   const { previous, pin } = await upsertPin({
+    writer,
+    executor,
     scope,
     agentPackageId: input.agentPackageId,
     integrationId: input.integrationId,

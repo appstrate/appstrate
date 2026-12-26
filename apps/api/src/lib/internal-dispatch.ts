@@ -34,7 +34,6 @@
  */
 
 import type { Context } from "hono";
-import type { LaunchOrigin } from "@appstrate/core/module";
 import { setRowTargetChecker } from "@appstrate/core/permissions";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
@@ -79,6 +78,12 @@ const DISPATCH_ORIGIN = Symbol("appstrate.dispatchOrigin");
 export interface DispatchPin {
   spaceId: string;
   endpoint?: { orgId: string };
+}
+
+/** The tool call of a run an in-process request serves: recorded on the runs it creates (`runs.origin_*`). */
+export interface LaunchOrigin {
+  runId: string;
+  toolCallId: string | null;
 }
 
 /** What an in-process dispatch carries beside its request. */

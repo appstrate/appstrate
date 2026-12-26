@@ -99,6 +99,23 @@ class PlainDocument {
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
 }
 
+export type Drawn = HTMLElement &
+  Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
+
+/** Every element under `at`. */
+export function elementsOf(at: HTMLElement): Drawn[] {
+  return [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
+    node.nodeType === 1 ? [node, ...elementsOf(node)] : [],
+  );
+}
+
+/** What React runs: the plain document dispatches nothing. */
+export const propsOf = (node: Drawn) =>
+  node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
+    "onClick" | "onChange",
+    (event?: object) => void
+  >;
+
 /**
  * Installs the document for the calling file, over the `window` it may already have, and removes it
  * after; returns a maker of root containers, one per mount. A file that sets a `window` of its own

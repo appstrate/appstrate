@@ -62,12 +62,13 @@ export type DbOrTx = typeof db | Tx;
  * this row and must not queue behind it. `"share"` is for transactions that only read the reach
  * (the package doors): they exclude the writers and run alongside one another. A transaction that
  * holds `"share"` never asks for `"no key update"` afterwards: two such transactions would
- * deadlock on the upgrade.
+ * deadlock on the upgrade. `"key share"` is what a child insert takes by itself, for one that must
+ * take it before the other rows it references: it waits for the organization's deletion alone.
  */
 export async function lockOrganizationRow(
   tx: Tx,
   orgId: string,
-  mode: "share" | "no key update" = "no key update",
+  mode: "key share" | "share" | "no key update" = "no key update",
 ): Promise<void> {
   const [org] = await tx
     .select({ id: organizations.id })
@@ -75,6 +76,18 @@ export async function lockOrganizationRow(
     .where(eq(organizations.id, orgId))
     .for(mode);
   if (!org) throw notFound("Organization not found");
+}
+
+/**
+ * Send statements of one transaction together, and await them all: one wait for the network, not one
+ * each. Its connection runs them in the order given, each on a snapshot of its own, so a lock is held
+ * before the next is asked for, and a read sees what the lock before it waited for. Statements, not
+ * promises: a function that awaits one sends it when it gets there, maybe after the next.
+ */
+export function sendTogether<T extends readonly { execute(): Promise<unknown> }[]>(
+  ...statements: T
+): Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]["execute"]>> }> {
+  return Promise.all(statements.map((statement) => statement.execute())) as never;
 }
 
 /**

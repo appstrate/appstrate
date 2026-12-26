@@ -16,11 +16,13 @@ import {
   foreignKey,
   boolean,
   check,
+  type PgTableExtraConfigValue,
 } from "drizzle-orm/pg-core";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
 import { user } from "./auth.ts";
+import { runs } from "./runs.ts";
 
 // Chat tables — owned by the core schema (modules own no tables), consumed by
 // the `@appstrate/module-chat` workspace module. Created by the system
@@ -56,9 +58,14 @@ export const chatSessions = pgTable(
     /** Confined to its origin space (its turns' allowlist is that space alone); needs an origin space. */
     restricted: boolean("restricted").notNull().default(false),
     title: text("title"),
-    // Id of the turn in flight in this session, or null when no turn is
-    // generating. Set when a `POST /api/orgs/:orgId/chat` turn starts, cleared when
-    // it ends; a marker older than the turn deadline is stale (`turn-claim.ts`).
+    /** The last message of the current path, which the next one continues; NULL before the first. */
+    headRunId: text("head_run_id"),
+    // The model chosen for this conversation and its settings; NULL: the assistant's, else the
+    // organization's default.
+    modelId: text("model_id"),
+    generation: jsonb("generation").$type<ModelGenerationSettings>(),
+    // `active_stream_id`, `skill_status` and `turn_choices` are dropped by the release that follows
+    // the one whose conversations are runs: only that release's predecessor writes them.
     activeStreamId: text("active_stream_id"),
     // Read-state watermarks as POSITIONS of the conversation's transcript
     // (`transcript_entries.id`), the read-marker model of Slack/Discord/Matrix:
@@ -83,15 +90,19 @@ export const chatSessions = pgTable(
       .$type<Partial<Record<string, ChatSkillStatusEntry>>>()
       .notNull()
       .default({}),
-    // What the last message a person sent chose for its turn, which a turn woken by an ended run
-    // runs with. Null until a send stores one.
+    // What the last message a person sent chose for its turn.
     turnChoices: jsonb("turn_choices").$type<ChatTurnChoices>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [
+  // Typed: `runs` references this table in turn, which leaves nothing to infer from.
+  (table): PgTableExtraConfigValue[] => [
     index("idx_chat_sessions_org_user").on(table.orgId, table.userId),
     index("idx_chat_sessions_space_user").on(table.spaceId, table.userId),
+    // Referencing-side index: deleting a run clears it from its conversation.
+    index("idx_chat_sessions_head_run")
+      .on(table.headRunId)
+      .where(sql`${table.headRunId} IS NOT NULL`),
     check("chat_sessions_restricted_needs_space", sql`restricted = false OR space_id IS NOT NULL`),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(chat_session_id, org_id)`: Postgres needs a unique index
@@ -107,6 +118,13 @@ export const chatSessions = pgTable(
       columns: [table.spaceId, table.orgId],
       foreignColumns: [spaces.id, spaces.orgId],
     }),
+    // Migration 0151 writes `ON DELETE SET NULL ("head_run_id")`, so `org_id` is not nulled: Drizzle
+    // cannot express that column list.
+    foreignKey({
+      name: "chat_sessions_head_run_id_org_id_fk",
+      columns: [table.headRunId, table.orgId],
+      foreignColumns: [runs.id, runs.orgId],
+    }).onDelete("set null"),
   ],
 );
 
@@ -175,7 +193,7 @@ export const chatMessages = pgTable(
   ],
 );
 
-/** What a turn did with a pinned skill (`chat_sessions.skill_status`): `injected`, or why it left it out. */
+/** What a turn did with a pinned skill (`runs.message_choices.pins`): `injected`, or why it left it out. */
 export const chatSkillStatusValues = [
   "injected",
   "over_budget",
@@ -190,7 +208,7 @@ export interface ChatSkillStatusEntry {
   chars?: number | null;
 }
 
-/** The choices a send carries besides its message (`chat_sessions.turn_choices`); absent: the default. */
+/** The choices a send carries besides its message (`chat_sessions.turn_choices`); absent: the default. Read by script 0078 alone. */
 export interface ChatTurnChoices {
   modelId?: string;
   generation?: ModelGenerationSettings;

@@ -12,9 +12,10 @@ import { and, eq } from "drizzle-orm";
 import { endUsers, oidcEndUserProfiles, organizationMembers } from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
 import { getTestApp } from "../../helpers/app.ts";
+import { assistantOf } from "../../helpers/assistant.ts";
 import { authHeaders, createTestUser, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { gatedAnswer, responsesSuite, watchJudgings } from "../../helpers/responses-api.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
@@ -166,8 +167,7 @@ describe("a caller of the Responses API beyond a plain API key", () => {
       [
         "the chat's bearer",
         async () => {
-          const { Authorization, ...headers } = loopbackHeaders(api.ctx, api.ctx.orgId, {
-            orgRole: "owner",
+          const { Authorization, ...headers } = messageHeaders(api.ctx, api.ctx.orgId, {
             permissions: ["agents:run", "runs:read"],
           });
           return bearing(Authorization!.slice("Bearer ".length), { ...here(), ...headers });
@@ -198,8 +198,7 @@ describe("a caller of the Responses API beyond a plain API key", () => {
 
   it("the chat's own bearer is held to its permissions and its spaces", async () => {
     const bearer = (permissions: string[], spaceIds: string[]) => {
-      const { Authorization, ...headers } = loopbackHeaders(api.ctx, api.ctx.orgId, {
-        orgRole: "owner",
+      const { Authorization, ...headers } = messageHeaders(api.ctx, api.ctx.orgId, {
         permissions,
         spaceIds,
       });
@@ -218,6 +217,38 @@ describe("a caller of the Responses API beyond a plain API key", () => {
     });
     expect(await ask(bearer(["runs:read"], [space]))).toMatchObject({ status: 403 });
     expect(await ask(bearer(["agents:run", "runs:read"], []))).toMatchObject({ status: 404 });
+  });
+
+  it("a person's assistant answers its owner, to any client of the format, and nobody else", async () => {
+    const owner = await memberContext(api.ctx, "member");
+    const { packageId: model, scope } = await assistantOf(owner);
+    const as = async (userId: string) =>
+      bearing(await signed(userId, { actor_type: "user", scope: "openid" }), {
+        "X-Org-Id": scope.orgId,
+        "X-Space-Id": scope.spaceId,
+      });
+    const client = await as(owner.user.id);
+    const first = await client.responses.create({ model, input: "Hi" });
+    expect(first).toMatchObject({ status: "completed", output_text: "Hello there." });
+    const next = await client.responses.create({
+      model,
+      input: "And then?",
+      previous_response_id: first.id,
+    });
+    expect(next).toMatchObject({ status: "completed", previous_response_id: first.id });
+    // A client that keeps the conversation itself sends it whole.
+    const input = [
+      { role: "user" as const, content: "Hi" },
+      { role: "assistant" as const, content: "Hello there." },
+      { role: "user" as const, content: "And then?" },
+    ];
+    expect(await client.responses.create({ model, input })).toMatchObject({ status: "completed" });
+
+    const other = (await as(api.ctx.user.id)).responses;
+    const refused = { status: 404 };
+    expect(await other.retrieve(first.id).catch((err: unknown) => err)).toMatchObject(refused);
+    const asked = other.create({ model, input: "Hi" });
+    expect(await asked.catch((err: unknown) => err)).toMatchObject(refused);
   });
 
   it("an MCP client's token stays on the MCP endpoint", async () => {

@@ -266,6 +266,7 @@ describe("t() keys", () => {
  */
 const DYNAMIC_KEY_PREFIXES = [
   "agentEditor.integrations.apiAccess.", // components/agent-editor/api-access-field.tsx — one per mode and per problem
+  "agentEditor.integrations.appstrateTools.tool.", // components/agent-editor/appstrate-tools-field.tsx — one per Appstrate tool
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal

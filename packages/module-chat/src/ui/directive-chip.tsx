@@ -7,7 +7,11 @@ import { BookOpenIcon } from "lucide-react";
 import { defaultDirectiveFormatter } from "@assistant-ui/core";
 import type { DirectiveChipProps } from "@assistant-ui/react-lexical";
 import { cn } from "@appstrate/ui/cn";
-import { AGENT_DIRECTIVE, SKILL_DIRECTIVE, directiveSegments } from "../directives.ts";
+import {
+  AGENT_DIRECTIVE,
+  SKILL_DIRECTIVE,
+  directiveSegments,
+} from "@appstrate/shared-types/chat/directives";
 import { KnownAgentGlyph } from "./agent-glyph.tsx";
 
 /** A 1em square on the text's baseline: its content is out of flow, so it cannot move it. */

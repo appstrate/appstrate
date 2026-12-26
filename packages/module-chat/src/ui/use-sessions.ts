@@ -34,12 +34,11 @@ export { orgSessionsQueryKey, SESSIONS_QUERY_KEY } from "./sessions.ts";
 export const SAFETY_NET_REFETCH_MS = 60_000;
 /**
  * Backstop while a turn is generating. The `generating` flips are announced by
- * the `chat_session_update` frames the server emits on `claimTurn` /
- * `clearActiveStream` — that push is the primary signal, and it is what makes
+ * the `chat_session_update` frames the server emits as a message starts and as
+ * it ends — that push is the primary signal, and it is what makes
  * the spinner react within a round trip. This interval only covers a LOST
  * frame (SSE reconnect window, dropped NOTIFY): the next poll reads the row's
- * real state. A marker whose producer died is cleared by the resume route
- * when that conversation is next opened (or at boot without Redis), not by
+ * real state. A message whose process died is ended by the run watchdog, not by
  * this poll. Only active while at least one session reports `generating`, so
  * the idle cost stays the slow interval.
  */

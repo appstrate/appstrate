@@ -17,7 +17,7 @@ import {
   reaches,
   turnCapabilities,
   type TurnCapabilities,
-} from "@appstrate/module-chat/capabilities";
+} from "@appstrate/shared-types/chat/capabilities";
 import { mayActivatePackage, type SpaceGrant } from "../../lib/package-permissions";
 import type { GateablePermission } from "../../hooks/use-permissions";
 

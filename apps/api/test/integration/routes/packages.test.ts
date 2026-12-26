@@ -1640,7 +1640,7 @@ describe("Packages API", () => {
 
   // ═══════════════════════════════════════════════
   // Niveau 2 Phase 1 — import-time integration scope validation
-  // (assertAgentIntegrationScopesValid in routes/packages.ts)
+  // (assertAgentIntegrationScopesValid in services/authored-manifest.ts)
   // ═══════════════════════════════════════════════
 
   describe("agent install — integration scope validation", () => {

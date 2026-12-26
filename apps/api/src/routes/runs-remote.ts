@@ -88,6 +88,7 @@ import { assertSpaceInScope } from "../services/space-lookup.ts";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";
+import { assertNoRemoteAssistant } from "../services/assistant/launch.ts";
 
 /** Under `SANDBOX_EGRESS=closed`, a sandbox integration run on the caller's machine is refused. */
 async function assertSandboxEgressEnforceable(
@@ -310,6 +311,7 @@ export function createRunsRemoteRouter() {
       // placements stay ahead of every write this handler makes (the inline
       // branch's shadow package row is inserted after its own).
       if (src.kind === "registry") {
+        await assertNoRemoteAssistant(src.packageId, actor);
         // Server-resolved attribution. The runner names the package; we
         // load manifest+prompt from our own catalog. No fingerprint
         // reconciliation, no shadow row, no "Inline" badge.

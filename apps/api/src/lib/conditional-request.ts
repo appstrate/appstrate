@@ -35,13 +35,13 @@ export function ifNoneMatchSatisfied(
     .some((tag) => (tag === "*" ? allowWildcard : strip(tag) === target));
 }
 
-/** The strong `ETag` (RFC 9110 §8.8.3) of a package draft at `version`, its `lock_version`. */
-function versionEtag(version: number): string {
+/** The strong `ETag` (RFC 9110 §8.8.3) of a resource at `version`: of a package draft, its `lock_version`. */
+function versionEtag(version: number | string): string {
   return `"${version}"`;
 }
 
-/** Stamp the response with the draft's `ETag`. */
-export function setEtag(c: Context, version: number): void {
+/** Stamp the response with the `ETag` of `version`. */
+export function setEtag(c: Context, version: number | string): void {
   c.header("ETag", versionEtag(version));
 }
 
@@ -50,7 +50,11 @@ export function setEtag(c: Context, version: number): void {
  * version read under the write's lock. Absent header: no-op, or `428` when
  * `required` (RFC 6585 §3).
  */
-export function assertIfMatch(c: Context, current: number, opts?: { required?: boolean }): void {
+export function assertIfMatch(
+  c: Context,
+  current: number | string,
+  opts?: { required?: boolean },
+): void {
   const header = c.req.header("If-Match");
   if (header === undefined) {
     if (!opts?.required) return;

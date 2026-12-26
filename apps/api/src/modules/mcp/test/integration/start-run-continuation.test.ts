@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `start_run` with `previous_response_id`, as the chat's loopback bearer and an external client's
+ * `start_run` with `previous_response_id`, as a message's bearer and an external client's
  * instance token call it: the run the route would create, and the route's refusals.
  */
 
@@ -16,7 +16,7 @@ import {
 } from "../../../../../test/helpers/auth.ts";
 import { seedTurn } from "../../../../../test/helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
   MCP_ACCEPT,
   mintMcpInstanceToken,
@@ -101,9 +101,16 @@ describe("MCP start_run with previous_response_id", () => {
   }
 
   const chatBearer = () =>
-    loopbackHeaders(operator, owner.orgId, {
-      orgRole: "member",
-      permissions: ["mcp:read", "mcp:invoke", "agents:read", "agents:run", "runs:read"],
+    messageHeaders(operator, owner.orgId, {
+      permissions: [
+        "chat:read",
+        "chat:write",
+        "mcp:read",
+        "mcp:invoke",
+        "agents:read",
+        "agents:run",
+        "runs:read",
+      ],
       spaceIds: [owner.defaultSpaceId],
       restricted: false,
       originSpaceId: owner.defaultSpaceId,

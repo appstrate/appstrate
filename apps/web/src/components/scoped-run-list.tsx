@@ -31,6 +31,7 @@ export function ScopedRunList({
   list: panelList,
   banner,
   emptyState,
+  withMessages = false,
 }: {
   scope: RunScope;
   list?: ListState;
@@ -38,6 +39,8 @@ export function ScopedRunList({
   banner?: ReactNode;
   /** The panel's empty state when nothing is filtered. */
   emptyState: ReactNode;
+  /** The agent answers in the reader's chat: the list offers those messages. */
+  withMessages?: boolean;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const local = useLocalListParams();
@@ -47,7 +50,7 @@ export function ScopedRunList({
   const spanning = useSpansSpaces();
   const runSpaces = useAdmittingSpaces("runs");
   const ofAgent = "packageId" in scope;
-  const facets = useRunFacets(list, spanning ? runSpaces : null);
+  const facets = useRunFacets(list, spanning ? runSpaces : null, { withMessages });
   const levels = useRunLevelFilter(list, "all");
   const mode = useRunModeFilter(list);
   const filters: FilterSpec[] = ofAgent
@@ -65,6 +68,7 @@ export function ScopedRunList({
         user: facets.user,
         period: facets.period,
         unread: facets.unread,
+        messages: facets.messages,
         levels,
         inConversation: mode.inConversation,
       })}

@@ -18,7 +18,7 @@ import {
   useState,
 } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatSkillSelection, SkillSettingsPatch } from "../skills.ts";
+import type { ChatSkillSelection, SkillSettingsPatch } from "@appstrate/shared-types/chat/skills";
 import {
   DEFAULT_STORED_SKILLS,
   citedSkillIds,

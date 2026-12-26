@@ -96,7 +96,7 @@ import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
 import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.2.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.4.0/manifest.json";
 
 getTestApp();
 
@@ -194,11 +194,7 @@ describe("run trees", () => {
         return work();
       },
     };
-    const children = watchRunTree(
-      { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-      seat,
-      options,
-    );
+    const children = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat, options);
     watches.set(parent.id, children);
     releases.push(holdRunTreeScope(parent.id, hostedScope({ seat, children, ...scope })), () =>
       children.close(),
@@ -209,7 +205,7 @@ describe("run trees", () => {
   /** Follows a seeded child as a `start_run` call that did not return its end would. */
   function follow(watch: RunTreeWatch, childId: string) {
     const child = watch.launch();
-    child.launched(childId, []);
+    child.launched({ runId: childId, spaceId: ctx.defaultSpaceId, warnings: [] });
     child.settle(false);
   }
 
@@ -254,6 +250,7 @@ describe("run trees", () => {
     packageId: agentId,
     userId: ctx.user.id,
     endUserId: null,
+    ofAssistant: false,
   });
 
   /** A second model of the organization, which is not its default. */
@@ -1048,7 +1045,7 @@ describe("run trees", () => {
       const child = watch.launch();
       const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
-      child.launched(row.id, []);
+      child.launched({ runId: row.id, spaceId: ctx.defaultSpaceId, warnings: [] });
       expect(await watch.open()).toEqual([{ runId: row.id, packageId: agentId }]);
     });
 
@@ -1143,7 +1140,7 @@ describe("run trees", () => {
       const watch = watches.get(parent.id)!;
       const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       const child = watch.launch();
-      child.launched(row.id, []);
+      child.launched({ runId: row.id, spaceId: ctx.defaultSpaceId, warnings: [] });
       const next = watch.next(signal());
       const nextRead = async () => {
         await waitUntil("a read", async () => held.length > 0);
@@ -1203,10 +1200,7 @@ describe("run trees", () => {
         await gate.acquire(parent.id, loop),
         loop,
       );
-      const watch = watchRunTree(
-        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        seat,
-      );
+      const watch = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat);
       releases.push(() => watch.close());
       const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
@@ -1227,10 +1221,7 @@ describe("run trees", () => {
       const gate = createRunGate({ max: () => 1, holdDeadline: async () => true });
       const loop = signal();
       const seat = createRunSeat(gate, await gate.acquire(parent.id, loop), loop);
-      const watch = watchRunTree(
-        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        seat,
-      );
+      const watch = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat);
       releases.push(() => watch.close());
       const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       follow(watch, child.id);
@@ -1577,10 +1568,7 @@ describe("run trees", () => {
       const gate = createRunGate({ max: () => 1, holdDeadline: async () => true });
       const seat = createRunSeat(gate, await gate.acquire("run_parent", signal()), signal());
       const parent = await seedLivingRun();
-      const watch = watchRunTree(
-        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        seat,
-      );
+      const watch = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat);
       releases.push(
         holdRunTreeScope(parent.id, hostedScope({ seat, children: watch })),
         () => watch.close(),
@@ -1672,7 +1660,6 @@ describe("run trees", () => {
         {
           runId: callerId,
           orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
           actor: { type: "user", id: ctx.user.id },
         },
         runId,
@@ -1790,7 +1777,9 @@ describe("run trees", () => {
       platformToolSource({
         spec: { integrationId: PLATFORM, ...spec } as unknown as IntegrationSpawnSpec,
         run: run(),
+        namedSpaces: false,
         required: false,
+        finishResult: async () => ({ content: [], details: undefined }),
         signal: new AbortController().signal,
       }).announced.map((tool) => tool.descriptor.name);
 
@@ -1840,7 +1829,9 @@ describe("run trees", () => {
           toolAllowlist: ["start_run"],
         } as unknown as IntegrationSpawnSpec,
         run: { ...run(), id: parentId },
+        namedSpaces: false,
         required: false,
+        finishResult: async () => ({ content: [], details: undefined }),
         signal: new AbortController().signal,
       });
       const name = source.announced.find((t) => t.descriptor.name.endsWith("start_run"))!;
@@ -2083,7 +2074,7 @@ describe("run trees", () => {
       const started = startChildRun(
         { runId: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, toolCallId: "call_1" },
         { kind: "inline", manifest: { display_name: "Child" }, prompt: "Résume.", wait: false },
-        new AbortController().signal,
+        { namedSpaces: false, signal: new AbortController().signal },
       );
       expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
       const childId = (await started).payload.id as string;

@@ -29,6 +29,10 @@ export interface RunSinkContext {
   /** The run's actor (`runs.user_id` / `runs.end_user_id`): whose memories and slots its tools write. */
   userId: string | null;
   endUserId: string | null;
+  /** The conversation the run is a message of (`isChatMessage`). */
+  messageSessionId: string | null;
+  /** The agent was its owner's assistant at launch (`runs.of_assistant`): its memory is theirs alone. */
+  ofAssistant: boolean;
   runOrigin: "platform" | "remote";
   /** The secret a remote run's runner signs with, and its expiry: null on a run this process hosts. */
   sinkSecretEncrypted: string | null;
@@ -50,6 +54,10 @@ export interface RunSinkContext {
   modelSource: ModelPayer | null;
   /** `runs.payer_user_id`: the member whose own credential pays this run, null when no member pays. Stamped on the runner ledger rows. */
   payerUserId: string | null;
+  /** What answered, named by the end of a message ended from outside its loop. */
+  modelId: string | null;
+  modelLabel: string | null;
+  modelConnectionLabel: string | null;
   /** `runs.model_credential_id`, carried onto the runner's ledger rows. */
   modelCredentialId: string | null;
   /** Who serves the run's inference (`runs.inference_route`) — decides whether it has a runner ledger row. */

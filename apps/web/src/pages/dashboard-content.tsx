@@ -49,7 +49,10 @@ export interface DashboardData {
   firstName: string;
   /** « Tous les espaces »: the rows are every space's, each naming its space. */
   spanning: boolean;
+  /** The agents listed and counted. */
   agents: AgentListItem[];
+  /** Every agent a run or a schedule may name. */
+  agentById: ReadonlyMap<string, AgentListItem>;
   /** The latest lines, a conversation held with runs being one. */
   runs: EnrichedRun[];
   /** What the cards count, every message included; `undefined` while loading, `null` on a failed read. */
@@ -233,7 +236,7 @@ function RecentRuns({
 }: {
   runs: EnrichedRun[];
   agentName: (run: EnrichedRun) => string;
-  agentById: Map<string, AgentListItem>;
+  agentById: ReadonlyMap<string, AgentListItem>;
   /** « Tous les espaces »: each row names its space. */
   spanning: boolean;
 }) {
@@ -303,7 +306,7 @@ function UpcomingSchedules({
   spanning,
 }: {
   schedules: EnrichedSchedule[];
-  agentById: Map<string, AgentListItem>;
+  agentById: ReadonlyMap<string, AgentListItem>;
   /** « Tous les espaces »: each row names its space. */
   spanning: boolean;
 }) {
@@ -405,7 +408,6 @@ export function DashboardContent(data: DashboardData) {
     data.spanning ? (permission) => spacesWhere(spaces, (can) => can(permission)).length > 0 : can,
   );
   const metrics = dashboardMetrics(data, sections, t);
-  const agentById = new Map(data.agents.map((agent) => [agent.id, agent]));
   // What is DRAWN, not merely readable: a readable section with nothing in it
   // is left out rather than drawn as an empty box.
   const shown = {
@@ -471,7 +473,7 @@ export function DashboardContent(data: DashboardData) {
               <RecentRuns
                 runs={data.runs}
                 agentName={data.agentName}
-                agentById={agentById}
+                agentById={data.agentById}
                 spanning={data.spanning}
               />
             </section>
@@ -485,7 +487,7 @@ export function DashboardContent(data: DashboardData) {
               />
               <UpcomingSchedules
                 schedules={metrics.upcomingSchedules}
-                agentById={agentById}
+                agentById={data.agentById}
                 spanning={data.spanning}
               />
             </section>

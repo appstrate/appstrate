@@ -45,6 +45,7 @@ const PACKAGE: LibraryPackageItem = {
   allowed_actions: ["choose_spaces"],
   active_by_default: false,
   used_by_agents: 0,
+  is_assistant: false,
   activation: [],
   placements: [
     { space_id: "spc_on", via: "home", state: "active", shared_by: null },

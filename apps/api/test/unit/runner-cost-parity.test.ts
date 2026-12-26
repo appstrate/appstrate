@@ -59,7 +59,6 @@ function hostedModel() {
       maxTokens: null,
       reasoning: false,
       input: null,
-      credentialId: "cred_parity",
       accessToken: "subscription",
     },
     { pi_provider: "anthropic", pi_dialect: null },

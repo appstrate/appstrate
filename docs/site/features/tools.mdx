@@ -45,12 +45,13 @@ The runner registers two tools without any declaration:
 
 ## Platform tools
 
-The `@appstrate/platform` system integration serves nine tools from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run` and `cancel_run`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`.
+The `@appstrate/platform` system integration serves the tools below from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run` and `cancel_run`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`. The same integration also serves the [tools that act in Appstrate](#tools-that-act-in-appstrate), on conditions of their own (Preview).
 
 | Tool            | Purpose                                                                                                                                                                                                                                                                                      |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `log`           | Sends a progress message (`info`, `warn`, `error`, up to 2000 characters) that the user sees live.                                                                                                                                                                                           |
 | `note`          | Appends a long-term memory (up to 2000 characters), private to the actor by default or `shared` for the space.                                                                                                                                                                               |
+| `edit_note`     | Replaces or deletes a note, or deletes a pinned slot, among those private to the actor (Preview).                                                                                                                                                                                            |
 | `pin`           | Upserts a named slot that is pinned into the prompt of every run (`checkpoint`, `persona`, ...).                                                                                                                                                                                             |
 | `recall_memory` | Searches the memory archive.                                                                                                                                                                                                                                                                 |
 | `run_history`   | Returns the metadata of recent runs.                                                                                                                                                                                                                                                         |
@@ -68,9 +69,46 @@ Excerpt of the agent manifest:
 }
 ```
 
-`note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
+The integration also lists `ask_user`, which asks the person a question on a card and waits for their answer (Preview). Only your personal assistant gets it, in a [chat conversation](/using-appstrate/chat#answer-the-assistants-questions). Any other agent that selects it goes without it, and so does the assistant in a run you launch or schedule. An agent that lacks a detail says so in its answer, and you [continue its run](/features/continuing-runs).
+
+`note`, `edit_note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
 On a run the platform hosts, an agent that declares no `output` answers with its last message (Preview): the user reads it in the run's **Results** tab, and a run launched by another run ([child run](/features/child-runs)) or by a [chat conversation](/using-appstrate/chat) returns it to what launched it. Anything else reaches the user through a tool: `output`, `log`, or a file. An application that calls the agent through the [Responses API](/api/responses-api) receives every message (Preview). A remote run started with `appstrate run` prints the model's messages in the terminal.
+
+### Tools that act in Appstrate
+
+<Callout type="info" title="Preview">
+  An agent acting in Appstrate through the platform integration is not yet in the latest release.
+</Callout>
+
+An agent of your own [personal space](/features/spaces#personal-spaces) can use Appstrate as you do: find an agent, create a schedule, read a file, call one of your integrations. It selects, by name, tools of the [MCP server](/using-appstrate/mcp-tools):
+
+| Tool                                           | Purpose                                                                        |
+| ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| `get_me`                                       | Says whom the agent acts for: role, spaces and connections.                    |
+| `search`, `describe`                           | Find an operation, an agent, a skill or an integration tool, and read its use. |
+| `invoke_operation`                             | Calls an operation of the API.                                                 |
+| `call_integration_tool`                        | Calls a tool of an integration, which the agent need not declare.              |
+| `list_files`, `read`                           | List the files you can see, and read them or the files of a skill.             |
+| `validate_package_file`, `import_package_file` | Check a package's archive, and import it.                                      |
+
+The images and PDFs it reads reach its model as such, under the same limits as [the ones given as input](/features/files#what-the-model-sees).
+
+**When a run gets them.** All of these must hold:
+
+- The agent is a saved one that lives in your personal space, and the run takes place there. An [inline run](/features/runs#inline-runs) never gets them.
+- You launched it yourself from the dashboard or the [chat](/using-appstrate/chat), or another of your runs that has these tools did.
+- The agent's selection names the tool. Neither declaring the integration nor **Select all** in the editor includes them.
+
+A run launched by a schedule, an API key, the CLI, an MCP client or the [Responses API](/api/responses-api) does not get them, nor does a [remote run](/features/runs#remote-runs) or a run for an end-user. A run that does not get the tools it selected starts all the same, without them, and its journal says so once.
+
+**With which rights.** Yours, checked at every call: a right you lose during the run is lost at the next call. A run never exceeds what launched it, so an agent launched from a conversation limited to a space stays in that space. Select only the tools the agent needs: what it reads can influence what it does.
+
+**What a copy loses.** An agent that is duplicated or imported loses these tools from its selection and keeps the others. Whoever wants them back selects them in the agent's editor.
+
+An agent shared with a team does not get these tools in the team's spaces. To let it act in Appstrate, each person connects their own account to the organization's [MCP server](/using-appstrate/mcp-clients), declared as an integration.
+
+To launch agents, select `start_run`: with these tools, it can also launch [in another space](/features/child-runs#in-another-space).
 
 ### Run context
 

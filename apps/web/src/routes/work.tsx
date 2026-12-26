@@ -16,6 +16,7 @@ import { Route } from "react-router";
 import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
 import {
+  AssistantSkeleton,
   ChatConversationSkeleton,
   ChatPanelSkeleton,
   DashboardSkeleton,
@@ -49,6 +50,7 @@ const WebhookDetailPage = lazyPage(
   () => import("../modules/webhooks/pages/webhook-detail-page"),
   "WebhookDetailPage",
 );
+const AssistantPage = lazyPage(() => import("../modules/chat/assistant-page"), "AssistantPage");
 const ChatModulePage = lazyPage(() => import("../modules/chat/chat-page"), "ChatModulePage");
 
 const AgentDetailPage = lazyPage(() => import("../pages/agent-detail"), "AgentDetailPage");
@@ -207,6 +209,7 @@ const CHAT: Record<keyof typeof CHAT_ROUTES, PageEntry> = {
     page: <ChatModulePage />,
     skeleton: <ChatConversationSkeleton />,
   },
+  "/o/:org/s/:space/assistant": { page: <AssistantPage />, skeleton: <AssistantSkeleton /> },
 };
 
 /** The table; render inside the organization scope gate (`/o/:org`). */

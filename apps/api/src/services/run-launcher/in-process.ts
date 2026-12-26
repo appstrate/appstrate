@@ -56,9 +56,11 @@ import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
 } from "@appstrate/runner-pi/model-binding";
-import { createLargeResultStore, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
+import { largeResults, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
+import { finishPlatformResult } from "@appstrate/runner-pi/platform-result";
 import {
   largeResultFinisher,
+  largeResultStep,
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
 import { bounded } from "../../lib/bounded.ts";
@@ -82,7 +84,9 @@ import {
   type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
+import { loadRunAttachments, runFileInput } from "../run-loop/run-attachments.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
+import { readPlatformCeiling } from "../platform-ceiling.ts";
 import { loadRunHistory } from "./run-history.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
@@ -106,18 +110,6 @@ import type { AppstrateRunPlan } from "./types.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
-
-/**
- * Bytes of large tool results this process keeps: per run or chat, and for all of them. A
- * result past either bound is cut instead of kept (`spillTextIfOverBudget`).
- */
-const LARGE_RESULT_MAX_BYTES_PER_OWNER = 64 * 1024 * 1024;
-const LARGE_RESULT_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
-
-const largeResults = createLargeResultStore({
-  maxBytesPerOwner: LARGE_RESULT_MAX_BYTES_PER_OWNER,
-  maxTotalBytes: LARGE_RESULT_MAX_TOTAL_BYTES,
-});
 
 /**
  * Grace added to `plan.timeout` before the platform's safety net aborts a loop that did not end
@@ -247,6 +239,7 @@ interface RunHostRow {
   versionRef: string;
   userId: string | null;
   endUserId: string | null;
+  ofAssistant: boolean;
   apiKeyId: string | null;
   runOrigin: RunToolHost["runOrigin"];
   runSize: RunSize | null;
@@ -254,6 +247,7 @@ interface RunHostRow {
   originChatSessionId: string | null;
   resolvedConnections: RunToolHost["resolvedConnections"];
   resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
+  platformCeiling: unknown;
 }
 
 /** `host`: what the run's integrations act for, null without a package. */
@@ -270,6 +264,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
       versionRef: runs.versionRef,
       userId: runs.userId,
       endUserId: runs.endUserId,
+      ofAssistant: runs.ofAssistant,
       apiKeyId: runs.apiKeyId,
       runOrigin: runs.runOrigin,
       runSize: runs.runSize,
@@ -277,6 +272,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
       originChatSessionId: runs.originChatSessionId,
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
+      platformCeiling: runs.platformCeiling,
     })
     .from(runs)
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))) as RunHostRow[];
@@ -291,12 +287,14 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     versionRef: row.versionRef,
     userId: row.userId,
     endUserId: row.endUserId,
+    ofAssistant: row.ofAssistant,
     apiKeyId: row.apiKeyId,
     // `null` once its user or end-user is deleted: its integrations then read no credential.
     actor: actorFromIds(row.userId, row.endUserId),
     runOrigin: row.runOrigin,
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
+    platformCeiling: readPlatformCeiling(row.platformCeiling),
   };
   return { host, startedAt: row.startedAt, runSize, launchedBy };
 }
@@ -347,18 +345,7 @@ async function bindModel(
     // credential `modelRequests` gives it, which shapes it too (an Anthropic subscription is
     // recognised by its token). The first is resolved on the first request.
     const binding = createPiOAuthModelBinding(
-      {
-        modelId: llmConfig.modelId,
-        apiShape: llmConfig.apiShape,
-        baseUrl: llmConfig.baseUrl,
-        cost: llmConfig.cost ?? null,
-        contextWindow: llmConfig.contextWindow ?? null,
-        maxTokens: llmConfig.maxTokens ?? null,
-        reasoning: llmConfig.reasoning ?? false,
-        input: llmConfig.input ?? null,
-        credentialId,
-        accessToken: "subscription",
-      },
+      { ...llmConfig, accessToken: "subscription" },
       listed,
     );
     return { model: binding.model, apiKey: binding.runtimeApiKey, extensions: [], modelRequests };
@@ -389,7 +376,7 @@ async function bindModel(
   return {
     model: binding.model,
     apiKey: binding.runtimeApiKey,
-    extensions: [binding.authExtension],
+    extensions: binding.authExtension ? [binding.authExtension] : [],
     modelRequests: { fetch: binding.dispatch },
   };
 }
@@ -514,7 +501,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     if (loop.signal.aborted) return ended();
     // The run's start, which its `runtime_ready` step counts from.
     const launchedAt = Date.now();
-    children = watchRunTree({ id: runId, orgId, spaceId }, seat);
+    children = watchRunTree({ id: runId, orgId }, seat);
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
       ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
@@ -620,6 +607,15 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ? { as: "sharer" as const, published: shared.published }
       : owned && { as: "owner" as const, published: owned.published };
     publisher = runFilePublisher({ id: runId, orgId, spaceId }, loop.signal, workspace, sharing);
+    // Bound first: how a tool's result reaches the model depends on what the model reads.
+    const bound = await bindModel(input, deps, fail);
+    const fileInput = runFileInput({
+      runId,
+      model: bound.model,
+      hasWorkspace: workspace !== null,
+    });
+    const kept = workspace ? { workspace: { port: workspace, root: placementRoot } } : {};
+    const link = largeResultStep(budget, kept);
     const sourcesStart = Date.now();
     const openedSources =
       host && specs.length > 0
@@ -633,10 +629,14 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             ...(plan.servedWithoutConnection
               ? { servedWithoutConnection: plan.servedWithoutConnection }
               : {}),
-            finishResult: largeResultFinisher(
-              budget,
-              workspace ? { workspace: { port: workspace, root: placementRoot } } : {},
-            ),
+            finishResult: largeResultFinisher(budget, kept),
+            finishAppstrateResult: (result, call) =>
+              finishPlatformResult(result, call, {
+                link,
+                linksFiles: workspace ? "all" : "text",
+                images: fileInput.delivery.image,
+                pdfInput: fileInput.pdfInput,
+              }),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
             // A source ended by the loop's own abort (a stop, the timeout) did not fail.
@@ -712,7 +712,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : null;
     const sourcesMs = Date.now() - sourcesStart;
     sources = openedSources ?? undefined;
-    // Stopped while its tool sources opened: no prompt is built, no model bound.
+    // Stopped while its tool sources opened: no prompt is built.
     if (loop.signal.aborted) return ended();
 
     // The sandbox's read tool the agent selected, when its integration gives the run a workspace.
@@ -741,6 +741,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
+      ...(openedSources?.appstrateManual ? { appstrateManual: openedSources.appstrateManual } : {}),
       ...(conversation
         ? {
             continues: {
@@ -750,7 +751,17 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           }
         : {}),
     });
-    const bound = await bindModel(input, deps, fail);
+    const attached = await loadRunAttachments({
+      runId,
+      files: plan.files ?? [],
+      history: conversation?.history,
+      input: fileInput,
+      signal: loop.signal,
+    }).catch((err) => {
+      if (loop.signal.aborted) return null;
+      throw err;
+    });
+    if (!attached) return ended();
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
     const options: PiRunnerOptions = {
       model: bound.model,
@@ -760,7 +771,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
       task: taskParts,
-      ...(conversation ? { history: conversation.history } : {}),
+      ...attached,
       agentPrompt,
       sessionId: piSessionId(orgId, input.continuation?.conversationId ?? runId),
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
@@ -790,6 +801,15 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : {}),
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
+      ...(plan.maxModelCalls !== undefined ? { maxModelCalls: plan.maxModelCalls } : {}),
+      ...(plan.onDeadline ? { onDeadline: plan.onDeadline } : {}),
+      onFilesWithheld: (withheld) =>
+        logger.warn("run withheld files after a provider refusal", {
+          runId,
+          orgId,
+          api: bound.model.api,
+          withheld,
+        }),
       // What the model reads is stored whole: a later turn starts from it.
       toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: live.delta,

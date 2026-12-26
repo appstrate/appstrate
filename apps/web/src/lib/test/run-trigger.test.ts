@@ -16,6 +16,11 @@ describe("getRunTriggerType", () => {
     expect(getRunTriggerType(makeRun({ ...bare, ...child, origin_run_id: null }))).toBe("parent");
   });
 
+  it("names the chat before what the message records beside it", () => {
+    const run = makeRun({ message_session_id: "chs_1", runner_kind: "cli" });
+    expect(getRunTriggerType(run)).toBe("message");
+  });
+
   it("names a schedule before the rest of what the run records", () => {
     const run = makeRun({ scheduleId: "sch_1", api_key_name: "CI", runner_kind: "cli" });
     expect(getRunTriggerType(run)).toBe("schedule");

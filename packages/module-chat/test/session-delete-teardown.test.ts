@@ -4,8 +4,8 @@
  * Session-delete file teardown — the storage-accounting contract of
  * `DELETE /api/orgs/:orgId/chat/sessions/:id`.
  *
- * The route runs the file teardown (`cleanupSessionFiles`, wired to the
- * platform's `detachOrDeleteContainedFiles`) and the `chat_sessions` row
+ * The route runs the file teardown (the platform's
+ * `detachOrDeleteContainedFiles`) and the `chat_sessions` row
  * delete in ONE transaction, so they commit atomically. This closes an orphan
  * window: an attachment materializing between the two — as two separate
  * statements — would be cascade-deleted by the FK with no storage-deletion

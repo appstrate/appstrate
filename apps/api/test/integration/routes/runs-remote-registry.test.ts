@@ -64,6 +64,7 @@ import { expectProblem } from "../../helpers/assertions.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -1321,6 +1322,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
         LOCKED_VERSION,
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@acme/briefing",
         { inputSettings: { values: { tone: "formal" }, locked: ["tone"] } },

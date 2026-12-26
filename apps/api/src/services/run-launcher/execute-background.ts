@@ -95,7 +95,8 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   // (a cancel or the watchdog finalised the run first): nothing is announced, and the caller
   // starts no workload.
   const start = async (): Promise<boolean> => {
-    if (!(await updateRun(scope, runId, { status: "running" }))) {
+    const started = await updateRun(scope, runId, { status: "running" });
+    if (!started) {
       logger.info("run finalised before its flip to running — not started", { runId });
       return false;
     }

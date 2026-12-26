@@ -11,7 +11,7 @@
  */
 
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
-import { canComposeInlineRuns } from "../capabilities.ts";
+import { canComposeInlineRuns } from "@appstrate/shared-types/chat/capabilities";
 import { canResetSkills } from "./chat-skills.ts";
 import { useContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useConversationScope } from "./conversation-scope.ts";

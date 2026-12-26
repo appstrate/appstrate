@@ -28,7 +28,7 @@ import {
   type SeedClientAccess,
 } from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   httpHeaderDelivery,
@@ -276,12 +276,11 @@ describe("who may choose", () => {
     string,
     { headers: () => Promise<Record<string, string>>; mayChoose: boolean }
   > = {
-    "the chat's loopback bearer of a member without integrations:configure": {
+    "a message's bearer of a member without integrations:configure": {
       headers: async () => {
         const member = await memberHolding(ctx, ["integrations:connect"]);
         return {
-          ...loopbackHeaders(member, ctx.orgId, {
-            orgRole: "member",
+          ...messageHeaders(member, ctx.orgId, {
             permissions: ["integrations:connect"],
             spaceIds: [ctx.defaultSpaceId],
           }),
@@ -290,10 +289,9 @@ describe("who may choose", () => {
       },
       mayChoose: false,
     },
-    "the chat's loopback bearer of an administrator": {
+    "a message's bearer of an administrator": {
       headers: async () => ({
-        ...loopbackHeaders(ctx, ctx.orgId, {
-          orgRole: "owner",
+        ...messageHeaders(ctx, ctx.orgId, {
           permissions: ["integrations:connect", "integrations:configure"],
           spaceIds: [ctx.defaultSpaceId],
         }),

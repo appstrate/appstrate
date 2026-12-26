@@ -2,7 +2,7 @@
 
 /**
  * The skills the session DTOs carry back (`pins`, `skill_discovery`), and the PATCH that sets them.
- * Turns write the verdicts (`chat-stream-handler.test.ts`).
+ * A verdict is the last message's (`runs.message_choices`), which reads the pins.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -19,23 +19,19 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions } from "@appstrate/db/schema";
 import { pinnedSkillsOf } from "../src/persistence.ts";
-import { setActiveStream } from "../src/turn-claim.ts";
-import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
+import { seedMessage } from "../../../apps/api/test/helpers/message-fixtures.ts";
 
 const app = getTestApp();
 
 describe("pinnedSkillsOf", () => {
   it("gives each pin its status and size, null until evaluated", () => {
     expect(
-      pinnedSkillsOf({
-        pinnedSkills: ["@a/a", "@a/m", "@a/u", "@a/z"],
-        skillStatus: {
-          "@a/a": { status: "over_budget", chars: 70_000 },
-          "@a/m": { status: "injected", chars: 120 },
-          "@a/u": { status: "unavailable", chars: null },
-          // A pin dropped since: never shown.
-          "@a/gone": { status: "injected", chars: 3 },
-        },
+      pinnedSkillsOf(["@a/a", "@a/m", "@a/u", "@a/z"], {
+        "@a/a": { status: "over_budget", chars: 70_000 },
+        "@a/m": { status: "injected", chars: 120 },
+        "@a/u": { status: "unavailable", chars: null },
+        // A pin dropped since: never shown.
+        "@a/gone": { status: "injected", chars: 3 },
       }),
     ).toEqual([
       { id: "@a/a", status: "over_budget", chars: 70_000 },
@@ -47,15 +43,12 @@ describe("pinnedSkillsOf", () => {
 
   it("reads an entry off the contract as not evaluated, and a bad size as unknown", () => {
     expect(
-      pinnedSkillsOf({
-        pinnedSkills: ["@a/a", "@a/b", "@a/c", "@a/d", "@a/e"],
-        skillStatus: {
-          "@a/a": { status: "loaded", chars: 1 },
-          "@a/b": "injected",
-          "@a/c": null,
-          "@a/d": { status: "injected", chars: -1 },
-          "@a/e": { status: "injected", chars: 1.5 },
-        },
+      pinnedSkillsOf(["@a/a", "@a/b", "@a/c", "@a/d", "@a/e"], {
+        "@a/a": { status: "loaded", chars: 1 },
+        "@a/b": "injected",
+        "@a/c": null,
+        "@a/d": { status: "injected", chars: -1 },
+        "@a/e": { status: "injected", chars: 1.5 },
       }),
     ).toEqual([
       { id: "@a/a", status: null, chars: null },
@@ -107,12 +100,19 @@ describe("chat session skills", () => {
       json({ method: "PATCH", body: JSON.stringify(body) }, as),
     );
 
+  type Verdicts = NonNullable<Parameters<typeof seedMessage>[3]>["messageChoices"] & object;
+
+  /** The pins of `sessionId`, each with what its last message made of it. */
+  async function pinned(sessionId: string, pins: string[], verdicts: Verdicts["pins"]) {
+    await db.update(chatSessions).set({ pinnedSkills: pins }).where(eq(chatSessions.id, sessionId));
+    await seedMessage(ctx, null, sessionId, { messageChoices: { pins: verdicts } });
+  }
+
   async function stored(sessionId: string) {
     const [row] = await db
       .select({
         pinnedSkills: chatSessions.pinnedSkills,
         skillDiscovery: chatSessions.skillDiscovery,
-        skillStatus: chatSessions.skillStatus,
       })
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId));
@@ -124,16 +124,13 @@ describe("chat session skills", () => {
     expect(fresh.skill_discovery).toBe(true);
     expect(fresh.pins).toEqual([]);
 
+    await pinned(fresh.id, ["@acme/a", "@acme/b", "@acme/c"], {
+      "@acme/a": { status: "injected", chars: 900 },
+      "@acme/b": { status: "over_budget", chars: 64_001 },
+    });
     await db
       .update(chatSessions)
-      .set({
-        skillDiscovery: false,
-        pinnedSkills: ["@acme/a", "@acme/b", "@acme/c"],
-        skillStatus: {
-          "@acme/a": { status: "injected", chars: 900 },
-          "@acme/b": { status: "over_budget", chars: 64_001 },
-        },
-      })
+      .set({ skillDiscovery: false })
       .where(eq(chatSessions.id, fresh.id));
 
     const list = (await (
@@ -154,18 +151,12 @@ describe("chat session skills", () => {
   });
 
   describe("PATCH …/sessions/:id/skills", () => {
-    it("replaces the whole set, deduped and sorted, dropping the verdicts of the pins it drops", async () => {
+    it("replaces the whole set, deduped and sorted, keeping the verdicts of the pins it keeps", async () => {
       const { id, updatedAt } = await createSession();
-      await db
-        .update(chatSessions)
-        .set({
-          pinnedSkills: ["@acme/a", "@acme/b"],
-          skillStatus: {
-            "@acme/a": { status: "injected", chars: 10 },
-            "@acme/b": { status: "unreadable", chars: null },
-          },
-        })
-        .where(eq(chatSessions.id, id));
+      await pinned(id, ["@acme/a", "@acme/b"], {
+        "@acme/a": { status: "injected", chars: 10 },
+        "@acme/b": { status: "unreadable", chars: null },
+      });
 
       // More than ten pins: the set has no count cap, only the content budget bounds it.
       const extra = Array.from({ length: 10 }, (_, i) => `@acme/x${9 - i}`);
@@ -184,13 +175,12 @@ describe("chat session skills", () => {
       expect(await stored(id)).toEqual({
         pinnedSkills: ["@acme/a", "@acme/c", ...[...extra].reverse()],
         skillDiscovery: true,
-        skillStatus: { "@acme/a": { status: "injected", chars: 10 } },
       });
 
       // The empty set unpins everything.
       const cleared = await patchSkills(id, { pins: [] });
       expect(((await cleared.json()) as SessionDto).pins).toEqual([]);
-      expect(await stored(id)).toMatchObject({ pinnedSkills: [], skillStatus: {} });
+      expect(await stored(id)).toMatchObject({ pinnedSkills: [] });
     });
 
     it("preserves independent pin and discovery edits from concurrent clients", async () => {
@@ -216,20 +206,13 @@ describe("chat session skills", () => {
 
     it("sets the discovery switch alone, leaving the pins and their verdicts", async () => {
       const { id } = await createSession();
-      await db
-        .update(chatSessions)
-        .set({
-          pinnedSkills: ["@acme/a"],
-          skillStatus: { "@acme/a": { status: "injected", chars: 10 } },
-        })
-        .where(eq(chatSessions.id, id));
+      await pinned(id, ["@acme/a"], { "@acme/a": { status: "injected", chars: 10 } });
       const res = await patchSkills(id, { skill_discovery: false });
       expect(res.status).toBe(200);
-      expect(await stored(id)).toEqual({
-        pinnedSkills: ["@acme/a"],
-        skillDiscovery: false,
-        skillStatus: { "@acme/a": { status: "injected", chars: 10 } },
-      });
+      expect(((await res.json()) as SessionDto).pins).toEqual([
+        { id: "@acme/a", status: "injected", chars: 10 },
+      ]);
+      expect(await stored(id)).toEqual({ pinnedSkills: ["@acme/a"], skillDiscovery: false });
     });
 
     it("refuses an empty body, an unknown field and a malformed id with a 400, writing nothing", async () => {
@@ -244,7 +227,7 @@ describe("chat session skills", () => {
         const res = await patchSkills(id, body);
         expect(res.status).toBe(400);
       }
-      expect(await stored(id)).toEqual({ pinnedSkills: [], skillDiscovery: true, skillStatus: {} });
+      expect(await stored(id)).toEqual({ pinnedSkills: [], skillDiscovery: true });
     });
 
     it("answers 404 for a session of another member or organization, and for an unknown one", async () => {
@@ -264,16 +247,17 @@ describe("chat session skills", () => {
       expect(await stored(id)).toMatchObject({ pinnedSkills: [] });
     });
 
-    it("is allowed while a turn is running, and leaves the turn's claim in place", async () => {
+    it("is allowed while a message is being answered, which it leaves running", async () => {
       const { id } = await createSession();
-      await setActiveStream(id, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
+      const head = await seedMessage(ctx, null, id, { status: "running", entries: [] });
       const res = await patchSkills(id, { pins: ["@acme/a"], skill_discovery: false });
       expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ generating: true });
       const [row] = await db
-        .select({ activeStreamId: chatSessions.activeStreamId })
+        .select({ headRunId: chatSessions.headRunId })
         .from(chatSessions)
         .where(eq(chatSessions.id, id));
-      expect(row?.activeStreamId).toBe("strm_live");
+      expect(row?.headRunId).toBe(head.id);
       expect(await stored(id)).toMatchObject({ pinnedSkills: ["@acme/a"], skillDiscovery: false });
     });
   });

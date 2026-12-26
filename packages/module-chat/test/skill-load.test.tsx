@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MessageProvider, type ThreadMessage } from "@assistant-ui/react";
 
-import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "../src/skills.ts";
+import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { skillLoadOf, type StoredSkills } from "../src/ui/chat-skills.ts";
 import { SkillReadBreakout } from "../src/ui/skill-load.tsx";

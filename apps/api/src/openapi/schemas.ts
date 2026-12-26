@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { API_METHODS } from "@appstrate/core/api-access";
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
   MODEL_CONFIG_PROVIDED_BY,
@@ -15,6 +14,7 @@ import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-pay
 import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
+import { API_ACCESS_PROPERTIES, assistantSchemas } from "./assistant-schemas.ts";
 import { extensibleEnum } from "./extensible-enum.ts";
 import { manifestSchemas } from "./manifest-schemas.ts";
 import {
@@ -1418,6 +1418,7 @@ export const schemas = {
       "keywords",
       "version",
       "published",
+      "is_assistant",
       "space_ids",
       "home_space_id",
     ],
@@ -1440,6 +1441,11 @@ export const schemas = {
       },
       version: { type: ["string", "null"], description: "Version from manifest" },
       published: AGENT_PUBLISHED,
+      is_assistant: {
+        type: "boolean",
+        description:
+          "The caller's own assistant: nobody else is listed one. The dashboard gives it a page of its own (My assistant) and leaves it out of its lists of agents; it is run and scheduled like any other.",
+      },
       type: {
         type: "string",
         description: "Package type from manifest",
@@ -1705,18 +1711,7 @@ export const schemas = {
                   type: "object",
                   description:
                     "The agent's limit on `api_call` (`_meta[\"dev.appstrate/api\"]`): a run's calls outside it answer `403 api_access_refused`. Absent: no limit. An empty array allows nothing (a stored limit that cannot be read).",
-                  properties: {
-                    methods: {
-                      type: "array",
-                      items: { type: "string", enum: [...API_METHODS] },
-                    },
-                    uris: {
-                      type: "array",
-                      items: { type: "string" },
-                      description:
-                        "`authorized_uris` patterns, matched without query string and fragment.",
-                    },
-                  },
+                  properties: API_ACCESS_PROPERTIES,
                 },
               },
             },
@@ -1935,8 +1930,8 @@ export const schemas = {
     // Every field a run response carries unconditionally. The list/detail/
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
-    // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt` and
-    // `final_message` are detail-only (added by `getRunFull`) and stay optional. Keeping this
+    // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt`,
+    // `final_message` (added by `getRunFull`) and `can_reply` are detail-only and stay optional. Keeping this
     // list exhaustive lets the SPA consume the generated `Run` type with no
     // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
     required: [
@@ -1985,6 +1980,7 @@ export const schemas = {
       "root_run_id",
       "previous_response_id",
       "conversation_id",
+      "message_session_id",
       "interaction_mode",
       "tool_call_count",
       "user_name",
@@ -2261,6 +2257,11 @@ export const schemas = {
         description:
           "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text.",
       },
+      can_reply: {
+        type: "boolean",
+        description:
+          "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module.",
+      },
       unread: {
         type: "boolean",
         description:
@@ -2335,6 +2336,11 @@ export const schemas = {
         description:
           "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
       },
+      message_session_id: {
+        type: ["string", "null"],
+        description:
+          "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
+      },
       interaction_mode: extensibleEnum(AGENT_INTERACTION_MODES, {
         nullable: true,
         description:
@@ -2371,7 +2377,7 @@ export const schemas = {
       conversation: {
         type: ["object", "null"],
         description:
-          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it continues no run, and no run the caller may read continues it. Not a chat session (`origin_chat_session_id`).",
+          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
         required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
         properties: {
           total: {
@@ -3895,6 +3901,7 @@ export const schemas = {
         "allowed_actions",
         "active_by_default",
         "used_by_agents",
+        "is_assistant",
         "placements",
         "activation",
       ],
@@ -3949,10 +3956,15 @@ export const schemas = {
           description:
             "How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`).",
         },
+        is_assistant: {
+          type: "boolean",
+          description:
+            "The caller's own assistant: nobody else is listed one. It is neither shared, offered nor given to another owner, so `allowed_actions` is empty, and the dashboard's catalog leaves it out.",
+        },
         activation: {
           type: "array",
           description:
-            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and the caller may not place it: its home grants them no `<type>:share`, which the activation needs to create the placement, or it is their assistant; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
           items: {
             type: "object",
             required: ["spaceId", "activate", "deactivate"],
@@ -4127,6 +4139,7 @@ export const schemas = {
       },
     },
   },
+  ...assistantSchemas,
   ...responseSchemas,
   ...sseEventSchemas,
 } as const;
@@ -4135,6 +4148,7 @@ const {
   inline_manifest: _inlineManifest,
   inline_prompt: _inlinePrompt,
   final_message: _finalMessage,
+  can_reply: _canReply,
   ...runListRowProperties
 } = schemas.Run.properties;
 /** A run list row: `Run` without its detail-only fields, only `id` guaranteed (`?fields=`). */

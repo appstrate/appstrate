@@ -303,7 +303,7 @@ For each carve-out:
 4l. Logger fields: spot-check pino calls
 4m. Audit log: every `before`/`after` typed `AuditPayload`; no cast hiding a snake_case key
 4n. Headless-platform fields: the listed names only; every list goes through `listResponse`
-4o. Chat resume metadata and connect offers camelCase: `metadata.appstrate.resume` (packages/core/src/chat-turn-metadata.ts) and `connectOffers` (packages/module-chat/src/connect-offer.ts)
+4o. Chat resume metadata and connect offers camelCase: `metadata.appstrate.resume` (packages/core/src/chat-turn-metadata.ts) and `connectOffers` (packages/core/src/connect-offer.ts)
 4p. Agent tool arguments (sandbox/sidecar/mcp.ts, packages/afps-runtime/src/resolvers/): the listed names; the platform MCP server's tool args (apps/api/src/modules/mcp/tools.ts) snake_case
 4q. AFPS bundle container (packages/afps-runtime/src/bundle/)
 4r. ExecutionContext (packages/afps-runtime/src/types/execution-context.ts)

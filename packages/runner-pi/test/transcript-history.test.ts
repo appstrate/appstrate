@@ -2,8 +2,8 @@
 
 /**
  * The projection of stored transcript entries back to the Pi messages the model read, as a chain
- * of runs needs it. What a chat adds (attachments, launches, notices, redaction) is asserted in
- * `module-chat`, and the byte-for-byte rule against a real engine in its `pi-chat-engine-live`.
+ * of runs needs it. What a chat adds (attachments, launches, notices, redaction) is asserted, with
+ * the byte-for-byte rule, in `apps/api/test/unit/services/chat-messages/`.
  */
 
 import { describe, it, expect } from "bun:test";

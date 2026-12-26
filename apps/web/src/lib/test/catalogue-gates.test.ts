@@ -58,6 +58,7 @@ function packageRow(
     placements,
     activation: [],
     used_by_agents: 0,
+    is_assistant: false,
     ...overrides,
   };
 }

@@ -43,8 +43,6 @@ export const LOCAL_STORAGE_KEYS = {
   columnWidths: { zone: "web", key: "columnWidths" },
   chatPanelWidth: { zone: "chat", key: "contextWidth" },
   chatCollapsedGroups: { zone: "chat", key: "collapsedGroups" },
-  chatModelPick: { zone: "chat", key: "modelPick" },
-  chatGeneration: { zone: "chat", key: "generation" },
   chatContextAllSpaces: { zone: "chat", key: "contextAllSpaces", scope: "user" },
   chatInlineRunModel: { zone: "chat", key: "inlineRunModel", scope: "user" },
   /** Read wherever a transcript is drawn; stored in the zone of the chat, its first reader. */

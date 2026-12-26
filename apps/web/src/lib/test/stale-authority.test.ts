@@ -104,6 +104,18 @@ describe("noteStaleAuthority", () => {
     expect(isInvalidated(SPACES_KEY)).toBe(false);
   });
 
+  it("does not re-read because the reader has no assistant yet, but does when it is refused", () => {
+    const invalidate = spyOn(queryClient, "invalidateQueries");
+    try {
+      noteStaleAuthority(request("/api/orgs/org_1/assistant"), refusal(404));
+      expect(invalidate).toHaveBeenCalledTimes(0);
+      noteStaleAuthority(request("/api/orgs/org_1/assistant"), refusal(403));
+      expect(invalidate).toHaveBeenCalledTimes(3);
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
   it("re-reads on a refused WRITE under those paths, and refreshes the member list", () => {
     const ORG_DETAIL = ["get", "/api/orgs/{orgId}", { params: { path: { orgId: "org_1" } } }];
     queryClient.setQueryData(ORG_DETAIL, { members: [] });

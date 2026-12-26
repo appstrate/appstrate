@@ -15,7 +15,6 @@
  * Failures are worded as HTTP answers (`502 …`, `504 …`): Pi's retry policy reads only the text.
  */
 
-import type { ModelRequestAuth, ModelStreamBounds } from "@appstrate/core/chat-contract";
 import { modelErrorReason } from "@appstrate/core/model-error";
 import { readExhaustedQuota } from "@appstrate/core/model-quota";
 import { ZERO_MODEL_COST } from "./model-compat.ts";
@@ -36,6 +35,34 @@ import { untilAborted } from "./until-aborted.ts";
  * WebSocket first for some providers (`openai-codex-responses`), past both.
  */
 export const PLATFORM_MODEL_TRANSPORT: Transport = "sse";
+
+/** The credential of a subscription's model requests. */
+export interface ModelRequestAuth {
+  /** The credential for the next request. */
+  current(): Promise<string>;
+  /** A new credential, after the provider refused the last one with HTTP 401. */
+  renewed(): Promise<string>;
+  /** Whether a failure of {@link current} or {@link renewed} means the credential is dead. */
+  isDead(error: unknown): boolean;
+}
+
+/** The two bounds of a model stream. */
+export interface ModelStreamBounds {
+  /** From the request to the provider's response headers. */
+  firstResponseMs: number;
+  /** Between two chunks of the provider's response body. */
+  idleMs: number;
+}
+
+/**
+ * How the model requests of a loop this process hosts reach a subscription's provider: a run's
+ * and a chat turn's alike. The token is read on each request, so a loop that outlives it goes on.
+ */
+export interface SubscriptionModelRequests {
+  fetch: typeof fetch;
+  auth: ModelRequestAuth;
+  bounds: ModelStreamBounds;
+}
 
 /** A subscription token as the platform's token endpoint answers it. */
 export interface ModelToken {

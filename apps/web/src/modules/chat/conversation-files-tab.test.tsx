@@ -8,7 +8,10 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Activity, act, useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import {
+  elementsOf,
+  installPlainDocument,
+} from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
@@ -20,7 +23,7 @@ const { formatBytes } = await import("../../lib/format-bytes.ts");
 const { formatDateField } = await import("../../lib/format-date.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { createChatSessionInvalidator } = await import("../../hooks/use-global-run-sync.ts");
-const { elementsOf, mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { ConversationFileRow } = await import("./conversation-file-row.tsx");

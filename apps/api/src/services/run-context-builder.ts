@@ -7,6 +7,7 @@ import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import type { LoadedPackage } from "../types/index.ts";
 import { signRunToken } from "../lib/run-token.ts";
+import { isMemoryEnabled, withoutMemoryTools } from "./agent-memory.ts";
 import {
   CHECKPOINT_KEY,
   getCheckpoint,
@@ -216,27 +217,34 @@ export async function buildRunContext(params: {
 
   // Step 1: load all independent data in parallel
   const persistenceScope = scopeFromActor(actor);
-  const [spaceSettings, previousCheckpoint, agentPackageResult, latestVersion, pinnedSlotRows] =
-    await Promise.all([
-      skipSettingsFetch ? null : getPackageSettingsInForce({ orgId, spaceId }, agent.id),
-      getCheckpoint(agent.id, spaceId, persistenceScope),
-      buildAgentPackage(agent, orgId, {
-        integrationVersions: params.resolvedIntegrationVersions,
-        ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
-        dependencyOverrides: params.dependencyOverrides ?? null,
-      }),
-      params.overrideVersionLabel
-        ? null
-        : agent.source !== "system"
-          ? getLatestVersionInfo(agent.id).catch(() => null)
-          : null,
-      // Named pinned slots (any non-null key, EXCEPT "checkpoint" which is
-      // already loaded above as `previousCheckpoint`). Renders in the prompt's
-      // `## Pinned Slots` section so cross-run state under custom keys is
-      // visible to the agent. Honors the documented contract: `pin({key, ...})`
-      // with any key produces a slot rendered in this prompt on every run.
-      listPinnedSlots(agent.id, spaceId, persistenceScope),
-    ]);
+  const [
+    spaceSettings,
+    memoryEnabled,
+    previousCheckpoint,
+    agentPackageResult,
+    latestVersion,
+    pinnedSlotRows,
+  ] = await Promise.all([
+    skipSettingsFetch ? null : getPackageSettingsInForce({ orgId, spaceId }, agent.id),
+    isMemoryEnabled({ spaceId }, agent.id),
+    getCheckpoint(agent.id, spaceId, persistenceScope),
+    buildAgentPackage(agent, orgId, {
+      integrationVersions: params.resolvedIntegrationVersions,
+      ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
+      dependencyOverrides: params.dependencyOverrides ?? null,
+    }),
+    params.overrideVersionLabel
+      ? null
+      : agent.source !== "system"
+        ? getLatestVersionInfo(agent.id).catch(() => null)
+        : null,
+    // Named pinned slots (any non-null key, EXCEPT "checkpoint" which is
+    // already loaded above as `previousCheckpoint`). Renders in the prompt's
+    // `## Pinned Slots` section so cross-run state under custom keys is
+    // visible to the agent. Honors the documented contract: `pin({key, ...})`
+    // with any key produces a slot rendered in this prompt on every run.
+    listPinnedSlots(agent.id, spaceId, persistenceScope),
+  ]);
 
   const { bundle } = agentPackageResult;
 
@@ -313,7 +321,7 @@ export async function buildRunContext(params: {
   // Visibility itself is already enforced upstream by `buildVisibilityFilter`
   // (the caller's scope determines which rows are eligible).
   const pinnedSlots: Record<string, unknown> = {};
-  for (const row of pinnedSlotRows) {
+  for (const row of memoryEnabled ? pinnedSlotRows : []) {
     if (row.key === CHECKPOINT_KEY) continue;
     if (!(row.key in pinnedSlots)) pinnedSlots[row.key] = row.content;
   }
@@ -325,18 +333,19 @@ export async function buildRunContext(params: {
     // No memories enter the prompt; archive memories load via the
     // `recall_memory` tool on demand.
     memories: [],
-    ...(previousCheckpoint !== null ? { checkpoint: previousCheckpoint } : {}),
+    ...(memoryEnabled && previousCheckpoint !== null ? { checkpoint: previousCheckpoint } : {}),
     ...(Object.keys(pinnedSlots).length > 0 ? { pinnedSlots } : {}),
     ...(params.traceparent ? { traceparent: params.traceparent } : {}),
   };
 
   // Converge the integration spawn resolution kicked off at entry.
   const {
-    specs: integrationSpawns,
+    specs: resolvedSpawns,
     dropped: droppedIntegrations,
     unavailable: unavailableTools,
     sandboxEgress,
   } = await integrationSpawnsPromise;
+  const integrationSpawns = memoryEnabled ? resolvedSpawns : withoutMemoryTools(resolvedSpawns);
 
   const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
   const backendResources = sandboxBackendResources();

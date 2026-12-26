@@ -20,6 +20,7 @@ await registerTestPlatformApp();
 const HANDLER_GUARDED: Record<string, string> = {
   getOrganization: "membership only; `buildOrgDetail` returns the member list under `members:read`",
   getLibrary: "graded in `getPackageLibrary`: the spaces where the caller holds `spaces:read`",
+  getAssistant: "the reader's own; `loadChatCallerSpaces` asks `chat:write` in a space",
   getWebhook: "the row's level picks webhooks vs org-webhooks (`loadWebhookForAction`)",
 };
 

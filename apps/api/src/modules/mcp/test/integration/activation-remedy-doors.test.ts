@@ -3,7 +3,7 @@
 /**
  * The remedy a configuration refusal advertises — `POST /api/spaces/{target}/packages` — runs for
  * the same caller through every door: a session (REST and MCP), a minted MCP instance token and
- * the chat's loopback bearer bound to a set of spaces, whichever of its spaces the call names.
+ * a message's bearer bound to a set of spaces, whichever of its spaces the call names.
  * Placing a package outside its home is judged in the home over the credential's own reach, so a
  * credential that does not reach the home (a conversation limited to the target, the space-pinned
  * endpoint) still cannot place it.
@@ -35,7 +35,7 @@ import {
 } from "../../../../../test/helpers/seed.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -96,7 +96,7 @@ describe("the activation remedy, through every door", () => {
 
   /** The chat's bearer over `spaceIds`, its turn carrying `permissions`. */
   function chat(spaceIds: string[], permissions = TURN_PERMISSIONS): Record<string, string> {
-    return loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions, spaceIds });
+    return messageHeaders(ctx, ctx.orgId, { permissions, spaceIds });
   }
 
   /** An MCP tool's relayed HTTP status and body. */

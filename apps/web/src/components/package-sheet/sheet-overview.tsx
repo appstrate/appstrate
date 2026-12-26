@@ -195,13 +195,15 @@ export function SheetOverview({
             })}
           </ul>
         )}
-        <button
-          type="button"
-          onClick={() => onOpenTab("access")}
-          className="text-primary mt-3 w-fit text-sm font-medium hover:underline"
-        >
-          {t("agents:sheet.manageAccess")}
-        </button>
+        {!row.is_assistant && (
+          <button
+            type="button"
+            onClick={() => onOpenTab("access")}
+            className="text-primary mt-3 w-fit text-sm font-medium hover:underline"
+          >
+            {t("agents:sheet.manageAccess")}
+          </button>
+        )}
       </SettingsGroup>
 
       {type === "skill" && (

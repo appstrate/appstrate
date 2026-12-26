@@ -2,8 +2,8 @@
 
 /**
  * A tool policy, a space's blocks or the organization's approvals, rule and blocks, is a person's
- * decision on the dashboard: every other credential is refused on the writes of both levels — the
- * chat's loopback bearer, a third-party OAuth client's token, and the session or a minted MCP
+ * decision on the dashboard: every other credential is refused on the writes of both levels —
+ * a message's bearer, a third-party OAuth client's token, and the session or a minted MCP
  * instance token re-entering through `invoke_operation`'s in-process dispatch — and those writes
  * are not in the MCP catalog.
  */
@@ -17,7 +17,7 @@ import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
 import { createTestContext, type TestContext } from "../../../../../test/helpers/auth.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import { seedProxyIntegration } from "../../../../../test/helpers/credential-proxy-fixtures.ts";
 import { remoteIntegrationManifest } from "../../../../../test/helpers/integration-manifests.ts";
 import { snapshotTools, tool, toolFingerprint } from "../../../../../test/helpers/tool-policy.ts";
@@ -96,9 +96,8 @@ async function mintThirdPartyToken(ctx: TestContext): Promise<string> {
 
 /** Each credential that is not the dashboard's session, as the headers it reaches a route with. */
 const CREDENTIALS = {
-  "the chat's loopback bearer": async (ctx: TestContext) =>
-    loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+  "a message's bearer": async (ctx: TestContext) =>
+    messageHeaders(ctx, ctx.orgId, {
       permissions: ["integrations:read", "integrations:configure", "org-integrations:configure"],
       spaceIds: [ctx.defaultSpaceId],
     }),

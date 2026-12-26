@@ -50,14 +50,13 @@ describe("PlatformServices.reachableSpaces", () => {
     expect(flags.get(team.id)).toEqual([false, false]);
   });
 
-  it("an unconfined caller is not confined, and each space's set is an array", async () => {
+  it("each space's set is an array", async () => {
     const { services } = buildModuleInitContext();
     const reached = await services.reachableSpaces(requestOf(), ctx.orgId);
-    expect(reached.confined).toBe(false);
     expect(reached.spaces.every((space) => Array.isArray(space.permissions))).toBe(true);
   });
 
-  it("a credential confined to an allowlist reaches it alone, says so, and names its org half", async () => {
+  it("a credential confined to an allowlist reaches it alone, and names its org half", async () => {
     const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
     const { services } = buildModuleInitContext();
     const reached = await services.reachableSpaces(
@@ -67,7 +66,6 @@ describe("PlatformServices.reachableSpaces", () => {
       }),
       ctx.orgId,
     );
-    expect(reached.confined).toBe(true);
     expect(reached.spaces.map((space) => space.id)).toEqual([team.id]);
     expect([...reached.orgPermissions].sort()).toEqual(["org:read", "spaces:read"]);
   });

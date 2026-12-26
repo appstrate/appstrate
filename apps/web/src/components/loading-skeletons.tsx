@@ -409,7 +409,7 @@ const CONFIGURATION_RAIL_ROWS: Record<"agent" | "integration", number> = {
 export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const { scope, name } = useParams();
   const packageId = scope && name ? `${scope}/${name}` : undefined;
-  const listCrumb = usePackageListCrumb(type);
+  const listCrumb = usePackageListCrumb(type, packageId);
   const title = useCachedPackageName(type, packageId);
   const spanning = useSpansSpaces();
   // The tab the address names, else the one the page opens on: an agent's runs for a reader who
@@ -458,7 +458,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
 export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
   const { t } = useTranslation("agents");
   const { scope, name } = useParams();
-  const listCrumb = usePackageListCrumb("agent");
+  const listCrumb = usePackageListCrumb("agent", `${scope}/${name}`);
   const studio = useStudioPath();
   const tab = useOpenTab();
   return (
@@ -1269,9 +1269,10 @@ export function DashboardBodySkeleton() {
   );
 }
 
-/** What the Work scope's gate draws while the spaces load: the chat's skeleton, else the dashboard's. */
+/** What the Work scope's gate draws while the spaces load: the chat's or My assistant's, else the dashboard's. */
 export function WorkScopeSkeleton() {
   const address = useAddress();
+  if (address.level === "work" && address.rest === "assistant") return <AssistantSkeleton />;
   if (!isChatAddress(address)) return <DashboardSkeleton />;
   return chatConversationOf(address) === null ? (
     <ChatPanelSkeleton />
@@ -1556,6 +1557,106 @@ export function ChatConversationSkeleton() {
         }
       />
     </>
+  );
+}
+
+/** Two rows of an « away » card of My assistant. */
+function AssistantAwayRowBlocks() {
+  return (
+    <div className="divide-border divide-y">
+      {Array.from({ length: 2 }, (_, i) => (
+        <div key={i} className="flex min-h-14 flex-col justify-center gap-2 px-4">
+          <Skeleton className="h-3.5 w-32" />
+          <Skeleton className="h-3 w-48 max-w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** An « away » card of My assistant while its rows load. */
+export function AssistantAwayRowsSkeleton() {
+  return (
+    <Waiting>
+      <AssistantAwayRowBlocks />
+    </Waiting>
+  );
+}
+
+/** A field of My assistant: its label, its control, then the lines of its hint. */
+function AssistantFieldBlocks({ control, hints = 0 }: { control: string; hints?: number }) {
+  return (
+    <div className="pb-8">
+      <SkeletonLine className="w-28 text-sm" />
+      <Skeleton className={cn("mt-3 w-full", control)} />
+      {hints > 0 && (
+        <div className="mt-3">
+          {Array.from({ length: hints }, (_, i) => (
+            <SkeletonLine key={i} className="w-full max-w-2xl text-sm" />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A titled section of My assistant; `action`: its title has the height of a button beside it. */
+function AssistantSectionBlocks({ action, children }: { action?: boolean; children: ReactNode }) {
+  return (
+    <div className="mb-10">
+      <div className={cn("mb-4 flex items-center", action && "min-h-8")}>
+        <SkeletonLine className="w-32 text-base" />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * My assistant under its title: the instructions, the model and its settings, then the skills, the
+ * memory, and what the assistant works with while its reader is away.
+ */
+export function AssistantBodySkeleton() {
+  return (
+    <Waiting>
+      <AssistantFieldBlocks control="h-44" />
+      <AssistantFieldBlocks control="h-10" />
+      <AssistantFieldBlocks control="h-10" hints={1} />
+      <AssistantFieldBlocks control="h-10" hints={2} />
+      <AssistantSectionBlocks action>
+        <TableBlocks framed />
+      </AssistantSectionBlocks>
+      <AssistantSectionBlocks>
+        <Skeleton className="mb-4 h-6 w-72 max-w-full" />
+        <ToolbarBlocks filters={false} action />
+        <TableBlocks framed />
+      </AssistantSectionBlocks>
+      <AssistantSectionBlocks>
+        <SkeletonLine className="w-full max-w-2xl text-sm leading-relaxed" />
+        <SkeletonLine className="mb-4 w-full max-w-2xl text-sm leading-relaxed" />
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          {Array.from({ length: 2 }, (_, i) => (
+            <Card key={i}>
+              <div className="border-border border-b px-4 py-3">
+                <SkeletonLine className="w-28 text-sm" />
+              </div>
+              <AssistantAwayRowBlocks />
+            </Card>
+          ))}
+        </div>
+      </AssistantSectionBlocks>
+    </Waiting>
+  );
+}
+
+/** `/o/:org/s/:space/assistant` while its code loads. */
+export function AssistantSkeleton() {
+  const { t } = useTranslation("common");
+  return (
+    <div>
+      <HeaderBlocks breadcrumbs={[{ label: t("nav.assistant") }]} deeds={2} />
+      <AssistantBodySkeleton />
+    </div>
   );
 }
 

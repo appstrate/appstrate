@@ -3,12 +3,22 @@
 /** A run that finished after the turn that launched it: its status, its page, what it published. */
 
 import { FileIcon, InfoIcon } from "lucide-react";
-import type { RunNotice } from "../run-notice.ts";
+import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { fileActivation } from "./file-activation.ts";
 import { useChatHost } from "./runtime-context.ts";
 
+/** Literal keys: the locale scan finds a key only where it is written whole. */
+const REASON_KEYS = {
+  author_left: "turn.notice.reason.authorLeft",
+  chat_not_allowed: "turn.notice.reason.chatNotAllowed",
+  no_model: "turn.notice.reason.noModel",
+  usage_refused: "turn.notice.reason.usageRefused",
+  too_many: "turn.notice.reason.tooMany",
+} satisfies Record<NonNullable<RunNotice["reason"]>, string>;
+
 export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
   const { t, openFile, formatBytes, runHref } = useChatHost();
+  const { reason } = notice;
   const href = notice.packageId
     ? runHref(notice.packageId, notice.runId, notice.spaceId)
     : undefined;
@@ -27,6 +37,7 @@ export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
             </>
           ) : null}
         </p>
+        {reason ? <p>{t(REASON_KEYS[reason])}</p> : null}
         {notice.files.length > 0 ? (
           <>
             <ul className="flex flex-col gap-1">

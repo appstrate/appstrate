@@ -43,7 +43,7 @@ export type TreeRun = Pick<EnrichedRun, (typeof RUN_TREE_FIELDS)[number]>;
 /** Every run the reader may read of one tree or one conversation, whatever its space, page after page. */
 export function readOrgRuns<T extends Pick<EnrichedRun, "id">>(
   orgId: string | null,
-  among: { root_run_id: string } | { conversation_id: string },
+  among: { root_run_id: string } | { conversation_id: string; include_messages?: boolean },
   fields: readonly (keyof T & keyof EnrichedRun)[],
   signal: AbortSignal,
 ): Promise<T[]> {

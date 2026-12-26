@@ -4,13 +4,15 @@
  * Single writer of the append-only `llm_usage` ledger.
  *
  * Every producer — the inference proxy (`llm-proxy/metering.ts`), the agent
- * runner sink (`run-launcher/appstrate-event-sink.ts`) and the subscription
- * chat engine seam (`chat-platform-services.ts`) — inserts through {@link
+ * runner sink (`run-launcher/appstrate-event-sink.ts`, chat messages included) and a
+ * conversation's title (`chat-messages/model-access.ts`) — inserts through {@link
  * recordLlmUsage} instead of building its own `db.insert(llmUsage)`. What is
  * unified here so it can't drift:
  *
  *   - the column mapping + the ledger check-constraint invariants (a proxy row
- *     carries a `request_id`; a row is attributed to at most one context). This
+ *     carries a `request_id`; the row of a run that is a message of a conversation
+ *     names that conversation too, read off the run here; a proxy row names only
+ *     what still exists, as the detach-on-delete of both columns leaves it). This
  *     writer is also the sole guarantor of the runner-row birth invariant: a
  *     `source: "runner"` row is ALWAYS inserted with a non-null `runId` (from
  *     the run's own id — see the runner-monotonic upsert below, keyed on
@@ -46,11 +48,12 @@
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { TokenPricingStatus } from "@appstrate/afps-runtime/runner";
 import { db, type Db } from "@appstrate/db/client";
-import { llmUsage, runs } from "@appstrate/db/schema";
+import { chatSessions, llmUsage, runs } from "@appstrate/db/schema";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { logger } from "../lib/logger.ts";
+import { messageSessionOf } from "./chat-messages/is-chat-message.ts";
 
 /**
  * One `llm_usage` row to append. Covers every producer's needs; unset optional
@@ -64,9 +67,9 @@ export interface LlmUsageEntry {
   userId?: string | null;
   /** Set for an API-key principal. */
   apiKeyId?: string | null;
-  /** Run attribution — mutually exclusive with {@link chatSessionId}. */
+  /** Run attribution: it also settles the conversation, a message's own or none. */
   runId?: string | null;
-  /** Chat-session attribution — mutually exclusive with {@link runId}. */
+  /** The conversation of a call made for no run; ignored beside {@link runId}. */
   chatSessionId?: string | null;
   /** Preset id (org model row id) the caller selected — stored as `llm_usage.model`. */
   model?: string | null;
@@ -241,13 +244,24 @@ export async function recordLlmUsage(
     throw new Error("recordLlmUsage: a runner row must be born with a runId");
   }
   const executor = opts.executor ?? db;
+  const { runId, chatSessionId } = entry;
   const values = {
     source: entry.source,
     orgId: entry.orgId,
     apiKeyId: entry.apiKeyId ?? null,
     userId: entry.userId ?? null,
-    runId: entry.runId ?? null,
-    chatSessionId: entry.chatSessionId ?? null,
+    // A runner row is keyed on its run: without it, there is no row to advance.
+    runId:
+      runId && entry.source === "proxy"
+        ? sql<string | null>`(SELECT ${runs.id} FROM ${runs} WHERE ${eq(runs.id, runId)})`
+        : (runId ?? null),
+    chatSessionId: runId
+      ? messageSessionOf(runId, entry.orgId)
+      : chatSessionId
+        ? sql<
+            string | null
+          >`(SELECT ${chatSessions.id} FROM ${chatSessions} WHERE ${eq(chatSessions.id, chatSessionId)})`
+        : null,
     model: entry.model ?? null,
     realModel: entry.realModel ?? null,
     api: entry.api ?? null,

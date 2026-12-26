@@ -9,6 +9,7 @@ import { breadcrumbStore } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
 import {
+  Bot,
   LayoutDashboard,
   Layers,
   Activity,
@@ -25,6 +26,7 @@ import { useUnreadRunCount } from "../hooks/use-run-reads";
 import { CountBadge } from "./count-badge";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useAssistantAccess } from "../hooks/use-assistant";
 import { useCanReach } from "../hooks/use-can-reach";
 import { usePermissions } from "../hooks/use-permissions";
 import { NavSpaceSettings } from "./nav-space-settings";
@@ -63,8 +65,8 @@ type NavItem = {
 // Three groups, split by what you are DOING rather than by object type. Activité is what happened
 // (dashboard, files, then Runs, rendered specially with its running spinner and unread badge).
 // Construire is what you configure and assemble (agents, skills, integrations, schedules, then the
-// organization's catalogue). Réglages holds the space's settings (`NavSpaceSettings`), then the
-// organization's.
+// organization's catalogue). Réglages holds the reader's assistant, the space's settings
+// (`NavSpaceSettings`), then the organization's.
 const ACTIVITY_ITEMS: readonly NavItem[] = [
   { rest: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { rest: "files", labelKey: "nav.files", icon: FileText },
@@ -144,6 +146,8 @@ export function NavOrg() {
   const activityItems = reachable(ACTIVITY_ITEMS);
   const buildItems = reachable(BUILD_ITEMS);
 
+  const assistantAccess = useAssistantAccess();
+
   const renderItems = (items: readonly NavItem[]) =>
     items.map(({ rest, labelKey, icon }) => (
       <NavEntry
@@ -164,7 +168,7 @@ export function NavOrg() {
     const groups = [
       { id: "activity", rows: ACTIVITY_ITEMS.length + 1 },
       { id: "build", rows: BUILD_ITEMS.length + 1 },
-      { id: "settings", rows: 2 },
+      { id: "settings", rows: assistantAccess === "refused" ? 2 : 3 },
     ];
     return (
       <>
@@ -242,6 +246,14 @@ export function NavOrg() {
       <SidebarGroup>
         <SidebarGroupLabel>{t("nav.section.settings")}</SidebarGroupLabel>
         <SidebarMenu>
+          {assistantAccess === "granted" && (
+            <NavEntry
+              to={studioPath("assistant")}
+              label={t("nav.assistant")}
+              icon={Bot}
+              active={entryActive("assistant")}
+            />
+          )}
           <NavSpaceSettings />
           <NavEntry
             to={orgPath("settings")}

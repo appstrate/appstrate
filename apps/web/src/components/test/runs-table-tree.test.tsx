@@ -43,13 +43,15 @@ function Harness({
   unfolded,
   oneAgent,
   roots = !!unfolded,
+  chat,
 }: {
   runs: EnrichedRun[];
   unfolded?: string[];
   oneAgent?: boolean;
   roots?: boolean;
+  chat?: boolean;
 }) {
-  const unfolding = useUnfoldedRuns(runs, { roots });
+  const unfolding = useUnfoldedRuns(runs, { roots, chat });
   // No DOM to click in: the rows asked for are unfolded as the harness renders.
   const folded = unfolded?.find((id) => !unfolding.isUnfolded(id));
   if (folded) unfolding.toggle(folded);
@@ -70,17 +72,19 @@ function table({
   unfolded,
   oneAgent,
   roots,
+  chat,
   seed,
 }: {
   runs?: EnrichedRun[];
   unfolded?: string[];
   oneAgent?: boolean;
   roots?: boolean;
+  chat?: boolean;
   seed?: (queryClient: QueryClient) => void;
 }) {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]);
   seed?.(queryClient);
-  const html = renderInSpace(<Harness {...{ runs, unfolded, oneAgent, roots }} />, {
+  const html = renderInSpace(<Harness {...{ runs, unfolded, oneAgent, roots, chat }} />, {
     spanning: false,
     queryClient,
     rest: "runs",
@@ -299,6 +303,20 @@ describe("an unfolded conversation", () => {
     const { cell } = table({ runs: [TALK], unfolded: ["m1"], oneAgent: true, seed: talked() });
     expect(cell("m1", "run")).toContain(">#51<");
     expect(cell("m1", "run")).not.toContain(">Assistant<");
+  });
+
+  it("of the reader's chat holds its messages, each a way to it", () => {
+    const inChat = { message_session_id: "chs_1", conversation: makeConversation({ total: 3 }) };
+    const rows = MESSAGES.map((run) => ({ ...run, message_session_id: "chs_1" }));
+    const { cell, conversations } = table({
+      runs: [{ ...TALK, ...inChat }],
+      unfolded: ["m1"],
+      chat: true,
+      seed: (queryClient) =>
+        queryClient.setQueryData(runConversationQuery(TEST_ORG.id, "m1", true).queryKey, rows),
+    });
+    expect(conversations).toEqual(["m1"]);
+    for (const id of ["m3", "m2", "m1"]) expect(cell(id, "trigger")).toContain("/chat/chs_1");
   });
 
   it("stays unfolded when a new message takes the line", () => {

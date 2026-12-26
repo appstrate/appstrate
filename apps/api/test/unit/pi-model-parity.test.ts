@@ -118,7 +118,6 @@ function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> 
       apiShape: def.apiShape,
       baseUrl: "https://subscription.test",
       reasoning: defaults.reasoning ?? false,
-      credentialId: "cred_parity",
       accessToken: "subscription",
     },
     listed,

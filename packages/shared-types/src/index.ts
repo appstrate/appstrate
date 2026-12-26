@@ -219,6 +219,8 @@ export interface RunWireDto {
   previous_response_id: string | null;
   /** The run that opened the conversation this run continues; null on a run that continues none. */
   conversation_id: string | null;
+  /** The chat conversation this run is a message of; null on every other run. */
+  message_session_id: string | null;
   /** The mark its agent carried at launch; null when it carried none, or for a run launched before it was recorded. */
   interaction_mode: AgentInteractionMode | null;
   /**
@@ -336,7 +338,10 @@ export type EnrichedRun = RunWireDto & {
   previous_run: RelatedRun | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
-  /** Null for a run in none: unmarked agent, continuing no run, continued by none the caller may read. */
+  /**
+   * Null for a run in none: no chat message, an unmarked agent, continuing no run and continued by
+   * none the caller may read.
+   */
   conversation: ConversationSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */
   package_ephemeral: boolean;
@@ -346,6 +351,8 @@ export type EnrichedRun = RunWireDto & {
   inline_prompt?: string | null;
   /** Detail read only — the last message of an ended run that gave no `output`, else null. */
   final_message?: string | null;
+  /** Detail read only — whether the caller may reply to this run of their assistant, in the chat. */
+  can_reply?: boolean;
 };
 
 // --- App Config Types ---
@@ -763,6 +770,8 @@ export interface AgentListItem extends BasePackageListItem {
   unread_count: number;
   /** A published version (or a system agent): launching without a version selector resolves. */
   published: boolean;
+  /** The caller's own assistant: nobody else is listed one. */
+  is_assistant: boolean;
   type: PackageType;
   /** Always emitted by the agent-list mapper (`@scope` or null). */
   scope: string | null;

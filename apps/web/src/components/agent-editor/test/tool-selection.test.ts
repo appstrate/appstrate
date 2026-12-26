@@ -120,6 +120,18 @@ describe("toggleApiCallToolSelection", () => {
     ]);
   });
 
+  it("bulk native selection neither adds nor drops the tools acting in Appstrate", () => {
+    const separate = new Set(["search", "read"]);
+    expect(replaceNativeToolSelection([], ["log"], separate, true)).toEqual(["log"]);
+    expect(replaceNativeToolSelection(["search"], ["log"], separate, true)).toEqual([
+      "search",
+      "log",
+    ]);
+    expect(replaceNativeToolSelection(["search", "log"], ["log"], separate, false)).toEqual([
+      "search",
+    ]);
+  });
+
   it("bulk native selection drops unknown and stale synthetic names", () => {
     const selection = [
       API_CALL_TOOL_NAME,

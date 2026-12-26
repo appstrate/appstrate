@@ -22,7 +22,7 @@ import type { PackageMenuEntry } from "./package-menu";
  * « Accès » first (`usePackageActivation`). `off` is what the page's band (`PackageOffHereAlert`)
  * says: where it says one, « Activer » is the band's button, never repeated here. Under « Tous les
  * espaces » the sheet's « Accès » tab decides every space at once: both give way to `manageAccess`,
- * a link to it.
+ * a link to it. The reader's assistant has no such tab and one space: they stay, the band silent.
  */
 export function usePlacementDeeds(packageId: string, off: OffHere) {
   const activation = usePackageActivation(packageId);
@@ -33,23 +33,24 @@ export function usePlacementDeeds(packageId: string, off: OffHere) {
   const sheet = useSheetPath();
   const { opens } = useSheetOpens();
   const row = libraryRow(library, packageId);
+  const everySpace = spanning && !row?.is_assistant;
   const mayDeactivate =
     !!row && !!spaceId && runsIn(row, spaceId) && activationGate(row, spaceId, false).allowed;
 
   const activate: SpaceDeed = {
-    offered: !spanning && off === null && activation.mayActivate,
+    offered: !everySpace && (spanning || off === null) && activation.mayActivate,
     disabled: activation.pending,
     onSelect: () => activation.activate(),
   };
   const deactivate: SpaceDeed = {
-    offered: !spanning && mayDeactivate,
+    offered: !everySpace && mayDeactivate,
     disabled: setActive.isPending,
     onSelect: () => {
       if (spaceId) setActive.mutate({ spaceId, packageId, active: false });
     },
   };
   const manageAccess = {
-    offered: spanning && opens(packageId) && (activation.mayActivate || mayDeactivate),
+    offered: everySpace && opens(packageId) && (activation.mayActivate || mayDeactivate),
     to: sheet(packageId, { tab: "access" }),
   };
   return { activate, deactivate, manageAccess };

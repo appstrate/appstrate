@@ -12,10 +12,16 @@ import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { TRANSCRIPT_PAGE, type TranscriptSource } from "@appstrate/ui/transcript/use-transcript";
-import type { ChatSkillSelection } from "../skills.ts";
-import type { ChatTurnAccepted } from "../attachments.ts";
-import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import {
+  PATH_CHANGED,
+  TRANSCRIPT_PAGE,
+  type TranscriptSource,
+} from "@appstrate/ui/transcript/use-transcript";
+import type { QuestionOutcome, QuestionReply } from "@appstrate/core/question";
+import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
+import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
+import type { ChatTurnAccepted } from "@appstrate/shared-types/chat/attachments";
+import type { ModelChoiceChange } from "./model-choice.ts";
 import {
   actsIn,
   errorStatus,
@@ -49,6 +55,15 @@ export function selectedOriginSpaceId(
 export interface ConversationCreation {
   spaceId?: string;
   restricted?: true;
+}
+
+/** What a send says, beside the settings of its turn. */
+export interface TurnContent {
+  message?: SubmittedMessage;
+  /** In place of a message: the answer to a question of the assistant, given on its card. */
+  answer?: QuestionReply;
+  /** The message this is another version of; with nothing else, the same thing again. */
+  replaces_turn_id?: string;
 }
 
 /** The new user message as `POST /chat` takes it (`submittedChatMessageSchema`). */
@@ -125,36 +140,31 @@ export function submittedTurnOf(append: AppendMessage, id: string): SubmittedTur
 }
 
 /**
- * The body of a turn: the new message, the model and generation settings, the composer switches
- * and, on the turn that creates the conversation, its origin space, limit and skills (`creation`,
- * `skills`; the server ignores them for an existing conversation, whose skills change by PATCH).
+ * The body of a turn: what it says, the last message on screen, what it changes of the conversation's
+ * model, the switches and, on the turn that creates the conversation, its origin space, limit and
+ * skills (`creation`, `skills`; the server ignores them for an existing conversation, whose skills
+ * change by PATCH).
  */
 export function turnBody(args: {
   id: string;
-  message: SubmittedMessage;
-  modelId: string | null;
-  generation: ModelGenerationSettings;
+  content: TurnContent;
+  /** The last message the thread shows; `null` before the first one. */
+  headTurnId: string | null;
+  model: ModelChoiceChange;
   inlineRunsUseChatModel: boolean;
   /** Details every space of the turn in its context; sent only when on. */
   contextAllSpaces: boolean;
   skills: ChatSkillSelection | undefined;
   creation: ConversationCreation | undefined;
 }) {
-  const {
-    id,
-    message,
-    modelId,
-    generation,
-    inlineRunsUseChatModel,
-    contextAllSpaces,
-    skills,
-    creation,
-  } = args;
+  const { id, content, headTurnId, model, inlineRunsUseChatModel, contextAllSpaces } = args;
+  const { skills, creation } = args;
   return {
     id,
-    message,
-    ...(modelId ? { modelId } : {}),
-    generation,
+    ...content,
+    ...(headTurnId ? { head_turn_id: headTurnId } : {}),
+    ...(model.model_id ? { modelId: model.model_id } : {}),
+    ...(model.generation ? { generation: model.generation } : {}),
     inline_runs_use_chat_model: inlineRunsUseChatModel,
     ...(contextAllSpaces && { context_all_spaces: true }),
     ...creation,
@@ -166,13 +176,19 @@ export function turnBody(args: {
   };
 }
 
-/** Sends a turn; the server answers `202` once it stored the message. A refusal throws. */
+/** The question was answered already, in another tab or by the first of two clicks. */
+interface AlreadyAnswered {
+  turn_id: string;
+  answered: QuestionOutcome;
+}
+
+/** Sends a turn; the server answers `202` once it stored what it says. A refusal throws. */
 export async function sendTurn(
   transport: ChatTransport,
   body: ReturnType<typeof turnBody>,
-): Promise<ChatTurnAccepted> {
+): Promise<ChatTurnAccepted | AlreadyAnswered> {
   const res = await transport.request(chatPath(transport), jsonInit("POST", body));
-  return (await res.json()) as ChatTurnAccepted;
+  return (await res.json()) as ChatTurnAccepted | AlreadyAnswered;
 }
 
 /**
@@ -235,13 +251,18 @@ export function conversationTranscriptSource(
   return {
     ...(transport.onStreamRejected ? { onStreamRejected: transport.onStreamRejected } : {}),
     key: `${transport.orgId}:${id}:${transport.getHeaders()[VIEW_AS_HEADER] ?? ""}`,
-    loadPage(after) {
+    async loadPage(after) {
       const query = new URLSearchParams({ limit: String(TRANSCRIPT_PAGE) });
       if (after) query.set("after", after);
-      return readTranscriptPage(
-        transport.request,
-        chatPath(transport, `/sessions/${id}/transcript?${query}`),
-      );
+      try {
+        return await readTranscriptPage(
+          transport.request,
+          chatPath(transport, `/sessions/${id}/transcript?${query}`),
+        );
+      } catch (error) {
+        if (after !== null && refusalCode(error) === "chat_head_moved") return PATH_CHANGED;
+        throw error;
+      }
     },
     streamUrl: (after) =>
       realtimeTranscriptUrl({

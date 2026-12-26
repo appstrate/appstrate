@@ -187,14 +187,11 @@ const LEDGER: Record<ContractMember, LedgerEntry> = {
       "Zod/OpenAPI parity is tied to each module's routes; centralizing these schemas would make the platform import module-private request shapes.",
   },
 
-  // Generic extension: two independent owners (oidc's end-user JWT + module-chat's
-  // process-local loopback bearer) prove the auth pipeline stays module-agnostic.
   authStrategies: {
-    kind: "extension",
-    owners: ["oidc", "module-chat"],
+    kind: "seam",
+    owners: ["oidc"],
     justification:
-      "Auth pipeline (lib/auth-pipeline.ts) must stay module-agnostic; direct import would name oidc. " +
-      "module-chat adds its process-local loopback bearer strategy through the same seam.",
+      "Auth pipeline (lib/auth-pipeline.ts) must stay module-agnostic; direct import would name oidc.",
   },
   betterAuthPlugins: {
     kind: "seam",
@@ -271,16 +268,8 @@ const SERVICE_LEDGER: Record<ServiceMember, NamedLedgerEntry> = {
   logger: { owners: ["module-observability"] },
   http: { owners: ["module-chat", "module-observability"] },
   usage: { owners: ["module-billing"] },
-  inProcess: { owners: ["module-chat"] },
-  resolveChatModel: { owners: ["module-chat"] },
-  recordChatUsage: { owners: ["module-chat"] },
-  resolveChatAttachment: { owners: ["module-chat"] },
-  readChatAttachment: { owners: ["module-chat"] },
-  cleanupSessionFiles: { owners: ["module-chat"] },
-  checkUsageAllowed: { owners: ["module-chat"] },
   reachableSpaces: { owners: ["module-chat"] },
-  transcript: { owners: ["module-chat"] },
-  turnStop: { owners: ["module-chat"] },
+  chatMessages: { owners: ["module-chat"] },
   setFileStorageLimit: { owners: ["module-billing"] },
   audit: { owners: ["module-billing"] },
 };

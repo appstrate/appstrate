@@ -32,10 +32,11 @@ export interface RunUnfolding {
 /**
  * Which lines of a list are unfolded, and what is under them: one read per unfolded tree or
  * conversation. Without `roots` the list is flat: its sub-runs are lines, only messages unfold.
+ * `chat`: the list holds the messages of the reader's chat.
  */
 export function useUnfoldedRuns(
   runs: readonly EnrichedRun[],
-  { roots }: { roots: boolean },
+  { roots, chat }: { roots: boolean; chat?: boolean },
 ): RunUnfolding {
   const [unfolded, setUnfolded] = useState<string[]>([]);
   const isUnfolded = (key: string) => unfolded.includes(key);
@@ -47,7 +48,7 @@ export function useUnfoldedRuns(
   const launchers = open.filter((run) => holds(run).subRuns);
   const talks = open.filter((run) => holds(run).messages);
   const trees = useRunTrees(launchers.map((run) => run.id));
-  const conversations = useRunConversations(talks.map(conversationKey));
+  const conversations = useRunConversations(talks.map(conversationKey), chat);
 
   const messagesBelow = (run: EnrichedRun): MessagesBelow => {
     const read = conversations[talks.indexOf(run)];

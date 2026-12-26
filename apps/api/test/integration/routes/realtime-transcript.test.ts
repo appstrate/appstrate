@@ -19,6 +19,9 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { said, seedMessage } from "../../helpers/message-fixtures.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { runTranscriptRows } from "../../helpers/transcript.ts";
 import { seedAgent, seedEndUser, seedRun, seedSpace } from "../../helpers/seed.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
@@ -33,11 +36,7 @@ const app = getTestApp();
 
 const wait = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const say = (content: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "assistant",
-  parts: [{ type: "text", content }],
-});
+const say = (content: string) => said("assistant", content);
 
 function stream(path: string, ctx: TestContext, headers: Record<string, string> = {}) {
   const separator = path.includes("?") ? "&" : "?";
@@ -370,6 +369,84 @@ describe("GET /api/realtime/transcript", () => {
         { type: "reasoning", content: "hmm" },
         { type: "text", content: "in the conversation" },
       ]);
+    });
+
+    describe("on a path of its own", () => {
+      const request = (path: string, body?: unknown) =>
+        app.request(`/api/orgs/${ctx.orgId}/chat/sessions/${sessionId}${path}`, {
+          method: "PUT",
+          headers: {
+            ...authHeaders(ctx),
+            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      /** Two versions of a second message: the first of them, then the one on screen. */
+      async function twoVersions() {
+        const a = await seedMessage(ctx, null, sessionId, { entries: [said("user", "a")] });
+        const b = await seedMessage(ctx, null, sessionId, {
+          entries: [said("user", "b")],
+          previousRunId: a.id,
+        });
+        const b2 = await seedMessage(ctx, null, sessionId, {
+          entries: [said("user", "b2")],
+          previousRunId: a.id,
+        });
+        return { b, b2 };
+      }
+      const events = { ignoreEvents: ["ping"] };
+
+      it("sends that path alone, then `path_changed`, and closes once another is chosen", async () => {
+        const { b, b2 } = await twoVersions();
+        const res = await stream(`/api/realtime/transcript?chat_session_id=${sessionId}`, ctx);
+        const read = collectSSEEvents(res.body!, Infinity, events);
+        await wait();
+        const moved = await request("/head", { turn_id: b.id, head_turn_id: b2.id });
+        expect(moved.status, await moved.clone().text()).toBe(200);
+        // Resolves: the stream was closed.
+        const frames = await read;
+        expect(frames.map((frame) => frame.event)).toEqual(["entry", "entry", "path_changed"]);
+        expect(frames.slice(0, 2).map((frame) => JSON.parse(frame.data).parts[0].content)).toEqual([
+          "a",
+          "b2",
+        ]);
+        expect(frames[2]!.data).toBe("");
+        await waitUntil("the subscriber to go", async () => activeSubscriberCount() === 0);
+      });
+
+      it("says so at once to a client that comes back with an entry of another path", async () => {
+        const { b } = await twoVersions();
+        const [left] = await runTranscriptRows(b.id);
+        const res = await stream(`/api/realtime/transcript?chat_session_id=${sessionId}`, ctx, {
+          "Last-Event-ID": String(left!.id),
+        });
+        const frames = await collectSSEEvents(res.body!, Infinity, events);
+        expect(frames.map((frame) => frame.event)).toEqual(["path_changed"]);
+      });
+
+      it("goes on when the conversation changes otherwise, a notice the last entry held", async () => {
+        const { b2 } = await twoVersions();
+        const notice = (path: string) =>
+          appendTranscriptEntry(
+            { orgId: ctx.orgId },
+            { chatSessionId: sessionId, turnId: "run_notice_x" },
+            {
+              kind: "step",
+              type: "turn_end",
+              level: "info",
+              data: { finish_reason: "stop", after_turn_id: path },
+            },
+          );
+        await notice(b2.id);
+        const res = await stream(`/api/realtime/transcript?chat_session_id=${sessionId}`, ctx);
+        const read = collectSSEEvents(res.body!, 4, events);
+        await wait();
+        expect((await request("/read")).status).toBe(204);
+        await db.update(chatSessions).set({ title: "Autre" }).where(eq(chatSessions.id, sessionId));
+        await wait();
+        await appendTranscriptEntry({ orgId: ctx.orgId }, { runId: b2.id }, say("encore"));
+        expect((await read).map((frame) => frame.event)).toEqual(Array(4).fill("entry"));
+      });
     });
 
     it("never ends: a conversation's stream stays open", async () => {

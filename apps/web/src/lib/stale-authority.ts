@@ -9,6 +9,9 @@ const ORG_DETAIL_KEY = ["get", "/api/orgs/{orgId}"] as const;
 /** The re-read requests: their own refusal re-reading them would never settle. */
 const AUTHORITY_READ = /^\/api\/(orgs(\/[^/]+)?|spaces)$/;
 
+/** Answers 404 to whoever has no assistant yet, on every first visit to the chat. */
+const ROUTINE_NOT_FOUND = /^\/api\/orgs\/[^/]+\/assistant$/;
+
 /** The problem `code` cannot narrow the trigger and a 404 is routine, hence the window. */
 export const AUTHORITY_REREAD_INTERVAL_MS = 10_000;
 let lastReread = -Infinity;
@@ -64,6 +67,10 @@ export function noteStaleAuthority(request: Request, response: Response): void {
     return;
   }
   if (response.status !== 403 && response.status !== 404) return;
-  if (request.method === "GET" && AUTHORITY_READ.test(new URL(request.url).pathname)) return;
+  if (request.method === "GET") {
+    const { pathname } = new URL(request.url);
+    if (AUTHORITY_READ.test(pathname)) return;
+    if (response.status === 404 && ROUTINE_NOT_FOUND.test(pathname)) return;
+  }
   rereadAuthority();
 }

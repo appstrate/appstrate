@@ -7,7 +7,7 @@ import {
   providedByMembers,
   turnErrorState as turnErrorStateOf,
 } from "../src/ui/turn-error-state.ts";
-import { classifyClientTurnError } from "../src/turn-error.ts";
+import { classifyClientTurnError } from "@appstrate/shared-types/chat/turn-error";
 import { convertChatMessage, type ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
@@ -294,16 +294,25 @@ describe("turnErrorState", () => {
     expect(turnErrorState(turn({ finish_reason: "deadline" }), t, member, true)).toBeNull();
   });
 
-  it("reads a pre-stream 429 as rate limiting, whatever its code", () => {
-    // The route rate limit and the chat capacity cap both answer 429 before the
-    // stream opens: waiting clears either, so it keeps its Retry.
-    for (const code of ["rate_limited", "chat_capacity"]) {
-      expect(turnErrorState(failed(problem({ status: 429, code })), t, manager, true)).toEqual({
-        text: "turn.error.rateLimited",
-        retryable: true,
-        requestId: undefined,
-      });
-    }
+  it("reads a pre-stream 429 as rate limiting", () => {
+    // The route's rate limit answers 429 before the stream opens: waiting clears it.
+    const refusal = failed(problem({ status: 429, code: "rate_limited" }));
+    expect(turnErrorState(refusal, t, manager, true)).toEqual({
+      text: "turn.error.rateLimited",
+      retryable: true,
+      requestId: undefined,
+    });
+  });
+
+  it.each([
+    [429, "chat_capacity"],
+    [409, "chat_head_moved"],
+  ])("reads a %i %s by its own sentence, with a retry", (status, code) => {
+    expect(turnErrorState(failed(problem({ status, code })), t, manager, true)).toEqual({
+      text: `common:apiError.${code}`,
+      retryable: true,
+      requestId: undefined,
+    });
   });
 
   /** A refusal as rendered: no retry, no request id. */
@@ -372,7 +381,7 @@ describe("turnErrorState", () => {
   });
 
   it("names an organization being deleted, with no retry", () => {
-    // The 409 `usageRejectionResponse` answers once the org's deletion is reserved.
+    // The 409 of a send once the org's deletion is reserved.
     const deleting = failed(problem({ status: 409, code: "org_deleting" }));
     expect(turnErrorState(deleting, t, manager, true)).toEqual(refused("turn.error.orgDeleting"));
   });

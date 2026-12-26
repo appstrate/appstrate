@@ -47,7 +47,7 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { getApiKeyAllowedScopes } from "../../../src/lib/permissions.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
@@ -767,8 +767,7 @@ describe("a block at either level blocks a member's own connection", () => {
 
   it("holds the organization's block for a conversation limited to a space, whatever it holds", async () => {
     await patch(INTEGRATION, { block_user_connections: true });
-    const limited = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const limited = messageHeaders(ctx, ctx.orgId, {
       permissions: ["integrations:read", "integrations:connect", "org-integrations:configure"],
       spaceIds: [ctx.defaultSpaceId],
     });

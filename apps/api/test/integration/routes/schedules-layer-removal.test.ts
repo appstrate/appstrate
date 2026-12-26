@@ -55,6 +55,7 @@ import {
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
 import { createSchedule, loadSchedule, updateSchedule } from "../../../src/services/scheduler.ts";
 import { AGENT_PACKAGES_BUCKET } from "../../../src/services/package-storage-keys.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -916,6 +917,7 @@ describe("removing the layer that names a schedule's connection set", () => {
 
       await expect(
         createSchedule(
+          PLATFORM_WRITER,
           { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
           AGENT,
           { type: "user", id: ctx.user.id },
@@ -1137,7 +1139,7 @@ describe("removing the layer that names a schedule's connection set", () => {
         // Held on the schedule's row: both removals stop at their lock, their delete behind them.
         await holder.sql`BEGIN`;
         await holder.sql`SELECT id FROM package_schedules WHERE id = ${schedule.id} FOR UPDATE`;
-        const pinRemoval = deletePin(scope, AGENT, INTEGRATION, ctx.user.id);
+        const pinRemoval = deletePin(PLATFORM_WRITER, scope, AGENT, INTEGRATION, ctx.user.id);
         const defaultRemoval = deleteSpaceDefault(scope, INTEGRATION);
         removals.push(pinRemoval, defaultRemoval);
 
@@ -1269,10 +1271,11 @@ describe("removing the layer that names a schedule's connection set", () => {
 
     it("a create judged under a floor removed before it stores is refused, and stores nothing", async () => {
       const judgedGovernance = await judgedUnderPin();
-      await deletePin(scope(), AGENT, INTEGRATION, null);
+      await deletePin(PLATFORM_WRITER, scope(), AGENT, INTEGRATION, null);
 
       await expect(
         createSchedule(
+          PLATFORM_WRITER,
           scope(),
           AGENT,
           { type: "user", id: ctx.user.id },
@@ -1292,10 +1295,11 @@ describe("removing the layer that names a schedule's connection set", () => {
       const seeded = await armedSchedule();
       const judged = (await loadSchedule(seeded.id, scope()))!;
       const judgedGovernance = await judgedUnderPin();
-      await deletePin(scope(), AGENT, INTEGRATION, null);
+      await deletePin(PLATFORM_WRITER, scope(), AGENT, INTEGRATION, null);
 
       await expect(
         updateSchedule(
+          PLATFORM_WRITER,
           scope(),
           judged,
           { connectionOverrides: narrowing, judgedGovernance },
@@ -1314,6 +1318,7 @@ describe("removing the layer that names a schedule's connection set", () => {
       const judgedGovernance = await judgedUnderPin();
 
       const created = await createSchedule(
+        PLATFORM_WRITER,
         scope(),
         AGENT,
         { type: "user", id: ctx.user.id },
@@ -1379,7 +1384,7 @@ describe("removing the layer that names a schedule's connection set", () => {
       await ownPin([await sharedConnection()]);
       return readScheduleGovernance(ctx.defaultSpaceId, AGENT, ctx.user.id);
     }
-    const removeOwnPin = () => deletePin(scope(), AGENT, INTEGRATION, ctx.user.id);
+    const removeOwnPin = () => deletePin(PLATFORM_WRITER, scope(), AGENT, INTEGRATION, ctx.user.id);
 
     // The member pin is in the fingerprint, and an armed write re-checks it with no override
     // stored (both fail without the member pin's layer and the re-check of every armed write).
@@ -1389,6 +1394,7 @@ describe("removing the layer that names a schedule's connection set", () => {
 
       await expect(
         createSchedule(
+          PLATFORM_WRITER,
           scope(),
           AGENT,
           { type: "user", id: ctx.user.id },
@@ -1406,7 +1412,14 @@ describe("removing the layer that names a schedule's connection set", () => {
       await removeOwnPin();
 
       await expect(
-        updateSchedule(scope(), judged, { enabled: true, judgedGovernance }, null, undefined),
+        updateSchedule(
+          PLATFORM_WRITER,
+          scope(),
+          judged,
+          { enabled: true, judgedGovernance },
+          null,
+          undefined,
+        ),
       ).rejects.toMatchObject(refusedAsChanged);
       expect(await rowOf(seeded.id)).toMatchObject({
         enabled: false,
@@ -1420,9 +1433,10 @@ describe("removing the layer that names a schedule's connection set", () => {
       const seeded = await armedSchedule({ enabled: false, nextRunAt: null });
       const judged = (await loadSchedule(seeded.id, scope()))!;
       const judgedGovernance = await judgedUnderPin();
-      await deletePin(scope(), AGENT, INTEGRATION, null);
+      await deletePin(PLATFORM_WRITER, scope(), AGENT, INTEGRATION, null);
 
       const updated = await updateSchedule(
+        PLATFORM_WRITER,
         scope(),
         judged,
         { connectionOverrides: narrowing, judgedGovernance },
