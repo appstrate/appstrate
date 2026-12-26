@@ -11,6 +11,7 @@ import {
   openTranscriptLive,
   requestTranscriptSnapshot,
   subscribeTranscriptLive,
+  type TranscriptLiveHost,
 } from "../../../src/services/transcript-live.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 
@@ -35,29 +36,50 @@ describe("the live side of a turn", () => {
 
   const text = (delta: string) => ({ type: "text" as const, index: 0, delta });
 
+  const ENTRY = {
+    kind: "message" as const,
+    role: "assistant" as const,
+    parts: [{ type: "text" as const, content: "stored" }],
+  };
+
+  /** Hands `host`'s message to a store that answers once `answered`; `key` is the one it got. */
+  function hand(host: TranscriptLiveHost) {
+    const store = Promise.withResolvers<void>();
+    let key: string | undefined;
+    const stored = host.storeMessage(ENTRY, (keyed) => {
+      key = keyed.message;
+      return store.promise;
+    });
+    const answered = () => {
+      store.resolve();
+      return stored;
+    };
+    return { key: key!, answered };
+  }
+
   it("sends the next message once every one before it is settled, what it holds first", async () => {
     const { frames, published, stop } = await subscribe();
     const host = await openTranscriptLive(owner, "turn");
 
     host.delta(text("one"));
-    const first = host.endMessage();
+    const first = hand(host);
     host.delta(text("two"));
-    const second = host.endMessage();
+    const second = hand(host);
     host.delta(text("th"));
-    host.settled(first);
+    await first.answered();
     host.delta(text("re"));
-    host.settled(second);
+    await second.answered();
     host.delta(text("e"));
-    const third = host.endMessage();
-    host.settled(third);
+    const third = hand(host);
+    await third.answered();
 
-    expect(await published(third)).toEqual([
-      ["delta", first, 1],
-      ["settled", first, 0],
-      ["settled", second, 0],
-      ["partial", third, 2],
-      ["delta", third, 3],
-      ["settled", third, 0],
+    expect(await published(third.key)).toEqual([
+      ["delta", first.key, 1],
+      ["settled", first.key, 0],
+      ["settled", second.key, 0],
+      ["partial", third.key, 2],
+      ["delta", third.key, 3],
+      ["settled", third.key, 0],
     ]);
     expect(frames[3]!.data).toMatchObject({ parts: [{ type: "text", content: "thre" }] });
     await host.close();
@@ -68,16 +90,16 @@ describe("the live side of a turn", () => {
     const { published, stop } = await subscribe();
     const host = await openTranscriptLive(owner, "turn");
 
-    const silent = host.endMessage();
+    const silent = hand(host);
     host.delta(text("next"));
-    host.settled(silent);
-    const next = host.endMessage();
-    host.settled(next);
+    await silent.answered();
+    const next = hand(host);
+    await next.answered();
 
-    expect(await published(next)).toEqual([
-      ["settled", silent, 0],
-      ["partial", next, 1],
-      ["settled", next, 0],
+    expect(await published(next.key)).toEqual([
+      ["settled", silent.key, 0],
+      ["partial", next.key, 1],
+      ["settled", next.key, 0],
     ]);
     await host.close();
     await stop();
@@ -90,23 +112,68 @@ describe("the live side of a turn", () => {
     const witness = await openTranscriptLive(owner, "witness");
     witness.delta(text("here"));
 
-    const first = host.endMessage();
+    const first = hand(host);
     host.delta(text("next"));
     await requestTranscriptSnapshot(owner);
     await waitUntil("the witness's answer", async () =>
       frames.some(({ event }) => event === "partial"),
     );
-    host.settled(first);
-    const next = host.endMessage();
-    host.settled(next);
+    await first.answered();
+    const next = hand(host);
+    await next.answered();
 
-    const ofHost = (await published(next)).filter(([, key]) => key === first || key === next);
+    const ofHost = (await published(next.key)).filter(
+      ([, key]) => key === first.key || key === next.key,
+    );
     expect(ofHost).toEqual([
-      ["settled", first, 0],
-      ["partial", next, 1],
-      ["settled", next, 0],
+      ["settled", first.key, 0],
+      ["partial", next.key, 1],
+      ["settled", next.key, 0],
     ]);
     await witness.close();
+    await host.close();
+    await stop();
+  });
+
+  it("stores the entry under the key its pieces streamed under, and answers as the store does", async () => {
+    const { frames, published, stop } = await subscribe();
+    const host = await openTranscriptLive(owner, "turn");
+
+    host.delta(text("stored"));
+    const keyed = await host.storeMessage(ENTRY, async (entry) => entry);
+
+    expect(await published(keyed.message!)).toEqual([
+      ["delta", keyed.message!, 1],
+      ["settled", keyed.message!, 0],
+    ]);
+    expect(frames).toHaveLength(2);
+    expect(keyed).toEqual({ ...ENTRY, message: keyed.message! });
+    expect(ENTRY).not.toHaveProperty("message");
+    await host.close();
+    await stop();
+  });
+
+  it("settles a message the store refused, whose refusal reaches the caller", async () => {
+    const { published, stop } = await subscribe();
+    const host = await openTranscriptLive(owner, "turn");
+    let refused = "";
+
+    host.delta(text("lost"));
+    const stored = host.storeMessage(ENTRY, async (entry) => {
+      refused = entry.message!;
+      throw new Error("store down");
+    });
+    host.delta(text("next"));
+    await expect(stored).rejects.toThrow("store down");
+    const next = hand(host);
+    await next.answered();
+
+    expect(await published(next.key)).toEqual([
+      ["delta", refused, 1],
+      ["settled", refused, 0],
+      ["partial", next.key, 1],
+      ["settled", next.key, 0],
+    ]);
     await host.close();
     await stop();
   });

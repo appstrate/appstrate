@@ -416,8 +416,12 @@ describe("the platform tools of a message", () => {
       await expect(createSpace("After")).rejects.toThrow("no longer active");
       expect(await spaceNames()).not.toContain("After");
       const launch = built.tool("start_run").execute("call_2", {
-        ...{ kind: "agent", scope, name, wait: 0 },
-        ...{ space_id: owner.defaultSpaceId, answer_to: "you" },
+        kind: "agent",
+        scope,
+        name,
+        wait: 0,
+        space_id: owner.defaultSpaceId,
+        answer_to: "you",
       });
       await expect(launch).rejects.toThrow("no longer active");
     } finally {

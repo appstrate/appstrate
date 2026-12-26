@@ -61,8 +61,7 @@ import {
 import { bounded } from "../../lib/bounded.ts";
 import { logger } from "../../lib/logger.ts";
 import { actorFromIds } from "../../lib/actor.ts";
-import { registerHostedRun } from "../run-tracker.ts";
-import { startRunHeartbeat } from "../run-heartbeat.ts";
+import { hostRun, type StartHeartbeat } from "../run-loop/hosted-run.ts";
 import { acquireRunSeat, runGateStats, type RunSeat } from "../run-loop/run-gate.ts";
 import { bindLoopModel, loopModelOptions, type ModelTokenDeps } from "../run-loop/loop-model.ts";
 import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
@@ -164,7 +163,7 @@ export interface InProcessRunDeps extends ModelTokenDeps {
   /** How long a workspace request answered `workspace_busy` is resent (`openSandboxSession`'s default otherwise). */
   workspaceBusyRetryMs?: number;
   /** The loop's heartbeat pump (`startRunHeartbeat` otherwise). */
-  startHeartbeat?: (runId: string) => { stop(): void };
+  startHeartbeat?: StartHeartbeat;
 }
 
 interface InProcessRunInput {
@@ -303,10 +302,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   if (input.signal.aborted) return stopped;
   input.signal.addEventListener("abort", forward, { once: true });
 
-  const unregister = registerHostedRun(runId);
+  const hosted = hostRun(runId, deps.startHeartbeat);
   const owner: LargeResultOwner = { orgId, spaceId, kind: "run", id: runId };
   let seat: RunSeat | undefined;
-  let heartbeat: { stop(): void } | undefined;
   let sources: Pick<RunToolSources, "required" | "close"> | undefined;
   // The run's sandbox while it starts or runs, its own or a shared one: released before the run.
   let sandbox: { opening: Promise<SandboxSession>; release: () => Promise<void> } | undefined;
@@ -389,7 +387,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // sidecar journaled are drained next, still before the terminal: the platform takes them
     // only from a `running` run. The loop's own terminal then closes the sink: the pump stops
     // just before, so a tick landing between the two does not read the closed sink as a run
-    // finalised elsewhere.
+    // finalised elsewhere. A beat still being written is not waited for: it writes to an open
+    // sink or not at all.
     const sink = {
       ...opened,
       async finalize(result: TerminalRunResult) {
@@ -419,14 +418,14 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           // Bounded, and it never rejects: a failed drain does not hold the terminal back.
           await openedSandbox?.flushCalls();
           if (loop.signal.aborted) return;
-          heartbeat?.stop();
+          void hosted.quiet();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
         } finally {
-          heartbeat?.stop();
+          void hosted.quiet();
         }
       },
     };
-    heartbeat = (deps.startHeartbeat ?? startRunHeartbeat)(runId);
+    hosted.beat();
     safetyNet = setTimeout(() => expire(plan.timeout), plan.timeout * 1000 + bootGraceMs);
 
     const specs = plan.integrations ?? [];
@@ -729,7 +728,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     });
     clearTimeout(safetyNet);
     clearTimeout(deadline);
-    heartbeat?.stop();
+    void hosted.quiet();
     // Ends what may still be open under the loop's signal (a tool call, a remote session).
     if (!loop.signal.aborted) loop.abort();
     await sources?.close().catch((err) => {
@@ -748,6 +747,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     largeResults.dispose(owner);
     children?.close();
     releaseTreeScope?.();
-    unregister();
+    hosted.release();
   }
 }

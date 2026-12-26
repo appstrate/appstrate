@@ -2499,11 +2499,8 @@ describe("runMessageLoop against a stub provider", () => {
         },
         live: {
           delta: () => calls.push("delta"),
-          endMessage: () => {
-            calls.push("endMessage");
-            return "live_1";
-          },
-          settled: (key) => calls.push(`settled:${key}`),
+          storeMessage: (entry, store) =>
+            store({ ...entry, message: "live_1" }).finally(() => calls.push("settled:live_1")),
           close: async () => {
             calls.push("close");
           },
@@ -2521,8 +2518,7 @@ describe("runMessageLoop against a stub provider", () => {
         ...base,
         live: {
           delta: () => {},
-          endMessage: () => "live_key",
-          settled: () => {},
+          storeMessage: (entry, store) => store({ ...entry, message: "live_key" }),
           close: async () => {},
         },
       }),
@@ -2530,6 +2526,13 @@ describe("runMessageLoop against a stub provider", () => {
     const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
     expect(assistant.length).toBeGreaterThan(0);
     for (const entry of assistant) expect(entry).toMatchObject({ message: "live_key" });
+  }, 30_000);
+
+  it("stores the assistant entry unstamped when nothing streams", async () => {
+    const { entries } = await runTurn();
+    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
+    expect(assistant.length).toBeGreaterThan(0);
+    for (const entry of assistant) expect(entry).not.toHaveProperty("message");
   }, 30_000);
 
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {

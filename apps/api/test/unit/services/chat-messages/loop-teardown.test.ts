@@ -291,8 +291,7 @@ describe("message loop teardown", () => {
             },
             live: {
               delta: () => {},
-              endMessage: () => "live_1",
-              settled: () => {},
+              storeMessage: (entry, store) => store({ ...entry, message: "live_1" }),
               close: async () => {
                 order.push("close");
               },

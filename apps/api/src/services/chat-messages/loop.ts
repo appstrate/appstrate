@@ -348,16 +348,10 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         part.type === "text" && part.content ? [part.content] : [],
       );
       if (text.length) answerText = text.join("\n\n");
-      // The stored message carries the key its pieces streamed under: it replaces them.
-      const key = sink.live?.endMessage();
-      const keyed = key ? { ...entry, message: key } : entry;
-      try {
-        // A promise until the platform says how its calls are shown: the message keeps its place.
-        return await append(mcpTools ? presentedCalls(keyed, mcpTools.callPresentations) : keyed);
-      } finally {
-        // Stored or not: a failed write must not keep a bubble no entry will replace.
-        if (key) sink.live?.settled(key);
-      }
+      // A promise until the platform says how its calls are shown: the message keeps its place.
+      const storeAnswer = (answer: typeof entry) =>
+        append(mcpTools ? presentedCalls(answer, mcpTools.callPresentations) : answer);
+      return sink.live ? sink.live.storeMessage(entry, storeAnswer) : storeAnswer(entry);
     }
     if (entry.kind === "message" && entry.role === "tool") {
       const callId = entry.parts[0]?.id;
