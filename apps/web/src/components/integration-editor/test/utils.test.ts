@@ -625,9 +625,11 @@ describe("integration-editor delivery placement", () => {
       value: "{$credential.api_key}",
     });
     expect(placeDelivery(inQuery, "header")).toEqual(start);
-    const key = changeAuthType(changeAuthType({ ...start, type: "custom" }, "oauth2"), "api_key");
-    expect(key.deliveryName).toBe("X-Api-Key");
-    expect(placeDelivery(key, "query")).toMatchObject({ deliveryName: "api_key" });
+    const oauth2 = getAuths(keyed({ in: "header", name: "Authorization" }, "oauth2"))[0]!;
+    expect(placeDelivery(changeAuthType(oauth2, "api_key"), "query")).toMatchObject({
+      deliveryName: "api_key",
+      deliveryPrefix: "",
+    });
   });
 
   it("shows the prefix the platform sends for a header that declares none, and writes none", () => {
@@ -685,7 +687,7 @@ describe("integration-editor delivery on a type switch", () => {
       prefix: "Bearer ",
       value: "{$credential.access_token}",
     },
-    api_key: { in: "header", name: "X-Api-Key", value: API_KEY },
+    api_key: { in: "header", name: "Authorization", prefix: "Bearer ", value: API_KEY },
     basic: {
       in: "header",
       name: "Authorization",
@@ -704,6 +706,14 @@ describe("integration-editor delivery on a type switch", () => {
       });
     }
   }
+
+  it("starts an API key as a new method does", () => {
+    const { deliveryName: name, deliveryPrefix: prefix, deliveryValue: value } = emptyAuth("a");
+    expect(started.api_key).toEqual({ in: "header", name, prefix, value });
+    expect((defaultIntegrationManifest().auths as any).primary.delivery.http).toEqual(
+      started.api_key,
+    );
+  });
 
   it("restarts the delivery of an integration the editor has just created", () => {
     expect(switched(defaultIntegrationManifest(), "oauth2").delivery.http).toEqual(started.oauth2);
@@ -770,8 +780,8 @@ describe("integration-editor delivery on a type switch", () => {
 
   it("restarts the prefix with a default header, whatever its case and its scheme", () => {
     for (const http of [
-      { ...started.api_key, name: "X-API-Key" },
-      { ...started.api_key, name: "Authorization", prefix: "Token " },
+      { in: "header", name: "X-API-Key", value: API_KEY },
+      { ...started.api_key, prefix: "Token " },
     ]) {
       expect(switched(authOf(http), "oauth2").delivery.http).toEqual(started.oauth2);
       expect(switched(authOf(http), "basic").delivery.http).toEqual(started.basic);
@@ -803,9 +813,9 @@ describe("integration-editor delivery on a type switch", () => {
       expect(written).toEqual({ ...manifest.auths.primary, type });
       expect(switched(manifest, "mtls", type)).toEqual(written);
     }
-    const bearer = { ...started.oauth2, value: API_KEY };
-    const custom = authOf(bearer, { type: "custom" });
-    expect(switched(custom, "api_key").delivery.http).toEqual(bearer);
+    const key = { in: "header", name: "X-Api-Key", value: API_KEY };
+    const custom = authOf(key, { type: "custom" });
+    expect(switched(custom, "api_key").delivery.http).toEqual(key);
   });
 
   it("keeps a value the author wrote and names what the new type does not hold", () => {

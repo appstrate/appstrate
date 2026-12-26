@@ -380,21 +380,11 @@ const DELIVERY_START: Record<
   query: { deliveryName: "api_key", deliveryPrefix: "" },
 };
 
-/** Whether `a` names a header some type starts from, not one of its author's. */
-const namesDefaultHeader = (a: AuthState) =>
-  a.deliveryPlacement === "header" &&
-  Object.values(AUTH_TYPE_HTTP_DEFAULTS).some(
-    ({ name }) => name.toLowerCase() === a.deliveryName.toLowerCase(),
-  );
-
 /** `a` delivered in `placement`; a name and prefix left as they started follow it. */
 export function placeDelivery(a: AuthState, placement: HttpDeliveryPlacement): AuthState {
-  const { deliveryName, deliveryPrefix } = DELIVERY_START.query;
+  const start = Object.entries(DELIVERY_START).find(([from]) => from === a.deliveryPlacement)?.[1];
   const untouched =
-    namesDefaultHeader(a) ||
-    (a.deliveryPlacement === "query" &&
-      a.deliveryName === deliveryName &&
-      a.deliveryPrefix === deliveryPrefix);
+    start?.deliveryName === a.deliveryName && start.deliveryPrefix === a.deliveryPrefix;
   return { ...a, deliveryPlacement: placement, ...(untouched ? DELIVERY_START[placement] : {}) };
 }
 
@@ -424,6 +414,13 @@ export function unstoredDeliveryFields(a: AuthState): string[] {
   return held ? credentialTemplateRefs(a.deliveryValue).filter((f) => !held.includes(f)) : [];
 }
 
+/** Whether `a` names a header the platform gives some type, not one of its author's. */
+const namesDefaultHeader = (a: AuthState) =>
+  a.deliveryPlacement === "header" &&
+  Object.values(AUTH_TYPE_HTTP_DEFAULTS).some(
+    ({ name }) => name.toLowerCase() === a.deliveryName.toLowerCase(),
+  );
+
 /**
  * `a` as a `type` auth. A type it already had comes back as it was left, and a delivery that works
  * there is kept whole. Otherwise a default header or value follows the type, and the author's own
@@ -443,6 +440,11 @@ export function changeAuthType(a: AuthState, type: AuthType): AuthState {
     );
   if (placed && !replaced && unstoredDeliveryFields(next).length === 0) return next;
 
+  // An API key starts as it does in a new method, not in the platform's `X-Api-Key`.
+  const header =
+    type === "api_key"
+      ? DELIVERY_START.header
+      : { deliveryName: start.name, deliveryPrefix: start.prefix };
   const deliveryValue = replaced ? start.valueFrom.template : a.deliveryValue;
   const named = credentialTemplateRefs([deliveryValue, ...a.authorizedUris].join(" "));
   const dropped = credentialTemplateRefs(a.deliveryValue).filter((f) => !named.includes(f));
@@ -453,9 +455,7 @@ export function changeAuthType(a: AuthState, type: AuthType): AuthState {
   return changeCredentialFields(
     {
       ...next,
-      ...(placed && !namesDefaultHeader(a)
-        ? {}
-        : { deliveryPlacement: "header", deliveryName: start.name, deliveryPrefix: start.prefix }),
+      ...(placed && !namesDefaultHeader(a) ? {} : { deliveryPlacement: "header", ...header }),
       deliveryValue,
       deliveryEncoding: start.valueFrom.encoding ?? "",
     },
