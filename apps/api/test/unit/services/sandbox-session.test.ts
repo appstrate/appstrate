@@ -7,7 +7,12 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { ProtocolError, withToolIntegration, type Tool } from "@appstrate/mcp-transport";
+import {
+  ProtocolError,
+  withConnectionParam,
+  withToolIntegration,
+  type Tool,
+} from "@appstrate/mcp-transport";
 import {
   CALL_JOURNAL_DRAIN_DEADLINE_MS,
   OBSERVED_TOOLS_MAX_BYTES,
@@ -102,7 +107,7 @@ function open(
   {
     timeout = 60,
     ...extra
-  }: Pick<OpenSandboxSessionInput, "workspaceBusyRetryMs"> & {
+  }: Partial<Pick<OpenSandboxSessionInput, "workspaceBusyRetryMs" | "specs">> & {
     timeout?: number;
   } = {},
 ): { fake: FakeSandbox; opening: Promise<SandboxSession> } {
@@ -1198,6 +1203,53 @@ describe("a local source whose run stops while its sandbox starts", () => {
     await opening.catch(() => {});
     expect(fake.stops).toEqual([RUN_ID]);
   });
+});
+
+describe("a local source of an integration bound to several connections", () => {
+  const boundTo = (label: string): IntegrationSpawnSpec => ({
+    ...SPEC,
+    connection: { id: `conn-${label}`, label, accountId: null },
+  });
+  const specs = [boundTo("work"), boundTo("home")];
+  const routes = new Map(specs.map((s) => [s.connection!.label, s.connection!]));
+
+  it.each<[string, Tool["inputSchema"]]>([
+    ["requires no argument", { type: "object", properties: {} }],
+    [
+      "requires one",
+      { type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"] },
+    ],
+  ])(
+    "gives back the schema of a tool that %s, and names its connection",
+    async (_, inputSchema) => {
+      // The sidecar serves several connections of one integration: it adds its own selector.
+      const served = withConnectionParam({ name: "exec", inputSchema }, routes);
+      const { fake, opening } = open(
+        { definitions: { [LOCAL]: { exec: { inputSchema: served.inputSchema } } } },
+        {},
+        undefined,
+        { specs },
+      );
+      const source = localToolSource({
+        spec: specs[1]!,
+        run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
+        required: false,
+        refuseStart: () => null,
+        session: opening,
+        snapshot: null,
+        signal: new AbortController().signal,
+        readinessDeadlineMs: 2_000,
+        onLost: () => {},
+      });
+
+      const [exec] = await source.ready;
+      expect(exec!.descriptor.inputSchema).toEqual(inputSchema);
+      await source.call("shell__exec", { cmd: "ls" });
+      expect(fake.calls).toEqual([
+        { name: "shell__exec", args: { cmd: "ls", connection: "home" } },
+      ]);
+    },
+  );
 });
 
 describe("what a local source announces of its sidecar's report", () => {

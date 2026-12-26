@@ -90,13 +90,14 @@ export function localToolSource(input: {
     if (connection === null || !properties || !(CONNECTION_PARAM in properties)) return tool;
     selects = true;
     const { [CONNECTION_PARAM]: _selector, ...rest } = properties;
-    const required = (tool.inputSchema.required ?? []).filter((n) => n !== CONNECTION_PARAM);
+    const { required = [], ...schema } = tool.inputSchema;
+    const kept = required.filter((n) => n !== CONNECTION_PARAM);
     return {
       ...tool,
       inputSchema: {
-        ...tool.inputSchema,
+        ...schema,
         properties: rest,
-        ...(required.length > 0 ? { required } : {}),
+        ...(kept.length > 0 ? { required: kept } : {}),
       },
     };
   };
