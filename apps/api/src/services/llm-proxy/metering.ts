@@ -777,11 +777,10 @@ export async function forwardMeteredResponse(
     });
 
   // Upstream errors: never meter (no tokens produced). No swap → forwarded
-  // verbatim, at a status a response can carry. With a swap the error body is
-  // free-form prose that can name the backing anywhere (model id, hostname,
-  // provider vocabulary), so it is never forwarded — a synthetic neutral
-  // envelope replaces it (whitelist by construction); the upstream detail stays
-  // in server logs only.
+  // verbatim. With a swap the error body is free-form prose that can name the
+  // backing anywhere (model id, hostname, provider vocabulary), so it is never
+  // forwarded — a synthetic neutral envelope replaces it (whitelist by
+  // construction); the upstream detail stays in server logs only.
   if (!upstream.ok) {
     const errorBody = await upstream.text();
     const logFields = {
