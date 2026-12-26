@@ -474,10 +474,14 @@ describe("a question", () => {
     const unknown = { ...settled, answered_by_run_id: null };
     const transcripts = { run_1: ASKS };
     const elsewhere = await view([asking(unknown)], { transcripts });
-    expect(elsewhere.said()).toMatch(/Quel format \?.*Dans un run que vous ne pouvez pas lire$/);
+    expect(elsewhere.said()).toMatch(
+      /Quel format \?.*Répondu dans un run que vous ne pouvez pas lire$/,
+    );
     // Only the chat answers the assistant.
     const assistant = await view([asking({ ...unknown, of_assistant: true })], { transcripts });
-    expect(assistant.said()).toMatch(/Quel format \?.*Dans une conversation avec l’assistant$/);
+    expect(assistant.said()).toMatch(
+      /Quel format \?.*Répondu dans une conversation avec l’assistant$/,
+    );
   });
 
   it("gives who is expected the form, and tells anyone else who that is", async () => {
