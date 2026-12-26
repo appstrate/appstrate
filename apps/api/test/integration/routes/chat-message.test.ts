@@ -16,6 +16,7 @@ import {
   transcriptEntries,
 } from "@appstrate/db/schema";
 import type { AppstrateModule, BeforeUsageParams, UsageRejection } from "@appstrate/core/module";
+import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
@@ -33,7 +34,7 @@ import {
 } from "../../helpers/chat.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createOrgModel, waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { PNG, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
   seedModelConfigFor,
   seedOrgModelProviderOAuth,
@@ -173,6 +174,36 @@ describe("a message of the chat", () => {
         `[Attached file: notes.txt — appfile://${file!.id} — text/plain, 4 B]`,
       );
     }
+  });
+
+  it("shows an image again by `read` once its pixels have left the request", async () => {
+    // As large as a request and `read` carry.
+    const image = Buffer.concat([PNG, Buffer.alloc(RESOURCE_BLOB_MAX_BYTES - PNG.length)]);
+    const { message } = await fileMessage(ctx, "Regarde", {
+      name: "plan.png",
+      text: image,
+      mime: "image/png",
+    });
+    const id = chat.newId();
+    let uri = "";
+    const { requests } = script(({ messages }) =>
+      messages.at(-1)!.role === "user" && textOf(messages.at(-1)).endsWith("Regarde encore")
+        ? { name: "read", arguments: { uri } }
+        : "Vu.",
+    );
+    await chat.open(id, { message });
+    const [file] = await db.select().from(files).where(eq(files.chatSessionId, id));
+    uri = `appfile://${file!.id}`;
+    for (const words of ["un", "deux", "Regarde encore"]) await chat.say(id, words);
+
+    const pixels = image.toString("base64");
+    const carried = requests.map(({ messages }) => JSON.stringify(messages).includes(pixels));
+    // The message and the two after it, then the fourth: before `read`, and with what it returned.
+    expect(carried).toEqual([true, true, true, false, true]);
+    const lines = requests.map(({ messages }) => textOf(messages[1]));
+    const attached = `[Attached file: plan.png — ${uri} — image/png, 700 KB`;
+    for (const line of lines.slice(0, 3)) expect(line).toContain(`${attached}]`);
+    for (const line of lines.slice(3)) expect(line).toContain(`${attached} — not in this request`);
   });
 
   it("is stored whole, however long, and read whole by the model", async () => {

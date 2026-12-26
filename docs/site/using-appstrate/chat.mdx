@@ -123,7 +123,7 @@ The conversation shows each run on one line with its status, then the files it p
 **What the model receives.** Text files and images go to the model. A model declared without vision gets no image and no PDF. PDFs are read natively by the OpenAI, Anthropic, Google Gemini (Preview) and OpenAI-compatible Chat Completions APIs. The Mistral Conversations adapter cannot send PDFs.
 
 - One message sends at most 4 images and 4 PDFs, and one turn at most 700 KiB of PDFs.
-- Images are sent again for your three most recent messages. A PDF is sent only on the turn it is attached or read.
+- Images are sent again for your three most recent messages. After that, the assistant opens an image of up to 700 KiB again when it needs to (Preview). A PDF is sent only on the turn it is attached or read.
 - The text of a text file is part of the conversation until a summary replaces it.
 
 When a file is not sent, its chip says so. The assistant still gets a reference it can open with a run. If a model provider refuses a request that carries a file, the chat retries without the file, at most twice.
