@@ -10,7 +10,6 @@ import { pendingQuestion } from "../pending-question.ts";
 type Question = NonNullable<EnrichedRun["question"]>;
 const QUESTION: Question = {
   asked: { call_id: "c1", questions: [{ question: "Quel format ?" }] },
-  answered: false,
   awaiting: "user",
   can_answer: false,
   can_abandon: false,
@@ -29,7 +28,7 @@ describe("pendingQuestion", () => {
   it("is nothing once answered, abandoned, or while the detail is not read", () => {
     const answer = { can_answer: true };
     expect(read(waiting(answer))).toBe("answer");
-    expect(read(waiting({ answered: true, awaiting: null }))).toBeNull();
+    expect(read(waiting({ awaiting: null }, { answered: true }))).toBeNull();
     expect(read(waiting(answer, { status: "cancelled" }))).toBeNull();
     expect(read(makeRun({ status: "input_required", question: null }))).toBeNull();
   });

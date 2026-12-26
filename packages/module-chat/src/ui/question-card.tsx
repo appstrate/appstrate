@@ -269,7 +269,8 @@ function statusOf(
   if (phase === "sending") return t("question.sending");
   if (phase === "closed")
     return t(run ? "question.agentClosed" : "common:apiError.chat_question_closed");
-  if (phase === "answered" && !outcome) return t("question.inConversation");
+  if (phase === "answered" && !outcome)
+    return t(run ? "question.inConversation" : "common:apiError.run_already_answered");
   if (phase !== "answered" || !outcome) return null;
   if ("in_message" in outcome) return t("question.inMessage");
   const said = "skipped" in outcome ? t("question.skipped", { count }) : null;

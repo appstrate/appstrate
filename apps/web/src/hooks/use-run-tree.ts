@@ -19,7 +19,7 @@ export const RUN_TREE_FIELDS = [
   "root_run_id",
   "previous_response_id",
   "previous_run",
-  "answered_by_run_id",
+  "answered",
   "conversation_id",
   "message_session_id",
   "packageId",

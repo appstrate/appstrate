@@ -54,9 +54,10 @@ export interface QuestionState {
   /** How many questions its card asks. */
   count: number;
   /**
-   * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: that
-   * message was stopped or failed, nobody can answer any more. An agent's run is read apart
-   * (`useAwaited`): it may be answered without the card, or abandoned.
+   * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: nobody
+   * can answer any more, that message was stopped or failed, or another followed it. The transcript
+   * does not say that a run was abandoned, or answered elsewhere: an agent's is read apart
+   * (`useAwaited`), one the conversation replies to is told by the refusal of its answer.
    */
   phase: "waiting" | "open" | "sending" | "answered" | "closed";
   outcome?: QuestionOutcome;
@@ -91,7 +92,7 @@ export interface AssistantThreadMessage {
   entries: readonly PublicTranscriptEntry[];
   /** What the model is writing now. */
   live: readonly LiveTranscriptMessage[];
-  /** How the turn ended; `null` while it runs, or for a reply no turn closed. */
+  /** How the turn ended; `null` while it runs, or for a run that is no message, which nothing closes. */
   end: ChatTurnEnd | null;
   /** The reply is still being written. */
   running: boolean;
@@ -297,7 +298,9 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
     if (!reply) return;
     const asked = askedCall(reply.entries);
     const agentQuestions = agentsAsking(reply.entries, launched);
-    const asks = reply.end?.finishReason === "stop" || reply.end?.finishReason === "deadline";
+    // Without an end, a run that is no message, which the conversation goes on from.
+    const ended = reply.end?.finishReason ?? "stop";
+    const asks = ended === "stop" || ended === "deadline";
     const message: AssistantThreadMessage = {
       ...reply,
       role: "assistant",
@@ -331,6 +334,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
     return false;
   };
   for (const entry of entries) {
+    if (reply && reply.turnId !== entry.turn_id) closeReply();
     const answer = answerIn(entry, asking);
     if (answer) {
       const onCard = !("in_message" in answer);
@@ -445,7 +449,14 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
   }
 
   const last = messages[messages.length - 1];
-  const open = last?.role === "assistant" && last.end === null && !last.refused;
+  const lastEntry = entries[entries.length - 1];
+  // Not a run the conversation goes on from, which has no end either: its answer follows it.
+  const open =
+    last?.role === "assistant" &&
+    last.end === null &&
+    !last.refused &&
+    last.turnId === lastEntry?.turn_id &&
+    last.question?.phase !== "sending";
   if (input.running || input.live.length > 0) {
     if (open) {
       messages[messages.length - 1] = {
@@ -457,9 +468,9 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
           ? { agentQuestions: last.agentQuestions.map((asked) => ({ ...asked, phase: "waiting" })) }
           : {}),
       };
-    } else if (last?.role !== "assistant" || last.end !== null) {
+    } else if (last?.role !== "assistant" || !last.refused) {
       // The reply has nothing stored yet: drawn empty, under the id its first entry keeps.
-      const after = last?.role === "user" ? last.id : (entries[entries.length - 1]?.id ?? "start");
+      const after = last?.role === "user" ? last.id : (lastEntry?.id ?? "start");
       messages.push({
         id: `reply:${after}`,
         role: "assistant",

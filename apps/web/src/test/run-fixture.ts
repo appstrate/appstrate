@@ -44,6 +44,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     conversation: null,
     interaction_mode: null,
     question: null,
+    answered: false,
     answered_by_run_id: null,
     ...overrides,
   } as unknown as EnrichedRun;

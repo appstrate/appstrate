@@ -7,7 +7,7 @@
  * else does: the claim of a message stores it (`claim.ts`).
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs } from "@appstrate/db/schema";
@@ -27,7 +27,7 @@ import { firstEntries, headMoved, headOf, onPath, pathTo, turnInFlight } from ".
 const questionClosed = () =>
   conflict(
     "chat_question_closed",
-    "The message that asked this question was stopped or failed: it takes no answer any more.",
+    "This question takes no answer any more: it was abandoned, or the message that asked it was stopped or failed.",
   );
 
 export const noSuchQuestion = () => badAnswer("This message asked no such question.");
@@ -84,18 +84,24 @@ export interface AnsweredQuestion {
 
 /**
  * What became of the question `reply` answers, which is not, or no longer, that of the head: the
- * answer that came first, else the refusal of this one.
+ * answer that came first, else the refusal of this one. A message of the conversation asked it, or a
+ * run its path goes on from.
  */
 export async function answeredBefore(
   { orgId, sessionId }: ConversationRef,
   reply: ChatQuestionReply,
 ): Promise<AnsweredQuestion> {
   const path = pathTo(orgId, headOf(orgId, sessionId));
-  const messageOf = and(eq(runs.orgId, orgId), eq(runs.messageSessionId, sessionId));
   const [asking] = await db
     .select({ status: runs.status, onPath: onPath(runs.id, path) })
     .from(runs)
-    .where(and(eq(runs.id, reply.turn_id), messageOf));
+    .where(
+      and(
+        eq(runs.id, reply.turn_id),
+        eq(runs.orgId, orgId),
+        or(eq(runs.messageSessionId, sessionId), onPath(runs.id, path)),
+      ),
+    );
   if (!asking) throw badAnswer("This conversation has no such message.");
   if (!TERMINAL_RUN_STATUSES.has(asking.status)) throw turnInFlight();
   const question = await questionOf({ orgId }, reply.turn_id);
@@ -105,7 +111,9 @@ export async function answeredBefore(
   const [next] = await db
     .select({ id: runs.id, status: runs.status, opening: firstEntries(1) })
     .from(runs)
-    .where(and(eq(runs.previousRunId, reply.turn_id), messageOf, onPath(runs.id, path)));
+    .where(
+      and(eq(runs.previousRunId, reply.turn_id), eq(runs.orgId, orgId), onPath(runs.id, path)),
+    );
   const answered = recordedOutcome(next?.opening[0]);
   if (next && answered) return { turnId: next.id, answered };
   // Nothing follows it: the message that answered was just taken back, and it is open again.

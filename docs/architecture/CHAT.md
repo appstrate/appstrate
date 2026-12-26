@@ -88,6 +88,7 @@ A run launched by a conversation and not waited for owes it its end (`runs.chat_
 - **The question is open while its message is the head.** The status of its run says that it asked, and keeps saying so once the answer is given: nothing else is stored. A message stopped or failed has another status and leaves its question closed: the model is told that the call has no answer, as for any call cut short.
 - **The next message opens on the answer**, a `tool` entry stored in the transaction that takes the conversation's turn. Of several answers one is stored, and the others are told which (`200`). A plain message is an answer too, and says so in that entry. After an answer given on the card, a `reprompt` step (`question_answered`) closes the request, which must end on words.
 - **The platform opens no message meanwhile.** The runs that end stay owed, and the next message tells them.
+- **A run of the assistant that is no message asks the same way**, launched by hand or on its schedule: a conversation that replies to it ("Replying to a run") shows its card. No `turn_end` closes such a run, and the card is open without one. The transcript does not say that the run was abandoned, or answered from another conversation: the refusal of the answer does, and closes the card.
 - **The question of an agent it launched is another thing**: it is the agent's run that waits, not the conversation ("An agent that asks").
 
 ### Paths

@@ -51,7 +51,7 @@ describe("run-events helpers", () => {
       subRuns: null,
       answered: false,
     });
-    const answered = { id: "run_4", status: "input_required", answered_by_run_id: "run_5" };
+    const answered = { id: "run_4", status: "input_required", answered: true };
     expect(runFactsOf(page(answered).data[0]!).answered).toBe(true);
     // Malformed (a row without its status, no page): a failed read, which leaves what is held as it is.
     expect(() => page({ id: "run_1" })).toThrow();

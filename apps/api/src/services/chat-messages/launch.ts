@@ -43,7 +43,7 @@ import {
 } from "@appstrate/core/transcript";
 import { getEnv } from "@appstrate/env";
 import type { UploadResolution } from "@appstrate/shared-types/chat/attachments";
-import { citedSkills } from "@appstrate/shared-types/chat/message-text";
+import { citedSkills, userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import { conflict, forbidden, invalidRequest } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
@@ -58,8 +58,10 @@ import {
   answerEntry,
   badAnswer,
   checkReply,
+  exchangeWords,
   recordedOutcome,
   selectsAskUser,
+  type Question,
 } from "../run-question.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
@@ -150,8 +152,8 @@ export interface StartedMessage {
   runId: string;
   prompt: TurnPrompt;
   uploads: UploadResolution[];
-  /** The conversation had no title before it. */
-  first: boolean;
+  /** What the person opens a conversation that had no title on; absent, it takes none from this. */
+  titleWords?: string;
   /** Aborted once somebody stopped it. */
   signal: AbortSignal;
   /** What the conversation's title is written with. */
@@ -413,11 +415,12 @@ async function prepareAndStart(
       opened.entry,
       platformPart({ now, timeZone: choices.timeZone }, sections, events, sectionsTold(history)),
     );
-    const position = await storeOpening(
-      { ...conversationRef, runId, userId: user.id },
-      entry,
-      picked.choose,
-    );
+    const words =
+      entry.kind === "message" ? userEntryTitleText(entry.parts) : openedOnCard(question, response);
+    const position = await storeOpening({ ...conversationRef, runId, userId: user.id }, entry, {
+      words,
+      model: picked.choose,
+    });
     // What `scripts/bench/chat` reads the time before the model from.
     logger.info("chat preamble", {
       chatSessionId,
@@ -484,7 +487,7 @@ async function prepareAndStart(
         runId,
         prompt,
         uploads: opened.uploads,
-        first: entry.kind === "message" && !conversation.titled,
+        ...(openedByPerson(entry) && !conversation.titled ? { titleWords: words } : {}),
         signal: hosted.signal,
         titleModel: {
           titleBinding: model.titleBinding,
@@ -600,6 +603,15 @@ function sameOpening({
   const answeredAlone = !entry || (entry.kind === "step" && entry.type === "turn_end");
   if (!outcome || !answeredAlone) return undefined;
   return "in_message" in outcome ? response : { ...response, entry: answeredStep() };
+}
+
+/** What was asked and answered on the card a message opens on; "" for one that opens on none. */
+function openedOnCard(
+  question: Question | undefined,
+  response: TranscriptEntryBody | undefined,
+): string {
+  const outcome = recordedOutcome(response);
+  return question && outcome ? exchangeWords(question.questions, outcome) : "";
 }
 
 function withoutPlatformPart(entry: OpeningEntry): OpeningEntry {

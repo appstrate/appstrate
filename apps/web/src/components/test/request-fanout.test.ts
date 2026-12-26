@@ -130,7 +130,13 @@ function agentPageRunQueries({ overview, lastRun }: { overview: boolean; lastRun
       home_space_id: "spc_a",
       space_ids: ["spc_a", "spc_b", "spc_c"],
       last_run: lastRun
-        ? { id: "run_1", status: "success", started_at: "2026-11-01T00:00:00Z", duration: 1 }
+        ? {
+            id: "run_1",
+            status: "success",
+            answered: false,
+            started_at: "2026-11-01T00:00:00Z",
+            duration: 1,
+          }
         : null,
     }),
   );

@@ -81,7 +81,7 @@ export interface FirstTurnTitleInput {
   userId: string;
   /** The title the session took from its first message: the only one a generated title replaces. */
   derived: string | null;
-  /** What the user's first message says (`userEntryTitleText`). */
+  /** What the user's first message says, or what they answered on the card it opens on. */
   userText: string;
   /** What the first turn answered (its last assistant message's text). */
   answerText: string;

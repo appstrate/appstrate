@@ -59,6 +59,8 @@ export function invalidateOrgPackageSettings(qc: QueryClient): Promise<unknown> 
 export const runKeys = {
   /** Prefix — every run-detail entry. */
   all: ["run"] as const,
+  /** Prefix — the run-detail entries of one organization. */
+  inOrg: (orgId: Id) => ["run", orgId] as const,
   /** Prefix — every run-detail entry of one space. */
   inSpace: (orgId: Id, spaceId: Id) => ["run", orgId, spaceId] as const,
   detail: (orgId: Id, spaceId: Id, runId: Id) => ["run", orgId, spaceId, runId] as const,

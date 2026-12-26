@@ -14,9 +14,11 @@ import {
 } from "../src/ui/chat-thread.ts";
 import { EMPTY_TRANSCRIPT, transcriptReducer } from "@appstrate/ui/transcript/state";
 import {
+  answerEntry,
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionPart,
   stepEntry,
   threadOf,
   toolCallPart,
@@ -319,6 +321,92 @@ describe("convertChatMessage", () => {
       type: "incomplete",
       reason: "cancelled",
     });
+  });
+});
+
+describe("a question asked by a run that is no message", () => {
+  const FORMAT = { question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] };
+  // Of a run, no `turn_end` closes the entries.
+  const asking = inTurn(
+    "run_1",
+    userEntry("1", "fais le bilan"),
+    assistantEntry("2", [questionPart("c1", FORMAT)]),
+  );
+  const outcome = { answers: [{ choices: ["PDF"] }] };
+  const answer = inTurn("trn_a", answerEntry("3", "c1", outcome));
+  const opened = [
+    ...answer,
+    ...inTurn("trn_a", stepEntry("4", "reprompt", { reason: "question_answered" })),
+  ];
+  const sent = {
+    localId: "l1",
+    parts: [],
+    answer: { turnId: "run_1", callId: "c1", outcome },
+    userEntryId: null,
+  };
+  const questions = (messages: readonly ChatThreadMessage[]) =>
+    messages.flatMap((message) => (message.role === "assistant" ? (message.question ?? []) : []));
+
+  it("waits for its answer", () => {
+    expect(questions(threadOf(asking))).toEqual([{ callId: "c1", count: 1, phase: "open" }]);
+    const notice = inTurn(
+      "run_notice_1",
+      turnEndEntry("3", {
+        run_notice: {
+          runId: "run_9",
+          spaceId: "spc_a",
+          packageId: null,
+          status: "success",
+          files: [],
+        },
+      }),
+    );
+    expect(questions(threadOf([...asking, ...notice]))).toMatchObject([{ phase: "open" }]);
+  });
+
+  it("holds the answer given on its card, from its sending to the reply it opens", () => {
+    const steps = [
+      threadOf(asking, { pending: [sent], running: true }),
+      threadOf([...asking, ...answer], { running: true }),
+      threadOf([...asking, ...opened], { running: true }),
+      threadOf([
+        ...asking,
+        ...opened,
+        ...inTurn("trn_a", assistantEntry("5", "noté"), turnEndEntry("6")),
+      ]),
+    ];
+    const answered = { phase: "answered", outcome, answeredBy: "trn_a" };
+    expect(steps.map(questions)).toMatchObject([
+      [{ phase: "sending", outcome }],
+      [answered],
+      [answered],
+      [answered],
+    ]);
+    for (const messages of steps) {
+      expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
+      expect(reply(messages, 1).running).toBe(false);
+    }
+    expect(steps.map((messages) => reply(messages, 2).running)).toEqual([true, true, true, false]);
+    expect(startedUnwritten(steps[3]![2])).toBe(true);
+  });
+
+  it("is answered by a plain message, or closed by one that went on without", () => {
+    const said = inTurn("trn_b", userEntry("4", "en PDF"));
+    const inMessage = inTurn("trn_b", answerEntry("3", "c1", { in_message: true }));
+    expect(questions(threadOf([...asking, ...inMessage, ...said]))).toMatchObject([
+      { phase: "answered", outcome: { in_message: true } },
+    ]);
+    expect(questions(threadOf([...asking, ...said]))).toMatchObject([{ phase: "closed" }]);
+  });
+
+  it("holds the answer another run gave it", () => {
+    const next = inTurn(
+      "run_2",
+      answerEntry("3", "c1", outcome),
+      userEntry("4", "vas-y"),
+      assistantEntry("5", "fait"),
+    );
+    expect(questions(threadOf([...asking, ...next]))).toMatchObject([{ phase: "answered" }]);
   });
 });
 

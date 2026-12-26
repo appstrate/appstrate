@@ -2,7 +2,7 @@
 
 import type { EnrichedRun } from "@appstrate/shared-types";
 
-type AskingRun = Pick<EnrichedRun, "status" | "question" | "can_reply" | "userId">;
+type AskingRun = Pick<EnrichedRun, "status" | "answered" | "question" | "can_reply" | "userId">;
 
 /**
  * What the reader of a run that waits for an answer may do about it: `answer` it; `reply` to their
@@ -18,7 +18,7 @@ export function pendingQuestion(
   viewerId: string | undefined,
 ): PendingQuestion | null {
   const { question, can_reply, userId } = run;
-  if (run.status !== "input_required" || !question || question.answered) return null;
+  if (run.status !== "input_required" || run.answered || !question) return null;
   const { asked, awaiting, can_answer, can_abandon } = question;
   if (awaiting === null) return "nobody";
   if (can_reply) return "reply";

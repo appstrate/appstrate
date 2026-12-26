@@ -128,6 +128,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
     ? latestRun && {
         id: latestRun.id,
         status: latestRun.status,
+        answered: latestRun.answered,
         started_at: latestRun.started_at,
         spaceId: latestRun.spaceId,
       }
@@ -184,10 +185,8 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
                   {t("detail.overview.lastRun")}
                   {lastRun && (
                     <RunStatusBadge
-                      // The run that answers one is later than it: the last run waits.
                       status={shownRunStatus({
-                        status: lastRun.status,
-                        answered_by_run_id: null,
+                        ...lastRun,
                         interaction_mode: detail.interaction_mode,
                       })}
                       compact

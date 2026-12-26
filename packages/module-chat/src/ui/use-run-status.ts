@@ -69,6 +69,7 @@ function laterRun(held: RunUpdate | null | undefined, next: RunUpdate): RunUpdat
     toolCalls: next.toolCalls === undefined ? held?.toolCalls : next.toolCalls,
     subRuns: next.subRuns === undefined ? held?.subRuns : next.subRuns,
     previousRunId: next.previousRunId === undefined ? held?.previousRunId : next.previousRunId,
+    answered: next.answered ?? held?.answered,
     answeredBy: next.answeredBy === undefined ? held?.answeredBy : next.answeredBy,
   };
 }
@@ -92,7 +93,7 @@ const treeKeyOf = (runKey: QueryKey): QueryKey => [...runKey, "tree"];
 /** Reads again the row of a run that asked, once one that continues it is read: no frame says it was answered. */
 function readAnswered(client: QueryClient, queryKey: QueryKey): void {
   const asked = client.getQueryData<RunUpdate | null>(queryKey);
-  if (asked?.status !== "input_required" || asked.answeredBy) return;
+  if (asked?.status !== "input_required" || asked.answered) return;
   void client.invalidateQueries({ queryKey, exact: true });
 }
 

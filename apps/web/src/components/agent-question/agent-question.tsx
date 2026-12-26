@@ -125,7 +125,7 @@ function QuestionCard({
   className,
   children,
 }: {
-  run: Pick<EnrichedRun, "question">;
+  run: Pick<EnrichedRun, "answered">;
   count: number;
   className?: string | undefined;
   children: ReactNode;
@@ -146,7 +146,7 @@ function QuestionCard({
           aria-hidden
           className="text-muted-foreground mt-0.5 size-4 shrink-0"
         />
-        {t(run.question?.answered ? "run.question.titleAsked" : "run.question.title", { count })}
+        {t(run.answered ? "run.question.titleAsked" : "run.question.title", { count })}
       </h2>
       {children}
     </section>
@@ -325,7 +325,7 @@ export function AnsweredQuestion({ run, className }: { run: EnrichedRun; classNa
   const { answering, outcome, by, loading } = useAnswerOf(run);
   const to = useConversationPageLink();
   const questions = run.question?.asked?.questions;
-  if (!run.question?.answered || !questions) return null;
+  if (!run.answered || !questions) return null;
   const href = answering && to(answering);
   return (
     <TranscriptTextContext value={words}>

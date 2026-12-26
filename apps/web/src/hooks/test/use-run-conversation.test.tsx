@@ -94,7 +94,6 @@ describe("a conversation's read", () => {
   it("reads again the run that waits there for the answer the frame may be, and no other", () => {
     const question = {
       asked: null,
-      answered: false,
       awaiting: "user",
       can_answer: true,
       can_abandon: true,

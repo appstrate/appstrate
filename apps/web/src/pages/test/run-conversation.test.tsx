@@ -590,7 +590,6 @@ describe("a question between two messages", () => {
   const ASKED = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
   const question = (over: object = {}) => ({
     asked: { call_id: "c1", questions: ASKED },
-    answered: false,
     awaiting: "user",
     can_answer: false,
     can_abandon: false,
@@ -611,8 +610,9 @@ describe("a question between two messages", () => {
 
   it("is followed by its answer and who gave it, in place of the message there is none of", async () => {
     const first = asking({
+      answered: true,
       answered_by_run_id: "run_2",
-      question: question({ answered: true, awaiting: null }),
+      question: question({ awaiting: null }),
     });
     const next = message(2, 1, { input: null });
     const response = { answers: [{ choices: ["PDF"] }] };
@@ -663,6 +663,7 @@ describe("a question between two messages", () => {
 
     await page.moves(() =>
       Object.assign(waits, {
+        answered: true,
         answered_by_run_id: "run_4",
         question: question({ ...free, awaiting: null }),
       }),

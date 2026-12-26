@@ -8775,6 +8775,8 @@ export interface components {
             last_run: {
                 id: string;
                 status: string;
+                /** @description `answered` of that run. */
+                answered: boolean;
                 /** Format: date-time */
                 started_at: string;
                 duration: number | null;
@@ -11745,8 +11747,6 @@ export interface components {
                     call_id: string;
                     questions: components["schemas"]["AskedQuestion"][];
                 } | null;
-                /** @description Whether a run or a chat message continues it: `answered_by_run_id` names it when the caller may read it. False for an abandoned question. */
-                answered: boolean;
                 /**
                  * @description Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it, and its person or end-user once that launcher was deleted. Null once it was answered or abandoned, and when nobody is left who may answer.
                  * @enum {string|null}
@@ -11821,6 +11821,8 @@ export interface components {
                 /** @description True for an inline run. */
                 package_ephemeral: boolean;
             } | null;
+            /** @description Whether a run or a chat message continues this run's question, one the caller may not read included. False for a run that asked nothing, or whose question was abandoned. */
+            answered: boolean;
             /** @description On a run that ended on a question, the run that answered it: the first to continue it. Null while none does, when it was answered in a chat, and when the caller may not read that run in the spaces this request covers. */
             answered_by_run_id: string | null;
             /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted. */
@@ -12098,6 +12100,8 @@ export interface components {
                 /** @description True for an inline run. */
                 package_ephemeral: boolean;
             } | null;
+            /** @description Whether a run or a chat message continues this run's question, one the caller may not read included. False for a run that asked nothing, or whose question was abandoned. */
+            answered?: boolean;
             /** @description On a run that ended on a question, the run that answered it: the first to continue it. Null while none does, when it was answered in a chat, and when the caller may not read that run in the spaces this request covers. */
             answered_by_run_id?: string | null;
             /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted. */
@@ -14931,6 +14935,7 @@ export interface operations {
                      *       },
                      *       "origin_run": null,
                      *       "previous_run": null,
+                     *       "answered": false,
                      *       "answered_by_run_id": null,
                      *       "sub_runs": null,
                      *       "conversation": null,
@@ -33276,7 +33281,7 @@ export interface operations {
              *
              *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
              *
-             *     Or `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the message that asked was stopped or failed. Nothing was written.
+             *     Or `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the question was abandoned, or the message that asked it was stopped or failed. Nothing was written.
              *
              *     Or, for a reply to an agent, `run_already_answered`: the run was answered otherwise than by a reply, by `answered_by_run_id`. Or `run_not_awaiting_answer`: it waits for no answer. Nothing was written.
              */
@@ -36265,6 +36270,7 @@ export interface operations {
                      *       },
                      *       "origin_run": null,
                      *       "previous_run": null,
+                     *       "answered": false,
                      *       "answered_by_run_id": null,
                      *       "sub_runs": null,
                      *       "conversation": null
@@ -40726,6 +40732,7 @@ export interface operations {
                      *       },
                      *       "origin_run": null,
                      *       "previous_run": null,
+                     *       "answered": false,
                      *       "answered_by_run_id": null,
                      *       "sub_runs": null,
                      *       "conversation": null,
@@ -41238,6 +41245,7 @@ export interface operations {
                      *       },
                      *       "origin_run": null,
                      *       "previous_run": null,
+                     *       "answered": false,
                      *       "answered_by_run_id": null,
                      *       "sub_runs": null,
                      *       "conversation": null
@@ -41554,6 +41562,7 @@ export interface operations {
                      *       },
                      *       "origin_run": null,
                      *       "previous_run": null,
+                     *       "answered": false,
                      *       "answered_by_run_id": null,
                      *       "sub_runs": null,
                      *       "conversation": null

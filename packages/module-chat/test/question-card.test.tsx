@@ -169,6 +169,12 @@ describe("a question that waits", () => {
     expect(render([...asks, ...notice]).phase).toBe("open");
   });
 
+  it("is answered on its card when a run asked it, which no `turn_end` closes", () => {
+    const { card, phase } = render(asked(FORMAT));
+    expect(phase).toBe("open");
+    expect(buttonNamed(card, "question.skip")).not.toContain('disabled=""');
+  });
+
   it("is drawn with nothing to press while its message runs", () => {
     const { card, phase } = render(asked(FORMAT), { running: true });
     expect(phase).toBe("waiting");
@@ -272,7 +278,6 @@ describe("a question nobody can answer any more", () => {
   it.each([
     ["stopped", inTurn("trn_q", turnEndEntry("3", { finish_reason: "cancelled" }))],
     ["failed", inTurn("trn_q", turnEndEntry("3", { finish_reason: "error" }))],
-    ["cut short with nothing running", []],
   ])("%s, is drawn closed", (_, end) => {
     const { card, phase } = render([...asked(FORMAT), ...end]);
     expect(phase).toBe("closed");
@@ -283,6 +288,15 @@ describe("a question nobody can answer any more", () => {
   it("is closed by the server's word", () => {
     const refused = answerSent({ refusal: { status: 409, code: "chat_question_closed" } });
     expect(render(asks, { pending: [refused] }).phase).toBe("closed");
+  });
+
+  it("answered in another conversation, says so without naming an agent", () => {
+    const refused = answerSent({ refusal: { status: 409, code: "run_already_answered" } });
+    const { card, phase } = render(asked(FORMAT), { pending: [refused] });
+    expect(phase).toBe("answered");
+    expect(card).toContain("common:apiError.run_already_answered");
+    expect(card).not.toContain("question.inConversation");
+    expect(card).not.toContain("<form");
   });
 
   it("is not drawn when its call was refused in the same message", () => {

@@ -20,7 +20,6 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
-import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
@@ -337,19 +336,16 @@ export const openedByPerson = (entry: TranscriptEntryBody): boolean =>
 
 /**
  * Store what opens a message: the person's own entry, with what it sets of the conversation
- * ({@link touchSession}), or the platform's. Returns its position.
+ * ({@link touchSession}), its title from `words` among them, or the platform's. Returns its position.
  */
 export async function storeOpening(
   message: ConversationRef & { runId: string; userId: string },
   entry: TranscriptEntryBody,
-  model: ConversationModel,
+  { words, model }: { words: string; model: ConversationModel },
 ): Promise<number> {
   const position = await storeMessageEntry(message, entry, []);
   if (openedByPerson(entry)) {
-    const title =
-      entry.kind === "message" && entry.role === "user"
-        ? titleFromText(userEntryTitleText(entry.parts))
-        : null;
+    const title = titleFromText(words);
     await touchSession(db, message.sessionId, "user", position, { title, model });
   }
   notifySessionUpdate(message.sessionId, message.orgId, message.userId);

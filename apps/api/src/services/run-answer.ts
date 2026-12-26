@@ -142,33 +142,24 @@ export async function mayAnswerRun(
   );
 }
 
-/** The runs that continue `run`: that there is one is what "answered" means. */
-const continuing = (orgId: string, run: Pick<AskingRow, "id">) =>
-  and(eq(runs.previousRunId, run.id), eq(runs.orgId, orgId));
-
 /**
- * Whether a run continues `run`, and whom it waits for now: `null` once it is settled, or when its
- * person is gone or lost the right to run agents there.
+ * Whom `run` waits for now: `null` once it is settled (`answered`: `readAnsweringRuns` holds it), or
+ * when its person is gone or lost the right to run agents there.
  */
-export async function answerState(
+export async function awaitedAnswerer(
   { orgId, spaceId }: SpaceScope,
-  run: AskingRow,
-): Promise<{ answered: boolean; awaiting: ExpectedAnswerer | null }> {
-  if (run.status !== "input_required") return { answered: false, awaiting: null };
+  run: AskingRow & { answered: boolean },
+): Promise<ExpectedAnswerer | null> {
+  if (run.status !== "input_required" || run.answered) return null;
   const person = actorFromIds(run.userId, run.endUserId);
-  const [continued, reached] = await Promise.all([
-    db.$count(runs, continuing(orgId, run)),
-    person && actorRunSpaces(person, orgId, [spaceId]),
-  ]);
-  const answered = continued > 0;
-  const waits = !answered && reached?.has(spaceId);
-  return { answered, awaiting: waits ? expectedAnswerer(run) : null };
+  const reached = person && (await actorRunSpaces(person, orgId, [spaceId]));
+  return reached?.has(spaceId) ? expectedAnswerer(run) : null;
 }
 
 const answering = alias(runs, "answering");
 
 /**
- * {@link answerState} as a condition on `runs`: those of `spaceIds` that wait for `actor`, the
+ * {@link awaitedAnswerer} as a condition on `runs`: those of `spaceIds` that wait for `actor`, the
  * person or the end-user they act for. `test/integration/services/awaiting-answer.test.ts` holds the
  * two together.
  */
@@ -227,7 +218,8 @@ export async function answerRefusal(
     .from(runs)
     .where(
       and(
-        continuing(orgId, run),
+        eq(runs.previousRunId, run.id),
+        eq(runs.orgId, orgId),
         door.resends ? notInArray(runs.status, ["failed", "timeout", "cancelled"]) : undefined,
       ),
     )

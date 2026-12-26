@@ -34,6 +34,7 @@ import {
   orgKeys,
 } from "../lib/query-keys";
 import {
+  type AgentDetail,
   type EnrichedRun,
   type RunUpdateEvent,
   TERMINAL_RUN_STATUSES,
@@ -342,13 +343,36 @@ interface StreamGaps {
   connected: (now: number) => void;
 }
 
-/** The details held of the runs of a conversation that wait for an answer. */
-function waitingRunKeys(qc: QueryClient, orgId: string, spaceId: string, conversationId: string) {
+/** The details held of the runs that wait for an answer, of one conversation when it is named. */
+function waitingRunKeys(qc: QueryClient, orgId: string, conversationId?: string) {
   return qc
-    .getQueriesData<EnrichedRun>({ queryKey: runKeys.inSpace(orgId, spaceId) })
+    .getQueriesData<EnrichedRun>({ queryKey: runKeys.inOrg(orgId) })
     .flatMap(([key, run]) =>
-      run?.question?.awaiting && conversationKey(run) === conversationId ? [key] : [],
+      run?.question?.awaiting && (!conversationId || conversationKey(run) === conversationId)
+        ? [key]
+        : [],
     );
+}
+
+/** The agent details held whose last run waits for an answer. */
+function waitingAgentKeys(qc: QueryClient, orgId: string) {
+  return qc
+    .getQueriesData<Partial<AgentDetail>>({ queryKey: packageKeys.familyInOrg("agents", orgId) })
+    .flatMap(([key, agent]) =>
+      agent?.last_run?.status === "input_required" && !agent.last_run.answered ? [key] : [],
+    );
+}
+
+/**
+ * The runs a conversation's frame moves: its messages, which no `run_update` carries, and those that
+ * wait for the answer one of them may be.
+ */
+function refreshChatRuns(qc: QueryClient, broad: BroadInvalidator, orgId: string) {
+  broad.schedule(paginatedRunsKeys.inOrg(orgId));
+  broad.schedule(runConversationKeys.inOrg(orgId));
+  for (const key of [...waitingRunKeys(qc, orgId), ...waitingAgentKeys(qc, orgId)]) {
+    broad.schedule(key);
+  }
 }
 
 /** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
@@ -380,7 +404,7 @@ export function handleSSEMessage(
 
   if (evt.conversationId) {
     // It may answer the question an earlier run waits on: no frame of that run says so.
-    for (const key of waitingRunKeys(qc, orgId, spaceId, evt.conversationId)) broad.schedule(key);
+    for (const key of waitingRunKeys(qc, orgId, evt.conversationId)) broad.schedule(key);
   }
 
   if (scheduleId) {
@@ -449,8 +473,7 @@ function useOrgStream(channels: string | null) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
           chatSessions.schedule(parseChatSessionId(data));
-          // The run lists that show the conversation's messages: no `run_update` carries one.
-          broad.schedule(paginatedRunsKeys.inOrg(orgId));
+          refreshChatRuns(qcRef.current, broad, orgId);
         }
       },
       // A refused persona also ends the preview the banner still claims.

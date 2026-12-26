@@ -522,7 +522,7 @@ function mapEnrichedRun(
 
 type RunRelatives = Pick<
   EnrichedRun,
-  "origin_run" | "previous_run" | "answered_by_run_id" | "sub_runs" | "conversation"
+  "origin_run" | "previous_run" | "answered" | "answered_by_run_id" | "sub_runs" | "conversation"
 >;
 
 /**
@@ -538,7 +538,8 @@ async function readRunRelatives(
   rows: readonly RunProjection[],
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
-  const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
+  const rowsFor = (...any: (keyof RunRelatives)[]) =>
+    !fields || any.some((field) => fields.has(field)) ? rows : [];
   const [relatedRuns, answeringRuns, subRuns, conversationOf] = await Promise.all([
     readRelatedRuns(readable, [
       ...rowsFor("origin_run").map((row) => row.originRunId),
@@ -547,7 +548,7 @@ async function readRunRelatives(
     readAnsweringRuns(
       orgId,
       readable,
-      rowsFor("answered_by_run_id").flatMap((row) =>
+      rowsFor("answered", "answered_by_run_id").flatMap((row) =>
         row.status === "input_required" ? [row.id] : [],
       ),
     ),
@@ -561,6 +562,7 @@ async function readRunRelatives(
   return (row) => ({
     origin_run: named(row.originRunId),
     previous_run: named(row.previousRunId),
+    answered: answeringRuns.has(row.id),
     answered_by_run_id: answeringRuns.get(row.id) ?? null,
     sub_runs: subRuns.get(row.id) ?? null,
     conversation: conversationOf(row),
@@ -1907,7 +1909,11 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
     .where(and(...conditions))
     .orderBy(desc(runs.startedAt))
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  // The last one listed may be answered all the same: by a chat message, or a run not read here.
+  const asked = row.status === "input_required" ? [row.id] : [];
+  const answering = await readAnsweringRuns(scope.orgId, visibility, asked);
+  return { ...row, answered: answering.has(row.id) };
 }
 
 /**

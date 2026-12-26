@@ -19,7 +19,6 @@ import {
   conversationOrigin,
   readableSpaceIds,
 } from "@appstrate/shared-types/chat/conversation-spaces";
-import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import { ianaTimeZone } from "../../lib/time-zone.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { trackAudit } from "../audit.ts";
@@ -92,7 +91,9 @@ export async function sendMessage(
   }
   const { started } = launched;
   void messageEnded(conversation, started);
-  if (started.first) void titleConversation({ ...conversation, userId: user.id }, started);
+  if (started.titleWords !== undefined) {
+    void titleConversation({ ...conversation, userId: user.id }, started, started.titleWords);
+  }
   const accepted: ChatTurnAccepted = {
     turn_id: started.runId,
     user_entry_id: started.prompt.id,
@@ -104,11 +105,11 @@ export async function sendMessage(
 /** Title the conversation from its first exchange, once that is answered. */
 async function titleConversation(
   { orgId, sessionId, userId }: { orgId: string; sessionId: string; userId: string },
-  { prompt, ended, titleModel }: StartedMessage,
+  { ended, titleModel }: StartedMessage,
+  userText: string,
 ): Promise<void> {
   const outcome = await ended;
-  if (!outcome || prompt.kind !== "message") return;
-  const userText = userEntryTitleText(prompt.parts);
+  if (!outcome) return;
   const titled = titleFirstTurn({
     sessionId,
     orgId,

@@ -25,7 +25,7 @@ const container = installPlainDocument();
 
 const RUN = "run_1";
 const FIELDS =
-  "fields=id%2Cstatus%2Cerror%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered_by_run_id&limit=100";
+  "fields=id%2Cstatus%2Cerror%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered%2Canswered_by_run_id&limit=100";
 const rowsPath = (...ids: string[]) => `/api/orgs/org_1/runs?id=${ids.join("%2C")}&${FIELDS}`;
 const filesPath = (...ids: string[]) =>
   `/api/orgs/org_1/files?runId=${ids.join("%2C")}&purpose=agent_output&limit=100`;
@@ -677,18 +677,18 @@ describe("useAwaited", () => {
   });
 
   it("has the line of the run that asked say it was answered, once the answering run is read", async () => {
-    const asked: Record<string, unknown> = { status: "input_required", answered_by_run_id: null };
+    const asked: Record<string, unknown> = { status: "input_required", answered: false };
     const next = { status: "running", previous_response_id: RUN };
     const { facts, show, unmount } = await card(asked, next, [RUN]);
     expect(facts()).toMatchObject({ status: "input_required", answered: false });
-    asked.answered_by_run_id = NEXT;
+    asked.answered = true;
     await show([RUN, NEXT]);
     expect(facts()).toMatchObject({ status: "input_required", answered: true });
     unmount();
   });
 
   it("is answered by such a run though no line reads it", async () => {
-    const asked = { status: "input_required", answered_by_run_id: NEXT };
+    const asked = { status: "input_required", answered: true, answered_by_run_id: NEXT };
     const read = await card(asked, {}, [RUN]);
     expect(read.said()).toBe("answered");
     read.unmount();

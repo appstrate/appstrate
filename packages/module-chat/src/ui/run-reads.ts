@@ -29,6 +29,7 @@ const RUN_FIELDS = [
   "tool_call_count",
   "sub_runs",
   "previous_response_id",
+  "answered",
   "answered_by_run_id",
 ].join(",");
 

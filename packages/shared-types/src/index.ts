@@ -337,6 +337,11 @@ export type EnrichedRun = RunWireDto & {
   origin_run: RelatedRun | null;
   /** `previous_response_id`'s run; null without one, and when the caller may not read that run. */
   previous_run: RelatedRun | null;
+  /**
+   * Whether a run or a chat message continues this run's question, one the caller may not read
+   * included; false for a run that asked nothing, or whose question was abandoned.
+   */
+  answered: boolean;
   /** The run that answered this one's question; null until then, and when the caller may not read it. */
   answered_by_run_id: string | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
@@ -364,8 +369,6 @@ export type EnrichedRun = RunWireDto & {
 export interface RunQuestion {
   /** Null once the run's transcript was deleted. */
   asked: { call_id: string; questions: AskedQuestion[] } | null;
-  /** Whether a run continues it, one the caller may not read included. */
-  answered: boolean;
   /**
    * Whom the run waits for: the person or the end-user it acts for, the run or the conversation that
    * launched it. Null once it was answered or abandoned, or when nobody is left who may answer.
@@ -880,6 +883,8 @@ export interface AgentDetail {
   last_run: {
     id: string;
     status: string;
+    /** `EnrichedRun.answered` of that run. */
+    answered: boolean;
     /** `runs.started_at` is NOT NULL (defaultNow); Date server-side, ISO string on the wire. */
     started_at: Date | string;
     duration: number | null;

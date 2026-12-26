@@ -2,15 +2,20 @@
 
 /**
  * One rule says whom a run that asked waits for, and three places tell it: the run itself
- * (`answerState`), the lists (`awaitsAnswerOf`, in SQL) and the notice written as it ends. Every
+ * (`awaitedAnswerer`), the lists (`awaitsAnswerOf`, in SQL) and the notice written as it ends. Every
  * line of the truth table is held to the three, for every reader.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { notifications, runs } from "@appstrate/db/schema";
 import { actorOwns, type Actor } from "../../../src/lib/actor.ts";
-import { answerState, askingColumns, awaitsAnswerOf } from "../../../src/services/run-answer.ts";
+import {
+  askingColumns,
+  awaitedAnswerer,
+  awaitsAnswerOf,
+} from "../../../src/services/run-answer.ts";
+import { readAnsweringRuns } from "../../../src/services/state/related-runs.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { ASKING_LINES, type AskingLine } from "../../helpers/asking-runs.ts";
 import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
@@ -90,10 +95,11 @@ describe("whom a run waits for", () => {
     }
     return held;
   }
-  /** Those of the readers `answerState` names, the only ones it can: whom the run acts for. */
+  /** Those of the readers `awaitedAnswerer` names, the only ones it can: whom the run acts for. */
   async function awaited(runId: string) {
     const row = await rowOf(runId);
-    const { awaiting: who } = await answerState(scope(), row);
+    const answering = await readAnsweringRuns(ctx.orgId, sql`true`, [runId]);
+    const who = await awaitedAnswerer(scope(), { ...row, answered: answering.has(runId) });
     if (who !== "user" && who !== "end_user") return [];
     return Object.keys(readers).filter((name) => actorOwns(readers[name]!, row));
   }

@@ -21,7 +21,7 @@ const MESSAGE_FIELDS = [
   "runNumber",
   "status",
   "error",
-  "answered_by_run_id",
+  "answered",
   "interaction_mode",
   "started_at",
   "duration",

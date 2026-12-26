@@ -102,7 +102,7 @@ export function useLaunchedRunFacts(
             duration: launched.duration,
             toolCalls: launched.tool_call_count,
             subRuns: launched.sub_runs,
-            answered: !!launched.answered_by_run_id,
+            answered: launched.answered,
           },
         ]),
       ),

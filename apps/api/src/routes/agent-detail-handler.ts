@@ -305,6 +305,7 @@ export async function buildAgentDetailDto(
       ? {
           id: lastRun.id,
           status: lastRun.status,
+          answered: lastRun.answered,
           started_at: lastRun.startedAt,
           duration: lastRun.duration,
         }

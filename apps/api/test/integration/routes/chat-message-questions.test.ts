@@ -34,6 +34,7 @@ import { answerEntry, ASK_USER_TOOL } from "../../../src/services/run-question.t
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
+import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { authHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -48,15 +49,9 @@ import {
   toolNames,
   useChatScript,
 } from "../../helpers/chat.ts";
-import { seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
+import { PERIOD, seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
-import {
-  askedCall,
-  said,
-  seedConversation,
-  seedLaunchedRun,
-  seedMessage,
-} from "../../helpers/message-fixtures.ts";
+import { askedCall, said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
@@ -425,25 +420,160 @@ describe("a question of the assistant", () => {
     });
   });
 
-  it("asked by a run of theirs is open and notified again when the message is refused", async () => {
-    const { packageId, scope } = await assistantOf(ctx);
-    const run = await seedAskingTurn(ctx, packageId, {
-      spaceId: scope.spaceId,
-      versionRef: "draft",
+  describe("asked by a run of theirs that is no message", () => {
+    let run: Awaited<ReturnType<typeof seedAskingTurn>>;
+    let scope: Awaited<ReturnType<typeof assistantOf>>["scope"];
+    let answer: { turn_id: string; call_id: string; answers: { choices: string[] }[] };
+    /** A conversation that replies to it, as its page opens one. */
+    const replying = async () => {
+      const session = await chat.request("/sessions", "POST", { reply_to_run_id: run.id });
+      expect(session.status).toBe(201);
+      return ((await session.json()) as { id: string }).id;
+    };
+    const refusal = async (response: Response) => ({
+      status: response.status,
+      ...((await response.json()) as { code: string }),
     });
-    await recordRunFinished(scope, run.id, db, [COUNTRY]);
-    const unread = () =>
-      db.$count(notifications, and(eq(notifications.runId, run.id), isNull(notifications.readAt)));
-    id = await seedConversation(ctx);
-    await db.update(chatSessions).set({ headRunId: run.id }).where(eq(chatSessions.id, id));
-    script(() => "Bien.");
-    const answer = { turn_id: run.id, call_id: "call_ask", answers: [{ choices: ["Monthly"] }] };
-    await failTranscriptInsert("question_answered", "40001");
-    expect((await chat.post(id, { answer })).status).toBe(500);
-    await clearTranscriptFault();
-    expect([await unread(), (await messages()).length]).toEqual([1, 0]);
-    await chat.open(id, { answer });
-    expect(await unread()).toBe(0);
+
+    beforeEach(async () => {
+      const assistant = await assistantOf(ctx);
+      ({ scope } = assistant);
+      run = await seedAskingTurn(ctx, assistant.packageId, {
+        spaceId: scope.spaceId,
+        versionRef: "draft",
+        ofAssistant: true,
+      });
+      answer = { turn_id: run.id, call_id: "call_ask", answers: [{ choices: ["Monthly"] }] };
+      id = await replying();
+    });
+
+    it("is open and notified again when the message is refused", async () => {
+      await recordRunFinished(scope, run.id, db, [COUNTRY]);
+      const unread = () =>
+        db.$count(
+          notifications,
+          and(eq(notifications.runId, run.id), isNull(notifications.readAt)),
+        );
+      script(() => "Bien.");
+      await failTranscriptInsert("question_answered", "40001");
+      expect((await chat.post(id, { answer })).status).toBe(500);
+      await clearTranscriptFault();
+      expect([await unread(), (await messages()).length]).toEqual([1, 0]);
+      await chat.open(id, { answer });
+      expect(await unread()).toBe(0);
+    });
+
+    it("is answered once there: a second reply is told the first", async () => {
+      script(() => "Bien.");
+      const first = await chat.open(id, { answer });
+      const { answers } = answer;
+      for (const other of [answer, { ...answer, answers: [{ choices: ["Yearly"] }] }]) {
+        const response = await chat.post(id, { answer: other });
+        expect({ status: response.status, body: await response.json() }).toEqual({
+          status: 200,
+          body: { turn_id: first.id, answered: { answers } },
+        });
+      }
+      const noCall = await chat.post(id, { answer: { ...answer, call_id: "call_other" } });
+      expect(await refusal(noCall)).toMatchObject({ status: 400 });
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it("tells the answer another run of theirs gave, further up the path", async () => {
+      const next = await seedTurn(ctx, run.packageId!, {
+        previous: run,
+        spaceId: scope.spaceId,
+        versionRef: "draft",
+        ofAssistant: true,
+        taskStored: false,
+      });
+      const { answers } = answer;
+      await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: next.id }, [
+        answerEntry({ callId: "call_ask", questions: [PERIOD] }, { answers }),
+        said("user", "Vas-y."),
+        said("assistant", "Fait."),
+      ]);
+      await db.update(chatSessions).set({ headRunId: next.id }).where(eq(chatSessions.id, id));
+      const response = await chat.post(id, { answer });
+      expect(await response.json()).toEqual({ turn_id: next.id, answered: { answers } });
+    });
+
+    it("is unknown to a conversation that does not go on from it", async () => {
+      id = chat.newId();
+      await asked(COUNTRY);
+      const response = await chat.post(id, { answer });
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("no such message");
+    });
+
+    it("abandoned, takes no answer, before a conversation replies to it or after", async () => {
+      const response = await getTestApp().request(`/api/runs/${run.id}/abandon`, {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "X-Space-Id": scope.spaceId },
+      });
+      expect(response.ok).toBe(true);
+      const { requests } = script(() => "Bien.");
+      for (const conversation of [id, await replying()]) {
+        expect(await refusal(await chat.post(conversation, { answer }))).toMatchObject({
+          status: 409,
+          code: "chat_question_closed",
+        });
+      }
+      expect(requests).toEqual([]);
+      // Words still go on from it.
+      await chat.say(id, "laisse tomber");
+      expect(requests).toHaveLength(1);
+    });
+
+    it("is answered in one conversation alone, where the answer changes and is said again", async () => {
+      const late = await replying();
+      script(() => "Bien.");
+      const first = await chat.open(id, { answer });
+      expect(await refusal(await chat.post(late, { answer }))).toMatchObject({
+        status: 409,
+        code: "run_already_answered",
+      });
+      const changed = await chat.open(id, {
+        answer: { ...answer, answers: [{ choices: ["Yearly"] }] },
+        replaces_turn_id: first.id,
+        head_turn_id: first.id,
+      });
+      const again = await chat.open(id, {
+        replaces_turn_id: changed.id,
+        head_turn_id: changed.id,
+      });
+      expect([changed.previousRunId, again.previousRunId]).toEqual([run.id, run.id]);
+      expect(answerIn(await entriesOf(again.id))!.response).toMatchObject({
+        answers: [{ choices: ["Yearly"] }],
+      });
+    });
+
+    it("titles the conversation from the question and its answer", async () => {
+      const written = Promise.withResolvers<string>();
+      const { titles } = script(
+        () => "Je prépare le bilan.",
+        () => written.promise,
+      );
+      await chat.open(id, {
+        answer: { ...answer, answers: [{ choices: ["Monthly"], text: "dès mai" }] },
+      });
+      await waitUntil("the title request", async () => titles.length === 1);
+      expect((await chat.row(id))!.title).toBe("Which period? Monthly, dès mai");
+      expect(JSON.stringify(titles[0]!.messages)).toContain("Which period? Monthly, dès mai");
+      expect(JSON.stringify(titles[0]!.messages)).toContain("Je prépare le bilan.");
+      written.resolve("Bilan mensuel");
+      await waitUntil("the title", async () => (await chat.row(id))!.title === "Bilan mensuel");
+    });
+
+    it("titles it from the question alone when it is skipped", async () => {
+      const { titles } = script(() => "Bien.");
+      const { answers: _answers, ...question } = answer;
+      await chat.open(id, { answer: { ...question, skipped: true } });
+      await waitUntil("the title request", async () => titles.length === 1);
+      expect(JSON.stringify(titles[0]!.messages)).toContain(
+        "<user_message>\\nWhich period?\\n</user_message>",
+      );
+    });
   });
 
   describe("with other calls in its step", () => {

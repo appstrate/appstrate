@@ -92,6 +92,7 @@ const RUN_LIST_FIELD_FLAGS = {
   file_counts: true,
   origin_run: true,
   previous_run: true,
+  answered: true,
   answered_by_run_id: true,
   sub_runs: true,
   conversation: true,

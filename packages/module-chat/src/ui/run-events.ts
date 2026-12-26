@@ -45,7 +45,9 @@ export interface RunUpdate {
   subRuns?: { total: number; active: number; failed: number } | null | undefined;
   /** The run it continues. */
   previousRunId?: string | null | undefined;
-  /** The run that answered what it asked. */
+  /** Whether what it asked was answered, by a run the reader may not read included. */
+  answered?: boolean | undefined;
+  /** The run that answered it, when the reader may read it. */
   answeredBy?: string | null | undefined;
 }
 
@@ -63,6 +65,7 @@ const runResourceSchema = z
       .nullable()
       .optional(),
     previous_response_id: z.string().nullable().optional(),
+    answered: z.boolean().optional(),
     answered_by_run_id: z.string().nullable().optional(),
   })
   .transform(
@@ -97,7 +100,7 @@ export function runFactsOf({
   duration,
   toolCalls,
   subRuns,
-  answeredBy,
+  answered,
 }: RunUpdate): RunFacts {
   return {
     status,
@@ -106,7 +109,7 @@ export function runFactsOf({
     duration: duration ?? null,
     toolCalls: toolCalls ?? null,
     subRuns: subRuns ?? null,
-    answered: !!answeredBy,
+    answered: answered ?? false,
   };
 }
 

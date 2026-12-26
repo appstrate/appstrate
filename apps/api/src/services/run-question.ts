@@ -194,6 +194,18 @@ export const answersText = (
   title: (i: number) => string = () => "",
 ): string => answers.map((answer, i) => `${i + 1}. ${title(i)}${saidOf(answer)}`).join("\n");
 
+/** The questions and what was said to them, in those words alone: what names a conversation opened on it. */
+export const exchangeWords = (
+  questions: readonly AskedQuestion[],
+  outcome: QuestionOutcome,
+): string =>
+  questions
+    .map(({ question }, i) => {
+      const { choices = [], text } = ("answers" in outcome && outcome.answers[i]) || {};
+      return `${question} ${[...choices, ...(text ? [text] : [])].join(", ")}`.trim();
+    })
+    .join("\n");
+
 function outcomeText(questions: readonly AskedQuestion[], outcome: QuestionOutcome): string {
   if ("in_message" in outcome) return "Answered by the message that follows.";
   if ("skipped" in outcome) {

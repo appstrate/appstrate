@@ -26,6 +26,7 @@ import {
 import { PERIOD, seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import {
   inlineAgentManifest,
   seedConnectionTestIntegration,
@@ -48,10 +49,10 @@ const INTEGRATION = "@answering/service";
 interface RunBody {
   id: string;
   status: string;
+  answered: boolean;
   answered_by_run_id: string | null;
   question: {
     asked: { call_id: string; questions: unknown[] } | null;
-    answered: boolean;
     awaiting: string | null;
     can_answer: boolean;
     can_abandon: boolean;
@@ -139,8 +140,9 @@ describe("a question a run asked", () => {
     expect(await answers(id)).toBe(0);
     expect(await read(id)).toMatchObject({
       status: "input_required",
+      answered: false,
       answered_by_run_id: null,
-      question: { answered: false, awaiting: "user", can_answer: true, can_abandon: true },
+      question: { awaiting: "user", can_answer: true, can_abandon: true },
     });
   }
 
@@ -168,8 +170,9 @@ describe("a question a run asked", () => {
       expect(bodies[0]).toContain("Chosen: Monthly\\nWritten: from January");
       expect(await read(asked.id)).toMatchObject({
         status: "input_required",
+        answered: true,
         answered_by_run_id: run.id,
-        question: { answered: true, awaiting: null, can_answer: false, can_abandon: false },
+        question: { awaiting: null, can_answer: false, can_abandon: false },
       });
       const again = await refusal(await answer(asked.id));
       expect(again).toMatchObject({
@@ -369,7 +372,6 @@ describe("a question a run asked", () => {
       expect(await compactInlineRuns(2)).toMatchObject({ compactedPackages: 1 });
       expect((await read(purged.id)).question).toEqual({
         asked: null,
-        answered: false,
         awaiting: "user",
         can_answer: false,
         can_abandon: true,
@@ -439,9 +441,9 @@ describe("a question a run asked", () => {
         expect(await response.json()).toMatchObject({
           id: asked.id,
           status: "cancelled",
+          answered: false,
           question: {
             asked: { call_id: "call_ask" },
-            answered: false,
             awaiting: null,
             can_answer: false,
             can_abandon: false,
@@ -493,10 +495,53 @@ describe("a question a run asked", () => {
     const { id } = await seedTurn(ctx, agentId, { previous: theirs });
     // Neither may answer: one is not asked, the other may run no agent.
     expect(await read(theirs.id, authHeaders(member))).toMatchObject({
+      answered: true,
       answered_by_run_id: null,
-      question: { answered: true, awaiting: null, can_answer: false, can_abandon: false },
+      question: { awaiting: null, can_answer: false, can_abandon: false },
     });
     expect((await read(theirs.id)).answered_by_run_id).toBe(id);
+  });
+
+  it("says in every read whether it was answered, by what the reader may not read included", async () => {
+    const reader = await memberHolding(ctx, ["runs:read", "agents:read"]);
+    const own = { userId: reader.user.id };
+    const waiting = await seedAskingTurn(ctx, agentId, own);
+    const abandoned = await seedAskingTurn(ctx, agentId, {
+      ...own,
+      status: "cancelled",
+      error: QUESTION_ABANDONED,
+    });
+    // Continued since, as any run that ended.
+    await seedTurn(ctx, agentId, { previous: abandoned });
+    const byRun = await seedAskingTurn(ctx, agentId, own);
+    await seedTurn(ctx, agentId, { previous: byRun });
+    const inChat = await seedAskingTurn(ctx, agentId, own);
+    await seedMessage(ctx, agentId, await seedConversation(ctx), {
+      ...own,
+      previousRunId: inChat.id,
+    });
+
+    const headers = authHeaders(reader);
+    const get = async (path: string) => (await app.request(path, { headers })).json();
+    const list = async (query = "") => {
+      const { data } = (await get(`/api/runs${query}`)) as { data: RunBody[] };
+      return Object.fromEntries(data.map((run) => [run.id, run]));
+    };
+    const [whole, projected] = [await list(), await list("?fields=answered")];
+    for (const [{ id }, answered] of [
+      [waiting, false],
+      [abandoned, false],
+      [byRun, true],
+      [inChat, true],
+    ] as const) {
+      expect(whole[id]).toMatchObject({ answered, answered_by_run_id: null });
+      expect(projected[id]).toEqual({ id, answered } as never);
+      expect(await read(id, headers)).toMatchObject({ answered, answered_by_run_id: null });
+    }
+    // The message is in no list of the reader's: their last run is the one that asked.
+    expect(await get(`/api/packages/agents/${agentId}`)).toMatchObject({
+      last_run: { id: inChat.id, status: "input_required", answered: true },
+    });
   });
 
   it("asked by a run waits for it, and for its person once the runs of that parent are deleted", async () => {

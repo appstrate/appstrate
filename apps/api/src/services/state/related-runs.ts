@@ -37,14 +37,15 @@ export async function readRelatedRuns(
 }
 
 /**
- * The run that answered each of `runIds`, runs that asked, where the caller may read it: the first
- * that continues it, those after it being the same answer given again.
+ * Those of `runIds`, runs that asked, that were answered, each with the run that did: the first that
+ * continues it, those after it being the same answer given again. `null` where the caller may not
+ * read that run, a chat message included.
  */
 export async function readAnsweringRuns(
   orgId: string,
   readable: SQL,
   runIds: readonly string[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, string | null>> {
   if (runIds.length === 0) return new Map();
   const answers = await db
     .selectDistinctOn([runs.previousRunId], {
@@ -55,5 +56,5 @@ export async function readAnsweringRuns(
     .from(runs)
     .where(and(eq(runs.orgId, orgId), inArray(runs.previousRunId, [...runIds])))
     .orderBy(asc(runs.previousRunId), asc(runs.startedAt), asc(runs.id));
-  return new Map(answers.flatMap((run) => (run.readable ? [[run.asked!, run.id]] : [])));
+  return new Map(answers.map((run) => [run.asked!, run.readable ? run.id : null]));
 }

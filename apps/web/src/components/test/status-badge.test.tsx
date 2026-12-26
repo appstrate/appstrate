@@ -66,7 +66,8 @@ describe("RunStatusBadge compact", () => {
 it("shownRunStatus: an answered question waits no more, a turn that went well says nothing", () => {
   const shown = (over: Partial<EnrichedRun>) => shownRunStatus(makeRun(over));
   expect(shown({ status: "input_required" })).toBe("input_required");
-  expect(shown({ status: "input_required", answered_by_run_id: "run_2" })).toBe("answered");
+  // By a chat message, or by a run the reader may not read: nothing names it.
+  expect(shown({ status: "input_required", answered: true })).toBe("answered");
   expect(shown({ status: "success" })).toBe("success");
   const turn = { interaction_mode: "conversation" } as const;
   expect(shown({ ...turn, status: "success" })).toBeNull();
