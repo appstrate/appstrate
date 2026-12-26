@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Every chat attachment chip — staged upload, sent or produced file — is one anatomy: a
- * leading media square (an image's thumbnail, else the file type's icon), the
- * name, then what trails it. The remove button never sits inside the preview button.
+ * What a chat file puts on the shared chip (`file-chip.test.tsx`), staged, sent or produced: its
+ * image's thumbnail or its type's icon, its size, and a remove button outside the preview button.
  */
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  AttachmentChip,
-  FileAttachment,
-  PendingAttachmentChip,
-} from "../src/ui/file-attachment.tsx";
+import { FileAttachment, PendingAttachmentChip } from "../src/ui/file-attachment.tsx";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
 
@@ -50,22 +45,6 @@ describe("PendingAttachmentChip", () => {
     expect(html).toMatch(
       /aria-label="Aperçu de a"[^]*32 Ko<\/span><\/button><button type="button">remove/,
     );
-  });
-});
-
-describe("AttachmentChip", () => {
-  it("is the button itself when it opens a file and carries nothing after the name", () => {
-    const html = renderToStaticMarkup(
-      <AttachmentChip name="a.csv" mime="text/csv" action={preview} />,
-    );
-    expect(html.startsWith("<button")).toBe(true);
-    expect(html).toContain("lucide-file-spreadsheet");
-  });
-
-  it("falls back to the neutral file icon without a mime", () => {
-    const html = renderToStaticMarkup(<AttachmentChip name="a" />);
-    expect(html.startsWith("<div")).toBe(true);
-    expect(html).toContain("lucide-file");
   });
 });
 

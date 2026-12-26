@@ -6,9 +6,10 @@
  * {@link extractFileIds} keeps matching only whole-string leaf values inside
  * structured JSON (objects/arrays) and never scans embedded prose, and the
  * single-scheme contract: `appfile://` is the only spelling written AND the
- * only one read. The last block
+ * only one read. The `isUploadUri` block
  * covers the sibling `upload://` predicate, which every caller of the URI
- * helpers (the API parser, `packages/ui`'s `FileWidget`) shares.
+ * helpers (the API parser, `packages/ui`'s `FileWidget`) shares; the last one,
+ * the marker that stands for a file sent as an inline `data:` URI.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -21,6 +22,8 @@ import {
   isFileUri,
   isUploadUri,
   parseFileUri,
+  strippedDataUri,
+  strippedDataUriName,
 } from "../src/file-uri.ts";
 
 const A = "file_aaaaaaaa";
@@ -120,5 +123,26 @@ describe("isUploadUri", () => {
     expect(isUploadUri(undefined)).toBe(false);
     expect(isUploadUri(123)).toBe(false);
     expect(isUploadUri({})).toBe(false);
+  });
+});
+
+describe("strippedDataUri", () => {
+  it("keeps the media type and the name, whatever characters it holds", () => {
+    const marker = strippedDataUri("text/plain", "bilan, 50%;é.txt");
+    expect(marker).toStartWith("data:text/plain;name=");
+    expect(strippedDataUriName(marker)).toBe("bilan, 50%;é.txt");
+  });
+
+  it("reads the name of the payload-stripped marker, and of nothing else", () => {
+    expect(strippedDataUriName("data:application/pdf;name=report.pdf;base64,")).toBe("report.pdf");
+    expect(strippedDataUriName("data:text/plain;name=a%20b.txt;base64,")).toBe("a b.txt");
+    expect(strippedDataUriName("data:text/plain;name=50%.txt;base64,")).toBe("50%.txt");
+    // Payload present → a real inline file, not the marker.
+    expect(strippedDataUriName("data:text/plain;name=a.txt;base64,aGk=")).toBeNull();
+    // No name param → a (broken) plain empty data URI, not the marker.
+    expect(strippedDataUriName("data:text/plain;base64,")).toBeNull();
+    // Not a data URI at all.
+    expect(strippedDataUriName("upload://upl_x")).toBeNull();
+    expect(strippedDataUriName("data:text/plain;name=a.txt;base64")).toBeNull();
   });
 });

@@ -213,6 +213,9 @@ export function useTranscript(source: TranscriptSource | null): TranscriptReadin
     else if (!store.isStale() || store.getSnapshot().status === "error") store.retrying();
     const controller = new AbortController();
     const { signal } = controller;
+    // Decided before the first page is read: a run that ends meanwhile may have stored entries that
+    // page lacks, which its stream still sends.
+    const { streamUrl } = sourceRef.current!;
     const loadPage = (after: string | null) =>
       readPageWithRetry(() => sourceRef.current!.loadPage(after), signal);
     const follow = async () => {
@@ -236,7 +239,6 @@ export function useTranscript(source: TranscriptSource | null): TranscriptReadin
       }
       if (store.isStale()) store.replace(reread);
       store.setStatus("ready");
-      const streamUrl = sourceRef.current!.streamUrl;
       if (!streamUrl) return;
       await followSseStream(() => streamUrl(store.getSnapshot().lastId), signal, {
         onOpen: () => store.dispatch({ type: "reopened" }),

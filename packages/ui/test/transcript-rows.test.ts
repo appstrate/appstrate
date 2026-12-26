@@ -619,6 +619,8 @@ describe("the result of an external tool the run before called", () => {
   it("is drawn in a run nested in another transcript too", () => {
     const nested = nestedRunItems(entries, [], { running: true });
     expect(nested.map((item) => item.kind)).toEqual(["client_result", "client_result", "tool"]);
+    // The launch message leaves with the instructions either way.
+    expect(nestedRunItems(entries, [], { running: true, resultsAlone: true })).toEqual(nested);
   });
 });
 

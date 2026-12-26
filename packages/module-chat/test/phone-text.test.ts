@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
-  ASSISTANT_MESSAGE_CLASS,
   COMPOSER_INPUT_CLASS,
   COMPOSER_FIELD_CLASS,
   COMPOSER_ROW_CLASS,
@@ -15,8 +16,8 @@ import {
   READING_TEXT_DENSE_CLASS,
   SEARCH_INPUT_CLASS,
   THREAD_VIEWPORT_CLASS,
-  USER_MESSAGE_CLASS,
 } from "../src/ui/phone-text.ts";
+import { AgentTurnBody, UserBubble } from "@appstrate/ui/transcript/turn";
 import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
 
 it("keeps the composer and search at 1rem on touch in both orientations", () => {
@@ -30,12 +31,15 @@ it("keeps the composer and search at 1rem on touch in both orientations", () => 
   expect(SEARCH_INPUT_CLASS.split(" ")).toContain("md:text-base");
 });
 
+const classesOf = (side: typeof UserBubble) =>
+  /class="([^"]*)"/.exec(renderToStaticMarkup(createElement(side, null, "x")))![1]!;
+
 it("sizes the conversation's text alike, by pointer and never by width", () => {
   for (const classes of [
     COMPOSER_INPUT_CLASS,
     COMPOSER_PLACEHOLDER_CLASS,
-    USER_MESSAGE_CLASS,
-    ASSISTANT_MESSAGE_CLASS,
+    classesOf(UserBubble),
+    classesOf(AgentTurnBody),
   ]) {
     const tokens = classes.split(/\s+/);
     expect(tokens).toContain("text-base");

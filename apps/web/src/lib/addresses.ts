@@ -70,6 +70,7 @@ export type StudioRest =
   | `chat/${string}`
   | "assistant"
   | "runs"
+  | `runs/conversations/${string}`
   | "files"
   | `files/${string}`
   | "schedules"
@@ -139,6 +140,15 @@ export function packageListRest(type: PackageType): StudioRest {
 
 export const runRest = (packageId: string, runId: string): StudioRest =>
   runRestOf(packageId as PackageRef, runId);
+
+/** The message a conversation's page opens on. */
+export const MESSAGE_PARAM = "message";
+
+/** A run conversation's page, on one of its messages when `messageId` names it. */
+export const runConversationRest = (conversationId: string, messageId?: string): StudioRest => {
+  const base = `runs/conversations/${encodeURIComponent(conversationId)}` as const;
+  return messageId ? `${base}?${MESSAGE_PARAM}=${encodeURIComponent(messageId)}` : base;
+};
 
 export const scheduleRest = (scheduleId: string): StudioRest =>
   `schedules/${encodeURIComponent(scheduleId)}`;

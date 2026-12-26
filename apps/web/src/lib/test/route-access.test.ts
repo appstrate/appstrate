@@ -66,6 +66,7 @@ describe("scope acceptance", () => {
 
   it("sends a single-space resource to its parent page on a switch", () => {
     expect(switchFallbackOf("/o/:org/s/:space/agents/:scope/:name/runs/:runId")).toBe("runs");
+    expect(switchFallbackOf("/o/:org/s/:space/runs/conversations/:conversationId")).toBe("runs");
     expect(switchFallbackOf("/o/:org/s/:space/schedules/:id")).toBe("schedules");
     expect(switchFallbackOf("/o/:org/s/:space/files/:fileId")).toBe("files");
     expect(switchFallbackOf("/o/:org/s/:space/notifications/:id")).toBe("dashboard");

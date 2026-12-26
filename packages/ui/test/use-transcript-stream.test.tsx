@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { useNestedRunReading } from "../src/transcript/nested-run-reading.ts";
-import type { NestedRunHost } from "../src/transcript/nested-run-host.ts";
+import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
+import { useRunWork } from "../src/transcript/use-run-work.ts";
 import {
   PATH_CHANGED,
   transcriptStreamRefusal,
@@ -342,36 +342,107 @@ describe("runTranscriptSource", () => {
       "run_1",
       { orgId: "org_1", spaceId: "spc_1" },
       async () => null,
-      onStreamRejected,
+      { onStreamRejected },
     );
     expect(run.onStreamRejected).toBe(onStreamRejected);
   });
 });
 
-describe("useNestedRunReading", () => {
-  it("stops a run its host still says goes once its own transcript ends", async () => {
-    let gate: () => void = () => {};
-    globalThis.fetch = (async () => {
-      await new Promise<void>((resolve) => (gate = resolve));
-      return endStream();
-    }) as unknown as typeof fetch;
-    const host: NestedRunHost = {
-      orgId: "org_1",
-      spaceId: "spc_1",
-      readPage: async () => ({ data: [ENTRY], hasMore: false }),
-    };
-    let last: ReturnType<typeof useNestedRunReading> | null = null;
-    function Probe() {
-      last = useNestedRunReading({ runId: "run_9", spaceId: "spc_1", host, goes: true });
+describe("useRunWork's stream", () => {
+  /** Follows `run_9`, its pages read by `readPage`; `status` says what is known of it. */
+  function follow(
+    initial: { status: string | undefined; goes: boolean },
+    readPage: NestedRunHost["readPage"] = async () => ({ data: [ENTRY], hasMore: false }),
+  ) {
+    const host: NestedRunHost = { orgId: "org_1", spaceId: "spc_1", readPage };
+    let last: ReturnType<typeof useRunWork> | null = null;
+    function Probe({ status, goes }: typeof initial) {
+      last = useRunWork({ runId: "run_9", spaceId: "spc_1", read: true, status, goes });
       return null;
     }
     const root = createRoot(container());
-    act(() => root.render(<Probe />));
-    await until(() => last!.reading.status === "ready");
-    expect(last!.inFlight).toBe(true);
-    gate();
-    await until(() => last!.ended);
-    expect(last!.inFlight).toBe(false);
-    act(() => root.unmount());
+    const render = (known: typeof initial) =>
+      act(() =>
+        root.render(
+          <NestedRunHostContext value={host}>
+            <Probe {...known} />
+          </NestedRunHostContext>,
+        ),
+      );
+    render(initial);
+    return { read: () => last!, render, unmount: () => act(() => root.unmount()) };
+  }
+
+  /** The stream waits for `end()`, `opened()` counting its connections. */
+  function heldStream() {
+    let opened = 0;
+    let end: () => void = () => {};
+    globalThis.fetch = (async () => {
+      opened += 1;
+      await new Promise<void>((resolve) => (end = resolve));
+      return endStream();
+    }) as unknown as typeof fetch;
+    return { opened: () => opened, end: () => end() };
+  }
+
+  it("stops a run its host still says goes once its own transcript ends", async () => {
+    const stream = heldStream();
+    const run = follow({ status: "running", goes: true });
+    await until(() => run.read().reading.status === "ready");
+    expect(run.read().inFlight).toBe(true);
+    stream.end();
+    await until(() => run.read().ended);
+    expect(run.read().inFlight).toBe(false);
+    run.unmount();
+  });
+
+  it("is never opened for a run known to be over: what is stored is all of it", async () => {
+    const stream = heldStream();
+    for (const status of ["success", "failed", "timeout", "cancelled"]) {
+      const run = follow({ status, goes: false });
+      await until(() => run.read().reading.status === "ready");
+      expect(run.read().ended).toBe(true);
+      expect(run.read().reading.entries).toHaveLength(1);
+      run.unmount();
+    }
+    expect(stream.opened()).toBe(0);
+  });
+
+  it("is opened while nothing says how the run stands", async () => {
+    const stream = heldStream();
+    const run = follow({ status: undefined, goes: false });
+    await until(() => stream.opened() === 1);
+    expect(run.read().ended).toBe(false);
+    run.unmount();
+  });
+
+  it("is kept until the server ends it by a run that ends while followed", async () => {
+    const stream = heldStream();
+    let pages = 0;
+    const run = follow({ status: "running", goes: true }, async () => {
+      pages += 1;
+      return { data: [ENTRY], hasMore: false };
+    });
+    await until(() => stream.opened() === 1);
+    run.render({ status: "success", goes: false });
+    expect(run.read().reading.complete).toBe(false);
+    stream.end();
+    await until(() => run.read().reading.complete);
+    expect(stream.opened()).toBe(1);
+    expect(pages).toBe(1);
+    run.unmount();
+  });
+
+  it("is opened by a run that ends while its first page is read, which may lack its last entries", async () => {
+    const stream = heldStream();
+    let answer: () => void = () => {};
+    const run = follow({ status: "running", goes: true }, async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return { data: [ENTRY], hasMore: false };
+    });
+    run.render({ status: "success", goes: false });
+    answer();
+    await until(() => stream.opened() === 1);
+    run.unmount();
   });
 });

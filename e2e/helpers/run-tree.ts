@@ -54,6 +54,36 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
   tool_call_count: total * 2,
 });
 
+/**
+ * The runs of one conversation, `messages` told oldest first, a minute apart: newest first, as the
+ * API lists them, to push on the runs of `stubRunTree`. `previous_response_id` is the message before
+ * unless told; a null one, past the first, continued a run that was deleted.
+ */
+export function conversationRuns(
+  shared: Partial<RunRow> & { spaceId: string },
+  messages: (Partial<RunRow> & { id: string })[],
+) {
+  const rows = messages.map((message, index) => ({
+    ...row(message.id, {
+      started_at: new Date(Date.UTC(2026, 9, 16, 11, index)).toISOString(),
+      conversation_id: index === 0 ? null : messages[0]!.id,
+      previous_response_id: messages[index - 1]?.id ?? null,
+      ...shared,
+      ...message,
+    }),
+    spaceId: shared.spaceId,
+  }));
+  const conversation = {
+    total: rows.length,
+    active: rows.filter(({ status }) => status === "running").length,
+    failed: rows.filter(({ status }) => status === "failed").length,
+    unread: false,
+    cost: rows.reduce((sum, { cost }) => sum + cost!, 0),
+    cost_pricing_status: "priced" as const,
+  };
+  return rows.map((run) => ({ ...run, conversation })).reverse();
+}
+
 const conversationKey = (run: RunRow) => run.conversation_id ?? run.id;
 
 /**
@@ -61,8 +91,8 @@ const conversationKey = (run: RunRow) => run.conversation_id ?? run.id;
  * « Fiche fournisseur ») and « Recherche web #119 », which failed, then « Brouillon de réponse
  * #64 », which failed with nothing below it. A tree this shape needs a model that launches runs:
  * the run lists and their sum are answered here instead, by the filters they are asked with, and
- * each run's own read. Every conversation reads the two roots as the ones it launched. `lead` changes the first;
- * a run pushed on `runs` is answered too.
+ * each run's own read. Every conversation reads the two roots as the ones it launched. `lead` changes
+ * the first; a run pushed on `runs` is answered too.
  */
 export async function stubRunTree(
   page: Page,
@@ -165,5 +195,8 @@ export async function stubRunTree(
     const run = runs.find((candidate) => candidate.id === id);
     await (run ? route.fulfill({ json: run }) : route.fallback());
   });
+  await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs\/[a-z]+\/read$/, (route) =>
+    route.fulfill({ status: 204 }),
+  );
   return { treeReads, runs };
 }

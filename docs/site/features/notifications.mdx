@@ -104,7 +104,7 @@ The [change feed](/features/realtime#change-feed) announces that a notification 
 
 A finished run, notified or not, becomes **unread** for its recipients (the same people as for `run_failed`) when it reaches a terminal status (`success`, `failed`, `timeout` or `cancelled`). Runs of an inline agent, runs launched from a chat conversation and [child runs](/features/child-runs) are never unread (Preview for the last two). Opening a run reads it, and reads the failure notice that names it; reading a notification leaves the run unread.
 
-In a [conversation held with runs](/features/continuing-runs#following-the-conversation), a message reads the ones before it (Preview). When a run that continues another finishes, the earlier runs of the conversation become read for its recipients, even when a chat launched it. A child run that continues another changes nothing. Opening a run also reads the earlier ones. The failure notices of the earlier runs stay unread until you open those runs. In the web app, the badge of **Runs** counts a conversation once, however many of its runs are unread.
+In a [conversation held with runs](/features/continuing-runs#following-the-conversation), a message reads the ones before it (Preview). When a run that continues another finishes, the earlier runs of the conversation become read for its recipients, even when a chat launched it. A child run that continues another changes nothing. Opening a run, or the conversation on it, also reads the earlier ones. The failure notices of the earlier runs stay unread until you open those runs. In the web app, the badge of **Runs** counts a conversation once, however many of its runs are unread.
 
 That state is served with the runs, computed for the caller:
 

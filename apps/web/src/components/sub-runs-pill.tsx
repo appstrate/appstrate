@@ -12,8 +12,8 @@ export function SubRunsPill({
   beside,
 }: {
   subRuns: SubRunsSummary | null;
-  /** Beside a name, `second` when a `MessagesPill` follows it. */
-  beside?: "short" | "second";
+  /** Beside a name. */
+  beside?: "short";
 }) {
   const { t } = useTranslation("agents");
   if (!subRuns) return null;

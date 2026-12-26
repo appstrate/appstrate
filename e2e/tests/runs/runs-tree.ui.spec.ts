@@ -2,7 +2,7 @@
 
 /**
  * The runs list as roots that unfold, the way from a filter to the sub-runs it also matches, and a
- * conversation held with runs on one line;
+ * conversation held with runs on one line, which leads to its page;
  * then the sub-runs on the page of the run that launched them, in its tree and in its Journal.
  */
 
@@ -15,7 +15,7 @@ import {
   userEntry,
   type TranscriptEntry,
 } from "../../helpers/chat-transcript.ts";
-import { stubRunTree } from "../../helpers/run-tree.ts";
+import { conversationRuns, stubRunTree } from "../../helpers/run-tree.ts";
 
 /**
  * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
@@ -90,42 +90,22 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
   await everyFailure();
 });
 
-test("a conversation held with runs is one line, which unfolds its other messages and has a filter", async ({
+test("a conversation held with runs is one line, which leads to its page and has a filter", async ({
   authedPage: page,
   browserCtx,
 }) => {
   const agent_name = "Assistant de rédaction des comptes rendus de réunion internes";
   const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
-  const alone = runs.find(({ id }) => id === "brouillon")!;
-  const conversation = {
-    total: 3,
-    active: 0,
-    failed: 1,
-    unread: false,
-    cost: 0.06,
-    cost_pricing_status: "priced" as const,
-  };
-  const turn = { ...alone, agent_name, conversation, packageId: "@acme/assistant" };
-  // Newest first, as the API lists them.
+  const { sub_runs } = runs.find(({ id }) => id === "veille")!;
   runs.push(
-    {
-      ...turn,
-      id: "troisieme",
-      runNumber: 53,
-      status: "success",
-      conversation_id: "premier",
-      previous_response_id: "deuxieme",
-      started_at: "2026-10-16T12:00:00.000Z",
-    },
-    {
-      ...turn,
-      id: "deuxieme",
-      runNumber: 52,
-      conversation_id: "premier",
-      previous_response_id: "premier",
-      started_at: "2026-10-16T11:00:00.000Z",
-    },
-    { ...turn, id: "premier", runNumber: 51, status: "success" },
+    ...conversationRuns(
+      { spaceId: browserCtx.org.defaultSpaceId, agent_name, packageId: "@acme/assistant" },
+      [
+        { id: "premier", runNumber: 51 },
+        { id: "deuxieme", runNumber: 52, status: "failed" },
+        { id: "troisieme", runNumber: 53, sub_runs },
+      ],
+    ),
   );
   await page.goto(addressesOf(browserCtx.org).studio("runs"));
 
@@ -135,11 +115,9 @@ test("a conversation held with runs is one line, which unfolds its other message
   await expect(line).toBeVisible();
   await expect(table.getByRole("link", { name: /^Run #5/ })).toHaveCount(1);
 
-  await page.getByRole("button", { name: /^Autres messages de la conversation de/ }).click();
-  const messages = table.getByRole("link", { name: /, message de la conversation$/ });
-  await expect(messages).toHaveCount(2);
-  await expect(messages.first()).toHaveAccessibleName(/^Run #52/);
-  await expect(messages.last()).toHaveAttribute("href", /\/runs\/premier$/);
+  // It opens the conversation on its last message; only the other roots unfold.
+  await expect(line).toHaveAttribute("href", /\/runs\/conversations\/premier\?message=troisieme$/);
+  await expect(table.getByRole("button", { name: /^Sous-runs de/ })).toHaveCount(1);
 
   // On a phone the name leaves its room to the figures, and nothing is drawn past the line.
   await page.setViewportSize({ width: 375, height: 844 });
@@ -341,7 +319,9 @@ test("the launch record of a run is drawn only under a filter, in its Journal an
   const record = page.getByText("Environnement prêt", { exact: true });
   await expect(page.getByText("Compare les offres", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /^Recherche web/ }).click();
-  await expect(page.getByText("Ce run n’a encore rien écrit.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Aucun transcript n’est conservé pour ce run.", { exact: true }),
+  ).toBeVisible();
   await expect(record).toHaveCount(0);
 
   await page.getByRole("button", { name: /^Filtres/ }).click();

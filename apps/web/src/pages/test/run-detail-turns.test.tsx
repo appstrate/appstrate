@@ -15,7 +15,10 @@ import { installPlainDocument } from "../../../../../packages/ui/test/plain-docu
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
-installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
 
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
@@ -155,6 +158,29 @@ const launches = () =>
     .map(([, { params, body }]) => ({ ...params.query, ...body }));
 
 describe("the head of a run's page", () => {
+  const conversations = (mounted: Awaited<ReturnType<typeof page>>) =>
+    mounted
+      .elements()
+      .filter((element) => element.tagName === "A")
+      .map((link) => link.attributes.get("href")!)
+      .filter((href) => href.includes("/conversations/"));
+
+  it("leads to the conversation the run is a message of, on that run, a sub-run's too", async () => {
+    const conversation = makeConversation();
+    for (const [over, id] of [
+      [{ ...TURN, conversation }, "run_1"],
+      [{ ...TURN, conversation, origin_run_id: "run_p", root_run_id: "run_p" }, "run_1"],
+      // The message that opened it, whose id is the conversation's.
+      [{ conversation: makeConversation({ total: 1 }) }, "run_2"],
+    ] as const) {
+      const mounted = await page(run(over));
+      expect(conversations(mounted)).toEqual([
+        `/o/acme/s/spc_a/runs/conversations/${id}?message=run_2`,
+      ]);
+      expect(mounted.text()).not.toContain("Poursuit");
+    }
+  });
+
   it("leads back to My assistant for a run of the reader's own, else to the agents", async () => {
     library = [libraryItem({ id: AGENT.id, home_space_id: "spc_a", is_assistant: true })];
     await page(run());
@@ -164,19 +190,29 @@ describe("the head of a run's page", () => {
     expect(breadcrumbStore.getState().entries[0]?.href).toBe("/o/acme/s/spc_a/agents");
   });
 
-  it("says which run it continues and which one continues it, a sub-run's too", async () => {
-    for (const over of [{}, { origin_run_id: "run_p", root_run_id: "run_p" }]) {
-      const mounted = await page(run({ ...TURN, ...over }));
-      expect(mounted.text()).toContain("Poursuit le run #41");
-      expect(mounted.text()).toContain("Poursuivi par le run #43");
-      // The run itself names the one before.
-      expect(read).not.toContain("run_1");
-    }
+  it("says nothing of a conversation for a run in none", async () => {
+    expect(conversations(await page(run({ id: "run_9" })))).toEqual([]);
   });
+});
 
-  it("says nothing of a conversation for a run alone in its own", async () => {
-    const mounted = await page(run({ id: "run_9" }));
-    expect(mounted.text()).not.toContain("Pours");
+describe("the transcript of a run's page", () => {
+  it("is followed live only while the run goes", async () => {
+    const entry = {
+      ...{ id: "0", turn_id: "run_2", kind: "message", role: "assistant" },
+      parts: [{ type: "text", content: "Bonjour" }],
+    } as PublicTranscriptEntry;
+    const opened = async (status: EnrichedRun["status"]) => {
+      const streams: string[] = [];
+      globalThis.fetch = ((url: string) => {
+        streams.push(url);
+        return new Promise(() => {});
+      }) as unknown as typeof fetch;
+      const mounted = await page(run({ status }), undefined, undefined, [entry], "#journal");
+      expect(mounted.text()).toContain("Bonjour");
+      return streams.filter((url) => url.includes("/realtime/transcript"));
+    };
+    expect(await opened("success")).toEqual([]);
+    expect(await opened("running")).toHaveLength(1);
   });
 });
 
@@ -201,8 +237,11 @@ describe("the way from a run's page to the chat", () => {
 
   it("is a message's conversation, in place of « Relancer »", async () => {
     const mounted = await page(run({ message_session_id: "chs_1" }));
-    const link = mounted.elements().find((node) => node.textContent === "Ouvrir la conversation");
-    expect(link?.attributes.get("href")).toBe("/o/acme/s/all/chat/chs_1");
+    const links = mounted
+      .elements()
+      .filter((node) => node.attributes.get("title") === "Conversation");
+    const opened = links.map((link) => link.attributes.get("href"));
+    expect(opened).toEqual(["/o/acme/s/all/chat/chs_1"]);
     expect(mounted.text()).toContain("Message du chat");
     expect(rerun(mounted)).toBeUndefined();
   });
@@ -378,7 +417,6 @@ describe("« Relancer » on a run that continues another", () => {
 
   it("is refused before the press once that run was deleted, and says why", async () => {
     const mounted = await page(run({ conversation_id: "run_1" }));
-    expect(mounted.text()).toContain("Poursuit un run supprimé");
     expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
     expect(mounted.text()).toContain(
       "Le run que celui-ci poursuivait a été supprimé : il ne peut plus être relancé. Lancez un nouveau run.",
@@ -392,7 +430,6 @@ describe("« Relancer » on a run that continues another", () => {
       [{ version_ref: "draft" }, { home_writable: false }],
     ] as const) {
       const mounted = await page(run({ ...TURN, previous_run: null, ...over }), undefined, agent);
-      expect(mounted.text()).toContain("Poursuit un autre run");
       expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
       expect(mounted.text()).toContain(
         "Ce run poursuit un run auquel vous n'avez pas accès : seul quelqu'un qui y a accès peut le relancer. Lancez un nouveau run.",

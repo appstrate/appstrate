@@ -37,8 +37,17 @@ import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import {
+  AgentTurn,
+  AgentTurnBody,
+  THREAD_WIDTH_CLASS,
+  UserBubble,
+  UserTurn,
+  UserTurnFiles,
+} from "@appstrate/ui/transcript/turn";
+import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
-import { resolveAttachmentContent } from "./run-events.ts";
+import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
 import {
   resolvedUploadsSnapshot,
   stagedImagePreviewUrl,
@@ -57,7 +66,7 @@ import {
   turnModelLabel,
   turnModelSentenceKey,
 } from "./turn-model.ts";
-import { AttachmentChip, AttachmentThumbnail, FileAttachment } from "./file-attachment.tsx";
+import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
 import { takesDraft } from "./composer-draft.ts";
 import { InitialComposerAgent, type ComposerHandoff } from "./initial-composer-agent.tsx";
@@ -68,7 +77,6 @@ import {
   USER_ACTION_BAR_CLASS,
 } from "./touch-targets.ts";
 import {
-  ASSISTANT_MESSAGE_CLASS,
   COMPOSER_FIELD_CLASS,
   COMPOSER_PLACEHOLDER_CLASS,
   COMPOSER_ROW_CLASS,
@@ -80,7 +88,6 @@ import {
   THREAD_FOOTER_CLASS,
   THREAD_SIDE_PADDING_CLASS,
   THREAD_VIEWPORT_CLASS,
-  USER_MESSAGE_CLASS,
 } from "./phone-text.ts";
 import {
   canQueueDraft,
@@ -155,7 +162,6 @@ export function Thread({
             // cards). `background` is shadcn's component surface, which would make
             // the chat the one flat white screen in the product.
             className="bg-canvas flex h-full flex-col"
-            style={{ ["--thread-max-width" as string]: "42rem" }}
             // Lets a control inside find this thread's own composer (`ScrollToBottom`).
             data-chat-thread=""
           >
@@ -242,10 +248,7 @@ function AwaitingAgentsLine({ count }: { count: number }) {
     <div
       role="status"
       data-testid="chat-awaiting-agents"
-      className={cn(
-        "text-muted-foreground w-full max-w-(--thread-max-width) py-2",
-        READING_TEXT_CLASS,
-      )}
+      className={cn("text-muted-foreground py-2", THREAD_WIDTH_CLASS, READING_TEXT_CLASS)}
     >
       {t("thread.awaitingAgents", { count })}
     </div>
@@ -298,7 +301,12 @@ function ThreadWelcome({
         THREAD_SIDE_PADDING_CLASS,
       )}
     >
-      <div className="duration-base ease-surface motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 flex w-full max-w-(--thread-max-width) flex-1 flex-col items-stretch gap-6 max-md:pb-4 md:flex-none">
+      <div
+        className={cn(
+          "duration-base ease-surface motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 flex flex-1 flex-col items-stretch gap-6 max-md:pb-4 md:flex-none",
+          THREAD_WIDTH_CLASS,
+        )}
+      >
         {/* A phone keeps the composer at the bottom, where the thumb is, as every messenger does;
             the greeting takes the room above. From `md` up both sit mid-screen. */}
         <div className="flex flex-1 flex-col justify-center text-center md:flex-none">
@@ -380,12 +388,10 @@ function SentAttachmentChip() {
     // file. Not interactive for that instant — there is no file id yet.
     const localSrc = resolved.uri ? stagedImagePreviewUrl(resolved.uri) : undefined;
     return (
-      <AttachmentChip
-        name={name}
+      <FileChip
+        name={name || UNNAMED_FILE}
         mime={contentType}
-        media={
-          localSrc && isImageMime(contentType) ? <AttachmentThumbnail src={localSrc} /> : undefined
-        }
+        media={localSrc && isImageMime(contentType) ? <FileThumbnail src={localSrc} /> : undefined}
       />
     );
   }
@@ -747,7 +753,7 @@ export function UserMessage() {
     return (
       // The user's act, so on the user's side; an activity line like the connect line it answers,
       // not a surface of its own.
-      <MessagePrimitive.Root className="flex w-full max-w-(--thread-max-width) justify-end">
+      <MessagePrimitive.Root className={cn("flex justify-end", THREAD_WIDTH_CLASS)}>
         <ActivityLine lead={<IntegrationIcon src={resume.icon} className="size-4" />}>
           <ActivityLabel className="text-foreground">
             {sentenceWithName(t, "connect.resumed", resumedName(resume, t))}
@@ -760,7 +766,7 @@ export function UserMessage() {
 
   if (edit.editing && turnId !== null) {
     return (
-      <MessagePrimitive.Root className="flex w-full max-w-(--thread-max-width) flex-col py-2">
+      <MessagePrimitive.Root className={cn("flex flex-col py-2", THREAD_WIDTH_CLASS)}>
         <MessageEdit turnId={turnId} refused={edit.refusedEdit} onClosed={editButton.ask} />
       </MessagePrimitive.Root>
     );
@@ -772,42 +778,41 @@ export function UserMessage() {
     </ActionBarPrimitive.Root>
   );
   return (
-    <MessagePrimitive.Root
-      className="group flex w-full max-w-(--thread-max-width) flex-col items-end py-2"
-      {...turnAnchor(turnId)}
-    >
-      {/* Sent attachments render ABOVE the bubble, in their own right-aligned
-          wrap-row. They live on `message.attachments` (the converter's file-part
-          routing), not in the bubble's Parts. Guarded so an attachment-less
-          message renders exactly as before. */}
-      <MessagePrimitive.If hasAttachments>
-        <div className="mb-1 flex max-w-[80%] flex-wrap justify-end gap-1.5">
-          <MessagePrimitive.Attachments components={{ Attachment: SentAttachmentChip }} />
-        </div>
-      </MessagePrimitive.If>
-      {/* The text bubble. Guarded on content so an attachment-only or agent-only message (no
-          text part) doesn't paint an empty grey pill. A white card, like the thread's other surfaces. */}
-      {hasBubble && (
-        <div className={USER_MESSAGE_CLASS}>
-          <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
-        </div>
-      )}
-      {/* Always there on touch, on hover under a mouse. */}
-      {turnId === null ? (
-        <div className={USER_ACTION_BAR_CLASS}>{copy}</div>
-      ) : (
-        <OwnMessageActions
-          turnId={turnId}
-          className={USER_ACTION_BAR_CLASS}
-          copy={copy}
-          editLabel={t("version.edit")}
-          editRef={editButton.attach}
-          onEdit={edit.open}
-        />
-      )}
-      {refused && !edit.refusedEdit && (
-        <RefusalAlert refusal={refused.refusal} onRetry={() => resend(refused.localId)} />
-      )}
+    <MessagePrimitive.Root asChild>
+      <UserTurn {...turnAnchor(turnId)}>
+        {/* Sent attachments render ABOVE the bubble, in their own right-aligned
+            wrap-row. They live on `message.attachments` (the converter's file-part
+            routing), not in the bubble's Parts. Guarded so an attachment-less
+            message renders exactly as before. */}
+        <MessagePrimitive.If hasAttachments>
+          <UserTurnFiles>
+            <MessagePrimitive.Attachments components={{ Attachment: SentAttachmentChip }} />
+          </UserTurnFiles>
+        </MessagePrimitive.If>
+        {/* The text bubble. Guarded on content so an attachment-only or agent-only message (no
+            text part) doesn't paint an empty grey pill. A white card, like the thread's other surfaces. */}
+        {hasBubble && (
+          <UserBubble>
+            <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
+          </UserBubble>
+        )}
+        {/* Always there on touch, on hover under a mouse. */}
+        {turnId === null ? (
+          <div className={USER_ACTION_BAR_CLASS}>{copy}</div>
+        ) : (
+          <OwnMessageActions
+            turnId={turnId}
+            className={USER_ACTION_BAR_CLASS}
+            copy={copy}
+            editLabel={t("version.edit")}
+            editRef={editButton.attach}
+            onEdit={edit.open}
+          />
+        )}
+        {refused && !edit.refusedEdit && (
+          <RefusalAlert refusal={refused.refusal} onRetry={() => resend(refused.localId)} />
+        )}
+      </UserTurn>
     </MessagePrimitive.Root>
   );
 }
@@ -842,30 +847,27 @@ function AssistantMessage() {
     sameModelContinues(s.message, s.thread.messages[s.message.index + 1]),
   );
   return (
-    <MessagePrimitive.Root
-      className={cn(
-        "group flex w-full max-w-(--thread-max-width) flex-col py-2",
-        continued && "pb-0",
-      )}
-    >
-      <div className={ASSISTANT_MESSAGE_CLASS}>
-        <ChatReply />
-        <MessageError />
-      </div>
-      {continued ? null : (
-        <div className={ACTION_ROW_CLASS}>
-          <TurnModelBadge />
-          {/* Space reserved (fixed h-7 wrapper) and the bar mounted for as long as the
-              reply ends its chain, revealed by opacity only. `hideWhenRunning`/`autohide`
-              would unmount it and collapse every assistant message by the bar's
-              height at each inference start/finish — the whole transcript would
-              visibly jump. Copy stays usable mid-stream (copies the current
-              snapshot), which is the seamless behavior we want. */}
-          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
-            <CopyMessageButton />
-          </ActionBarPrimitive.Root>
-        </div>
-      )}
+    <MessagePrimitive.Root asChild>
+      <AgentTurn className={continued ? "pb-0" : undefined}>
+        <AgentTurnBody>
+          <ChatReply />
+          <MessageError />
+        </AgentTurnBody>
+        {continued ? null : (
+          <div className={ACTION_ROW_CLASS}>
+            <TurnModelBadge />
+            {/* Space reserved (fixed h-7 wrapper) and the bar mounted for as long as the
+                reply ends its chain, revealed by opacity only. `hideWhenRunning`/`autohide`
+                would unmount it and collapse every assistant message by the bar's
+                height at each inference start/finish — the whole transcript would
+                visibly jump. Copy stays usable mid-stream (copies the current
+                snapshot), which is the seamless behavior we want. */}
+            <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
+              <CopyMessageButton />
+            </ActionBarPrimitive.Root>
+          </div>
+        )}
+      </AgentTurn>
     </MessagePrimitive.Root>
   );
 }

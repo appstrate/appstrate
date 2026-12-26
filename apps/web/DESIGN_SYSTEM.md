@@ -497,9 +497,8 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
     total.
   - A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté »
     links to that one); a phone's header keeps the last segment alone, so « Lancé par » stands
-    beside the title there. The run it continues (« Poursuit le run #41 »,
-    `components/previous-turn-line.tsx`) and the ones that continue it (« Poursuivi par le run #43
-    », `next-turn-links.tsx`) stand there at every width. « Relancer » is refused before the press,
+    beside the title there. A message's « Conversation » link (`RunConversationLink`) stands there
+    at every width. « Relancer » is refused before the press,
     with its reason, when the server is sure to refuse the turn (`turnReplayRefusal`).
   - **A run served by another model than the one chosen** is told after the launch, never as a band
     (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's overview (the
@@ -886,8 +885,8 @@ picks a model uses this component.
 - **Rows that unfold** (`DataTable`'s `lead`, `rowMuted`, `rowBelow`): the rows under a row are
   plain rows of the same table, on the `muted` tone. The button that unfolds them comes before the
   row's link, never inside it (`aria-expanded`, named after the row), and the link's label says the
-  level; no `treegrid`. One button unfolds everything a row holds; a kind of row that unfolds nothing
-  carries its icon in the button's place (`UnfoldLead`'s `mark`). The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5
+  level; no `treegrid`. A row that unfolds nothing keeps the button's room empty when another of the
+  table has one. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5
   from there): the name it leads to keeps its room. While they load, placeholder rows; a failed read
   is one row with a retry.
 
@@ -896,7 +895,7 @@ picks a model uses this component.
 - **Runs** (`components/run-columns.tsx`): identity, timing and total cost only; the outcome (error,
   output, files) lives on the run's own page.
   - A list is on one « Niveau »: « Racines » (the runs page's default) unfolds each run's sub-runs
-    in place, « Tous » (an agent's tab's) is flat: only conversations unfold there. When the filters
+    in place, « Tous » (an agent's tab's) is flat: nothing unfolds there. When the filters
     also match sub-runs, or their count failed, a strip above the roots says so and leads to « Tous ».
   - A run takes two lines at every width (`RunIdentity`), wherever it is listed: what does not fit
     is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
@@ -905,20 +904,38 @@ picks a model uses this component.
   - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`; `everyRun`
     for a read that counts runs and draws none). The line shows the message the API chose, and says
     of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`) and, from two
-    messages on, their number (`MessagesPill`). It unfolds the others under it, newest first, after
-    the sub-runs of its own run; a message there keeps its pill and unfolds nothing. « Mode »
-    (« Tâches », « Conversations ») is another filter than « Type » (agent, inline).
-  - `SubRunsPill` says how many runs are below one, how many failed or still go. Beside a
-    `MessagesPill`, whose counts are words from 24rem, its own leave a line under 20rem and are words
-    from 32rem; both share their drawing (`RunCountPill`). An inline run has a name and no number.
+    messages on, their number (`MessagesPill`). From the first message on it opens the
+    conversation's page, or the chat for a message of it, unfolds nothing and does not count its
+    sub-runs (`isConversationLine`, `useRunLineLink`: a list's line goes through it, a link that
+    names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
+    filter than « Type » (agent, inline).
+  - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
+    a `MessagesPill`; both share their drawing (`RunCountPill`). An inline run has a name and no
+    number.
     Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
-    nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
-  - The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`, drawn with `RunLine`,
-    `components/run-line.tsx`, the one line that ties a run to another), is a second line there,
-    unless the row carries a `MessagesPill`, a link of its own over the row's; in the tree it stands
-    under the name, on the dashboard before the status, its icon alone under 32rem. Without a run to
-    open it is words alone: « Poursuit un autre run » for one the reader may not read, « Poursuit un
-    run supprimé ».
+    nothing is recorded; a sub-run unfolded under its parent leaves it blank.
+  - A row that opens a run which continues another (a sub-run under its parent, a run of « Arbre
+    d’exécution ») carries « Conversation » (`RunConversationLink`), a link of its own over the row's;
+    a line that already opens the conversation never does. `RunLine` is the one line that ties a run
+    to another page.
+- **A conversation's page** (`pages/run-conversation.tsx`): read-only, drawn as the chat's exchange
+  and never as a second one: the thread's column (`THREAD_WIDTH_CLASS`), one article per run, 32px
+  apart.
+  - The person's side is `UserTurn`: files, then `UserBubble`. A question past its retention or never
+    recorded is said in words in its place; one the reader's role does not show, once, on the first
+    message.
+  - Under it the run's line, muted, breaking between two figures: status, « Run #42 » (the one link to
+    the run's page), duration, tools, cost with its sub-runs'. Then the work, folded, and the answer
+    (`RunWork`), on the column's edge without an icon as in the chat, the output, the files, and a
+    failure as an `Alert` where the answer would be, said once.
+  - A gap is a rule across the column with its words in the middle, above the message that follows it.
+  - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble. It
+    replaces `?message=`, so Back leaves the page; the message chosen stands where the other was, the
+    focus on the switch. A branch too short to scroll that far stands at the page's end.
+  - The page stands at the message its address names, else at its end; the reader's own scroll takes
+    over (`useThreadScroll`). Until a message comes near the screen its run's line is drawn over a
+    skeleton.
+  - A table or a code block wider than the column scrolls in its own box.
 
 ### Model configurations
 
@@ -1494,7 +1511,7 @@ another tab or by a plain message, what was being typed in it goes to the compos
 same answers in its journal (`AnswerLines`), never the text its model reads.
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
-versions, the switch « 1 / 2 » (`version-switch.tsx`), the same on an answered card
+versions, the switch « 1 / 2 » (`MessageVersions`), the same on an answered card
 (`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
 place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
 reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a

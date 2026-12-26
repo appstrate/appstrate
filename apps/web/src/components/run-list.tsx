@@ -134,10 +134,7 @@ export function RunList({
   // An unfolded sub-run is another agent's, whatever the list is of.
   const agentName = useRunAgentName({ spanning });
   const agentIdentity = useRunAgentIdentity(spanning);
-  const unfolding = useUnfoldedRuns(runs, {
-    roots: rootsOnly || scheduleId != null,
-    chat: messages,
-  });
+  const unfolding = useUnfoldedRuns(runs, { roots: rootsOnly || scheduleId != null });
   const allColumns = useRunColumns({
     agentName,
     agentIdentity,

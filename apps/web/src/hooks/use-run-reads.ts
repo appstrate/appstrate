@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { markAllReadIn } from "../lib/mark-all-read";
+import { scopeHeader } from "../lib/scoping-headers";
 import type { RunSpaceScope } from "../lib/space-filter";
 import { useFirstRunsPage } from "./use-paginated-runs";
 import {
@@ -60,7 +64,7 @@ function invalidateRunReadState(qc: QueryClient) {
   }
 }
 
-/** Mark one run read — the run-detail page, on opening a finished run. */
+/** Mark one run read. Exported for its test. */
 export function useMarkRunRead() {
   const qc = useQueryClient();
   return $api.useMutation("put", "/api/runs/{id}/read", {
@@ -68,6 +72,24 @@ export function useMarkRunRead() {
     meta: { errorHandledByCaller: true },
     onSuccess: () => invalidateRunReadState(qc),
   });
+}
+
+/**
+ * Showing a run that is over reads it and the messages before it, once it ends when it is shown
+ * going. This write alone reads a failure's notice: a later message leaves it.
+ */
+export function useReadShownRun(run: EnrichedRun | undefined) {
+  const markRead = useMarkRunRead();
+  const failedMessage = !!run?.conversation && isFailedRunStatus(run.status);
+  const readOwed =
+    isTerminalRunStatus(run?.status) && (run?.unread || run?.conversation?.unread || failedMessage);
+  useEffect(() => {
+    if (run && readOwed) {
+      markRead.mutate({
+        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
+      });
+    }
+  }, [run?.id, readOwed]); // oxlint-disable-line react/exhaustive-deps
 }
 
 /**

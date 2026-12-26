@@ -11,10 +11,10 @@ import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { useConversationPath } from "./conversation-path.ts";
 import { IconButton } from "./icon-button.tsx";
+import { MessageVersions } from "./message-versions.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
-import { VersionSwitch } from "./version-switch.tsx";
 
 /** Said before a gesture that goes back, when something was done since: nothing undoes it. */
 export function DoneStaysNote({ turnId }: { turnId: string }) {
@@ -75,7 +75,7 @@ export function OwnMessageActions({
             </>
           )}
         </div>
-        <VersionSwitch turnId={turnId} />
+        <MessageVersions turnId={turnId} />
       </div>
       {confirming && !locked && (
         <div

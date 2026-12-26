@@ -597,5 +597,6 @@
   "transcript.run.partial": "Ce run n’a pas pu être lu en entier.",
   "transcript.retry": "Réessayer",
   "transcript.run.loading": "Chargement du transcript…",
+  "transcript.run.none": "Aucun transcript n’est conservé pour ce run.",
   "transcript.run.empty": "Ce run n’a encore rien écrit."
 }

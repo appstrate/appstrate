@@ -119,7 +119,25 @@ The `conversation` field of a run (Preview) describes the whole conversation, wh
 
 It is `null` for a run that belongs to no conversation. The runs a chat launched are not messages of it: they are listed with `chat_session_id`.
 
-In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), with its number of messages (Preview). Unfold the line to see the others, each a link to its run. The head of a run's page, and each message under an unfolded line, say **Continues run #N** and link to that run. The page of a run also names the runs that continue it. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible. A run your [personal assistant](/using-appstrate/chat#my-assistant) made without you is continued in the chat, with **Reply** on its page (Preview).
+## Read a conversation
+
+In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the conversation's page (Preview). The page is read-only. Each message is a run, and shows:
+
+- **what was asked**, with the files sent. It is the text of the `message` field or, without one, the values of the input; for an inline run, its prompt;
+- **the run**: its status, duration, tool calls and cost, its child runs' included, and a link to [its page](/features/runs#the-run-page);
+- **what the agent did**, folded, then its answer, its structured output and the files it published. A message that failed says why there.
+
+The page opens on the message of the line you came from, else on the latest one. Messages, and an answer being written, appear as they come. Opening the page reads the messages it shows, as opening a run does (see [Unread runs](/features/notifications#unread-runs)).
+
+**Several runs continue the same one.** The page shows one branch at a time. A **1 / 2** under a message says that others compete for its place, and its arrows switch to them.
+
+**A message is missing.** A line says **Message deleted**, or **Message you cannot read**, above the message that continued it. A missing message that nothing you may read continues leaves no trace.
+
+A role without `agents:read` reads the answers of a saved agent, and is told that the questions are out of its reach.
+
+The run's page keeps the rest: the other fields of the input, the earlier messages an application sent in `history`, the journal, and the usage. Its header has a **Conversation** link that leads back. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
+
+A message of your chat opens the chat instead. A run your [personal assistant](/using-appstrate/chat#my-assistant) made without you is continued there, with **Reply** on its page (Preview).
 
 ## Repeat a run with the same input
 

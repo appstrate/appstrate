@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { useAuiState } from "@assistant-ui/react";
+import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/version-step";
 import { useConversationPath } from "./conversation-path.ts";
 import { useLatest } from "./use-latest.ts";
 
@@ -24,13 +25,11 @@ export const turnAnchor = (turnId: string | null | undefined) =>
   turnId ? { "data-turn": turnId } : {};
 export const ANCHOR = "[data-turn]";
 
-export type Direction = "previous" | "next";
-
 /** Where the version `turnId` goes on screen once shown, and the button that asked for it. */
 interface Place {
   turnId: string;
   offset: number;
-  direction: Direction;
+  step: VersionStep;
 }
 
 interface ThreadPlace {
@@ -74,10 +73,7 @@ export function useThreadPlace() {
     );
     if (!shown) return;
     scroller.scrollTop += offsetIn(scroller, shown) - place.offset;
-    const buttons = [...shown.querySelectorAll<HTMLButtonElement>("[data-version]")];
-    const pressed = buttons.find((button) => button.dataset.version === place.direction);
-    const target = pressed?.disabled ? buttons.find((button) => !button.disabled) : pressed;
-    target?.focus({ preventScroll: true });
+    focusVersionStep(shown, place.step);
   }, [messages, place]);
 
   // Shown, or refused: the thread follows its bottom again.

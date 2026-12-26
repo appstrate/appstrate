@@ -193,6 +193,25 @@ export function extractFileIdsFromText(text: string): string[] {
 }
 
 /**
+ * What a run's stored input holds in place of a file sent as an inline `data:` URI: its media type
+ * and the name it has in the run's workspace, without its bytes.
+ */
+export function strippedDataUri(mime: string, workspaceName: string): string {
+  return `data:${mime};name=${encodeURIComponent(workspaceName)};base64,`;
+}
+
+/** The workspace name a {@link strippedDataUri} holds; null for any other value. */
+export function strippedDataUriName(uri: string): string | null {
+  const name = /^data:[^,;]*;name=([^,;]*);base64,$/.exec(uri)?.[1];
+  if (name === undefined) return null;
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/**
  * Content `_meta` key of an `appfile://` resource read: the stored file's name, which the URI does
  * not carry (a model input such as a PDF is named by it).
  */

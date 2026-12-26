@@ -162,9 +162,11 @@ export function allSpacesOffered(spaces: readonly ListedSpace[] | undefined): bo
 
 const listOf = (path: RoutePath) => SPACE_LISTS.find((list) => LIST_ROUTE[list] === path);
 
-/** A list's route followed by a parameter (`…/schedules/:id`); `…/integrations/new/mcp` is none. */
+const ROW_ROOTS = [...Object.values(LIST_ROUTE), `${LIST_ROUTE.runs}/conversations` as const];
+
+/** What a list's line opens (`…/schedules/:id`); `…/integrations/new/mcp` is none. */
 export function isListRow(path: RoutePath | undefined): boolean {
-  return path !== undefined && SPACE_LISTS.some((list) => path.startsWith(`${LIST_ROUTE[list]}/:`));
+  return path !== undefined && ROW_ROOTS.some((root) => path.startsWith(`${root}/:`));
 }
 
 const ofList = (path: RoutePath) => listOf(path) !== undefined || isListRow(path);

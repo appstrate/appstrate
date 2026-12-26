@@ -272,6 +272,27 @@ describe("a run with external tools", () => {
     }
   });
 
+  it("asks for the runs that continue this one, but not where none can: still going, or run elsewhere", () => {
+    const asked = (over: Partial<EnrichedRun>) => {
+      const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
+      renderInSpace(<RunExecutionView run={run(over)} transcript={transcript} />, {
+        queryClient,
+        spanning: false,
+        rest: "runs",
+      });
+      return queryClient
+        .getQueryCache()
+        .getAll()
+        .filter(({ queryKey, options }) => {
+          return queryKey[1] === PATH && (options as { enabled?: boolean }).enabled !== false;
+        })
+        .map(({ queryKey }) => queryKey[2]);
+    };
+    expect(asked({})).toMatchObject([{ params: { query: { previous_response_id: run().id } } }]);
+    expect(asked({ status: "running" })).toEqual([]);
+    expect(asked({ runOrigin: "remote" })).toEqual([]);
+  });
+
   it("claims nothing before the next runs are read, nor when some are left out", () => {
     const others = [run({ id: "run_2", runNumber: 43, client_tools: null })];
     for (const html of [shownWith(null), shownWith(others, run(), 5)]) {

@@ -104,12 +104,11 @@ export const runTreeKeys = {
   of: (orgId: Id, rootId: string) => ["run-tree", orgId, rootId] as const,
 };
 
-/** The messages of one conversation held with runs, named by the run that opened it; `messages`: the reader's chat messages too. */
+/** The messages of one conversation held with runs, named by the run that opened it. */
 export const runConversationKeys = {
   all: ["run-conversation"] as const,
   inOrg: (orgId: Id) => ["run-conversation", orgId] as const,
-  of: (orgId: Id, key: string, messages = false) =>
-    ["run-conversation", orgId, key, { messages }] as const,
+  of: (orgId: Id, key: string) => ["run-conversation", orgId, key] as const,
 };
 
 /** Package caches; `path` is the plural route segment (`"agents"`, `"skills"`, …), NOT the singular type. */

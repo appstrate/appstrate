@@ -28,13 +28,15 @@ import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
 import { RailLayout } from "./rail-layout";
@@ -488,6 +490,43 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         ) : (
           <RunOverviewSkeleton />
         )
+      }
+    />
+  );
+}
+
+/** The column of a run conversation's page, its messages one under the other. */
+export function ConversationThread(props: Omit<ComponentProps<"div">, "className">) {
+  return <div {...props} className={cn("mx-auto flex flex-col gap-8", THREAD_WIDTH_CLASS)} />;
+}
+
+/** What a message's run did and answered, on its way. */
+export function MessageAnswerSkeleton() {
+  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
+}
+
+/** A run conversation's page, under the runs list. */
+export function RunConversationSkeleton() {
+  const { t } = useTranslation("agents");
+  const studio = useStudioPath();
+  return (
+    <DetailPageSkeleton
+      trail={[{ label: t("runs.title"), href: studio("runs") }]}
+      tabCount={0}
+      actions={false}
+      panel={
+        <ConversationThread>
+          {["w-2/5", "w-1/3"].map((width) => (
+            <div key={width} className="flex flex-col gap-3">
+              <UserTurnSkeleton width={width} />
+              <div className="flex items-center gap-3">
+                <SkeletonBadge className="w-16" />
+                <SkeletonLine className="w-40 text-xs" />
+              </div>
+              <MessageAnswerSkeleton />
+            </div>
+          ))}
+        </ConversationThread>
       }
     />
   );
