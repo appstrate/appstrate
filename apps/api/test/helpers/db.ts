@@ -175,14 +175,12 @@ function buildTruncateSql(): string {
  * All DELETEs are wrapped in a single plpgsql `DO $$ ... $$` block — one
  * statement, one network roundtrip (vs ~26 sequential roundtrips before),
  * which matters since this runs in beforeEach across the whole suite.
- * A DO block executes atomically within a single implicit transaction, so
- * every DELETE observes the same snapshot. This closes the window in which
- * a previous test's fire-and-forget async work (e.g.
- * `executeAgentInBackground` from the inline-run route writing to
- * `runs`/`run_logs`) could insert a new row between two DELETEs and
- * trigger a FK violation — a concrete source of flaky
- * "organizations_created_by_user_id_fk" / "profiles_pkey" errors we've
- * seen when the harness is under load.
+ * A DO block is a single implicit transaction, but under READ COMMITTED each
+ * DELETE still takes its own snapshot. That narrows, without closing it, the
+ * window in which work a previous test left running commits a new row between
+ * two DELETEs and triggers a FK violation: a package committed during
+ * `DELETE FROM packages` fails `DELETE FROM spaces`. Such work must be awaited
+ * by the code that starts it, or tracked so the drain below waits for it.
  *
  * Uses DELETE (not TRUNCATE) to avoid AccessExclusiveLock deadlocks with
  * fire-and-forget queries from middleware (e.g., ensureDefaultProfile).
