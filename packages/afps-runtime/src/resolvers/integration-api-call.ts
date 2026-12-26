@@ -63,15 +63,12 @@ import {
 import type { HostResolver } from "@appstrate/afps-shared/ssrf-dns";
 import { forwardableHeaders } from "./api-call-engine.ts";
 import type { ApiCallFailureCode } from "./api-call-failure-codes.ts";
-import type { PreparedApiCallRequest } from "./api-call-request.ts";
 import { runApiCall } from "./api-call-sequence.ts";
 import { cookieScope, type CookieJar } from "./cookie-jar.ts";
 import { ApiCallFailureError, ResolverError } from "../errors.ts";
 import {
-  planHttpDeliveryInjection,
   resolveHttpDelivery,
   type HttpDeliveryConfig,
-  type HttpDeliveryInjectionDecision,
   type HttpDeliveryPlan,
 } from "./http-delivery.ts";
 import {
@@ -504,14 +501,8 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
           allowAllUris: meta.allowAllUris,
           delivery: deliveryPlan,
         },
-        injectsCredential: (request) =>
-          deliveryPlan !== null &&
-          planHttpDeliveryInjection(deliveryPlan, writtenBy(request)).kind !== "none",
         attempt: async (request) => {
           const { headers } = request;
-          const injection = deliveryPlan
-            ? applyDeliveryPlan(request, deliveryPlan)
-            : ({ kind: "none" } as const);
           const resolvedBody = await resolveBodyForFetch(request.body ?? req.body, {
             allowFromFile: true,
             workspace: ctx.workspace,
@@ -530,7 +521,7 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
             signal: ctx.signal,
           };
           if (resolvedBody.kind === "stream") init.duplex = "half";
-          return { init, injection };
+          return init;
         },
         // The caller's own machine and network: a host the manifest names literally is theirs.
         internalHost: () => true,
@@ -645,25 +636,6 @@ function resolveLocalDeliveryPlan(
 
   // 2. Manifest `delivery.http` plan (auth-type defaults).
   return resolveHttpDelivery(meta.authType, fields, meta.http, entry.variables);
-}
-
-function writtenBy(request: PreparedApiCallRequest) {
-  return { url: request.url, headerNames: Object.keys(request.headers) };
-}
-
-/** Writes a header credential on `request`; a query one is the sequence's to send. */
-function applyDeliveryPlan(
-  request: PreparedApiCallRequest,
-  plan: HttpDeliveryPlan,
-): HttpDeliveryInjectionDecision {
-  const { headers } = request;
-  const decision = planHttpDeliveryInjection(plan, writtenBy(request));
-  if (decision.kind !== "inject" || decision.in !== "header") return decision;
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === decision.name.toLowerCase()) delete headers[key];
-  }
-  headers[decision.name] = decision.value;
-  return decision;
 }
 
 // ─────────────────────────────────────────────

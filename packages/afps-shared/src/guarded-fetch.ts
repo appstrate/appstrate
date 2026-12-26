@@ -52,12 +52,7 @@
  * `afps` runtime can all share ONE implementation.
  */
 
-import {
-  maskQueryCredential,
-  withoutQueryCredential,
-  withQueryParameter,
-  type QueryCredential,
-} from "./delivery-http.ts";
+import { maskQueryCredential, withQueryParameter, type QueryCredential } from "./delivery-http.ts";
 import { resolveAndCheckHost, type HostResolver } from "./ssrf-dns.ts";
 
 /**
@@ -335,6 +330,7 @@ export async function guardedFetchChain(
   let cookieBase = headers.get("cookie");
   let credentialsForwarded = true;
   const queryCredential = opts?.queryCredential;
+  const maskEcho = queryCredential && maskQueryCredential(queryCredential);
 
   // The address pin requires owning the socket semantics: Bun's `fetch` `tls`
   // extension AND the global fetch (an injected transport seam cannot be
@@ -412,7 +408,8 @@ export async function guardedFetchChain(
 
       const location = res.headers.get("location")!;
       let next = stripUserInfoAndFragment(new URL(location, current));
-      if (queryCredential) next = new URL(withoutQueryCredential(next.href, queryCredential));
+      // An upstream may repeat its request URL, credential included, nested in a `return_to=` too.
+      if (maskEcho) next = new URL(maskEcho(next.href));
       assertHttp(next, hop + 1);
       // Standard redirect method/body rewriting, per WHATWG fetch
       // (HTTP-redirect fetch step 11) + RFC 9110 §15.4:
@@ -442,8 +439,6 @@ export async function guardedFetchChain(
         for (const h of sensitiveHeaderNames) headers.delete(h);
         cookieBase = null;
         credentialsForwarded = false;
-        // The upstream may have nested its own URL, credential included, in a `return_to=`.
-        if (queryCredential) next = new URL(maskQueryCredential(next.href, queryCredential));
         // A 307/308 preserves method+body by spec, but re-sending a
         // secret-bearing request body (OAuth `client_secret`/`refresh_token`,
         // a signed webhook payload) to a DIFFERENT HOST is the same

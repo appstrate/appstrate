@@ -21,11 +21,8 @@ import {
   skillManifestSchema as afpsSkillManifestSchema,
 } from "@afps-spec/schema";
 import { agentManifestSchema, skillManifestSchema } from "../src/validation.ts";
-import {
-  AUTH_TYPE_HTTP_PLACEMENTS,
-  HTTP_DELIVERY_PLACEMENTS,
-  integrationManifestSchema,
-} from "../src/integration.ts";
+import { HTTP_DELIVERY_PLACEMENTS } from "@appstrate/afps-shared/delivery-http";
+import { AUTH_TYPE_HTTP_PLACEMENTS, integrationManifestSchema } from "../src/integration.ts";
 
 // Bun-native pathing — `import.meta.dir` is the directory of this script.
 const OUTPUT_DIR = `${import.meta.dir}/../schema`;

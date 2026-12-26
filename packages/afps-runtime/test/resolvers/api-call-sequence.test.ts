@@ -7,7 +7,7 @@ import {
   type ApiCallCredentialSet,
   type ApiCallSequence,
 } from "../../src/resolvers/api-call-sequence.ts";
-import { planHttpDeliveryInjection } from "../../src/resolvers/http-delivery.ts";
+import type { HttpDeliveryPlan } from "../../src/resolvers/http-delivery.ts";
 
 describe("runApiCall — a call that substitutes a credential field", () => {
   it("scrubs the injected value too, which no field holds as such", async () => {
@@ -31,11 +31,7 @@ describe("runApiCall — a call that substitutes a credential field", () => {
         allowAllUris: false,
         delivery,
       },
-      injectsCredential: () => true,
-      attempt: () => ({
-        init: { method: "GET", headers: { Authorization: `Basic ${injected}` } },
-        injection: { kind: "inject", in: "header", name: "Authorization", value: "" },
-      }),
+      attempt: ({ headers }) => ({ method: "GET", headers }),
       internalHost: () => false,
       resolveHost: async () => ["203.0.113.7"],
       fetchFn: (async () => {
@@ -45,6 +41,95 @@ describe("runApiCall — a call that substitutes a credential field", () => {
     if (outcome.ok || outcome.stage !== "send") throw new Error("expected a transport failure");
     expect(outcome.failure.message).toStartWith("refused Basic ");
     expect(outcome.failure.message).not.toContain(injected);
+  });
+});
+
+describe("runApiCall: a credential in a header", () => {
+  const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
+    in: "header",
+    name: "X-Api-Key",
+    prefix: "",
+    value: "server",
+    allowServerOverride: false,
+    ...overrides,
+  });
+
+  /** A call whose attempt sends `written`, headers its preparation did not see. */
+  async function call(
+    delivery: HttpDeliveryPlan | null,
+    written: Record<string, string> = {},
+    allowAllUris = false,
+  ) {
+    const sent: Headers[] = [];
+    const outcome = await runApiCall({
+      integrationId: "@acme/api",
+      target: "https://api.acme.com/v1",
+      headers: {},
+      body: null,
+      declaredUris: allowAllUris ? [] : ["https://api.acme.com/**"],
+      credentials: {
+        credentials: {},
+        authorizedUris: allowAllUris ? [] : ["https://api.acme.com/**"],
+        allowAllUris,
+        delivery,
+      },
+      attempt: () => ({ method: "GET", headers: written }),
+      internalHost: () => false,
+      resolveHost: async () => ["203.0.113.7"],
+      fetchFn: (async (_url: string, init: RequestInit) => {
+        sent.push(new Headers(init.headers));
+        return new Response("done");
+      }) as unknown as typeof fetch,
+    });
+    return { outcome, sent };
+  }
+
+  it("writes it over the header the attempt gives, in any case", async () => {
+    const { outcome, sent } = await call(plan(), { "x-api-key": "mine", Accept: "a/b" });
+    expect(sent[0]!.get("x-api-key")).toBe("server");
+    expect(sent[0]!.get("accept")).toBe("a/b");
+    expect(outcome).toMatchObject({ ok: true, exchange: { injection: { kind: "inject" } } });
+  });
+
+  it("keeps an allowed override the attempt alone holds, and judges no credential on it", async () => {
+    const delivery = plan({ allowServerOverride: true });
+    const { outcome, sent } = await call(delivery, { "x-api-key": "mine" });
+    expect(sent[0]!.get("x-api-key")).toBe("mine");
+    expect(outcome).toMatchObject({
+      ok: true,
+      exchange: { injection: { kind: "caller_override" }, answered: null },
+    });
+  });
+
+  it("refuses the call that injects one without an allowlist, and that call alone", async () => {
+    const refused = await call(plan(), {}, true);
+    expect(refused.outcome).toMatchObject({ ok: false, code: "credential_exfiltration_refused" });
+    expect(refused.sent).toEqual([]);
+    for (const delivery of [null, plan({ value: "" })]) {
+      const { outcome } = await call(delivery, {}, true);
+      expect(outcome).toMatchObject({ ok: true, exchange: { injection: { kind: "none" } } });
+    }
+  });
+
+  it("refuses a value no header can carry, nothing sent, the value never named", async () => {
+    const { outcome, sent } = await call(plan({ value: "s3cr\r\nX-Evil: 1" }));
+    expect(sent).toEqual([]);
+    expect(outcome).toMatchObject({
+      ok: false,
+      stage: "inject",
+      dispatched: false,
+      failure: { code: "credential_unusable" },
+    });
+    expect(shown((outcome as { error: unknown }).error)).not.toMatch(LEAK);
+  });
+
+  it.each([
+    ["name", { "bad name": "x" }, "upstream_unreachable"],
+    ["value", { "X-Own": "a\nb" }, "credential_unusable"],
+  ])("fails the send, not the injection, on the attempt's own invalid %s", async (_, own, code) => {
+    const { outcome, sent } = await call(plan(), own as Record<string, string>);
+    expect(sent).toEqual([]);
+    expect(outcome).toMatchObject({ ok: false, stage: "send", failure: { code } });
   });
 });
 
@@ -76,11 +161,7 @@ async function callWithQueryKey(
     body: null,
     declaredUris: credentials.authorizedUris ?? [],
     credentials,
-    injectsCredential: () => true,
-    attempt: (request, { delivery }) => ({
-      init: { method: "GET", headers: request.headers },
-      injection: planHttpDeliveryInjection(delivery!, { url: request.url, headerNames: [] }),
-    }),
+    attempt: ({ headers }) => ({ method: "GET", headers }),
     internalHost: () => false,
     resolveHost: async () => ["203.0.113.7"],
     fetchFn: (async (url: string) => {
@@ -211,7 +292,6 @@ describe("runApiCall — a credential in the query", () => {
   it("calls a masked Link again with the credential, the caller's own value allowed or not", async () => {
     for (const allowServerOverride of [false, true]) {
       const credentials = credentialSet(SECRET, {
-        authorizedUris: ["https://api.acme.com/**"],
         delivery: { in: "query", name: "key", prefix: "", value: SECRET, allowServerOverride },
       });
       const link = `<https://api.acme.com/v1?page=2&${SENT}>; rel="next"`;
@@ -228,9 +308,7 @@ describe("runApiCall — a credential in the query", () => {
 
   it("masks an echo nested in the final URL of a followed redirect", async () => {
     const back = encodeURIComponent(`https://api.acme.com/v1?key=${encodeURIComponent(SECRET)}`);
-    const { outcome } = await callWithQueryKey([redirect(`/login?return_to=${back}`)], {
-      credentials: credentialSet(SECRET, { authorizedUris: ["https://api.acme.com/**"] }),
-    });
+    const { outcome } = await callWithQueryKey([redirect(`/login?return_to=${back}`)]);
     if (!outcome.ok) throw new Error("expected an answer");
     expect(outcome.exchange.finalUrl).toBe(
       "https://api.acme.com/login?return_to=https%3A%2F%2Fapi.acme.com%2Fv1%3Fkey%3DREDACTED",
@@ -261,18 +339,21 @@ describe("runApiCall — a credential in the query", () => {
     expect(shown(outcome.error)).not.toMatch(LEAK);
   });
 
-  it("refuses a value percent-encoding cannot write, nothing sent", async () => {
-    const { outcome, requested } = await callWithQueryKey([], {
-      credentials: credentialSet("s3cr\ud800"),
-    });
-    expect(requested).toEqual([]);
-    expect(outcome).toMatchObject({
-      ok: false,
-      stage: "inject",
-      dispatched: false,
-      failure: { code: "credential_unusable" },
-    });
-    expect(shown((outcome as { error: unknown }).error)).not.toMatch(LEAK);
+  it("refuses a target that does not parse, the caller's own value allowed or not", async () => {
+    for (const allowServerOverride of [false, true]) {
+      const { outcome, requested } = await callWithQueryKey([], {
+        target: "https://[bad/v1?key=mine",
+        credentials: credentialSet(SECRET, {
+          delivery: { in: "query", name: "key", prefix: "", value: SECRET, allowServerOverride },
+        }),
+      });
+      expect(requested).toEqual([]);
+      expect(outcome).toMatchObject({
+        ok: false,
+        stage: "send",
+        failure: { code: "blocked_target", message: "Invalid target URL" },
+      });
+    }
   });
 
   it("sends a value no header could carry", async () => {

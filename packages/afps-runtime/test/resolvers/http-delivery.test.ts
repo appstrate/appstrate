@@ -9,11 +9,22 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { InvalidHeaderValueError } from "@appstrate/afps-shared/delivery-http";
 import {
+  applyHttpDelivery,
   planHttpDeliveryInjection,
   resolveHttpDelivery,
   type HttpDeliveryPlan,
 } from "../../src/resolvers/http-delivery.ts";
+
+const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
+  in: "header",
+  name: "Authorization",
+  prefix: "Bearer ",
+  value: "secret",
+  allowServerOverride: false,
+  ...overrides,
+});
 
 describe("resolveHttpDelivery — defaults per auth type", () => {
   it("oauth2 → Authorization: Bearer <accessToken>", () => {
@@ -134,15 +145,6 @@ describe("resolveHttpDelivery — explicit overrides", () => {
 });
 
 describe("planHttpDeliveryInjection", () => {
-  const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
-    in: "header",
-    name: "Authorization",
-    prefix: "Bearer ",
-    value: "secret",
-    allowServerOverride: false,
-    ...overrides,
-  });
-
   const request = (headerNames: string[] = [], query = "") => ({
     url: `https://api.example.com/v1${query}`,
     headerNames,
@@ -280,6 +282,68 @@ describe("planHttpDeliveryInjection", () => {
         value: "v1.secret",
       });
       expect(planHttpDeliveryInjection(query({ value: "" }), request())).toEqual({ kind: "none" });
+    });
+  });
+});
+
+describe("applyHttpDelivery", () => {
+  /** The decision on a request whose caller wrote `written`, and the headers it leaves. */
+  const apply = (delivery: HttpDeliveryPlan | null, written: Record<string, string> = {}) => {
+    const headers = new Headers(written);
+    const decision = applyHttpDelivery(delivery, { url: "https://api.example.com/v1", headers });
+    return { decision, headers: Object.fromEntries(headers) };
+  };
+
+  it("adds the prefixed credential when the caller wrote none", () => {
+    expect(apply(plan())).toEqual({
+      decision: { kind: "inject", in: "header", name: "Authorization", value: "Bearer secret" },
+      headers: { authorization: "Bearer secret" },
+    });
+  });
+
+  it("injects nothing without a plan, or with an empty value", () => {
+    for (const nothing of [null, plan({ value: "" })]) {
+      expect(apply(nothing)).toEqual({ decision: { kind: "none" }, headers: {} });
+    }
+  });
+
+  it("replaces a case-insensitive caller header by default", () => {
+    expect(apply(plan(), { authorization: "Bearer caller" }).headers).toEqual({
+      authorization: "Bearer secret",
+    });
+  });
+
+  it("keeps it when an override is allowed, the platform value empty or not", () => {
+    for (const value of ["secret", ""]) {
+      expect(
+        apply(plan({ value, allowServerOverride: true }), { authorization: "Bearer caller" }),
+      ).toEqual({
+        decision: { kind: "caller_override", in: "header", name: "Authorization" },
+        headers: { authorization: "Bearer caller" },
+      });
+    }
+  });
+
+  // Bun's `Headers` TypeError quotes the value: refused before it can be raised.
+  it("throws an error naming the header, never a value that is no HTTP field value", () => {
+    const secret = "SECRETKEY";
+    for (const value of [`${secret}\r\nX-Evil: 1`, `${secret}\u20ac`, `${secret}\u0000`]) {
+      let caught: unknown;
+      try {
+        apply(plan({ value }));
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(InvalidHeaderValueError);
+      expect((caught as Error).message).not.toContain(secret);
+    }
+  });
+
+  it("decides a query credential without writing it, whatever its characters", () => {
+    const query = plan({ in: "query", name: "key", prefix: "", value: "a\nb" });
+    expect(apply(query, { key: "kept" })).toEqual({
+      decision: { kind: "inject", in: "query", name: "key", value: "a\nb" },
+      headers: { key: "kept" },
     });
   });
 });

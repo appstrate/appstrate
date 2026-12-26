@@ -17,8 +17,8 @@ import {
 import type { HostResolver } from "@appstrate/afps-shared/ssrf-dns";
 import {
   assertHttpFieldValue,
-  queryCredentialMask,
-  UnsendableValueError,
+  InvalidHeaderValueError,
+  maskQueryCredential,
   type QueryCredential,
 } from "@appstrate/afps-shared/delivery-http";
 import { hasUserinfo } from "@appstrate/afps-shared/connection-variables";
@@ -49,13 +49,9 @@ export const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
 /** Upstream response headers no caller is shown: a cookie can be the credential. The jar keeps them. */
 export const RESPONSE_COOKIE_HEADERS: ReadonlySet<string> = new Set(["set-cookie", "set-cookie2"]);
 
-/** Caller headers minus Host, Content-Length, hop-by-hop and `Connection`-named ones (a credential
- * excepted). The one caller-header rule. Throws {@link UnsendableValueError} on a value that is
- * no HTTP field value, before `Headers` can quote it in its own TypeError. */
-export function forwardableHeaders(
-  init: Pick<RequestInit, "headers">,
-  credentialHeaders: readonly string[] = [],
-): Headers {
+/** `init`'s headers. Throws {@link InvalidHeaderValueError} on a value that is no HTTP field value,
+ * before `Headers` can quote it in its own TypeError. */
+export function checkedHeaders(init: Pick<RequestInit, "headers">): Headers {
   const given =
     init.headers instanceof Headers
       ? [...init.headers]
@@ -63,7 +59,16 @@ export function forwardableHeaders(
         ? init.headers
         : Object.entries(init.headers ?? {});
   for (const [name, value] of given) assertHttpFieldValue(String(name), String(value));
-  const headers = new Headers(init.headers);
+  return new Headers(init.headers);
+}
+
+/** Caller headers ({@link checkedHeaders}) minus Host, Content-Length, hop-by-hop and
+ * `Connection`-named ones (a credential excepted). The one caller-header rule. */
+export function forwardableHeaders(
+  init: Pick<RequestInit, "headers">,
+  credentialHeaders: readonly string[] = [],
+): Headers {
+  const headers = checkedHeaders(init);
   const credential = new Set(credentialHeaders.map((h) => h.toLowerCase()));
   const named = new Set(
     (headers.get("connection") ?? "").split(",").map((t) => t.trim().toLowerCase()),
@@ -117,7 +122,7 @@ export function classifyApiCallFailure(err: unknown): ApiCallFailureClass {
     message,
   });
   if (err instanceof ApiCallRefusedError) return failure(err.kind, err.message, err.redirect);
-  if (err instanceof UnsendableValueError) return failure("unsendable", err.message);
+  if (err instanceof InvalidHeaderValueError) return failure("invalid_header", err.message);
   const error = err instanceof Error ? err : new Error(String(err));
   if (error.name === "TimeoutError") return failure("timeout", error.message);
   const systemCode = (error as { code?: unknown }).code;
@@ -212,15 +217,21 @@ export function relayableStatus(status: number): number {
 }
 
 /**
- * `response` under `headers`, without its `url`, a failing body read scrubbed of `values` as a
+ * `response` as its caller may hold it: without its `url` or `statusText`, the pair of a
+ * `queryCredential` masked in every header (an upstream repeats its request URL in `Location`,
+ * `Link`, `WWW-Authenticate`, a vendor's own), and a failing body read scrubbed of `values` as a
  * transport error is: Bun puts the request URL on that one too, and `Bun.serve` prints it. The body
  * is relayed as the upstream wrote it.
  */
-function withScrubbedBody(
+export function scrubbedResponse(
   response: Response,
-  headers: Headers,
   values: Readonly<Record<string, string>>,
+  queryCredential?: QueryCredential,
 ): Response {
+  const headers = new Headers();
+  const mask = queryCredential ? maskQueryCredential(queryCredential) : (text: string) => text;
+  // Iterating yields each `Set-Cookie` apart, and `append` keeps them so.
+  for (const [name, value] of response.headers) headers.append(name, mask(value));
   const reader = response.body?.getReader();
   const body = reader
     ? new ReadableStream<Uint8Array>({
@@ -236,35 +247,7 @@ function withScrubbedBody(
         cancel: (reason) => reader.cancel(reason),
       })
     : null;
-  const { status, statusText } = response;
-  return new Response(body, { status: relayableStatus(status), statusText, headers });
-}
-
-/**
- * The response to a request whose query carried `credential`, as its caller may hold it: the pair
- * masked in every header, an upstream repeating its request URL in any of them (`Location`,
- * `Link`, `WWW-Authenticate`, a vendor's own), the rest as {@link withScrubbedBody} leaves it.
- */
-export function redactQueryCredential(response: Response, credential: QueryCredential): Response {
-  return maskedResponse(response, queryCredentialMask(credential), scrubbedValues({}, credential));
-}
-
-function maskedResponse(
-  response: Response,
-  mask: (text: string) => string,
-  values: Readonly<Record<string, string>>,
-): Response {
-  const headers = new Headers();
-  // Iterating yields each `Set-Cookie` apart, and `append` keeps them so.
-  for (const [name, value] of response.headers) headers.append(name, mask(value));
-  return withScrubbedBody(response, headers, values);
-}
-
-function scrubbedValues(
-  fields: Readonly<Record<string, string>>,
-  credential: QueryCredential | undefined,
-): Readonly<Record<string, string>> {
-  return credential ? { ...fields, [INJECTED_CREDENTIAL]: credential.value } : fields;
+  return new Response(body, { status: relayableStatus(response.status), headers });
 }
 
 interface ApiCallLogger {
@@ -321,12 +304,11 @@ export interface FetchApiCallOptions {
 
 /**
  * Send one `api_call` upstream. Throws {@link ApiCallRefusedError} (the initial target or a hop
- * refused), {@link UnsendableValueError} (nothing sent) or the scrubbed transport error. A
+ * refused), {@link InvalidHeaderValueError} (nothing sent) or the scrubbed transport error. A
  * redirect off `authorized_uris` (when gated) is returned unfollowed, its 3xx as the upstream sent
  * it, unless the call substitutes a credential (then refused); so is any redirect of a
- * `ReadableStream` body, which cannot be replayed. The answer to a `queryCredential` is masked as by
- * {@link redactQueryCredential}, that to any other templated call goes through
- * {@link withScrubbedBody}.
+ * `ReadableStream` body, which cannot be replayed. The answer to a call with a `queryCredential` or
+ * a substituted field goes through {@link scrubbedResponse}.
  */
 export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFetchResult> {
   const { credentialFields: fields, queryCredential } = opts;
@@ -345,6 +327,9 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
   // The pre-send guard bounds the target; a credential follows a hop only inside the same bound.
   // `credentialFields` is non-empty exactly when the call substitutes a credential (`redactionFields`).
   const substitutesCredential = Object.keys(fields).length > 0;
+  const scrubbed = queryCredential
+    ? { ...fields, [INJECTED_CREDENTIAL]: queryCredential.value }
+    : fields;
   const carriesCredential =
     opts.credentialHeaders.length > 0 || queryCredential !== undefined || substitutesCredential;
   const forwardCredentials = (url: URL) =>
@@ -428,22 +413,11 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
         ...(opts.resolveHost ? { resolve: opts.resolveHost } : {}),
       },
     );
-    const { response } = result;
-    if (!queryCredential) {
-      if (!substitutesCredential) return result;
-      return { ...result, response: withScrubbedBody(response, response.headers, fields) };
-    }
-    const mask = queryCredentialMask(queryCredential);
-    return {
-      ...result,
-      response: maskedResponse(response, mask, scrubbedValues(fields, queryCredential)),
-      finalUrl: mask(result.finalUrl),
-    };
+    if (!queryCredential && !substitutesCredential) return result;
+    return { ...result, response: scrubbedResponse(result.response, scrubbed, queryCredential) };
   } catch (err) {
-    if (err instanceof ApiCallRefusedError || err instanceof UnsendableValueError) throw err;
-    if (!(err instanceof SsrfBlockedError)) {
-      throw scrubTransportError(err, scrubbedValues(fields, queryCredential));
-    }
+    if (err instanceof ApiCallRefusedError || err instanceof InvalidHeaderValueError) throw err;
+    if (!(err instanceof SsrfBlockedError)) throw scrubTransportError(err, scrubbed);
     const host = redactCredentialHost(`http://${err.host}/`, fields);
     if (err.reason === "too-many-redirects") {
       // No `cause`: the guard's error names the unredacted host (a templated one is a secret).

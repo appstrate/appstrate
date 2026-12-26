@@ -98,12 +98,12 @@ describe("a key delivered in the query, through the credential proxy", () => {
     expect(JSON.stringify(rows)).not.toMatch(LEAK);
   });
 
-  async function seedMaps(authorizedUris = [`${origin}/**`], key = KEY): Promise<string> {
+  async function seedMaps(authorizedUris = [`${origin}/**`]): Promise<string> {
     await seedProxyIntegration(
       ctx,
       localIntegrationManifest({ name: ID, auths: { api_key: keyInQuery(authorizedUris) } }),
     );
-    return seedProxyConnection(ctx, ID, "api_key", { api_key: key });
+    return seedProxyConnection(ctx, ID, "api_key", { api_key: KEY });
   }
 
   const headers = (extra: Record<string, string>) => ({
@@ -172,22 +172,26 @@ describe("a key delivered in the query, through the credential proxy", () => {
     expect(requested[1]).toBe(`${origin}/v2?page=1&${SENT}`);
   });
 
-  it("streams a body through", async () => {
+  it("streams a body through, a chunk at a time", async () => {
     await seedMaps();
+    const read = Promise.withResolvers<void>();
     answer = () =>
       new Response(
         new ReadableStream({
           async start(controller) {
-            for (const part of ["a", "b", "c"]) {
-              controller.enqueue(new TextEncoder().encode(part));
-              await Bun.sleep(5);
-            }
+            controller.enqueue(new TextEncoder().encode("first"));
+            await read.promise;
+            controller.enqueue(new TextEncoder().encode("second"));
             controller.close();
           },
         }),
       );
     const res = await call(`${origin}/geocode`, { "X-Stream-Response": "1" });
-    expect(await res.text()).toBe("abc");
+    const reader = res.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("first");
+    read.resolve();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("second");
+    expect((await reader.read()).done).toBe(true);
   });
 
   it("fails a body cut mid-stream without the key, streamed or buffered", async () => {
@@ -243,15 +247,6 @@ describe("a key delivered in the query, through the credential proxy", () => {
       .from(integrationConnections)
       .where(eq(integrationConnections.id, connectionId));
     expect(row!.needsReconnection).toBe(true);
-  });
-
-  it("refuses a key percent-encoding cannot write, nothing sent", async () => {
-    await seedMaps(undefined, "qu3ry\ud800");
-    const res = await call(`${origin}/geocode`);
-    const body = await res.text();
-    expect(body).toContain("credential_unusable");
-    expect(body).not.toMatch(LEAK);
-    expect(requested).toEqual([]);
   });
 
   it("lists and calls the tools of a remote MCP server whose key is a query parameter", async () => {

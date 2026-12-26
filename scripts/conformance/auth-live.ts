@@ -217,9 +217,8 @@ export async function checkAuthLiveness(
       },
     ];
   } catch (err) {
-    const message = maskQueryCredential(
+    const message = maskQueryCredential(request.credential)(
       err instanceof Error ? err.message : String(err),
-      request.credential,
     );
     return [
       {

@@ -2,8 +2,8 @@
 
 /**
  * Primitives of the platform's credential proxy (`apps/api/src/services/credential-proxy/core.ts`,
- * behind the `/api/credential-proxy/proxy` route and a run's `api_call`): the injected
- * credential, and the upstream response headers never relayed to the caller
+ * behind the `/api/credential-proxy/proxy` route and a run's `api_call`): what it
+ * injects from, and the upstream response headers never relayed to the caller
  * (`Set-Cookie` among them).
  *
  * The LLM-stream bounds live here too ({@link withIdleBound}, {@link STREAM_IDLE},
@@ -11,13 +11,7 @@
  * read by the platform LLM gateway (`apps/api/src/services/llm-proxy/`).
  */
 
-import {
-  HOP_BY_HOP_HEADERS,
-  planHttpDeliveryInjection,
-  type HttpDeliveryInjectionDecision,
-  type HttpDeliveryPlan,
-} from "@appstrate/afps-runtime/resolvers";
-import { assertHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
+import { HOP_BY_HOP_HEADERS, type HttpDeliveryPlan } from "@appstrate/afps-runtime/resolvers";
 
 /**
  * What the platform's credential proxy injects from: built by
@@ -42,27 +36,6 @@ export interface ProxyCredentialsPayload {
   delivery: HttpDeliveryPlan | null;
   /** Revision of the stored credential these fields came from: a verdict on the call names it. */
   credentialRevision?: string;
-}
-
-/**
- * Decide what `plan` injects in `request`, and write a header credential onto its
- * `headers` in-place. The platform credential replaces what the caller wrote there
- * by default; the caller's is preserved only when the manifest explicitly declares
- * `allow_server_override: true`. A header credential that is no HTTP field value
- * throws `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`). A query
- * credential is only decided: `runApiCall` writes it on the requests it sends.
- */
-export function applyHttpDelivery(
-  request: { url: string; headers: Headers },
-  plan: HttpDeliveryPlan | null,
-): HttpDeliveryInjectionDecision {
-  if (!plan) return { kind: "none" };
-  const { url, headers } = request;
-  const decision = planHttpDeliveryInjection(plan, { url, headerNames: [...headers.keys()] });
-  if (decision.kind !== "inject" || decision.in !== "header") return decision;
-  assertHttpFieldValue(decision.name, decision.value);
-  headers.set(decision.name, decision.value);
-  return decision;
 }
 
 /**

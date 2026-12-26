@@ -82,7 +82,7 @@ export function authedEndpoint(
   return {
     url: request.url,
     headers: credential.in === "header" ? { [credential.name]: credential.value } : {},
-    redact: (message) => maskQueryCredential(message, credential),
+    redact: maskQueryCredential(credential),
   };
 }
 

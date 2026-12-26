@@ -302,12 +302,12 @@ describe("MITM listener — no value reaches a response or an event", () => {
         new Request("https://127.0.0.1/v1/x"),
       );
       expect(res.status).toBe(403);
-      expect(body).toBe('MITM listener: Header "X-Api-Key" is not a valid HTTP field value');
+      expect(body).toBe("MITM listener: credential is not a valid header value");
       expect(fetched).toBe(0);
       expect(events).toContainEqual({
         kind: "request-refused",
         url: "https://api.example/v1/x",
-        reason: 'Header "X-Api-Key" is not a valid HTTP field value',
+        reason: "credential is not a valid header value",
       });
     });
   }

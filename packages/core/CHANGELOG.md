@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `integrationManifestSchema` (`@appstrate/core/integration`) accepts `delivery.http.in: "query"` on an `api_key` or `custom` auth (#2867). It refuses it on `oauth2` and `basic`, and `cookie` everywhere, with a message that gives the header to write instead. `HTTP_DELIVERY_PLACEMENTS` lists the placements and `AUTH_TYPE_HTTP_PLACEMENTS` those of each auth type; `httpPlacementRefusal` gives that message for an unvalidated block (`UNKNOWN_HTTP_PLACEMENT` for a placement that does not exist). The published `schema/integration.schema.json` offers `header` and `query` only.
+- `integrationManifestSchema` (`@appstrate/core/integration`) accepts `delivery.http.in: "query"` on an `api_key` or `custom` auth (#2867). It refuses it on `oauth2` and `basic`, and `cookie` everywhere, with a message that gives the header to write instead. `AUTH_TYPE_HTTP_PLACEMENTS` lists the placements of each auth type; `httpPlacementRefusal` gives that message for an unvalidated block (`UNKNOWN_HTTP_PLACEMENT` for a placement that does not exist). The published `schema/integration.schema.json` offers `header` and `query` only.
 - `@appstrate/core/model-generation` exports `chosenModel` and `ModelChoice`: the model and the settings a chat message takes of the conversation's choice, else of the assistant's, as the server and the model picker both read them (#2863).
 - `RunStatusChangeParams` (`@appstrate/core/module`) gains the optional `messageSessionId`: the conversation the run is a message of. A consumer that tells anyone of runs leaves such a run out (#2863).
 - A user message of `@appstrate/core/transcript` takes a `platform` part (`PlatformPart`), what the platform tells the model before the person's words, and a `reprompt` step the same under `REPROMPT_PLATFORM_KEY`: read with `platformPartOf`, written for the model by `platformPartText` and `platformBlock`, never served (#2863).
@@ -152,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** — `InlineRunBody.proxyId` is removed (`@appstrate/core/platform-types`): a run no longer chooses its route.
 - `manifestHasRequiredAuth` is true when `connectionRequirement` is `required`: an integration stating `_meta["dev.appstrate/connection"].requirement: "required"` counts, as one with an auth marked `_meta["dev.appstrate/auth"].required: true` already did. The per-auth flag is still read.
 - **BREAKING** — `@appstrate/core/image-ref`: the version contract compares the platform with `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` (the image of the `pi` runner the sidecar starts), not with the retired agent image. `RuntimeImageTrio` takes `runnerImage` in place of `piImage`, `RuntimeImageTagMismatch` reports `runnerTag` in place of `piTag`, and `RuntimeImageMember` (the `oddOneOut` value) is `"platform" | "sidecar" | "runner"`, `"runner"` replacing `"pi"`. The rule itself is unchanged: the two images compared literally, the platform joining only when all three are release versions, a digest-pinned ref exempt.
-- **Requires `@appstrate/afps-shared` `^0.15.0`** (was `^0.14.1`): the type of a `delivery.http` placement, `HttpDeliveryPlacement`, is its own. (#2867)
+- **Requires `@appstrate/afps-shared` `^0.15.0`** (was `^0.14.1`): the placements of `delivery.http` (`HTTP_DELIVERY_PLACEMENTS`, `HttpDeliveryPlacement`) are its own. (#2867)
 
 ### Fixed
 

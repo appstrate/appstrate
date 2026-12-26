@@ -12,6 +12,7 @@
 
 import { describe, it, expect } from "bun:test";
 import {
+  httpPlacementRefusal,
   integrationManifestSchema,
   type IntegrationManifest,
   API_CALL_TOOL_NAME,
@@ -927,6 +928,10 @@ describe("integrationManifestSchema — delivery.http.in install gate", () => {
   it("keeps a declared prefix in the header it gives for a cookie", () => {
     const [issue] = issuesOf(deliveredOver("custom", { in: "cookie", name: "sid", prefix: "v1." }));
     expect(issue!.message).toContain('prefix: "sid=v1."');
+  });
+
+  it("gives a cookie without a name a placeholder to replace", () => {
+    expect(httpPlacementRefusal("custom", { in: "cookie" })).toContain('prefix: "<cookie name>="');
   });
 
   it("leaves mtls to its own refusal, whatever the placement", () => {

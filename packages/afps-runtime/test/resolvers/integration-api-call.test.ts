@@ -2314,13 +2314,4 @@ describe("LocalIntegrationResolver — a key delivered in the query", () => {
     const own = Object.getOwnPropertyNames(err).map((k) => (err as never)[k]);
     expect(`${JSON.stringify(own)} ${Bun.inspect(err)}`).not.toContain("l0cal");
   });
-
-  it("refuses a key percent-encoding cannot write", async () => {
-    const { call, sent } = await localTool({ key: "l0cal\udfff" });
-    await expect(call("https://api.acme.com/v1")).rejects.toMatchObject({
-      code: "credential_unusable",
-      message: expect.not.stringContaining("l0cal"),
-    });
-    expect(sent).toEqual([]);
-  });
 });

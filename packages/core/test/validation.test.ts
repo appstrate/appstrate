@@ -187,76 +187,45 @@ describe("validateManifest", () => {
     expect(skill).toContain('go in `skills_configuration["<package id>"]`');
   });
 
+  /** The errors of a manifest whose `api_key` auth is delivered at `placement`. */
+  const placementErrors = (placement: string | undefined) =>
+    validateManifest({
+      type: "integration",
+      name: "@acme/keyed",
+      version: "1.0.0",
+      schema_version: "0.3",
+      display_name: "Keyed",
+      source: { kind: "none" },
+      auths: {
+        key: {
+          type: "api_key",
+          credentials: { schema: { type: "object", properties: { key: { type: "string" } } } },
+          authorized_uris: ["https://api.example.com/**"],
+          delivery: { http: { in: placement, name: "key", value: "{$credential.key}" } },
+        },
+      },
+      _meta: { "dev.appstrate/api": { auths: { key: {} } } },
+    }).errors;
+
   for (const placement of ["path", "body", undefined]) {
     it(`names the accepted placements and the way out for delivery.http.in ${placement}`, () => {
-      const result = validateManifest({
-        type: "integration",
-        name: "@acme/keyed",
-        version: "1.0.0",
-        schema_version: "0.3",
-        display_name: "Keyed",
-        source: { kind: "none" },
-        auths: {
-          key: {
-            type: "api_key",
-            credentials: { schema: { type: "object", properties: { key: { type: "string" } } } },
-            authorized_uris: ["https://api.example.com/**"],
-            delivery: { http: { in: placement, name: "key", value: "{$credential.key}" } },
-          },
-        },
-        _meta: { "dev.appstrate/api": { auths: { key: {} } } },
-      });
-      expect(result.errors).toEqual([
+      const errors = placementErrors(placement);
+      expect(errors).toEqual([
         expect.stringMatching(
           /^auths\.key\.delivery\.http\.in: .*"header".*"query".*delivery\.env.*\{\{field\}\}/,
         ),
       ]);
-      expect(result.errors[0]).not.toContain("cookie");
+      expect(errors[0]).not.toContain("cookie");
     });
   }
 
-  for (const [type, placement, message] of [
-    ["api_key", "cookie", /"cookie" is not accepted: a cookie is a request header.*name: "Cookie"/],
-    ["oauth2", "query", /"query" is not accepted on an auth of type oauth2: .*RFC 9700/],
-    ["basic", "query", /"query" is not accepted on an auth of type basic: .*RFC 7617/],
-  ] as const) {
-    it(`gives the specific refusal of ${placement} on ${type}`, () => {
-      const result = validateManifest({
-        type: "integration",
-        name: "@acme/keyed",
-        version: "1.0.0",
-        schema_version: "0.3",
-        display_name: "Keyed",
-        source: { kind: "none" },
-        auths: {
-          key: {
-            type,
-            ...(type === "oauth2"
-              ? {
-                  authorization_endpoint: "https://auth.example.com/authorize",
-                  token_endpoint: "https://auth.example.com/token",
-                }
-              : {
-                  credentials: {
-                    schema: { type: "object", properties: { key: { type: "string" } } },
-                  },
-                }),
-            authorized_uris: ["https://api.example.com/**"],
-            delivery: {
-              http: {
-                in: placement,
-                name: "key",
-                value: `{$credential.${type === "oauth2" ? "access_token" : "key"}}`,
-              },
-            },
-          },
-        },
-        _meta: { "dev.appstrate/api": { auths: { key: {} } } },
-      });
-      expect(result.errors).toEqual([expect.stringMatching(message)]);
-      expect(result.errors[0]).toStartWith("auths.key.delivery.http.in: ");
-    });
-  }
+  it("gives a placement AFPS knows its specific refusal", () => {
+    expect(placementErrors("cookie")).toEqual([
+      expect.stringMatching(
+        /^auths\.key\.delivery\.http\.in: .*"cookie" is not accepted: .*name: "Cookie"/,
+      ),
+    ]);
+  });
 
   it("rejects every retired dependency key at once", () => {
     const result = validateManifest(

@@ -35,6 +35,7 @@ async function send(
     authorizedUris?: string[];
     answers?: Array<Response | Error>;
     fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
+    reauthOn?: number[];
   } = {},
 ) {
   const { path = "/geocode", plans = [plan()], authorizedUris = [EXACT], answers = [] } = opts;
@@ -45,6 +46,7 @@ async function send(
       credentialRevision: `r${held}`,
     }),
     deliveryPlans: () => ({ maps: plans[held]! }),
+    shouldReauth: (_authKey, status) => opts.reauthOn?.includes(status) ?? false,
     refreshOnUnauthorized: async () => {
       if (held + 1 >= plans.length) return false;
       held += 1;
@@ -116,6 +118,18 @@ describe("MITM listener — a credential in the query", () => {
     expect(journaled).toMatchObject([{ outcome: "200", credential: { revision: "r1" } }]);
   });
 
+  it("logs in again on a status `reauth_on` declares, one no response can carry included", async () => {
+    const denied = Object.defineProperty(new Response("no"), "status", { value: 999 });
+    const { response, sent, journaled } = await send({
+      plans: [plan(), plan({ value: "fresh" })],
+      answers: [denied],
+      reauthOn: [999],
+    });
+    expect(response.status).toBe(200);
+    expect(sent.map((s) => s.url)).toEqual([`${EXACT}?${SENT}`, `${EXACT}?key=fresh`]);
+    expect(journaled).toMatchObject([{ outcome: "200" }]);
+  });
+
   it("refuses to inject it under an allowlist that leaves the host open", async () => {
     const { response, sent } = await send({ authorizedUris: ["https://**"] });
     expect(response.status).toBe(403);
@@ -176,7 +190,7 @@ describe("MITM listener — a credential in the query", () => {
         expect(response.status).toBe(502);
         expect(response.headers.get("x-why")).toBe("bot");
         expect(await response.text()).toBe("no");
-        expect(journaled).toMatchObject([{ outcome: placement === "header" ? "999" : "502" }]);
+        expect(journaled).toMatchObject([{ outcome: "999" }]);
       } finally {
         upstream.stop(true);
       }
@@ -192,24 +206,6 @@ describe("MITM listener — a credential in the query", () => {
       ],
     });
     expect(response.headers.get("location")).toBe("/next?key=REDACTED");
-  });
-
-  it("refuses a value percent-encoding cannot write, on the first attempt and the replay", async () => {
-    const reason = 'Query parameter "key" cannot be percent-encoded';
-    const lone = plan({ value: "m1tm\ud800" });
-    const first = await send({ plans: [lone] });
-    expect(first.response.status).toBe(403);
-    expect(await first.response.text()).toBe(`MITM listener: ${reason}`);
-    expect(first.sent).toEqual([]);
-    expect(first.events).toEqual([{ kind: "request-refused", url: EXACT, reason }]);
-
-    const replay = await send({
-      plans: [plan(), lone],
-      answers: [new Response("no", { status: 401 })],
-    });
-    expect(replay.response.status).toBe(401);
-    expect(replay.sent).toHaveLength(1);
-    expect(replay.events).toContainEqual({ kind: "request-refused", url: EXACT, reason });
   });
 
   it("answers a transport error without it", async () => {

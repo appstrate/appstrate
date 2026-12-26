@@ -21,12 +21,12 @@ export const URL_POLICY_REFUSAL_CODE = {
   beyond_bound: "credential_exfiltration_refused",
 } as const satisfies Record<UrlPolicyRefusal, ApiCallFailureCode>;
 
-/** `fetchApiCall`'s failure kinds: past preparation, an unsendable value is the credential's. */
+/** `fetchApiCall`'s failure kinds: past preparation, an invalid header value is the credential's. */
 export const ENGINE_FAILURE_CODE = {
   not_authorized: "unauthorized_target",
   ssrf: "blocked_target",
   unresolvable: "upstream_unresolvable",
-  unsendable: "credential_unusable",
+  invalid_header: "credential_unusable",
   timeout: "upstream_timeout",
   transport: "upstream_unreachable",
 } as const satisfies Record<string, ApiCallFailureCode>;

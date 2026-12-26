@@ -45,6 +45,7 @@ import {
   parseUrlFormPattern,
 } from "@appstrate/afps-shared/authorized-uris";
 import {
+  HTTP_DELIVERY_PLACEMENTS,
   injectsHttpCredential,
   isBareAuthSchemePrefix,
   type AfpsHttpDelivery,
@@ -660,12 +661,6 @@ export function findCleartextInjectedCredentials(
 
 type AuthMethod = NonNullable<AfpsIntegrationManifest["auths"]>[string];
 
-/** The `delivery.http.in` values (AFPS §7.6) the platform injects a credential at. */
-export const HTTP_DELIVERY_PLACEMENTS = [
-  "header",
-  "query",
-] as const satisfies readonly HttpDeliveryPlacement[];
-
 /** The {@link HTTP_DELIVERY_PLACEMENTS} each auth type may declare. */
 export const AUTH_TYPE_HTTP_PLACEMENTS: Readonly<
   Record<AuthMethod["type"], readonly HttpDeliveryPlacement[]>
@@ -693,18 +688,15 @@ export function httpPlacementRefusal(
 ): string | null {
   const placement = http.in ?? "header";
   if (placement === "cookie") {
-    const prefix = JSON.stringify(`${http.name}=${http.prefix ?? ""}`);
+    const prefix = JSON.stringify(`${http.name ?? "<cookie name>"}=${http.prefix ?? ""}`);
     return `delivery.http.in "cookie" is not accepted: a cookie is a request header. Write in: "header", name: "Cookie", prefix: ${prefix}.`;
   }
   if (!HTTP_DELIVERY_PLACEMENTS.some((known) => known === placement)) {
     return `delivery.http.in ${UNKNOWN_HTTP_PLACEMENT}`;
   }
-  const accepted: readonly string[] = Object.prototype.hasOwnProperty.call(
-    AUTH_TYPE_HTTP_PLACEMENTS,
-    authType,
-  )
-    ? AUTH_TYPE_HTTP_PLACEMENTS[authType as AuthMethod["type"]]
-    : ["header"];
+  const accepted: readonly string[] = AUTH_TYPE_HTTP_PLACEMENTS[authType as AuthMethod["type"]] ?? [
+    "header",
+  ];
   if (accepted.includes(placement)) return null;
   const refused = `delivery.http.in "${placement}" is not accepted on an auth of type ${authType}`;
   switch (authType) {

@@ -25,13 +25,12 @@ import { renderCredentialTemplate } from "@appstrate/afps-shared/credential-temp
 // consumers importing from `@appstrate/afps-runtime/resolvers` keep their path.
 export type { HttpDeliveryConfig } from "@appstrate/afps-shared/delivery-http";
 import {
-  assertEncodableParameter,
+  assertHttpFieldValue,
   AUTH_TYPE_HTTP_DEFAULTS,
   httpDeliveryTarget,
   overridesQueryParameter,
   type HttpDeliveryConfig,
   type HttpDeliveryPlacement,
-  type QueryCredential,
 } from "@appstrate/afps-shared/delivery-http";
 
 /**
@@ -86,11 +85,11 @@ export type HttpDeliveryInjectionDecision =
  * leaves (`guardedFetchChain`'s `queryCredential`, the MITM listener's send).
  */
 export function planHttpDeliveryInjection(
-  plan: HttpDeliveryPlan,
+  plan: HttpDeliveryPlan | null | undefined,
   request: { url: string; headerNames: readonly string[] },
 ): HttpDeliveryInjectionDecision {
+  if (!plan || plan.name.length === 0) return { kind: "none" };
   const { name } = plan;
-  if (name.length === 0) return { kind: "none" };
 
   const callerWroteIt =
     plan.in === "query"
@@ -105,16 +104,19 @@ export function planHttpDeliveryInjection(
 }
 
 /**
- * The parameter `decision` has the sender write, if any. Throws `UnencodableParameterError`
- * (`@appstrate/afps-shared/delivery-http`) when percent-encoding cannot write it.
+ * {@link planHttpDeliveryInjection}, a header credential written on `headers` in place. One that is
+ * no HTTP field value throws `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`).
  */
-export function injectedQueryCredential(
-  decision: HttpDeliveryInjectionDecision,
-): QueryCredential | undefined {
-  if (decision.kind !== "inject" || decision.in !== "query") return undefined;
-  const { name, value } = decision;
-  assertEncodableParameter(name, value);
-  return { name, value };
+export function applyHttpDelivery(
+  plan: HttpDeliveryPlan | null,
+  { url, headers }: { url: string; headers: Headers },
+): HttpDeliveryInjectionDecision {
+  const decision = planHttpDeliveryInjection(plan, { url, headerNames: [...headers.keys()] });
+  if (decision.kind === "inject" && decision.in === "header") {
+    assertHttpFieldValue(decision.name, decision.value);
+    headers.set(decision.name, decision.value);
+  }
+  return decision;
 }
 
 /**

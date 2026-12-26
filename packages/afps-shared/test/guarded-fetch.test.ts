@@ -1065,28 +1065,37 @@ describe("guardedFetchChain — a credential in the query", () => {
     const { requested } = await follow("https://api.example/a", [`http://api.example/a?${sent}`], {
       forwardCredentials: () => true,
     });
-    expect(requested).toEqual([`https://api.example/a?${sent}`, "http://api.example/a"]);
+    expect(requested).toEqual([
+      `https://api.example/a?${sent}`,
+      "http://api.example/a?key=REDACTED",
+    ]);
   });
 
-  it("removes an echoed pair from the next logical URL, wherever that hop goes", async () => {
+  it("masks an echoed pair in the next logical URL, wherever that hop goes", async () => {
     for (const next of ["https://api.example/b", "https://cdn.example/b"]) {
       const { requested, seen, result } = await follow("https://api.example/a", [
         `${next}?key=s3%2fcr+et&page=2`,
       ]);
-      expect(requested[1]).toBe(next.includes("cdn") ? `${next}?page=2` : `${next}?page=2&${sent}`);
-      expect(result.finalUrl).toBe(`${next}?page=2`);
+      const masked = `${next}?key=REDACTED&page=2`;
+      expect(requested[1]).toBe(next.includes("cdn") ? masked : `${next}?page=2&${sent}`);
+      expect(result.finalUrl).toBe(masked);
       expect(seen.join()).not.toMatch(/s3/);
     }
   });
 
-  it("masks a nested echo on a hop that drops the credential", async () => {
+  it("masks a nested echo, wherever that hop goes", async () => {
     const back = encodeURIComponent(`https://api.example/a?${sent}`);
-    const { requested } = await follow("https://api.example/a", [
-      `https://login.example/?return_to=${back}`,
-    ]);
-    expect(requested[1]).toBe(
-      "https://login.example/?return_to=https%3A%2F%2Fapi.example%2Fa%3Fkey%3DREDACTED",
-    );
+    const masked = "/?return_to=https%3A%2F%2Fapi.example%2Fa%3Fkey%3DREDACTED";
+    for (const [origin, written] of [
+      ["https://login.example", ""],
+      ["https://api.example", `&${sent}`],
+    ]) {
+      const { requested, result } = await follow("https://api.example/a", [
+        `${origin}/?return_to=${back}`,
+      ]);
+      expect(requested[1]).toBe(`${origin}${masked}${written}`);
+      expect(result.finalUrl).toBe(`${origin}${masked}`);
+    }
   });
 
   it("writes it on a pinned request, whose logical URL stays without it", async () => {

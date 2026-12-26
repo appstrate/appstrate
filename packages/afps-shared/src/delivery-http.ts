@@ -23,8 +23,10 @@
  * re-implemented here.
  */
 
-/** Where the proxy writes a credential on the request. */
-export type HttpDeliveryPlacement = "header" | "query";
+/** The `delivery.http.in` values (AFPS §7.6) the proxy writes a credential at. */
+export const HTTP_DELIVERY_PLACEMENTS = ["header", "query"] as const;
+
+export type HttpDeliveryPlacement = (typeof HTTP_DELIVERY_PLACEMENTS)[number];
 
 /**
  * Resolver config consumed by `resolveHttpDelivery`
@@ -90,22 +92,19 @@ export function projectHttpDeliveryConfig(
  * are a header's: a query delivery takes only the value template from them.
  */
 export const AUTH_TYPE_HTTP_DEFAULTS: Readonly<
-  Record<string, Required<Pick<HttpDeliveryConfig, "in" | "name" | "prefix">> & HttpDeliveryConfig>
+  Record<string, Required<Pick<HttpDeliveryConfig, "name" | "prefix" | "valueFrom">>>
 > = {
   oauth2: {
-    in: "header",
     name: "Authorization",
     prefix: "Bearer ",
     valueFrom: { template: "{$credential.access_token}" },
   },
   api_key: {
-    in: "header",
     name: "X-Api-Key",
     prefix: "",
     valueFrom: { template: "{$credential.api_key}" },
   },
   basic: {
-    in: "header",
     name: "Authorization",
     prefix: "Basic ",
     valueFrom: { template: "{$credential.username}:{$credential.password}", encoding: "base64" },
@@ -175,14 +174,11 @@ export function isHttpFieldValue(value: string): boolean {
   return HTTP_FIELD_VALUE.test(value);
 }
 
-/** A value the request cannot carry where the call places it. The message never quotes it. */
-export abstract class UnsendableValueError extends Error {}
-
 /**
  * A header value that is not an HTTP field value. Names the header, never the value: the
  * runtime's own `Headers` TypeError quotes the value in full, and a header value is often a secret.
  */
-export class InvalidHeaderValueError extends UnsendableValueError {
+export class InvalidHeaderValueError extends Error {
   constructor(readonly header: string) {
     super(`Header "${header}" is not a valid HTTP field value`);
     this.name = "InvalidHeaderValueError";
@@ -194,54 +190,10 @@ export function assertHttpFieldValue(header: string, value: string): void {
   if (!isHttpFieldValue(value)) throw new InvalidHeaderValueError(header);
 }
 
-/** A query parameter percent-encoding cannot write (a lone surrogate). */
-export class UnencodableParameterError extends UnsendableValueError {
-  constructor(parameter: string) {
-    super(`Query parameter "${parameter}" cannot be percent-encoded`);
-    this.name = "UnencodableParameterError";
-  }
-}
-
-/**
- * A surrogate outside a pair, which `u` reads as one code point. Not `isWellFormed()`: the web app
- * type-checks this source against ES2020.
- */
-const LONE_SURROGATE = /\p{Surrogate}/u;
-
-/** Throws {@link UnencodableParameterError} unless {@link withQueryParameter} can write the pair. */
-export function assertEncodableParameter(name: string, value: string): void {
-  if (LONE_SURROGATE.test(name) || LONE_SURROGATE.test(value)) {
-    throw new UnencodableParameterError(name);
-  }
-}
-
 /** A credential the proxy writes as a query parameter; `value` is decoded. */
 export interface QueryCredential {
   name: string;
   value: string;
-}
-
-/** Splits on the first `#` and `?` only: the pairs stay the bytes the caller wrote. */
-function splitQuery(url: string): { base: string; pairs: string[]; hash: string } {
-  const hashAt = url.indexOf("#");
-  const hash = hashAt < 0 ? "" : url.slice(hashAt);
-  const rest = hashAt < 0 ? url : url.slice(0, hashAt);
-  const queryAt = rest.indexOf("?");
-  const query = queryAt < 0 ? "" : rest.slice(queryAt + 1);
-  return {
-    base: queryAt < 0 ? rest : rest.slice(0, queryAt),
-    pairs: query === "" ? [] : query.split("&"),
-    hash,
-  };
-}
-
-function joinQuery({ base, pairs, hash }: ReturnType<typeof splitQuery>): string {
-  return `${base}${pairs.length > 0 ? "?" : ""}${pairs.join("&")}${hash}`;
-}
-
-function decodePair(pair: string): [name: string, value: string] {
-  // The leading `&` keeps a pair's own `?`, which the constructor would strip.
-  return [...new URLSearchParams(`&${pair}`)][0] ?? ["", ""];
 }
 
 /** What a masked credential value reads. */
@@ -249,13 +201,12 @@ export const QUERY_CREDENTIAL_PLACEHOLDER = "REDACTED";
 
 /**
  * Whether `url` gives `name` (decoded) a value of its writer's own. The placeholder is not one: it
- * comes from following a URL {@link maskQueryCredential} went over.
+ * comes from following a URL {@link maskQueryCredential} went over. A `url` that does not parse
+ * gives none: refusing it is the sender's.
  */
 export function overridesQueryParameter(url: string, name: string): boolean {
-  return splitQuery(url).pairs.some((pair) => {
-    const [written, value] = decodePair(pair);
-    return written === name && value !== QUERY_CREDENTIAL_PLACEHOLDER;
-  });
+  const values = URL.parse(url)?.searchParams.getAll(name) ?? [];
+  return values.some((value) => value !== QUERY_CREDENTIAL_PLACEHOLDER);
 }
 
 /**
@@ -264,59 +215,89 @@ export function overridesQueryParameter(url: string, name: string): boolean {
  * strict upstream does not survive).
  */
 export function withQueryParameter(url: string, name: string, value: string): string {
-  const parts = splitQuery(url);
-  const pairs = parts.pairs.filter((pair) => decodePair(pair)[0] !== name);
-  pairs.push(`${encodeURIComponent(name)}=${encodeURIComponent(value)}`);
-  return joinQuery({ ...parts, pairs });
+  const next = new URL(url);
+  const pairs = next.search === "" ? [] : next.search.slice(1).split("&");
+  // The `&` keeps a pair's own leading `?`, which the constructor would strip.
+  const kept = pairs.filter((pair) => !new URLSearchParams(`&${pair}`).has(name));
+  const written = new URLSearchParams({ [name]: value }).toString().replace(/\+/g, "%20");
+  // The setter strips one leading `?`: the query may start with its own.
+  next.search = `?${[...kept, written].join("&")}`;
+  return next.href;
 }
 
-/** `url` without the pairs that repeat `credential`, name and value both. */
-export function withoutQueryCredential(url: string, credential: QueryCredential): string {
-  const parts = splitQuery(url);
-  const pairs = parts.pairs.filter((pair) => {
-    const [name, value] = decodePair(pair);
-    return name !== credential.name || value !== credential.value;
-  });
-  return joinQuery({ ...parts, pairs });
-}
+const PERCENT = 0x25;
+const HEX = "0123456789abcdef";
 
-/** A regex source matching `text` raw or percent-encoded, whole or in part, at any nesting. */
-function anySpelling(text: string, anyCase = false): string {
+/**
+ * The bytes `text` spells, and where each starts in it: percent-encoding undone at any nesting,
+ * ASCII letters in lower case, `+` as a space. A char up to U+00FF is the byte a header read as
+ * Latin-1 holds, any other its UTF-8 bytes. `starts` has one more entry, the end of `text`.
+ */
+function spelledBytes(text: string): { bytes: number[]; starts: number[] } {
   const utf8 = new TextEncoder();
-  return [...text]
-    .map((char) => {
-      const cases = new Set([char.toLowerCase(), char.toUpperCase()]);
-      if (anyCase && cases.size > 1) {
-        return `(?:${Array.from(cases, (spelling) => anySpelling(spelling)).join("|")})`;
-      }
-      const bytes = Array.from(utf8.encode(char), (byte) => {
-        const hex = byte.toString(16).padStart(2, "0");
-        const digits = hex.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
-        // The raw byte: how a header read as Latin-1 shows unencoded UTF-8.
-        return `(?:\\x${hex}|%(?:25)*${digits})`;
-      }).join("");
-      if (char === " ") return `(?:${bytes}|${anySpelling("+")})`;
-      return char > "\x7f" ? `(?:${char}|${bytes})` : bytes;
-    })
-    .join("");
+  const bytes: number[] = [];
+  const starts: number[] = [];
+  const push = (byte: number, start: number) => {
+    const letter = byte >= 0x41 && byte <= 0x5a;
+    bytes.push(letter ? byte + 0x20 : byte === 0x2b ? 0x20 : byte);
+    starts.push(start);
+  };
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code <= 0xff) push(code, at);
+    else {
+      const char = String.fromCodePoint(text.codePointAt(at)!);
+      for (const byte of utf8.encode(char)) push(byte, at);
+      at += char.length - 1;
+    }
+    // A decoded byte may itself end an escape: `%2541` is `%41`, then `A`.
+    while (bytes[bytes.length - 3] === PERCENT) {
+      const high = HEX.indexOf(String.fromCharCode(bytes[bytes.length - 2]!));
+      const low = HEX.indexOf(String.fromCharCode(bytes[bytes.length - 1]!));
+      if (high < 0 || low < 0) break;
+      const start = starts[starts.length - 3]!;
+      bytes.length -= 3;
+      starts.length -= 3;
+      push(high * 16 + low, start);
+    }
+  }
+  starts.push(text.length);
+  return { bytes, starts };
 }
 
 /**
- * Compiles the replacement of every `name=value` pair repeating the credential by one whose value is
- * {@link QUERY_CREDENTIAL_PLACEHOLDER}: what an upstream echoes of its own query string, nested in a
- * `return_to=` or after a JSON `\u0026` included. The pair is matched, its name in any case, so a
- * short value corrupts nothing else. A longer value starting with the credential still holds it,
- * hence no right boundary.
+ * A function that gives a text with the value of every `name=value` pair repeating the credential
+ * replaced by {@link QUERY_CREDENTIAL_PLACEHOLDER}: what an upstream echoes of its own query string,
+ * nested in a `return_to=` included. The pair is matched, so a short value corrupts little else. No
+ * boundary on either side: a longer value starting with the credential still holds it. Linear time
+ * in the text: make it once per credential, then call it on each header.
  */
-export function queryCredentialMask({ name, value }: QueryCredential): (text: string) => string {
-  const pair = new RegExp(
-    `(?:(?<![\\w.~-])|(?<=%(?:25)*[\\dA-Fa-f]{2}|\\\\u0026))(${anySpelling(name, true)}${anySpelling("=")})${anySpelling(value)}`,
-    "g",
-  );
-  return (text) => text.replace(pair, `$1${QUERY_CREDENTIAL_PLACEHOLDER}`);
-}
+export function maskQueryCredential({ name, value }: QueryCredential): (text: string) => string {
+  const spell = (v: string) => spelledBytes(new URLSearchParams([[name, v]]).toString()).bytes;
+  const pair = spell(value);
+  const valueAt = spell("").length;
+  // Knuth-Morris-Pratt: `indexOf` is not linear on a pair that repeats itself. `shorter[n]` is the
+  // longest start of the pair that also ends its first `n + 1` bytes.
+  const shorter = [0];
+  const advance = (matched: number, byte: number) => {
+    while (matched > 0 && byte !== pair[matched]) matched = shorter[matched - 1]!;
+    return byte === pair[matched] ? matched + 1 : 0;
+  };
+  for (let n = 1; n < pair.length; n++) shorter.push(advance(shorter[n - 1]!, pair[n]!));
 
-/** {@link queryCredentialMask} over one `text`. */
-export function maskQueryCredential(text: string, credential: QueryCredential): string {
-  return queryCredentialMask(credential)(text);
+  return (text) => {
+    const { bytes, starts } = spelledBytes(text);
+    let masked = "";
+    let kept = 0;
+    let matched = 0;
+    for (let end = 1; end <= bytes.length; end++) {
+      matched = advance(matched, bytes[end - 1]!);
+      if (matched < pair.length) continue;
+      masked +=
+        text.slice(kept, starts[end - pair.length + valueAt]) + QUERY_CREDENTIAL_PLACEHOLDER;
+      kept = starts[end]!;
+      matched = 0;
+    }
+    return masked + text.slice(kept);
+  };
 }

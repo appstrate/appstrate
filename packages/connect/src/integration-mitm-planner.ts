@@ -178,14 +178,10 @@ export function planMitmAction(
     }
   }
 
-  const injection: HttpDeliveryInjectionDecision = plan
-    ? planHttpDeliveryInjection(plan, ctx)
-    : { kind: "none" };
-
   return {
     matchedAuth: matched,
     strippedHeaderNames: dedupeCaseInsensitive(stripped),
-    injection,
+    injection: planHttpDeliveryInjection(plan, ctx),
   };
 }
 

@@ -299,7 +299,7 @@ function patchAuth(base: Rec, a: AuthState): Rec {
 
 /**
  * Reconciles `_meta["dev.appstrate/api"].auths` with the `apiCallEnabled` flags (renames/removals
- * prune dangling entries; existing entries with JSON-tab-only `upload_protocols` are kept).
+ * prune dangling entries; `upload_protocols`, written in `manifest.json` only, is kept).
  * Drops `_meta` when nothing opts in.
  */
 function setApiMeta(manifest: Rec, list: AuthState[]): Rec {

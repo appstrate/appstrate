@@ -24,7 +24,6 @@
  * (spaceId, integrationId) and focuses purely on the mechanics.
  */
 
-import { applyHttpDelivery } from "@appstrate/connect";
 import {
   apiMethodAllowed,
   apiOverrideHeader,
@@ -346,20 +345,17 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       body: typeof input.body === "string" && input.substituteBody ? input.body : null,
       declaredUris,
       credentials: resolved,
-      injectsCredential: (_request, { delivery }) => delivery !== null && delivery.value.length > 0,
-      attempt: (request, set) => {
-        const headers = new Headers(literal ? input.headers : request.headers);
-        const injection = applyHttpDelivery({ url: request.url, headers }, set.delivery);
+      attempt: (request) => {
         const init: BunFetchRequestInit & { duplex?: string } = {
           method: input.method,
-          headers,
+          headers: literal ? input.headers : request.headers,
           body: request.body ?? input.body ?? undefined,
           ...(input.signal ? { signal: input.signal } : {}),
           ...(upstreamProxy ? { proxy: bunFetchProxy(upstreamProxy) } : {}),
         };
         // fetch spec: streaming body requires `duplex: "half"`.
         if (isStreamBody) init.duplex = "half";
-        return { init, injection };
+        return init;
       },
       cookies: async (allowlist) => {
         literalAllowlist = allowlist;
@@ -480,7 +476,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     answer = outcome.replayOf;
   } else {
     await persistJar().catch(logJarFault);
-    // A refreshed credential the call cannot carry is the connection's fault, not transient.
+    // A refreshed credential no header can carry is the connection's fault, not transient.
     throw outcome.stage === "inject"
       ? unusableCredential(
           getErrorMessage(outcome.error),
@@ -508,7 +504,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   const res = answer.response;
-  const credentialInjected = answer.attempt.injection.kind === "inject";
+  const credentialInjected = answer.injection.kind === "inject";
   const credentialForwarded = answer.credentialsForwarded;
 
   if (res.ok && credentialInjected && credentialForwarded && rejectionStreak > 0) {

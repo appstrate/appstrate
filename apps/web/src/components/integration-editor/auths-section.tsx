@@ -11,7 +11,8 @@ import { Label } from "@appstrate/ui/components/label";
 import { FormField } from "../form-field";
 import { RowsEditor } from "../rows-editor";
 import { StringListInput } from "../app-ui/string-list-input";
-import { AUTH_TYPE_HTTP_PLACEMENTS, HTTP_DELIVERY_PLACEMENTS } from "@appstrate/core/integration";
+import { AUTH_TYPE_HTTP_PLACEMENTS } from "@appstrate/core/integration";
+import { HTTP_DELIVERY_PLACEMENTS } from "@appstrate/afps-shared/delivery-http";
 import {
   changeAuthType,
   getAuths,
@@ -33,7 +34,7 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
   const { t } = useTranslation(["agents", "common", "settings"]);
   // Local row state preserves in-progress rows (e.g. a momentarily-empty key)
   // that setAuths drops from the manifest. Initialised once per mount; the tab
-  // unmounts on switch, so an external JSON-tab edit is picked up on remount.
+  // unmounts on switch, so an edit of `manifest.json` is picked up on remount.
   const [rows, setRows] = useState<AuthState[]>(() => getAuths(manifest));
 
   const commit = (next: AuthState[]) => {
