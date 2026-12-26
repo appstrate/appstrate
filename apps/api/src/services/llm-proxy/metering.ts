@@ -28,6 +28,7 @@ import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { requestCostUsd } from "../token-cost.ts";
 import type { LlmUsageEntry } from "../llm-usage-ledger.ts";
 import type { ModelCost } from "@appstrate/core/module";
+import { relayableStatus } from "@appstrate/afps-runtime/resolvers";
 import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { ModelSwap } from "@appstrate/core/sidecar-types";
 import {
@@ -776,10 +777,11 @@ export async function forwardMeteredResponse(
     });
 
   // Upstream errors: never meter (no tokens produced). No swap → forwarded
-  // verbatim. With a swap the error body is free-form prose that can name the
-  // backing anywhere (model id, hostname, provider vocabulary), so it is never
-  // forwarded — a synthetic neutral envelope replaces it (whitelist by
-  // construction); the upstream detail stays in server logs only.
+  // verbatim, at a status a response can carry. With a swap the error body is
+  // free-form prose that can name the backing anywhere (model id, hostname,
+  // provider vocabulary), so it is never forwarded — a synthetic neutral
+  // envelope replaces it (whitelist by construction); the upstream detail stays
+  // in server logs only.
   if (!upstream.ok) {
     const errorBody = await upstream.text();
     const logFields = {
@@ -802,7 +804,7 @@ export async function forwardMeteredResponse(
     }
     logger.warn("llm-proxy: upstream error", logFields);
     return new Response(errorBody, {
-      status: upstream.status,
+      status: relayableStatus(upstream.status),
       headers: cloneResponseHeaders(upstream.headers),
     });
   }

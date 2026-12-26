@@ -187,7 +187,8 @@ const baseResponses = {
   default: {
     description:
       "An upstream provider error, relayed verbatim at the upstream's own status (any " +
-      "non-2xx, a status listed above included) with its body, marked " +
+      "non-2xx, a status listed above included), or as a 502 when that is outside 200-599, " +
+      "with its body, marked " +
       "`Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it " +
       "from the proxy's own problem document. No usage recorded.",
     headers: PROXY_STATUS_HEADER,
