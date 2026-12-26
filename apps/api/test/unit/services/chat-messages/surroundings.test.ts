@@ -46,8 +46,8 @@ function shownText(
 ): string {
   const system = systemPrompt({
     capabilities,
-    memory: false,
-    asks: false,
+    tools: new Set(),
+    memoryOff: false,
     instructions: "",
     skills,
   });
@@ -222,7 +222,7 @@ describe("the skills a message is shown", () => {
       skillCatalogue: [listedSkill("@acme/pdf", "PDF", "1.0.0")],
     });
     expect(out).toContain(
-      "Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource` or `read`.",
+      "Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource`.",
     );
     expect(out).toContain("only the user pins a skill");
     expect(out).not.toContain("pins it to the conversation");
@@ -323,9 +323,7 @@ describe("the skills a message is shown", () => {
         expect(shown).toHaveLength(63);
         expect(new Set(shown).size).toBe(1);
         expect(shown[0]).toEndWith("d…");
-        expect(out).toContain(
-          'Descriptions are shortened for room: `search` with `kinds: ["skill"]` gives them whole.',
-        );
+        expect(out).toContain("Descriptions are shortened for room.");
         // One more character per description would not fit.
         expect(spent(out)).toBeLessThanOrEqual(budget);
         expect(spent(out) + 63).toBeGreaterThan(budget);
@@ -345,9 +343,7 @@ describe("the skills a message is shown", () => {
       const out = section(many(300, 590), 128_000);
       expect(descriptions(out)).toEqual([]);
       expect(out).not.toContain("ddd");
-      expect(out).toContain(
-        'Descriptions are left out for room: `search` with `kinds: ["skill"]` gives them whole.',
-      );
+      expect(out).toContain("Descriptions are left out for room.");
       // The names stay past the budget.
       expect(spent(out)).toBeGreaterThan(10_240);
     });
@@ -922,7 +918,7 @@ describe("readSurroundings", () => {
     expect(caller.calls.filter((call) => call.startsWith("get_me"))).toHaveLength(
       MAX_DETAIL_SPACES,
     );
-    expect(text).toContain(`${24 - MAX_DETAIL_SPACES} spaces not read; call \`get_me\``);
+    expect(text).toContain(`${24 - MAX_DETAIL_SPACES} spaces not read.`);
   });
 
   it("opens no connection when there are neither skills nor details to read", async () => {

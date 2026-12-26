@@ -126,7 +126,7 @@ export function remoteMcpToolSource(input: {
     caller: {
       apiKeyId: run.apiKeyId,
       authMethod: RUN_LOOP_AUTH_METHOD,
-      chatSessionId: null,
+      chatSessionId: run.messageSessionId,
       requestId: null,
     },
     runId: run.id,

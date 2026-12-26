@@ -15,6 +15,7 @@ import {
   type TerminalRunStatus,
 } from "@appstrate/core/run-status";
 import { formatDuration } from "@appstrate/core/format";
+import { platformOwnName } from "@appstrate/core/integration";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
@@ -28,13 +29,14 @@ const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
 
 /**
  * The call launches a run, known from its name and arguments before any response. Only the
- * platform's own tools, which carry no namespace: an integration's tool is `<ns>__<tool>`, and a
- * third party's `x__start_run` is none of ours (the platform's record of a launch,
- * `ToolCallItem.launched`, covers a launch reached any other way).
+ * platform's own tools, by either of their names (`platformOwnName`): a third party's
+ * `x__start_run` is none of ours (the platform's record of a launch, `ToolCallItem.launched`,
+ * covers a launch reached any other way).
  */
 export function isRunLaunchCall(name: string, args: unknown): boolean {
-  if (RUN_LAUNCH_TOOLS.has(name)) return true;
-  if (name !== "invoke_operation") return false;
+  const tool = platformOwnName(name);
+  if (RUN_LAUNCH_TOOLS.has(tool)) return true;
+  if (tool !== "invoke_operation") return false;
   const operation = asRecordOrNull(args)?.operation_id;
   return typeof operation === "string" && RUN_LAUNCH_OPERATIONS.has(operation);
 }

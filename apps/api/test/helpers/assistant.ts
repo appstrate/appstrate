@@ -3,6 +3,7 @@
 /** A person's assistant, created as their first message creates it, and the doors acting for them. */
 
 import { eq } from "drizzle-orm";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   integrationPins,
   orgPackageSettings,
@@ -117,6 +118,23 @@ export async function changeAssistant(
     body: JSON.stringify(change),
   });
   if (!response.ok) throw new Error(await response.text());
+}
+
+/** Ticks and unticks the platform's tools of the assistant of `ctx`'s user: `change` makes the list. */
+export async function changePlatformTools(
+  ctx: TestContext,
+  change: (tools: string[]) => string[],
+): Promise<Assistant> {
+  const assistant = await assistantOf(ctx);
+  const ofAssistant = eq(packages.id, assistant.packageId);
+  const [row] = await db.select().from(packages).where(ofAssistant);
+  const manifest = structuredClone(row!.draftManifest) as {
+    integrations_configuration: Record<string, { tools: string[] }>;
+  };
+  const platform = manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!;
+  platform.tools = change(platform.tools);
+  await db.update(packages).set({ draftManifest: manifest }).where(ofAssistant);
+  return assistant;
 }
 
 /** A skill written by `ctx`'s user in `spaceId`, created in version 1.0.0; its package id. */

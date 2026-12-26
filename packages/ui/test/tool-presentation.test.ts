@@ -42,6 +42,28 @@ describe("showCall, a run calling the platform's own tools", () => {
     }
   });
 
+  it("presents a call alike by either name, whatever its presentation", () => {
+    const subject = { kind: "integration", id: "@acme/crm", display_name: "CRM" } as const;
+    const calls: [string, Record<string, unknown>, ToolPresentation?][] = [
+      ["start_run", { scope: "@acme", name: "digest" }],
+      ["continue_run", { agent: "digest" }, titled(PLATFORM_INTEGRATION_ID, "Continue")],
+      ["get_me", {}, { call: "caller", subject }],
+      ["describe", { ids: ["a", "b"] }],
+      [
+        "invoke_operation",
+        { operation_id: "getAgent" },
+        { call: "operation", method: "GET", tag: "Agents" } as ToolPresentation,
+      ],
+      ["call_integration_tool", { tool: "acme_crm__find" }, titled("@acme/crm", "Find")],
+      ["import_package_file", { file_uri: "appfile://file_1" }],
+    ];
+    for (const [tool, args, presentation] of calls) {
+      const shown = (toolName: string) =>
+        showCall({ toolName, args, ...(presentation && { presentation }) }, t);
+      expect(shown(platformToolName(tool)), tool).toEqual(shown(tool));
+    }
+  });
+
   it("leaves the platform's other tools, and another integration's, to their own title", () => {
     const log = { toolName: platformToolName("log"), args: {} };
     expect(

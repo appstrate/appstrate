@@ -14,6 +14,7 @@ import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { describe, expect, it } from "bun:test";
+import { platformToolName } from "@appstrate/core/integration";
 import { createTranscriptDriver } from "@appstrate/runner-pi";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
@@ -56,9 +57,11 @@ function recordedResponse(
   return part;
 }
 
+const TOOL_OF: Record<string, string> = { alpha: "search", beta: "describe" };
+
 /**
  * A platform MCP stub whose answer depends on the caller, like the real one:
- * the `x-surface` header names the tool it advertises. `failConnect` makes
+ * the `x-surface` header decides the tool it advertises ({@link TOOL_OF}). `failConnect` makes
  * every `server/discover` a 500 from then on, which fails the connect as itself:
  * the platform client is pinned modern and never falls back to `initialize`;
  * `connectGate`, while set, holds every `server/discover` until it resolves.
@@ -91,7 +94,7 @@ function mcpStub(
       return {
         tools: [
           {
-            name: `search_${surface}`,
+            name: TOOL_OF[surface] ?? "get_me",
             description: `Search as ${surface}.`,
             inputSchema: { type: "object", properties: { query: { type: "string" } } },
           },
@@ -269,7 +272,7 @@ describe("platform MCP surface cache", () => {
       // Nothing dispatched: no server/discover, no tools/list.
       expect(stub.methods).toEqual([]);
       // The prompt the model gets is the same bytes, so the provider cache still hits.
-      expect(second.instructions).toBe(first.instructions!);
+      expect(second.manual).toEqual(first.manual!);
       const declared = (turn: typeof first) =>
         JSON.stringify(
           turn.tools.map(({ name, description, parameters }) => [name, description, parameters]),
@@ -299,8 +302,8 @@ describe("platform MCP surface cache", () => {
       ]);
       await search!.execute("call_3", { query: "z" });
 
-      expect(JSON.parse(a.content[0]!.text)).toEqual({ called: "search_alpha" });
-      expect(JSON.parse(b.content[0]!.text)).toEqual({ called: "search_alpha" });
+      expect(JSON.parse(a.content[0]!.text)).toEqual({ called: "search" });
+      expect(JSON.parse(b.content[0]!.text)).toEqual({ called: "search" });
       // The lazy connect is one hop; a cache hit lists no tools.
       expect(stub.methods).toEqual(["server/discover", "tools/call", "tools/call", "tools/call"]);
     } finally {
@@ -323,8 +326,8 @@ describe("platform MCP surface cache", () => {
       expect(b.surfaceCached).toBe(false);
       expect(stub.count("server/discover")).toBe(1);
       expect(stub.count("tools/list")).toBe(1);
-      expect(b.tools.map((t) => t.name)).toEqual(["search_beta", "read_resource"]);
-      expect(b.instructions).toStartWith("Instructions for beta.");
+      expect(b.tools.map((t) => t.name)).toEqual([platformToolName("describe"), "read_resource"]);
+      expect(b.manual?.instructions).toStartWith("Instructions for beta.");
     } finally {
       await b.close();
     }
@@ -433,7 +436,7 @@ describe("platform MCP surface cache", () => {
 
       // The shared connect was not taken down: the other call lands once it opens.
       release();
-      expect(JSON.parse((await call).content[0]!.text)).toEqual({ called: "search_alpha" });
+      expect(JSON.parse((await call).content[0]!.text)).toEqual({ called: "search" });
       expect(stub.count("server/discover")).toBe(1);
       expect(stub.count("tools/call")).toBe(1);
     } finally {

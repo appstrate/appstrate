@@ -295,6 +295,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
     platformCeiling: readPlatformCeiling(row.platformCeiling),
+    messageSessionId: null,
   };
   return { host, startedAt: row.startedAt, runSize, launchedBy };
 }

@@ -58,7 +58,6 @@ import {
 } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { seedSpace } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
@@ -90,18 +89,14 @@ describe("the messages the platform opens", () => {
   let chat: ReturnType<typeof chatOf>;
   let id: string;
   let modelId: string;
-  let uninstall: () => void;
   const script = useChatScript();
 
   beforeEach(async () => {
     ({ ctx, chat, modelId } = await seedChat());
-    // An inline agent is given Appstrate's tools.
-    uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
     id = await answered();
     script(() => "D'accord.");
   });
-  afterEach(() => uninstall());
 
   /**
    * A conversation whose one message is answered. Stored, not sent: the end of a sent one tells the
@@ -280,7 +275,7 @@ describe("the messages the platform opens", () => {
       expect(text).toContain("Carry on with what the user asked");
       return [...resultOf.keys()].map((runId) => {
         const line = text.split("\n").find((candidate) => candidate.startsWith(`{"id":"${runId}"`));
-        return !line!.includes("Read it with `getRun`.");
+        return !line!.includes("Its result is not given here.");
       });
     }
 

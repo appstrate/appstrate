@@ -13,6 +13,7 @@ import { assistantOf } from "./assistant.ts";
 import { createTestContext, orgOnlyHeaders, type TestContext } from "./auth.ts";
 import { db, truncateAll } from "./db.ts";
 import { registerTestPlatformApp } from "./platform-app.ts";
+import { installRuntimeBoundSystemPackages } from "./runtime-bound-system-packages.ts";
 import type { CompletionAnswer } from "../../../../e2e/helpers/completion-stream.ts";
 import { hang, runEnded, scriptProvider, seedScriptedModel } from "./scripted-model.ts";
 import { seedUpload } from "./seed.ts";
@@ -71,9 +72,12 @@ export function expectExtends(next: ModelRequest, previous: ModelRequest) {
 
 type ChatAnswer = CompletionAnswer | Response;
 
+/** Undoes what {@link emptyBase} installed. */
+let uninstallPackages = () => {};
+
 /**
  * Scripts the model of the conversations' messages, for the tests of the calling `describe`: the
- * provider is put back after each.
+ * provider, and the system packages of {@link emptyBase}, are put back after each.
  */
 export function useChatScript() {
   let restore = () => {};
@@ -81,7 +85,11 @@ export function useChatScript() {
     restore();
     restore = () => {};
   };
-  afterEach(putBack);
+  afterEach(() => {
+    putBack();
+    uninstallPackages();
+    uninstallPackages = () => {};
+  });
   /**
    * Answers the requests of the messages with `answer`, in place of the script before, and keeps
    * them. The requests for a title, which carry no tool, go to `title`.
@@ -117,9 +125,15 @@ export function useChatScript() {
   return script;
 }
 
+/** An empty base but for the platform's integration, which a message's tools come from. */
+export async function emptyBase(): Promise<void> {
+  await truncateAll();
+  uninstallPackages = await installRuntimeBoundSystemPackages();
+}
+
 /** An empty base but for a person, their assistant, a scripted model and an id to converse under. */
 export async function seedChat() {
-  await truncateAll();
+  await emptyBase();
   const ctx = await createTestContext();
   await assistantOf(ctx);
   const modelId = await seedScriptedModel(ctx.orgId);

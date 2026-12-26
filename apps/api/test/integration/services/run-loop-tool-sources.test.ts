@@ -185,6 +185,7 @@ async function seedRunFor(
     userId: withActor ? ctx.user.id : null,
     endUserId: null,
     ofAssistant: false,
+    messageSessionId: null,
     runOrigin: origin,
     actor: withActor ? actorFromIds(ctx.user.id, null) : null,
     apiKeyId: null,

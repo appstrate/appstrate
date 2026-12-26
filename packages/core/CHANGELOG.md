@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/integration` exports `platformOwnName`: the platform's own name of a tool, given that name or the exposed one that `platformToolName` builds; another integration's tool keeps its whole name (#2884).
 - `integrationManifestSchema` (`@appstrate/core/integration`) accepts `delivery.http.in: "query"` on an `api_key` or `custom` auth (#2867). It refuses it on `oauth2` and `basic`, and `cookie` everywhere, with a message that gives the header to write instead. `AUTH_TYPE_HTTP_PLACEMENTS` lists the placements of each auth type; `httpPlacementRefusal` gives that message for an unvalidated block (`UNKNOWN_HTTP_PLACEMENT` for a placement that does not exist). The published `schema/integration.schema.json` offers `header` and `query` only.
 - `@appstrate/core/model-generation` exports `chosenModel` and `ModelChoice`: the model and the settings a chat message takes of the conversation's choice, else of the assistant's, as the server and the model picker both read them (#2863).
 - `RunStatusChangeParams` (`@appstrate/core/module`) gains the optional `messageSessionId`: the conversation the run is a message of. A consumer that tells anyone of runs leaves such a run out (#2863).

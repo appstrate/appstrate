@@ -9,20 +9,20 @@
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import { ApiError } from "@appstrate/core/api-errors";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { injectedSkills } from "@appstrate/shared-types/chat/skills";
 import { logger } from "../../lib/logger.ts";
 import { openConversationBearer } from "../../lib/run-bearer.ts";
-import { MEMORY_TOOL_NAMES } from "../agent-memory.ts";
 import { startRunHeartbeat, type RunHeartbeatHandle } from "../run-heartbeat.ts";
 import {
   openInProcessEventSink,
   withSinkRetry,
   type InProcessEventSink,
 } from "../run-loop/in-process-sink.ts";
-import { buildRunTools, type RunToolsRun } from "../run-tools-mcp.ts";
+import type { RunToolHost } from "../run-loop/tool-sources/index.ts";
 import { abortLocalRun, registerHostedRun, trackRun, untrackRun } from "../run-tracker.ts";
 import { RunClosedError, warningStep } from "../state/transcript.ts";
 import { openTranscriptLive } from "../transcript-live.ts";
@@ -37,12 +37,14 @@ import type {
   TurnPrompt,
 } from "./loop.ts";
 import { platformMcpSurfaceKey } from "./mcp-surface-cache.ts";
+import type { MessageTools } from "./message-tools.ts";
 import type { MessageModel, PickedModel } from "./model.ts";
 import { platformMcpAccess } from "./platform-connection.ts";
 import type { MessageSkills } from "./prompt.ts";
 import { ASK_USER_TOOL } from "./question.ts";
 import type { Reach } from "./reach.ts";
 import type { PiChatSlot } from "./seats.ts";
+import { START_RUN_TOOL } from "./run-tools.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 
 /** A message's run held by this process: reachable by a stop, and vouched for by its heartbeat. */
@@ -80,14 +82,9 @@ export interface AnswerInput {
   slot: PiChatSlot;
   author: MessageAuthor;
   conversation: ConversationRef;
-  /** The message's run. */
-  runId: string;
-  /**
-   * The run as its assistant's own tools act for it, and whether it may ask the person; absent under
-   * a role preview, which has none.
-   */
-  assistant?: { run: RunToolsRun; memory: boolean; asks: boolean };
-  ceiling: RunPlatformCeiling;
+  /** The message's run, as its tools act for it. */
+  run: RunToolHost & { platformCeiling: RunPlatformCeiling };
+  tools: MessageTools;
   picked: PickedModel;
   model: MessageModel;
   /** The settings the person chose with the model: what its inline runs take too. */
@@ -107,8 +104,8 @@ export interface AnswerInput {
 
 /** Answer the message; everything it held is released once this settles. Never rejects. */
 export async function answerMessage(input: AnswerInput): Promise<MessageOutcome | undefined> {
-  const { hosted, slot, author, conversation, runId, ceiling, picked, model, reach, skills } =
-    input;
+  const { hosted, slot, author, conversation, run, tools, picked, model, reach, skills } = input;
+  const { id: runId, platformCeiling: ceiling } = run;
   const { orgId, sessionId } = conversation;
   const bearer = openConversationBearer({
     run: {
@@ -156,11 +153,13 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       shownSkills: new Set(skills.injected.map(({ packageId }) => packageId)),
       readsSkills: reach.capabilities.readsSkills,
       generation: picked.generation,
-      ...(input.assistant?.asks ? { question: ASK_USER_TOOL } : {}),
-      platformMcp: {
+      ...(tools.names.has(ASK_USER_TOOL_NAME) ? { question: ASK_USER_TOOL } : {}),
+      tools: {
         ...access,
+        host: run,
+        specs: tools.specs,
+        launchesRuns: tools.names.has(START_RUN_TOOL),
         organization: input.turnSpaces,
-        ...(input.assistant ? { own: ownTools(input.assistant) } : {}),
         surfaceKey: platformMcpSurfaceKey(access.url, reach.permissions, reach.spaces),
         skillDrafts: input.skillDrafts,
         ...(input.inlineRunModel ? { inlineRunModel: input.inlineRunModel } : {}),
@@ -176,13 +175,6 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     slot.release();
     hosted.release();
   }
-}
-
-/** Its memory while it has one, and the changes it may propose of its own settings. */
-function ownTools({ run, memory }: NonNullable<AnswerInput["assistant"]>) {
-  const names = new Set<string>([...(memory ? MEMORY_TOOL_NAMES : []), "propose_settings"]);
-  const tools = buildRunTools(run, { hosted: true });
-  return { run, tools: tools.filter(({ descriptor }) => names.has(descriptor.name)) };
 }
 
 /** The preset the last answer of the conversation came from. */
@@ -205,7 +197,7 @@ const STATUS_OF: Record<MessageEnding["finishReason"], TerminalRunResult["status
 async function messageSink({
   hosted,
   conversation,
-  runId,
+  run: { id: runId },
   model,
   toldRunIds,
 }: AnswerInput): Promise<MessageSink> {

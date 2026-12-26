@@ -15,6 +15,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
+import { platformToolName } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
 import { spaces } from "@appstrate/db/schema";
 import { openConversationBearer } from "../../../../src/lib/run-bearer.ts";
@@ -97,7 +98,7 @@ async function handshake(caller: Caller) {
   try {
     return {
       key: platformMcpSurfaceKey(access.url, reach.permissions, reach.spaces),
-      instructions: built.instructions ?? "",
+      instructions: built.manual?.instructions ?? "",
       tools: JSON.stringify(
         built.tools.map(({ name, description, parameters }) => [name, description, parameters]),
       ),
@@ -110,7 +111,7 @@ async function handshake(caller: Caller) {
 /** The kinds `search` declares in a handshake's tool list. */
 function searchKinds(tools: string): string[] {
   const search = (JSON.parse(tools) as [string, string, unknown][]).find(
-    ([name]) => name === "search",
+    ([name]) => name === platformToolName("search"),
   );
   const parameters = search?.[2] as {
     properties?: { kinds?: { items?: { enum?: string[] } } };

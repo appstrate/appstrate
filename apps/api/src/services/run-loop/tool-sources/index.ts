@@ -8,6 +8,7 @@
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { AppstrateManual } from "@appstrate/afps-runtime/bundle";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { warningStep } from "../../state/transcript.ts";
 import {
@@ -29,7 +30,7 @@ import {
   type WorkspacePort,
 } from "@appstrate/runner-pi";
 import { logger } from "../../../lib/logger.ts";
-import { isAppstrateToolName, type IntegrationManifest } from "@appstrate/core/integration";
+import type { IntegrationManifest } from "@appstrate/core/integration";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import {
   loadToolPolicy,
@@ -46,7 +47,13 @@ import {
 } from "../../integration-service.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "../../system-packages.ts";
 import { apiToolSource, runCookieJar, type ApiCallRun } from "./api-source.ts";
-import { openAppstrateToolSource, type AppstrateToolSource } from "./appstrate-source.ts";
+import {
+  appstrateToolSource,
+  appstrateToolsOf,
+  openRunConnection,
+  type AppstrateConnection,
+  type AppstrateToolSource,
+} from "./appstrate-source.ts";
 import { platformToolSource } from "./platform-source.ts";
 import { remoteMcpToolSource } from "./remote-mcp-source.ts";
 import { localToolSource } from "./local-source.ts";
@@ -82,6 +89,11 @@ export interface OpenRunToolSourcesInput {
   finishResult: ToolSourceHostOptions["finishResult"];
   /** The same, of the Appstrate tools' results. */
   finishAppstrateResult: ToolSourceHostOptions["finishResult"];
+  /**
+   * The conversation's own access to the Appstrate tools, for its message; the caller closes it.
+   * Absent: the run's is opened here, and one that cannot be leaves the run without them.
+   */
+  appstrate?: AppstrateConnection;
   /** A required integration failed to start: the caller stops the run with a dedicated error. */
   onRequiredFailure: (integrationId: string, error: unknown) => void;
   /**
@@ -104,7 +116,7 @@ export interface RunToolSources {
   /** The definitions announced to the model, by the integration serving each. */
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
   /** What the system prompt says of the Appstrate tools; absent when the run has none. */
-  appstrateManual?: { namespace: string; instructions: string };
+  appstrateManual?: AppstrateManual;
   /**
    * The one promise every tool of the loop and the run's close wait on: it resolves once every
    * required source has settled, `null` when all became ready, else the first (in source order)
@@ -159,7 +171,7 @@ async function openSources(
   const cookies = runCookieJar();
   let sandbox: Promise<SandboxSession> | undefined;
   const apiSources = new WeakSet<ToolSource>();
-  let appstrate: (AppstrateToolSource & { namespace: string }) | undefined;
+  let appstrate: { source: ToolSource; manual: RunToolSources["appstrateManual"] } | undefined;
   const servedByApiCall = new Set(
     input.specs.filter((spec) => spec.apiCalls?.length).map((spec) => spec.integrationId),
   );
@@ -195,17 +207,33 @@ async function openSources(
     const { platformCeiling: ceiling, userId } = host;
     if (ceiling && userId) {
       try {
-        const opened = await openAppstrateToolSource({
+        const run = { id: host.id, orgId: host.orgId, spaceId: host.spaceId };
+        let connection = input.appstrate;
+        if (!connection) {
+          connection = await openRunConnection({
+            run: { ...run, userId },
+            ceiling,
+            signal: input.signal,
+            connectDeadlineMs: input.connectDeadlineMs,
+          });
+          sessions.push(connection);
+        }
+        const { source, unavailable } = appstrateToolSource({
           spec,
-          run: { id: host.id, orgId: host.orgId, spaceId: host.spaceId, userId },
-          ceiling,
+          run,
+          connection,
           signal: input.signal,
-          connectDeadlineMs: input.connectDeadlineMs,
           finishResult: input.finishAppstrateResult,
         });
-        sessions.push(opened);
-        appstrate = { ...opened, namespace: spec.namespace };
-        return opened;
+        const { instructions } = connection;
+        appstrate = {
+          source,
+          manual:
+            instructions && source.announced.length > 0
+              ? { namespace: spec.namespace, instructions }
+              : undefined,
+        };
+        return { unavailable };
       } catch (error) {
         logger.warn("the Appstrate tools of a run could not be opened", {
           runId: host.id,
@@ -269,11 +297,11 @@ async function openSources(
       return error ? { ...opened, failed: { error } } : opened;
     }
     if (server?.platformEndpoint) {
-      const selected = spec.toolAllowlist?.filter(isAppstrateToolName) ?? [];
+      const selected = appstrateToolsOf(spec.toolAllowlist ?? []);
       const goesWithout = (name: string) => runGoesWithout(host, name);
       const runTools = spec.toolAllowlist && {
         toolAllowlist: spec.toolAllowlist.filter(
-          (name) => !isAppstrateToolName(name) && !goesWithout(name),
+          (name) => !selected.includes(name) && !goesWithout(name),
         ),
       };
       const source = platformToolSource({
@@ -417,14 +445,7 @@ async function openSources(
     announced: hosted.flatMap(({ source }) =>
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
-    ...(appstrate?.instructions && appstrate.source.announced.length > 0
-      ? {
-          appstrateManual: {
-            namespace: appstrate.namespace,
-            instructions: appstrate.instructions,
-          },
-        }
-      : {}),
+    ...(appstrate?.manual ? { appstrateManual: appstrate.manual } : {}),
     required,
     close: () =>
       (closed ??= Promise.all(sessions.map((s) => s.close())).then(() => cookies.clear())),

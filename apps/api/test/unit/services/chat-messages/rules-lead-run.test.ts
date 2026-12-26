@@ -26,10 +26,11 @@ import { assistantRules } from "../../../../src/services/chat-messages/rules.ts"
 
 const app = getTestApp();
 
-const PROMPT = assistantRules(
-  turnCapabilities(() => true, []),
-  { memory: true, asks: true },
-);
+const PROMPT = assistantRules({
+  capabilities: turnCapabilities(() => true, []),
+  tools: new Set(["start_run"]),
+  memoryOff: false,
+});
 
 /** The manifest of the prompt's lead-run example. */
 function leadManifest(): Record<string, unknown> {

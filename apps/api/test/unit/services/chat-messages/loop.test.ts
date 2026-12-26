@@ -33,19 +33,25 @@ import {
   type MessageEnding,
   type MessageLoopInput,
 } from "../../../../src/services/chat-messages/loop.ts";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
+import {
+  openMessageTools,
+  type MessageToolsAccess,
+} from "../../../../src/services/chat-messages/open-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import type { AgentRun } from "../../../../src/services/chat-messages/owed-runs.ts";
 import { shownAnswerOf } from "../../../../../../packages/module-chat/src/ui/run-events.ts";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
+  platformToolName,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
 import { createLargeResultStore, largeResults } from "@appstrate/runner-pi/large-result";
+import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import { logger } from "../../../../src/lib/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { heldTools } from "./held-tools.ts";
 import { orgModel, type OrgModel } from "./pi-turn.ts";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import {
@@ -174,8 +180,24 @@ async function mcpResponse(req: Request): Promise<Response> {
   );
 }
 
-/** The calls the stub drives on provider request `step`, if it drives any. */
+/** The name the model calls a tool by: the platform's under its prefix, the chat's own as it is. */
+const calledAs = (name: string) => (name === READ_RESOURCE_TOOL ? name : platformToolName(name));
+
+/**
+ * The calls the stub drives on provider request `step`, if it drives any. A script names the
+ * platform's tools as its server does.
+ */
 function connectorCalls(step: number): ScriptedCalls | undefined {
+  const scripted = scriptedCalls(step);
+  return (
+    scripted && {
+      ...scripted,
+      calls: scripted.calls.map((call) => ({ ...call, name: calledAs(call.name) })),
+    }
+  );
+}
+
+function scriptedCalls(step: number): ScriptedCalls | undefined {
   if (providerScript) {
     const scripted = providerScript(step, capture.bodies.at(-1)!);
     return scripted && ("calls" in scripted ? scripted : { calls: [scripted] });
@@ -556,14 +578,14 @@ async function runTurn(
     createSession?: MessageLoopInput["createSession"];
     surfaceKey?: string;
     requestId?: string;
-    buildMcpTools?: MessageLoopInput["buildMcpTools"];
+    openTools?: MessageLoopInput["openTools"];
     organization?: TurnSpaces;
     windDownGraceMs?: number;
     deadlineMs?: number;
     /** The packages whose `SKILL.md` the system prompt shows. */
     systemSkills?: string[];
     readsSkills?: boolean;
-    inlineRunModel?: MessageLoopInput["platformMcp"]["inlineRunModel"];
+    inlineRunModel?: MessageToolsAccess["inlineRunModel"];
     /** Wraps the sink the turn stores into: a store that fails, a live channel to watch. */
     sink?: (base: MessageLoopInput["sink"]) => MessageLoopInput["sink"];
     /** The name its messages record (default `live-model`), and whether the preset is an alias. */
@@ -624,14 +646,15 @@ async function runTurn(
     }),
     readAttachment: turn.readAttachment ?? (async () => null),
     createSession: turn.createSession,
-    ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
+    ...(turn.openTools ? { openTools: turn.openTools } : {}),
     ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
     ...(turn.deadlineMs !== undefined ? { deadlineMs: turn.deadlineMs } : {}),
     system: "You are a helpful assistant.",
     shownSkills: new Set(turn.systemSkills),
     readsSkills: turn.readsSkills ?? true,
     generation: turn.generation ?? {},
-    platformMcp: {
+    tools: {
+      ...(await heldTools()),
       url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
       headers: {},
       organization: turn.organization ?? LIVE_ORGANIZATION,
@@ -1900,7 +1923,7 @@ describe("runMessageLoop against a stub provider", () => {
     // that surfaces while the turn is already aborted is a stop, never an `error` step.
     // That exit is only reachable through the engine, on a stop that lands during setup,
     // before the prompt's own try/catch exists to swallow it. Aborting the signal up
-    // front is exactly that shape: `buildPlatformMcpTools` is the first await and it
+    // front is exactly that shape: `openMessageTools` is the first await and it
     // throws on an already-aborted signal.
     //
     // Delete the suppression and this fails twice over: an `error` step is recorded,
@@ -1924,8 +1947,8 @@ describe("runMessageLoop against a stub provider", () => {
     const big = "résultat ".repeat(1_200);
     expect(Buffer.byteLength(big)).toBeGreaterThan(10_000);
     mcpSurface = {
-      tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }],
-      call: { name: "echo", arguments: {}, steps: 1, result: {} },
+      tools: [{ name: "get_me", inputSchema: { type: "object", properties: {} } }],
+      call: { name: "get_me", arguments: {}, steps: 1, result: {} },
     };
     mcpAnswer = () => ({ content: [{ type: "text", text: big }] });
     const { stored, prompt } = await runTurn();
@@ -2036,11 +2059,11 @@ describe("runMessageLoop against a stub provider", () => {
       };
 
       it("keeps the order of a call's arguments", async () => {
-        mcpSurface = { tools: [tool("echo")] };
+        mcpSurface = { tools: [tool("get_me")] };
         mcpAnswer = () => says('{"zeta":1,"a":2}');
         script({
           id: "call_1",
-          name: "echo",
+          name: "get_me",
           arguments: '{"zeta":{"bb":1,"a":[{"y":1,"x":2}]},"q":"x","2":0,"10":0}',
         });
         const { last, next } = await acrossTurns();
@@ -2077,22 +2100,22 @@ describe("runMessageLoop against a stub provider", () => {
       }, 30_000);
 
       it("keeps two parallel results in the order of their calls, not of their arrival", async () => {
-        mcpSurface = { tools: [tool("slow"), tool("quick")] };
+        mcpSurface = { tools: [tool("get_me"), tool("search")] };
         const quickDone = Promise.withResolvers<void>();
         mcpAnswer = async (name) => {
-          if (name === "slow") await quickDone.promise;
+          if (name === "get_me") await quickDone.promise;
           return says(`from ${name}`);
         };
         script(
-          { id: "call_slow", name: "slow", arguments: "{}" },
-          { id: "call_quick", name: "quick", arguments: "{}" },
+          { id: "call_slow", name: "get_me", arguments: "{}" },
+          { id: "call_quick", name: "search", arguments: "{}" },
         );
         const { last, next, stored } = await acrossTurns({
           // The slow call answers only once Pi is done with the quick one.
           createSession: async (options) => {
             const { session } = await (await loadPiCodingAgentSdk()).createAgentSession(options);
             session.subscribe((event) => {
-              if (event.type === "tool_execution_end" && event.toolName === "quick") {
+              if (event.type === "tool_execution_end" && event.toolName === calledAs("search")) {
                 quickDone.resolve();
               }
             });
@@ -2107,20 +2130,20 @@ describe("runMessageLoop against a stub provider", () => {
       }, 30_000);
 
       it("keeps a failed call as the model read it", async () => {
-        mcpSurface = { tools: [tool("echo")] };
+        mcpSurface = { tools: [tool("get_me")] };
         mcpAnswer = () => ({ ...says("refusé par le serveur"), isError: true });
-        script({ id: "call_1", name: "echo", arguments: "{}" });
+        script({ id: "call_1", name: "get_me", arguments: "{}" });
         const { last, next } = await acrossTurns();
         expect(last).toContain("refusé par le serveur");
         expectReused(last, next);
       }, 30_000);
 
       it("keeps the text a message opens its calls with", async () => {
-        mcpSurface = { tools: [tool("echo")] };
+        mcpSurface = { tools: [tool("get_me")] };
         mcpAnswer = () => says("ok");
         providerScript = (step) =>
           step === 1
-            ? { text: "Je regarde.", calls: [{ id: "call_1", name: "echo", arguments: "{}" }] }
+            ? { text: "Je regarde.", calls: [{ id: "call_1", name: "get_me", arguments: "{}" }] }
             : undefined;
         const { last, next } = await acrossTurns();
         expect(last).toContain("Je regarde.");
@@ -2167,9 +2190,9 @@ describe("runMessageLoop against a stub provider", () => {
       }, 30_000);
 
       it("keeps the effort each message was asked for", async () => {
-        mcpSurface = { tools: [tool("echo")] };
+        mcpSurface = { tools: [tool("get_me")] };
         mcpAnswer = () => says("ok");
-        script({ id: "call_1", name: "echo", arguments: "{}" });
+        script({ id: "call_1", name: "get_me", arguments: "{}" });
         const { last, next } = await acrossTurns({
           model: liveModel({
             modelId: reasoning,
@@ -2459,11 +2482,11 @@ describe("runMessageLoop against a stub provider", () => {
 
   it("reads no answer in a message that only closes its signature", async () => {
     capture.bodies.length = 0;
-    mcpSurface = { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] };
+    mcpSurface = { tools: [{ name: "get_me", inputSchema: { type: "object", properties: {} } }] };
     mcpAnswer = () => ({ content: [{ type: "text", text: "ok" }] });
     providerScript = (step) => ({
       ...(step === 1 ? { text: "Je regarde." } : {}),
-      calls: step === 1 ? [{ id: "call_1", name: "echo", arguments: "{}" }] : [],
+      calls: step === 1 ? [{ id: "call_1", name: "get_me", arguments: "{}" }] : [],
     });
     const { outcome, stored } = await runTurn({
       model: { ...orgModel(), apiShape: GEMINI_API, pi_provider: "google" },
@@ -2663,8 +2686,8 @@ describe("runMessageLoop against a stub provider", () => {
     // One tool exchange settles first; the provider request after it is the one parked.
     capture.bodies.length = 0;
     mcpSurface = {
-      tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }],
-      call: { name: "echo", arguments: {}, steps: 1, result: {} },
+      tools: [{ name: "get_me", inputSchema: { type: "object", properties: {} } }],
+      call: { name: "get_me", arguments: {}, steps: 1, result: {} },
     };
     mcpAnswer = () => {
       providerPark = { arrived, settle };
@@ -2697,8 +2720,8 @@ describe("runMessageLoop against a stub provider", () => {
   it("closes on its deadline with what it wrote, and no failure", async () => {
     capture.bodies.length = 0;
     mcpSurface = {
-      tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }],
-      call: { name: "echo", arguments: {}, steps: 1, result: {} },
+      tools: [{ name: "get_me", inputSchema: { type: "object", properties: {} } }],
+      call: { name: "get_me", arguments: {}, steps: 1, result: {} },
     };
     let settle!: (clientAborted: boolean) => void;
     const providerTornDown = new Promise<boolean>((resolve) => {
@@ -2776,15 +2799,15 @@ describe("runMessageLoop against a stub provider", () => {
   }, 5_000);
 
   it("ends the turn when the MCP close never settles", async () => {
-    // `await mcpTools?.close()` at the turn's end is the last unbounded await between the
+    // `await opened?.close()` at the turn's end is the last unbounded await between the
     // producer and its return: a close that never settles would hold the turn open and the
     // slot with it. Unbounded, this test does not fail, it HANGS.
     //
     // A real close always settles, so the real builder is wrapped and only its `close`
     // replaced. The real client is closed by hand at the end so it does not outlive the test.
-    let real: Awaited<ReturnType<typeof buildPlatformMcpTools>> | undefined;
-    const buildMcpTools: NonNullable<MessageLoopInput["buildMcpTools"]> = async (opts) => {
-      real = await buildPlatformMcpTools(opts);
+    let real: Awaited<ReturnType<typeof openMessageTools>> | undefined;
+    const openTools: NonNullable<MessageLoopInput["openTools"]> = async (opts) => {
+      real = await openMessageTools(opts);
       return { ...real, close: () => new Promise<void>(() => {}) };
     };
 
@@ -2794,7 +2817,7 @@ describe("runMessageLoop against a stub provider", () => {
     const startedAt = Date.now();
     try {
       const { entries, outcome } = await runTurn({
-        buildMcpTools,
+        openTools,
         // The bound is under test, not its production length.
         windDownGraceMs: 100,
       });
@@ -2881,13 +2904,8 @@ describe("runMessageLoop against a stub provider", () => {
   }, 30_000);
 
   it("carries the caller's fetch all the way into the MCP transport", async () => {
-    // The hops from the loop to `buildPlatformMcpTools`, and from that to
-    // `createMcpHttpClient`, were once evaluated on their falsy branch only:
-    // every other fixture builds `platformMcp` without a `fetch`. Dropping the fetch on either hop
-    // left the whole suite green while production silently went back to opening
-    // real loopback TCP connections per turn — and kept using them for every
-    // `tools/call` after the handshake, since the override lives for the
-    // client's whole lifetime.
+    // Dropped on any hop from the loop to the MCP client, production would open a real loopback TCP
+    // connection per turn, and keep it for every `tools/call`.
     const seen: string[] = [];
     const recording = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const request = requestOf(input, init);
@@ -3098,7 +3116,7 @@ describe("runMessageLoop against a stub provider", () => {
       try {
         const { result } = await recordingWarnAndError(() =>
           runTurn({
-            buildMcpTools: (opts) => buildPlatformMcpTools({ ...opts, largeResults: tinyTurn }),
+            openTools: (opts) => openMessageTools({ ...opts, largeResults: tinyTurn }),
           }),
         );
 
@@ -3136,8 +3154,8 @@ describe("runMessageLoop against a stub provider", () => {
       let openTouch!: () => void;
       const touched = new Promise<void>((resolve) => (openTouch = resolve));
       let late: Promise<unknown> | undefined;
-      const buildMcpTools: NonNullable<MessageLoopInput["buildMcpTools"]> = async (opts) => {
-        const built = await buildPlatformMcpTools({
+      const openTools: NonNullable<MessageLoopInput["openTools"]> = async (opts) => {
+        const built = await openMessageTools({
           ...opts,
           organization: {
             ...opts.organization,
@@ -3160,7 +3178,7 @@ describe("runMessageLoop against a stub provider", () => {
                         ...tool,
                         execute: (...args: Parameters<Tool["execute"]>) => {
                           const running = tool.execute(...args);
-                          if (tool.name === "search") {
+                          if (tool.name === calledAs("search")) {
                             late = running.then(
                               () => "finished",
                               (err: unknown) => err,
@@ -3177,7 +3195,7 @@ describe("runMessageLoop against a stub provider", () => {
       };
 
       try {
-        await runTurn({ abortSignal: stop.signal, buildMcpTools, windDownGraceMs: 100 });
+        await runTurn({ abortSignal: stop.signal, openTools, windDownGraceMs: 100 });
       } finally {
         openTouch();
       }
@@ -3193,7 +3211,7 @@ describe("runMessageLoop against a stub provider", () => {
       const disposed = spyOn(store, "dispose");
       try {
         const { entries, outcome } = await runTurn({
-          buildMcpTools: async () => {
+          openTools: async () => {
             throw new Error("platform MCP unavailable");
           },
         });
@@ -3527,31 +3545,35 @@ describe("the run tools of a turn", () => {
         }
       ).tools.map((tool) => tool.function);
     expect(declared().map(({ name }) => name)).toEqual([
-      "search",
-      "start_run",
-      "continue_run",
-      "read",
+      calledAs("search"),
+      calledAs("read"),
+      calledAs("start_run"),
+      calledAs("continue_run"),
       "read_resource",
     ]);
-    expect(declared()[1]!.parameters).toMatchObject({
+    expect(declared()[2]!.parameters).toMatchObject({
       properties: { answer_to: { enum: ["user", "you"] } },
       required: ["kind", "answer_to"],
     });
-    expect(declared()[2]!.parameters).toMatchObject({ required: ["agent", "answer_to"] });
+    expect(declared()[3]!.parameters).toMatchObject({ required: ["agent", "answer_to"] });
 
     // Chosen by trials with a real model: a change has to be tried again.
-    expect(declared()[2]!.description).toBe(
+    expect(declared()[3]!.description).toBe(
       "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. The files attached to that message go with it either way. When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
     );
     const ANSWER_TO =
       "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. It suits several agents called together too, and what must be explained (a failed run, a missing connection, a file the agent was not given) comes back to you all the same. `you`: the answer comes back to you and you go on. Never choose it only to present the answer: choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
+    expect(declared()[3]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
     expect(declared()[2]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
-    expect(declared()[1]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
 
     capture.bodies.length = 0;
     mcpSurface = { tools: [named("search"), named("read")] };
     await runTurn();
-    expect(declared().map(({ name }) => name)).toEqual(["search", "read", "read_resource"]);
+    expect(declared().map(({ name }) => name)).toEqual([
+      calledAs("search"),
+      calledAs("read"),
+      "read_resource",
+    ]);
   }, 30_000);
 
   it("continues the last run in its space, at its version, with the user's text to the letter", async () => {
@@ -3751,7 +3773,9 @@ describe("the run tools of a turn", () => {
       const { launches, touched, results } = await turnOf([["continue_run", args]], {
         runs: [run("run_1")],
       });
-      expect(results[0]!.refused).toStartWith('Validation failed for tool "continue_run"');
+      expect(results[0]!.refused).toStartWith(
+        'Validation failed for tool "appstrate_platform__continue_run"',
+      );
       expect(results[0]!.refused).toContain(said);
       expect([launches, touched]).toEqual([[], []]);
     },
@@ -3940,7 +3964,9 @@ describe("the run tools of a turn", () => {
       const { launches, touched, results } = await turnOf([
         ["start_run", { ...args, space_id: "spc_live" }],
       ]);
-      expect(results[0]!.refused).toStartWith('Validation failed for tool "start_run"');
+      expect(results[0]!.refused).toStartWith(
+        'Validation failed for tool "appstrate_platform__start_run"',
+      );
       expect([launches, touched]).toEqual([[], []]);
     },
     30_000,

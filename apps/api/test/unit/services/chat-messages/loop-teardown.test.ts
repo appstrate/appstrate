@@ -131,7 +131,7 @@ async function runStubbedTurn(abortSettles: boolean) {
   const stop = new AbortController();
 
   const turn = runMessageLoop(
-    messageLoopInput({
+    await messageLoopInput({
       modelBinding: BINDING,
       sink: {
         append: async (entry) => {
@@ -142,7 +142,7 @@ async function runStubbedTurn(abortSettles: boolean) {
           entries.push(ending.step);
         },
       },
-      platformMcp: transport,
+      tools: transport,
       abortSignal: stop.signal,
       createSession: async () => ({ session: stub.session }),
       windDownGraceMs: WIND_DOWN_GRACE_MS,
@@ -222,10 +222,10 @@ describe("message loop teardown", () => {
         const steps: TranscriptEntryBody[] = [];
         const stop = new AbortController();
         const outcome = await runMessageLoop(
-          messageLoopInput({
+          await messageLoopInput({
             modelBinding: BINDING,
             sink: { append: async () => 2, end: async (ending) => void steps.push(ending.step) },
-            platformMcp: mcpTransport(),
+            tools: mcpTransport(),
             abortSignal: stop.signal,
             createSession: () => {
               if (ends === "cancelled") stop.abort(new Error("stopped by user"));
@@ -282,7 +282,7 @@ describe("message loop teardown", () => {
       } satisfies StubPiSession;
 
       const turn = runMessageLoop(
-        messageLoopInput({
+        await messageLoopInput({
           modelBinding: BINDING,
           sink: {
             append: async (entry) => store(entry),
@@ -298,7 +298,7 @@ describe("message loop teardown", () => {
               },
             },
           },
-          platformMcp: transport,
+          tools: transport,
           createSession: async () => ({ session }),
           windDownGraceMs: WIND_DOWN_GRACE_MS,
         }),

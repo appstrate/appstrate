@@ -8,7 +8,8 @@
  *   every provider bills again all that follows the first byte it did not read last time.
  * - the platform part ({@link platformPart}), before the person's words: the date, and each section
  *   (their role, the spaces, the catalogue, the notes in view) when it differs from the one the
- *   conversation still holds.
+ *   conversation still holds. It says what is, and names no tool a message may lack: how to go
+ *   further is the rules' to say, by the tools held.
  */
 
 import {
@@ -16,7 +17,7 @@ import {
   type PlatformPart,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
-import { platformToolName } from "@appstrate/core/integration";
+import { platformOwnName } from "@appstrate/core/integration";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
 import { spaceActsInTurn, type TurnCapabilities } from "@appstrate/shared-types/chat/capabilities";
@@ -26,7 +27,13 @@ import {
   type SkillContent,
 } from "@appstrate/shared-types/chat/skills";
 import type { MessageAuthor } from "./author.ts";
-import { assistantRules, INSTRUCTIONS_HEADING, NOTES_HEADING, SKILLS_HEADING } from "./rules.ts";
+import {
+  assistantRules,
+  INSTRUCTIONS_HEADING,
+  NOTES_HEADING,
+  SKILLS_HEADING,
+  type RulesInput,
+} from "./rules.ts";
 import {
   listedSkillLines,
   skillBlock,
@@ -117,12 +124,7 @@ export function resolveMessageSkills(
   };
 }
 
-export interface SystemPromptInput {
-  capabilities: TurnCapabilities;
-  /** Whether the person leaves their assistant its memory; `null` for a message that has none (a role preview). */
-  memory: boolean | null;
-  /** The message may ask the person (`ask_user`). */
-  asks: boolean;
+export interface SystemPromptInput extends RulesInput {
   /** What the person wrote for their assistant. */
   instructions: string;
   skills: Pick<MessageSkills, "shown" | "shownNotices">;
@@ -130,11 +132,11 @@ export interface SystemPromptInput {
 
 /** The system prompt of a message, but for the manual of the platform's tools, which follows it. */
 export function systemPrompt(input: SystemPromptInput): string {
-  const { capabilities, memory, asks, skills } = input;
+  const { capabilities, skills } = input;
   const instructions = input.instructions.trim();
   const files = SKILLS_FILES[capabilities.transport ? "tool" : "none"];
   return [
-    assistantRules(capabilities, { memory, asks }),
+    assistantRules(input),
     ...(instructions ? [`${INSTRUCTIONS_HEADING}\n\n${instructions}`] : []),
     ...(skills.shown.length > 0 || skills.shownNotices.length > 0
       ? [
@@ -247,13 +249,10 @@ function formatNotes(notes: PlatformFacts["notes"]): string {
 /** What a section that says nothing any more is told as, once. */
 const EMPTIED: Record<string, string> = {
   spaces: `${SPACES_HEADING}\nNone any more.`,
-  details: `${SPACE_DETAILS_HEADING}\nNothing is detailed any more: \`get_me\` lists what a space holds.`,
+  details: `${SPACE_DETAILS_HEADING}\nNothing is detailed any more.`,
   skills: `${SKILLS_HEADING}\n\nNo skill is left to choose from.`,
   notes: `${NOTES_HEADING}\n\nNo note is pinned any more.`,
 };
-
-/** A message's name for the tool that rewrites a note in view, and a run's: a reply continues one. */
-const PIN_TOOLS: ReadonlySet<string> = new Set(["pin", platformToolName("pin")]);
 
 /**
  * The latest text of each section among `entries`; "" for the notes pinned since: no section holds
@@ -264,7 +263,9 @@ export function sectionsTold(entries: readonly TranscriptEntry[]): Map<string, s
   for (const entry of entries) {
     for (const { key, text } of platformPartOf(entry)?.sections ?? []) told.set(key, text);
     if (entry.kind !== "message" || entry.role !== "assistant") continue;
-    if (entry.parts.some((part) => part.type === "tool_call" && PIN_TOOLS.has(part.name))) {
+    if (
+      entry.parts.some((part) => part.type === "tool_call" && platformOwnName(part.name) === "pin")
+    ) {
       told.set("notes", "");
     }
   }

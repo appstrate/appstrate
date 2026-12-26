@@ -58,7 +58,7 @@ export async function seedPinnedIntegrationManifests(params: {
  * `runs.resolved_integration_versions`.
  */
 export async function freezeRunSpawnDependencies(params: {
-  agent: LoadedPackage;
+  agent: Pick<LoadedPackage, "manifest">;
   /**
    * The run's org — required tenant boundary for published-version
    * resolution (defense in depth against a cross-tenant reference).

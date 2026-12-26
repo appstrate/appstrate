@@ -87,8 +87,8 @@ export async function assertAssistantWrite(
   if (owner !== writer.userId) throw notFound(`Package '${packageId}' not found`);
   if (!writer.dashboard) {
     throw dashboardOnly(
-      "This agent is the person's assistant: only they change it, from the dashboard. In the chat, " +
-        "propose the change with `propose_settings`; elsewhere, tell them what to change on the " +
+      "This agent is the person's assistant: only they change it, from the dashboard. " +
+        "Propose the change with the tool you have for it, or tell them what to change on the " +
         "My assistant page.",
     );
   }

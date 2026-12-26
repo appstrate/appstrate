@@ -83,6 +83,13 @@ export const UNAVAILABLE_INTEGRATION_REASONS = {
   resolve_error: "it failed to start",
 } as const;
 
+/** The manual the server of the platform's own tools gives, which names them without a prefix. */
+export interface AppstrateManual {
+  /** What the agent's tool list prefixes them with. */
+  namespace: string;
+  instructions: string;
+}
+
 export interface PlatformPromptOptions {
   /** Raw prompt template from the bundle's root package (`prompt.md`). */
   template: string;
@@ -188,11 +195,8 @@ export interface PlatformPromptOptions {
 
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
-  /**
-   * The agent holds tools that act on the platform itself: the namespace its tool list prefixes
-   * them with, and the manual their server gives, which names them without it.
-   */
-  appstrateManual?: { namespace: string; instructions: string };
+  /** Set when the agent holds tools that act on the platform itself. */
+  appstrateManual?: AppstrateManual;
 
   /** The names of the tools the application that launched it executes itself. */
   clientTools?: readonly string[];
@@ -335,6 +339,17 @@ function renderAudience(
   ];
 }
 
+/** The section holding the manual of the tools that act on the platform itself. */
+export const renderAppstrateManual = (
+  { namespace, instructions }: AppstrateManual,
+  platformName = "Appstrate",
+): string =>
+  [
+    `## Tools of the ${platformName} platform\n`,
+    `What follows is the manual of your tools that act on the ${platformName} platform itself. It names them without the prefix your tool list gives them: \`search\` there is ${inlineCode(`${namespace}__search`)} here.\n`,
+    `${instructions}\n`,
+  ].join("\n");
+
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
   /** The system prompt's sections. */
   const sections: string[] = [];
@@ -466,12 +481,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     sections.push("</available_integrations>\n");
   }
   if (opts.appstrateManual) {
-    const { namespace, instructions } = opts.appstrateManual;
-    sections.push(
-      `## Tools of the ${platformName} platform\n`,
-      `What follows is the manual of your tools that act on the ${platformName} platform itself. It names them without the prefix your tool list gives them: \`search\` there is ${inlineCode(`${namespace}__search`)} here.\n`,
-      `${instructions}\n`,
-    );
+    sections.push(renderAppstrateManual(opts.appstrateManual, platformName));
   }
   if (opts.unavailableIntegrations && opts.unavailableIntegrations.length > 0) {
     sections.push("## Unavailable Integrations\n");

@@ -214,6 +214,15 @@ export function platformToolName(tool: string): string {
 }
 
 /**
+ * The platform's own name of a tool, whichever of the two a transcript records: the exposed one
+ * ({@link platformToolName}) or its own. Another integration's tool keeps its whole name.
+ */
+export function platformOwnName(toolName: string): string {
+  const prefix = platformToolName("");
+  return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : toolName;
+}
+
+/**
  * The tools of {@link PLATFORM_INTEGRATION_ID} that act in Appstrate with the rights of the person
  * a run serves, in the order the agent editor lists them. A selection holds one only by its name:
  * neither the default selection nor {@link TOOLS_WILDCARD} does.

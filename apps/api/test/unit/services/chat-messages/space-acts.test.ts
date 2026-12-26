@@ -75,13 +75,10 @@ describe("formatSpaces", () => {
     expect(formatSpaces(spaces)).toBe(text);
   });
 
-  it("only counts them, and points to get_me, when even the groups do not fit", () => {
+  it("only counts them when even the groups do not fit", () => {
     const spaces = Array.from({ length: 300 }, (_, i) => space(i, ["run_agents"]));
     const text = formatSpaces(spaces);
     expect(formatSpaces(spaces, 100_000).length).toBeGreaterThan(CHAT_CONTEXT_SPACES_BUDGET_CHARS);
-    expect(text.split("\n")).toEqual([
-      SPACES_HEADING,
-      "300 spaces, not listed here for room: `get_me` lists them with their `can`.",
-    ]);
+    expect(text.split("\n")).toEqual([SPACES_HEADING, "300 spaces, not listed here for room."]);
   });
 });

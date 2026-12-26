@@ -49,12 +49,13 @@ import { logger } from "../../lib/logger.ts";
 import { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
 import type { RunBearer } from "../../lib/run-bearer.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
-import { ensureAssistant, findAssistant, type Assistant } from "../assistant/assistant.ts";
+import { ensureAssistant, type Assistant } from "../assistant/assistant.ts";
 import { describeProposalAnswers } from "../assistant/proposals.ts";
 import { readAssistantState, type AssistantState } from "../assistant/settings.ts";
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
+import { runAgentIdentity } from "../state/runs.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
 import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
@@ -69,6 +70,7 @@ import {
 } from "./conversation.ts";
 import { endedRunsReport, runsClient } from "./ended-runs.ts";
 import { runMessageLoop, type MessageOutcome, type TurnPrompt } from "./loop.ts";
+import { resolveMessageTools } from "./message-tools.ts";
 import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.ts";
 import { untoldEnds } from "./owed-runs.ts";
 import {
@@ -95,7 +97,6 @@ import {
   openQuestion,
   recordedOutcome,
   replyOutcome,
-  selectsAskUser,
   type AnsweredQuestion,
 } from "./question.ts";
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
@@ -236,8 +237,6 @@ async function prepareAndStart(
       answerEntry(question, answer ? replyOutcome(answer) : { in_message: true }));
   const readAt = Date.now();
   const { assistant, state, scope } = answerer;
-  // A role preview is answered as somebody else: what it asked would not be the person's to decide.
-  const asks = state !== null && selectsAskUser(state.manifest);
   const reach = reachOf(author, conversation);
   const picked = pickOrLog(orgId, models, {
     request: request.model,
@@ -251,7 +250,7 @@ async function prepareAndStart(
     (signal) =>
       connectPlatformMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal);
 
-  const [bound, surroundings, launch, proposals] = await Promise.all([
+  const [bound, surroundings, launch, tools, proposals] = await Promise.all([
     bindMessageModel(picked, { orgId, userId: user.id, chatSessionId, runId }),
     readSurroundings({
       conversation,
@@ -267,6 +266,7 @@ async function prepareAndStart(
     }),
     // Before the claim: a launch the server refuses leaves the conversation as it was.
     resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces)),
+    resolveMessageTools(scope, user.id, chatSessionId, state),
     state
       ? describeProposalAnswers(
           { orgId, userId: user.id },
@@ -304,7 +304,8 @@ async function prepareAndStart(
   };
   const agent =
     assistant &&
-    extractRunAgentDenorm({ id: assistant.packageId, manifest: state?.manifest ?? {} });
+    state &&
+    extractRunAgentDenorm({ id: assistant.packageId, manifest: state.manifest });
   const taken = await claimMessage({
     runId,
     scope,
@@ -421,26 +422,27 @@ async function prepareAndStart(
       slot,
       author,
       conversation: conversationRef,
-      runId,
-      // A role preview brings nothing of the person's own.
-      ...(assistant && state
-        ? {
-            assistant: {
-              memory: state.memoryEnabled,
-              asks,
-              run: {
-                id: runId,
-                ...scope,
-                packageId: assistant.packageId,
-                userId: user.id,
-                endUserId: null,
-                ofAssistant: true,
-                messageSessionId: chatSessionId,
-              },
-            },
-          }
-        : {}),
-      ceiling,
+      run: {
+        id: runId,
+        ...scope,
+        packageId: runAgentIdentity({
+          packageId: assistant?.packageId ?? null,
+          agentScope: null,
+          agentName: null,
+        }),
+        versionRef: "draft",
+        actor: { type: "user", id: user.id },
+        userId: user.id,
+        endUserId: null,
+        apiKeyId: null,
+        ofAssistant: true,
+        runOrigin: "platform",
+        resolvedConnections: null,
+        resolvedIntegrationVersions: tools.integrationVersions,
+        platformCeiling: ceiling,
+        messageSessionId: chatSessionId,
+      },
+      tools,
       picked,
       model,
       ...(choices.inlineRunsUseChatModel === true
@@ -451,8 +453,8 @@ async function prepareAndStart(
       toldRunIds: [...opened.toldRunIds, ...untold.map((run) => run.id)],
       system: systemPrompt({
         capabilities: reach.capabilities,
-        memory: state ? state.memoryEnabled : null,
-        asks,
+        tools: tools.names,
+        memoryOff: state?.memoryEnabled === false,
         instructions: state?.instructions ?? "",
         skills: surroundings.skills,
       }),
@@ -607,11 +609,10 @@ interface Answerer {
 async function loadAnswerer({ user, org, viewAs }: MessageAuthor): Promise<Answerer> {
   const left = () => forbidden("You are no longer a member of this organization.");
   if (viewAs !== undefined) {
-    const assistant = await findAssistant(org.id, user.id);
-    if (assistant) return { scope: assistant.scope, assistant, state: null, notes: [] };
     const space = await db.transaction((tx) => ensurePersonalSpace(tx, org.id, user.id));
     if (!space) throw left();
-    return { scope: { orgId: org.id, spaceId: space.id }, assistant, state: null, notes: [] };
+    const scope = { orgId: org.id, spaceId: space.id };
+    return { scope, assistant: null, state: null, notes: [] };
   }
   const assistant = await ensureAssistant(org.id, user.id);
   if (!assistant) throw left();

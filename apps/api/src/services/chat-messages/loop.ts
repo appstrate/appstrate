@@ -27,7 +27,6 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import {
   platformPartOf,
   platformPartText,
@@ -36,6 +35,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { renderAppstrateManual } from "@appstrate/afps-runtime/bundle";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
 import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
@@ -53,8 +53,11 @@ import {
   turnErrorLogIds,
   type ClientTurnError,
 } from "@appstrate/shared-types/chat/turn-error";
-import { buildPlatformMcpTools } from "./platform-tools.ts";
-import type { TurnSpaces } from "./turn-spaces.ts";
+import {
+  openMessageTools,
+  type MessageToolsAccess,
+  type OpenedMessageTools,
+} from "./open-tools.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
@@ -127,28 +130,16 @@ export interface MessageLoopInput {
   generation: ModelGenerationSettings;
   /** The tool the message asks the person with, whose call ends it. */
   question?: ClientTool;
-  /** The platform MCP server the turn's tools come from. */
-  platformMcp: {
-    url: string;
-    /** What the tools read and record of the conversation. */
-    organization: TurnSpaces;
-    headers: Record<string, string>;
-    fetch: typeof fetch;
-    own?: Parameters<typeof buildPlatformMcpTools>[0]["own"];
-    surfaceKey?: string;
-    /** The model the turn's inline runs launch on — see `BuildPlatformMcpToolsOptions`. */
-    inlineRunModel?: InlineRunModel;
-    /** `search` lists drafts too — see `BuildPlatformMcpToolsOptions`. */
-    skillDrafts?: boolean;
-  };
+  /** The tools of the message, and its access to the platform they act on. */
+  tools: MessageToolsAccess;
   /** Aborts when the message is stopped, or its run closed elsewhere. */
   abortSignal: AbortSignal;
   /** Test seam: a session that misbehaves (an abort that never settles). */
   createSession?: (
     options: Parameters<PiCodingAgentSdk["createAgentSession"]>[0],
   ) => Promise<{ session: unknown }>;
-  /** Test seam: wraps the MCP builder to hold a `close()` that never settles. */
-  buildMcpTools?: typeof buildPlatformMcpTools;
+  /** Test seam: wraps the opening of the tools to hold a `close()` that never settles. */
+  openTools?: typeof openMessageTools;
   /** Grace given to the session's and the MCP client's wind-down. Default 5 s. */
   windDownGraceMs?: number;
   /** Test seam: the turn's time limit. Default `CHAT_TURN_DEADLINE_MS`. */
@@ -202,7 +193,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   const deadlineMs = input.deadlineMs ?? CHAT_TURN_DEADLINE_MS;
   const deadlineAt = startedAt + deadlineMs;
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
-  const { modelBinding, platformMcp, abortSignal, sink, prompt, chatSessionId } = input;
+  const { modelBinding, abortSignal, sink, prompt, chatSessionId } = input;
   const model = modelBinding.model;
   const owner: LargeResultOwner = {
     kind: "chat",
@@ -236,7 +227,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   );
   const abortRace = createAbortRace(signal, () => new Error("chat turn aborted"));
 
-  let mcpTools: Awaited<ReturnType<typeof buildPlatformMcpTools>> | undefined;
+  let opened: OpenedMessageTools | undefined;
   // Every model request of the message, summaries and cache warms included: what it pays.
   const requests = createModelRequestMeter();
   let used: Pick<MessageEnding, "usage" | "cost"> = {};
@@ -352,7 +343,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       const keyed = key ? { ...entry, message: key } : entry;
       try {
         // A promise until the platform says how its calls are shown: the message keeps its place.
-        return await append(mcpTools ? presentedCalls(keyed, mcpTools.callPresentations) : keyed);
+        return await append(opened ? presentedCalls(keyed, opened.callPresentations) : keyed);
       } finally {
         // Stored or not: a failed write must not keep a bubble no entry will replace.
         if (key) sink.live?.settled(key);
@@ -427,8 +418,8 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     // `allSettled`: an SDK import failure must not strand a handshake still in flight.
     const construction = Promise.allSettled([
       timed(
-        (input.buildMcpTools ?? buildPlatformMcpTools)({
-          ...platformMcp,
+        (input.openTools ?? openMessageTools)({
+          ...input.tools,
           ...(prompt.kind === "message" ? { userParts: prompt.parts } : {}),
           fileDelivery: delivery,
           pdfInput,
@@ -458,14 +449,22 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     }
     const [toolsResult, sdkResult] = settled;
     if (toolsResult.status === "rejected") throw toolsResult.reason;
-    const tools = (mcpTools = toolsResult.value);
+    const tools = (opened = toolsResult.value);
     if (sdkResult.status === "rejected") throw sdkResult.reason;
 
-    // The index policy applies to the MCP instructions alone: `input.system` carries org text an
-    // agent named after the heading would otherwise truncate.
+    // The index policy applies to the manual alone: `input.system` carries org text an agent named
+    // after the heading would otherwise truncate.
+    const { manual } = tools;
     const system = [
       input.system,
-      ...(tools.instructions ? [applyOperationIndexPolicy(tools.instructions, model.api)] : []),
+      ...(manual
+        ? [
+            renderAppstrateManual({
+              ...manual,
+              instructions: applyOperationIndexPolicy(manual.instructions, model.api),
+            }),
+          ]
+        : []),
     ].join("\n\n");
 
     const projectionStartedAt = Date.now();
@@ -622,10 +621,10 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
 
   logger.info("chat turn construction", {
     chatSessionId,
-    mcpSurfaceCached: mcpTools?.surfaceCached ?? null,
+    mcpSurfaceCached: opened?.surfaceCached ?? null,
     ...timings,
   });
-  const closing = mcpTools?.close();
+  const closing = opened?.close();
   if (closing && !(await settledWithin(closing, windDownGraceMs))) {
     logger.warn("chat MCP close did not settle — tearing the message down anyway", {
       chatSessionId,

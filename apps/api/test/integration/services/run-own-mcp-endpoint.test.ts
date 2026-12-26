@@ -161,6 +161,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       userId: ctx.user.id,
       endUserId: null,
       ofAssistant: false,
+      messageSessionId: null,
       runOrigin: "platform",
       actor: actorFromIds(ctx.user.id, null),
       apiKeyId: null,

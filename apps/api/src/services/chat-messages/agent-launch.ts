@@ -8,6 +8,7 @@ import {
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
 import { badGateway, invalidRequest } from "@appstrate/core/api-errors";
+import { platformToolName } from "@appstrate/core/integration";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { submittedText } from "@appstrate/shared-types/chat/message-text";
 import { withCallerClient } from "./platform-connection.ts";
@@ -19,7 +20,7 @@ const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
  * Heads the instructions, whose `start_run` call is written for every MCP client: only the chat's
  * takes `answer_to`, and it refuses the call copied without it.
  */
-const CHAT_LAUNCH_NOTE = "Add `answer_to` to the `start_run` call below: this chat requires it.";
+const CHAT_LAUNCH_NOTE = `Add \`answer_to\` to the \`start_run\` call below, your tool \`${platformToolName("start_run")}\`: this chat requires it.`;
 
 /** Characters of earlier launch instructions replayed on a later turn, most recent first; older ones become a stub. */
 export const AGENT_LAUNCH_REPLAY_BUDGET_CHARS = 64_000;

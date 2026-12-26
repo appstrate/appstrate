@@ -26,7 +26,7 @@ import {
 import {
   APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID,
-  platformToolName,
+  platformOwnName,
 } from "@appstrate/core/integration";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
@@ -60,6 +60,7 @@ function stringField(input: unknown, key: string): string | undefined {
 /** The tools of the platform's integration that the chat has too: a run's call reads as the chat's. */
 const CHAT_TOOLS: ReadonlySet<string> = new Set([
   "start_run",
+  "continue_run",
   "note",
   "edit_note",
   "pin",
@@ -68,15 +69,6 @@ const CHAT_TOOLS: ReadonlySet<string> = new Set([
   ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
 ]);
-
-const PLATFORM_TOOL_PREFIX = platformToolName("");
-
-/** The platform's own name of a tool, which a hosted run is given under its integration's namespace. */
-export function platformOwnName(toolName: string): string {
-  return toolName.startsWith(PLATFORM_TOOL_PREFIX)
-    ? toolName.slice(PLATFORM_TOOL_PREFIX.length)
-    : toolName;
-}
 
 /** `call_integration_tool`'s tool, without its `{namespace}__` (no namespace holds `__`). */
 function integrationToolName(input: unknown): string | undefined {

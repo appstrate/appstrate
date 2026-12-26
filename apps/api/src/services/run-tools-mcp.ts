@@ -744,11 +744,27 @@ const ASSISTANT_ONLY: ReadonlySet<string> = new Set(
 );
 
 /**
- * Whether a run that is no message goes without the tool `name`, and is told nothing: nobody is
- * there to answer the one that asks, and only an assistant is served an `assistantOnly` one.
+ * What a message goes without: its person reads its progress and its answer, and the runs it
+ * launches, by the chat's own `start_run` (`chat-messages/run-tools.ts`), are not its children.
  */
-export const runGoesWithout = (run: Pick<RunToolsRun, "ofAssistant">, name: string): boolean =>
-  name === ASK_USER_TOOL_NAME || (!run.ofAssistant && ASSISTANT_ONLY.has(name));
+const NOT_FOR_A_MESSAGE: ReadonlySet<string> = new Set([
+  "log",
+  "notify",
+  "start_run",
+  "cancel_run",
+]);
+
+/**
+ * Whether `run` goes without the tool `name` of this module though its agent selects it, and is
+ * told nothing. Only an assistant is served an `assistantOnly` one; `ask_user` is the chat's.
+ */
+export const runGoesWithout = (
+  run: Pick<RunToolsRun, "ofAssistant" | "messageSessionId">,
+  name: string,
+): boolean =>
+  name === ASK_USER_TOOL_NAME ||
+  (!run.ofAssistant && ASSISTANT_ONLY.has(name)) ||
+  (!!run.messageSessionId && NOT_FOR_A_MESSAGE.has(name));
 
 /** The tools bound to `run`, whose actor decides the default persistence scope. */
 export function buildRunTools(

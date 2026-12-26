@@ -3,10 +3,11 @@
 /**
  * What a conversation adds to the shared rebuild of a transcript (`runner-pi`'s
  * `transcript-history`): the preset that wrote each message, the notices of the runs it launched,
- * what the model is told of an attached image it is not sent.
+ * what the model is told of an attached image it is not sent, the connect links of a stored result.
  */
 
 import { describe, it, expect } from "bun:test";
+import { platformToolName } from "@appstrate/core/integration";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import type { HistoryModel } from "@appstrate/runner-pi";
@@ -181,10 +182,64 @@ describe("buildConversationHistory", () => {
   });
 });
 
+describe("the connect links of a stored result", () => {
+  /** What the model reads again of a stored call of `name`. */
+  const replayed = (name: string, args: Record<string, unknown>, payload: unknown): string => {
+    const entries = [
+      user("1", "Go"),
+      {
+        id: "2",
+        turn_id: "trn_1",
+        kind: "message",
+        role: "assistant",
+        model: MODEL.model,
+        parts: [{ type: "tool_call", id: "call_1", name, arguments: args }],
+      },
+      {
+        id: "3",
+        turn_id: "trn_1",
+        kind: "message",
+        role: "tool",
+        parts: [
+          {
+            type: "tool_call_response",
+            id: "call_1",
+            response: { content: [{ type: "text", text: JSON.stringify(payload) }] },
+            is_error: false,
+          },
+        ],
+      },
+    ] as TranscriptEntry[];
+    const { history } = buildConversationHistory(entries, MODEL, OPTIONS);
+    return JSON.stringify(
+      history.flatMap((message) => (message.role === "toolResult" ? message.content : [])),
+    );
+  };
+  const LINK = "https://app.example.com/connect?t=1";
+
+  it("reads the same whichever of its two names the call was stored under", () => {
+    // An upstream's answer is passed on as it is, whatever its keys are called.
+    const answer = { results: [{ status: 200, body: { connect_url: LINK } }] };
+    const args = { tool: "acme_crm__find" };
+    const bare = replayed("call_integration_tool", args, answer);
+    expect(bare).toContain(LINK);
+    expect(replayed(platformToolName("call_integration_tool"), args, answer)).toBe(bare);
+    // Under another integration's name, it is no answer of the platform's.
+    expect(replayed("acme_crm__call_integration_tool", args, answer)).not.toContain(LINK);
+  });
+
+  it("never gives the platform's own link again", () => {
+    const args = { operation_id: "initiateIntegrationConnect" };
+    for (const name of ["invoke_operation", platformToolName("invoke_operation")]) {
+      expect(replayed(name, args, { body: { connect_url: LINK } })).not.toContain(LINK);
+    }
+  });
+});
+
 describe("an attached image", () => {
   const URI = "appfile://file_chart";
   const READABLE =
-    " — not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read` with this URI]";
+    " — not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read_resource` with this URI]";
   const NEVER_SENT =
     " — never sent to you: too large or an unsupported format. Say so rather than guess its content]";
   const TEXT_ONLY =
@@ -210,17 +265,17 @@ describe("an attached image", () => {
     expect(line({ size: 1024 }, { sent: true })).toEndWith("image/png, 1.0 KB]");
   });
 
-  it("keeps the model's earlier answers and names `read` once it is no longer sent", () => {
+  it("keeps the model's earlier answers and names `read_resource` once it is no longer sent", () => {
     for (const mime_type of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
       expect(line({ mime_type, size: RESOURCE_BLOB_MAX_BYTES })).toEndWith(READABLE);
     }
   });
 
-  it("sends to `read` for an image of unknown size, which answers for it", () => {
+  it("sends to `read_resource` for an image of unknown size, which answers for it", () => {
     expect(line({})).toEndWith(READABLE);
   });
 
-  it("was never sent over the size a request or `read` carries", () => {
+  it("was never sent over the size a request or `read_resource` carries", () => {
     expect(line({ size: RESOURCE_BLOB_MAX_BYTES + 1 })).toEndWith(NEVER_SENT);
   });
 

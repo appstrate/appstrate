@@ -8,6 +8,8 @@
 import { createMcpHttpClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
 import { platformFetch } from "../run-launcher/platform-fetch.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
+import { logger } from "../../lib/logger.ts";
+import { platformMcpSurfaceCache, type PlatformMcpSurface } from "./mcp-surface-cache.ts";
 
 /**
  * URL of the organization's MCP endpoint, where every space-acting tool names its `space_id`.
@@ -50,6 +52,71 @@ export function connectPlatformMcp(
     signal,
     fetch,
   });
+}
+
+/** A message's connection to the platform, which its tools and its reads share. */
+export interface MessageConnection extends PlatformMcpSurface {
+  /** The listing is the one kept for messages: nothing is connected before {@link client}. */
+  surfaceCached: boolean;
+  /** The connected client, opened by the first call that needs it. */
+  client(): Promise<AppstrateMcpClient>;
+  /** Idempotent. */
+  close(): Promise<void>;
+}
+
+/**
+ * Opens the message's connection: on the listing kept under `surfaceKey`, else on the server's own,
+ * then kept. Rejects when the server cannot be listed: a message without its tools would answer as
+ * if they did not exist. A connection that fails later fails its call and drops the kept listing,
+ * unless the message was stopped, so that the next message lists again and fails here.
+ *
+ * `signal` is the message's: a connection is shared by its calls, and ends with none of them.
+ */
+export async function openMessageConnection(
+  access: PlatformMcpAccess,
+  { surfaceKey, signal }: { surfaceKey?: string | undefined; signal: AbortSignal },
+): Promise<MessageConnection> {
+  const connect = () => connectPlatformMcp(access, signal);
+  let surface = surfaceKey === undefined ? undefined : platformMcpSurfaceCache.peek(surfaceKey);
+  const surfaceCached = surface !== undefined;
+  let client: Promise<AppstrateMcpClient> | undefined;
+  if (!surface) {
+    const opened = await connect();
+    try {
+      const { tools } = await opened.listTools({ signal });
+      surface = { tools, instructions: opened.getInstructions() };
+    } catch (err) {
+      await opened.close().catch(() => {});
+      throw err;
+    }
+    client = Promise.resolve(opened);
+    if (surfaceKey !== undefined) platformMcpSurfaceCache.set(surfaceKey, surface);
+  }
+  let closed = false;
+  return {
+    ...surface,
+    surfaceCached,
+    client() {
+      if (closed) return Promise.reject(new Error("platform MCP client already closed"));
+      client ??= connect().catch((err: unknown) => {
+        client = undefined;
+        if (surfaceKey !== undefined && !signal.aborted) {
+          platformMcpSurfaceCache.invalidate(surfaceKey);
+        }
+        throw err;
+      });
+      return client;
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      // A connect still in flight is waited out, then closed: nothing else would.
+      const open = await client?.catch(() => undefined);
+      await open
+        ?.close()
+        .catch((err) => logger.warn("chat platform MCP close failed", { err: String(err) }));
+    },
+  };
 }
 
 /** Opens a connection of the person's own, which its reader closes. */

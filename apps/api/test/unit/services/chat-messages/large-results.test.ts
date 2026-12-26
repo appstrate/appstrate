@@ -2,7 +2,7 @@
 
 /**
  * The chat turn's large tool results, through the real platform tools of a turn
- * (`buildPlatformMcpTools` over a stub MCP server): a result too large for the model is kept
+ * (`openMessageTools` over a stub MCP server): a result too large for the model is kept
  * for the turn and read back by `read_resource`, by range or by pattern, from the turn's own
  * store only, with its connect links already taken out.
  */

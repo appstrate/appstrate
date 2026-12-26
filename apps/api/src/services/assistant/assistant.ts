@@ -32,10 +32,6 @@ export interface Assistant {
 
 const REQUEST_MAX_CHARS = 100_000;
 
-/**
- * What a new assistant holds: every tool of the platform integration. It decides only the runs made
- * without its owner: a message's tools are the chat's (`chat-messages/answer.ts`).
- */
 const ASSISTANT_TOOLS = [
   "log",
   ...MEMORY_TOOL_NAMES,
@@ -48,6 +44,12 @@ const ASSISTANT_TOOLS = [
   ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
 ];
+
+/** The integrations of a new assistant, as its manifest declares them: every tool of the platform's. */
+export const NEW_ASSISTANT_INTEGRATIONS = {
+  dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: PLATFORM_INTEGRATION_RANGE } },
+  integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ASSISTANT_TOOLS } },
+};
 
 const WORDING = {
   fr: {
@@ -190,8 +192,7 @@ async function createAssistant(tx: Tx, scope: SpaceScope, userId: string): Promi
       schema_version: AFPS_SCHEMA_VERSION,
       display_name: wording.name,
       input: assistantInput(wording),
-      dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: PLATFORM_INTEGRATION_RANGE } },
-      integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ASSISTANT_TOOLS } },
+      ...NEW_ASSISTANT_INTEGRATIONS,
     },
     undefined,
     tx,

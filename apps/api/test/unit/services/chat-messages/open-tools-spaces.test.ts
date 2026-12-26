@@ -295,15 +295,15 @@ const REPLAY_MODEL: HistoryModel = {
 };
 
 describe("a forwarded tool", () => {
-  it("is offered in the server's order, the run tools in the place of start_run, read_resource last", async () => {
+  it("is offered in the server's order under its prefix, then the run tools, read_resource last", async () => {
     const { built, names } = await tools(transcript());
     try {
       expect(names).toEqual([
-        "start_run",
-        "continue_run",
-        "read",
-        "search",
-        "invoke_operation",
+        "appstrate_platform__read",
+        "appstrate_platform__search",
+        "appstrate_platform__invoke_operation",
+        "appstrate_platform__start_run",
+        "appstrate_platform__continue_run",
         "read_resource",
       ]);
     } finally {

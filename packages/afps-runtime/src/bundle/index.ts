@@ -82,9 +82,11 @@ export {
   type RenderPromptOptions,
 } from "./prompt-renderer.ts";
 export {
+  renderAppstrateManual,
   renderPlatformPrompt,
   CONTEXT_FREE_FILENAMES_PHRASE,
   UNAVAILABLE_INTEGRATION_REASONS,
+  type AppstrateManual,
   type PlatformPrompt,
   type PlatformPromptOptions,
   type PlatformPromptIntegration,

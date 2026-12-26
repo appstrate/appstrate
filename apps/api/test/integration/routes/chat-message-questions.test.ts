@@ -7,8 +7,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { assistantProposals, packages, runs } from "@appstrate/db/schema";
-import { PLATFORM_INTEGRATION_ID, platformToolName } from "@appstrate/core/integration";
+import { assistantProposals, runs } from "@appstrate/db/schema";
+import { platformToolName } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -29,7 +29,7 @@ import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { seedActingAgent } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf } from "../../helpers/assistant.ts";
+import { assistantOf, changePlatformTools } from "../../helpers/assistant.ts";
 import { authHeaders, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
@@ -45,7 +45,6 @@ import {
 import { db } from "../../helpers/db.ts";
 import { said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
 import { seedApiKey, seedSchedule } from "../../helpers/seed.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
@@ -78,19 +77,14 @@ describe("a question of the assistant", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let id: string;
-  let uninstall: () => void;
   const script = useChatScript();
 
   beforeEach(async () => {
     let modelId: string;
     ({ ctx, chat, id, modelId } = await seedChat());
-    uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
   });
-  afterEach(async () => {
-    uninstall();
-    await clearTranscriptFault();
-  });
+  afterEach(clearTranscriptFault);
 
   const messages = () => db.select().from(runs).where(eq(runs.messageSessionId, id));
   const entriesOf = async (turnId: string) =>
@@ -710,27 +704,13 @@ describe("a question of the assistant", () => {
     });
 
     it("not by one whose owner took the tool from it", async () => {
-      await withTools((tools) => tools.filter((name) => name !== "ask_user"));
+      await changePlatformTools(ctx, (tools) => tools.filter((name) => name !== "ask_user"));
       const { requests } = script(() => "Vu.");
       await chat.say(id, "un");
-      expect(toolNames(requests[0]!)).toContain("start_run");
+      expect(toolNames(requests[0]!)).toContain(platformToolName("start_run"));
       expect(toolNames(requests[0]!)).not.toContain("ask_user");
       expect(systemTextOf(requests[0]!)).not.toContain("ask_user");
     });
-
-    /** The assistant with the platform tools `change` makes of its own. */
-    async function withTools(change: (tools: string[]) => string[]) {
-      const { packageId, scope } = await assistantOf(ctx);
-      const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
-      const manifest = structuredClone(row!.draftManifest) as {
-        integrations_configuration: Record<string, { tools: string[] }>;
-      };
-      const platform = manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!;
-      expect(platform.tools).toContain("ask_user");
-      platform.tools = change(platform.tools);
-      await db.update(packages).set({ draftManifest: manifest }).where(eq(packages.id, packageId));
-      return { packageId, spaceId: scope.spaceId };
-    }
 
     /** The run `runId`, over, was served the platform's tools and not the one that asks. */
     async function expectNotAsked(runId: string, { requests }: ReturnType<typeof script>) {
@@ -769,11 +749,14 @@ describe("a question of the assistant", () => {
       };
 
       /** The assistant, which has the tool, with one the test tells a run's tools by. */
-      const withLog = () => withTools((tools) => [...tools, "log"]);
+      const withLog = () => changePlatformTools(ctx, (tools) => [...tools, "log"]);
       const input = { message: "Fais-le" };
 
       it("the assistant, launched by hand", async () => {
-        const { packageId, spaceId } = await withLog();
+        const {
+          packageId,
+          scope: { spaceId },
+        } = await withLog();
         const scripted = script(() => "Vu.");
         const headers = { ...authHeaders(ctx), "X-Space-Id": spaceId };
         const run = await expectNotAsked(await launch(packageId, headers, input), scripted);
@@ -781,7 +764,10 @@ describe("a question of the assistant", () => {
       });
 
       it("the assistant, on its schedule", async () => {
-        const { packageId, spaceId } = await withLog();
+        const {
+          packageId,
+          scope: { spaceId },
+        } = await withLog();
         const at = { packageId, orgId: ctx.orgId, spaceId, userId: ctx.user.id };
         const schedule = await seedSchedule({ ...at, input });
         const scripted = script(() => "Vu.");

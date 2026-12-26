@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { platformOwnName } from "@appstrate/core/integration";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { handlerFetch, modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import type { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 import type { MessageLoopInput } from "../../../../src/services/chat-messages/loop.ts";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
+import {
+  openMessageTools,
+  type MessageToolsAccess,
+  type OpenMessageToolsInput,
+} from "../../../../src/services/chat-messages/open-tools.ts";
+import { heldTools } from "./held-tools.ts";
 import { MESSAGE, messageLargeResults } from "./turn-fixture.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 
@@ -60,13 +66,12 @@ export const orgModel = (): OrgModel => ({
 });
 
 /** The message "dis bonjour" of a new conversation, with nothing to stop it; `over` is what its test is about. */
-export const messageLoopInput = (
-  over: Partial<Omit<MessageLoopInput, "platformMcp">> &
+export const messageLoopInput = async (
+  over: Partial<Omit<MessageLoopInput, "tools">> &
     Pick<MessageLoopInput, "modelBinding" | "sink"> & {
-      platformMcp: Pick<MessageLoopInput["platformMcp"], "url" | "fetch"> &
-        Partial<MessageLoopInput["platformMcp"]>;
+      tools: Pick<MessageToolsAccess, "url" | "fetch"> & Partial<MessageToolsAccess>;
     },
-): MessageLoopInput => ({
+): Promise<MessageLoopInput> => ({
   presetId: "preset_live",
   modelLabel: "Live Preset",
   orgId: "org_live",
@@ -89,10 +94,13 @@ export const messageLoopInput = (
   generation: {},
   abortSignal: new AbortController().signal,
   ...over,
-  platformMcp: { headers: {}, organization: inertTurnSpaces(), ...over.platformMcp },
+  tools: {
+    ...(await heldTools()),
+    headers: {},
+    organization: inertTurnSpaces(),
+    ...over.tools,
+  },
 });
-
-type PlatformToolsInput = Parameters<typeof buildPlatformMcpTools>[0];
 
 /** A tool as Pi registers it. */
 interface RegisteredTool<Result> {
@@ -102,11 +110,12 @@ interface RegisteredTool<Result> {
   execute: (toolCallId: string, params: unknown, signal?: AbortSignal) => Promise<Result>;
 }
 
-/** The platform tools of a message, as Pi registers them; `over` is what its test is about. */
+/** The tools of a message, as Pi registers them, found by the name their server gives them; `over` is what its test is about. */
 export async function platformToolsOf<Result = { content: Array<{ type: "text"; text: string }> }>(
-  over: Partial<PlatformToolsInput> & Pick<PlatformToolsInput, "url" | "fetch">,
+  over: Partial<OpenMessageToolsInput> & Pick<OpenMessageToolsInput, "url" | "fetch">,
 ) {
-  const built = await buildPlatformMcpTools({
+  const built = await openMessageTools({
+    ...(await heldTools()),
     headers: {},
     organization: inertTurnSpaces(),
     fileDelivery: { image: false, pdf: false },
@@ -120,5 +129,9 @@ export async function platformToolsOf<Result = { content: Array<{ type: "text"; 
     registerTool: (tool: RegisteredTool<Result>) => tools.push(tool),
   } as unknown as ExtensionAPI;
   for (const factory of built.extensionFactories) factory(pi);
-  return { ...built, tools, tool: (name: string) => tools.find((tool) => tool.name === name)! };
+  return {
+    ...built,
+    tools,
+    tool: (name: string) => tools.find((tool) => platformOwnName(tool.name) === name)!,
+  };
 }
