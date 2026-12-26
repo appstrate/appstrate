@@ -28,7 +28,7 @@ import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -333,37 +333,47 @@ function MemoryTabBlocks() {
   );
 }
 
-/**
- * A run transcript's lines on their way, shaped like `TranscriptView`'s (`activity-line.tsx`): its
- * padding, then per line the 16px lead and the label. `className` is the box the transcript is
- * drawn in.
- */
-export function JournalRowsSkeleton({
-  rows = 8,
-  className = "py-2",
-}: {
-  rows?: number;
-  className?: string;
-}) {
+/** The column a run's thread is read in, its parts one under the other. */
+export function ThreadColumn({ children }: { children: ReactNode }) {
   return (
-    <Waiting className={className}>
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="desktop-pointer:h-8 flex h-10 items-center gap-2 px-3">
-          <Skeleton className="size-4 shrink-0" />
-          <Skeleton className={cn("h-3.5", LINE_WIDTHS[i % 5])} />
+    <div className={cn("mx-auto flex flex-col gap-8 px-4 py-4", THREAD_WIDTH_CLASS)}>
+      {children}
+    </div>
+  );
+}
+
+/** What a run of a thread did and answered, on its way. */
+export function ThreadAnswerSkeleton() {
+  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
+}
+
+/** The runs of an exchange, on their way. */
+export function ThreadSkeleton() {
+  return (
+    <Waiting className="flex flex-col gap-8">
+      {["w-2/5", "w-1/3"].map((width) => (
+        <div key={width} className="flex flex-col gap-3">
+          <UserTurnSkeleton width={width} />
+          <div className="flex items-center gap-3">
+            <SkeletonBadge className="w-16" />
+            <SkeletonLine className="w-40 text-xs" />
+          </div>
+          <ThreadAnswerSkeleton />
         </div>
       ))}
     </Waiting>
   );
 }
 
-/** A run's journal: its toolbar (with the actions menu), then its own card of rows. */
+/** A run's journal: its toolbar (with the actions menu), then its thread's own card. */
 function JournalTabBlocks() {
   return (
     <>
       <ToolbarBlocks action />
       <Card className="overflow-hidden">
-        <JournalRowsSkeleton />
+        <ThreadColumn>
+          <ThreadAnswerSkeleton />
+        </ThreadColumn>
       </Card>
     </>
   );
@@ -490,43 +500,6 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         ) : (
           <RunOverviewSkeleton />
         )
-      }
-    />
-  );
-}
-
-/** The column of a run conversation's page, its messages one under the other. */
-export function ConversationThread(props: Omit<ComponentProps<"div">, "className">) {
-  return <div {...props} className={cn("mx-auto flex flex-col gap-8", THREAD_WIDTH_CLASS)} />;
-}
-
-/** What a message's run did and answered, on its way. */
-export function MessageAnswerSkeleton() {
-  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
-}
-
-/** A run conversation's page, under the runs list. */
-export function RunConversationSkeleton() {
-  const { t } = useTranslation("agents");
-  const studio = useStudioPath();
-  return (
-    <DetailPageSkeleton
-      trail={[{ label: t("runs.title"), href: studio("runs") }]}
-      tabCount={0}
-      actions={false}
-      panel={
-        <ConversationThread>
-          {["w-2/5", "w-1/3"].map((width) => (
-            <div key={width} className="flex flex-col gap-3">
-              <UserTurnSkeleton width={width} />
-              <div className="flex items-center gap-3">
-                <SkeletonBadge className="w-16" />
-                <SkeletonLine className="w-40 text-xs" />
-              </div>
-              <MessageAnswerSkeleton />
-            </div>
-          ))}
-        </ConversationThread>
       }
     />
   );

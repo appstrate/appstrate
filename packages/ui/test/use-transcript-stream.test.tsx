@@ -18,7 +18,9 @@ import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nest
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
 import { useRunWork } from "../src/transcript/use-run-work.ts";
 import {
+  createTranscriptHolder,
   PATH_CHANGED,
+  TranscriptHolderContext,
   transcriptStreamRefusal,
   useTranscript,
   type TranscriptReading,
@@ -337,6 +339,69 @@ describe("useTranscript on a path that changed", () => {
     act(() => void probe.read().reload());
     await until(() => ids(probe).join() === "1,7");
     probe.unmount();
+  });
+});
+
+describe("a transcript below a holder", () => {
+  /** What shows `src` twice, once or not at all. */
+  function shown(src: TranscriptSource) {
+    const readings: TranscriptReading[] = [];
+    function Probe({ at }: { at: number }) {
+      readings[at] = useTranscript(src);
+      return null;
+    }
+    const holder = createTranscriptHolder();
+    const root = createRoot(container());
+    const show = (count: number) =>
+      act(() =>
+        root.render(
+          <TranscriptHolderContext value={holder}>
+            {Array.from({ length: count }, (_, at) => (
+              <Probe key={at} at={at} />
+            ))}
+          </TranscriptHolderContext>,
+        ),
+      );
+    return { readings, show, unmount: () => act(() => root.unmount()) };
+  }
+
+  it("is read once for all that show it, and not again when it comes back whole", async () => {
+    streamAnswers(endStream);
+    let pages = 0;
+    const loadPage = async () => {
+      pages += 1;
+      return { data: [ENTRY], hasMore: false };
+    };
+    const { readings, show, unmount } = shown(source({ loadPage }));
+    show(2);
+    await until(() => readings.every(({ complete }) => complete));
+    expect(readings[0]!.entries).toBe(readings[1]!.entries);
+    show(0);
+    readings.length = 0;
+    show(1);
+    // Held already: no loading state to pass through.
+    expect(readings[0]).toMatchObject({ status: "ready", entries: [ENTRY] });
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+    expect(pages).toBe(1);
+    unmount();
+  });
+
+  it("goes on from what it holds when it left before its end", async () => {
+    globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const asked: (string | null)[] = [];
+    const loadPage = async (after: string | null) => {
+      asked.push(after);
+      return { data: after === null ? [ENTRY] : [], hasMore: false };
+    };
+    const { readings, show, unmount } = shown(source({ loadPage }));
+    show(1);
+    await until(() => readings[0]?.status === "ready");
+    show(0);
+    show(1);
+    expect(readings[0]!.entries).toEqual([ENTRY]);
+    await until(() => readings[0]!.status === "ready");
+    expect(asked).toEqual([null, "1"]);
+    unmount();
   });
 });
 

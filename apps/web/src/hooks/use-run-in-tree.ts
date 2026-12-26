@@ -30,8 +30,8 @@ const rowNamesAncestors = (run: EnrichedRun) =>
   run.root_run_id === null || run.origin_run?.id === run.root_run_id;
 
 /** The tree `run` is in. */
-const useTreeOf = (run: LaunchingRun | undefined, enabled: boolean) =>
-  useRunTree(run ? (run.root_run_id ?? run.id) : "", { enabled });
+const useTreeOf = (run: LaunchingRun, enabled: boolean) =>
+  useRunTree(run.root_run_id ?? run.id, { enabled });
 
 export interface RunInTree {
   /** The run, its `sub_runs` those of the tree's rows once read: they follow it live. */
@@ -47,19 +47,17 @@ export interface RunInTree {
  * read only when it says more than the run's own row, and the root itself only when the tree does
  * not name it: the run between them was deleted.
  */
-export function useRunInTree(
-  run: EnrichedRun | undefined,
-  launches: RunLaunches | null,
-): RunInTree | undefined {
-  const tree = useTreeOf(run, !!run && (expectsBelow(run, launches) || !rowNamesAncestors(run)));
-  const below =
-    run && runsBelow(tree, run, { expected: run.sub_runs?.total ?? 1, isUnfolded: () => true });
-  const ancestors = run ? runAncestors(run, tree.data ?? []) : [];
-  const rootId = run?.root_run_id ?? null;
+export function useRunInTree(run: EnrichedRun, launches: RunLaunches | null): RunInTree {
+  const tree = useTreeOf(run, expectsBelow(run, launches) || !rowNamesAncestors(run));
+  const below = runsBelow(tree, run, {
+    expected: run.sub_runs?.total ?? 1,
+    isUnfolded: () => true,
+  });
+  const ancestors = runAncestors(run, tree.data ?? []);
+  const rootId = run.root_run_id;
   const rootMissing =
-    rootId !== null && ancestors[0]?.id !== rootId && (below?.known || tree.isError);
-  const root = useRunOfOrg(rootMissing ? rootId : null, run?.spaceId).data;
-  if (!run || !below) return undefined;
+    rootId !== null && ancestors[0]?.id !== rootId && (below.known || tree.isError);
+  const root = useRunOfOrg(rootMissing ? rootId : null, run.spaceId).data;
 
   const waited = expectsBelow(run, launches) && (below.loading > 0 || below.failure !== undefined);
   return {

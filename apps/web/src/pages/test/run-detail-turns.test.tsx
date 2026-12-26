@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run's page when the run is a turn of a conversation: what its head says and leads to, what
- * « Relancer » sends. Mounted for real over a fake API: the head is a portal, which a static render
+ * A run's page when the run continues another: what its head says and leads to, what « Relancer »
+ * sends. Mounted for real over a fake API: the head is a portal, which a static render
  * leaves out.
  */
 
@@ -158,29 +158,6 @@ const launches = () =>
     .map(([, { params, body }]) => ({ ...params.query, ...body }));
 
 describe("the head of a run's page", () => {
-  const conversations = (mounted: Awaited<ReturnType<typeof page>>) =>
-    mounted
-      .elements()
-      .filter((element) => element.tagName === "A")
-      .map((link) => link.attributes.get("href")!)
-      .filter((href) => href.includes("/conversations/"));
-
-  it("leads to the conversation the run is a message of, on that run, a sub-run's too", async () => {
-    const conversation = makeConversation();
-    for (const [over, id] of [
-      [{ ...TURN, conversation }, "run_1"],
-      [{ ...TURN, conversation, origin_run_id: "run_p", root_run_id: "run_p" }, "run_1"],
-      // The message that opened it, whose id is the conversation's.
-      [{ conversation: makeConversation({ total: 1 }) }, "run_2"],
-    ] as const) {
-      const mounted = await page(run(over));
-      expect(conversations(mounted)).toEqual([
-        `/o/acme/s/spc_a/runs/conversations/${id}?message=run_2`,
-      ]);
-      expect(mounted.text()).not.toContain("Poursuit");
-    }
-  });
-
   it("leads back to My assistant for a run of the reader's own, else to the agents", async () => {
     library = [libraryItem({ id: AGENT.id, home_space_id: "spc_a", is_assistant: true })];
     await page(run());
@@ -188,31 +165,6 @@ describe("the head of a run's page", () => {
     library = [];
     await page(run());
     expect(breadcrumbStore.getState().entries[0]?.href).toBe("/o/acme/s/spc_a/agents");
-  });
-
-  it("says nothing of a conversation for a run in none", async () => {
-    expect(conversations(await page(run({ id: "run_9" })))).toEqual([]);
-  });
-});
-
-describe("the transcript of a run's page", () => {
-  it("is followed live only while the run goes", async () => {
-    const entry = {
-      ...{ id: "0", turn_id: "run_2", kind: "message", role: "assistant" },
-      parts: [{ type: "text", content: "Bonjour" }],
-    } as PublicTranscriptEntry;
-    const opened = async (status: EnrichedRun["status"]) => {
-      const streams: string[] = [];
-      globalThis.fetch = ((url: string) => {
-        streams.push(url);
-        return new Promise(() => {});
-      }) as unknown as typeof fetch;
-      const mounted = await page(run({ status }), undefined, undefined, [entry], "#journal");
-      expect(mounted.text()).toContain("Bonjour");
-      return streams.filter((url) => url.includes("/realtime/transcript"));
-    };
-    expect(await opened("success")).toEqual([]);
-    expect(await opened("running")).toHaveLength(1);
   });
 });
 
@@ -237,11 +189,9 @@ describe("the way from a run's page to the chat", () => {
 
   it("is a message's conversation, in place of « Relancer »", async () => {
     const mounted = await page(run({ message_session_id: "chs_1" }));
-    const links = mounted
-      .elements()
-      .filter((node) => node.attributes.get("title") === "Conversation");
+    const links = mounted.elements().filter(({ tagName }) => tagName === "A");
     const opened = links.map((link) => link.attributes.get("href"));
-    expect(opened).toEqual(["/o/acme/s/all/chat/chs_1"]);
+    expect(opened.filter((href) => href?.includes("/chat/"))).toEqual(["/o/acme/s/all/chat/chs_1"]);
     expect(mounted.text()).toContain("Message du chat");
     expect(rerun(mounted)).toBeUndefined();
   });

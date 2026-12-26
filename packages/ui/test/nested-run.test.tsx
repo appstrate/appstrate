@@ -35,7 +35,7 @@ import { setActivityAutoOpenEnabled } from "../src/transcript/activity-auto-open
 import { ActivityRail } from "../src/transcript/activity-line.tsx";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
-import { TranscriptBlocks, TranscriptView } from "../src/transcript/transcript-view.tsx";
+import { TranscriptBlocks } from "../src/transcript/transcript-view.tsx";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${Object.values(params).join("/")}`;
@@ -738,12 +738,11 @@ describe("NestedRunBlock", () => {
       { running: false },
     );
     const html = render(
-      <TranscriptView
+      <TranscriptBlocks
         blocks={transcriptBlocks(items, { fold: true })}
         open={{ "tool:c1": true }}
         onOpenChange={() => {}}
         running={false}
-        aria-label="Journal"
       />,
     );
     expect(html).toContain('data-run-id="run_1"');
@@ -788,7 +787,7 @@ describe("NestedRunBlock", () => {
     );
     const view = (open: Record<string, boolean>, running: boolean) =>
       render(
-        <TranscriptView
+        <TranscriptBlocks
           blocks={transcriptBlocks(items, { fold: true })}
           open={open}
           onOpenChange={() => {}}

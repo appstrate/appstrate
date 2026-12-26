@@ -45,7 +45,7 @@ const queryOf = (queryClient: QueryClient, path: string) =>
     .getQueryCache()
     .getAll()
     .find((query) => query.queryKey[1] === path)!;
-/** The runs launched through MCP, by id; the page asks the same route for the ones that continue it. */
+/** The runs launched through MCP, by id; the page asks the same route for its exchange. */
 const listOf = (queryClient: QueryClient) =>
   queryClient
     .getQueryCache()
@@ -53,7 +53,7 @@ const listOf = (queryClient: QueryClient) =>
     .find(
       ({ queryKey }) =>
         queryKey[1] === "/api/orgs/{orgId}/runs" &&
-        !JSON.stringify(queryKey[2]).includes('"previous_response_id":'),
+        !JSON.stringify(queryKey[2]).includes('"conversation_id":'),
     )!;
 const isEnabled = (query: { options: object }) =>
   (query.options as { enabled?: unknown }).enabled !== false;
@@ -124,6 +124,9 @@ describe("a child's line in the Journal", () => {
             status: "ready",
           } as unknown as TranscriptReading
         }
+        agentName="reporter"
+        // What the thread draws is read as it comes on screen; these lines are drawn at once.
+        initialFilter="tools"
       />,
       queryClient,
     )

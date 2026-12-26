@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { SchemaWrapper } from "@appstrate/core/form";
+import { isFileField, type SchemaWrapper } from "@appstrate/core/form";
 import {
   partitionInputFields,
   resolvedInputDefaults,
@@ -9,8 +9,12 @@ import {
 } from "@appstrate/core/input-resolution";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 
-/** The field an agent takes a message in. */
-const MESSAGE = "message";
+/**
+ * Whether `run` is read as a message: its agent is made to be talked to. The runs an assistant makes
+ * without its owner hold what it was asked, and are read as any other.
+ */
+export const isTalkedTo = (run: Pick<EnrichedRun, "message_field" | "of_assistant">): boolean =>
+  run.message_field !== null && !run.of_assistant;
 
 /**
  * Whether the exchange `run` ends is the reader's own to go on with from its page: one they hold
@@ -36,11 +40,12 @@ export function isOwnExchange(run: EnrichedRun, viewerId: string | undefined): b
 export const isAtRest = (run: Pick<EnrichedRun, "status">): boolean =>
   isTerminalRunStatus(run.status) && run.status !== "input_required";
 
-/** Whether a message alone launches an agent whose input is `input`. */
-export function takesMessage(input: SchemaWrapper & AgentInputSettings): boolean {
+/** Whether a text in `field` alone launches an agent whose input is `input`. */
+export function takesMessage(input: SchemaWrapper & AgentInputSettings, field: string): boolean {
   const { schema } = input;
-  if (schema?.properties?.[MESSAGE]?.type !== "string") return false;
-  if (partitionInputFields(input, input).locked.includes(MESSAGE)) return false;
+  const property = schema?.properties?.[field];
+  if (property?.type !== "string" || isFileField(property)) return false;
+  if (partitionInputFields(input, input).locked.includes(field)) return false;
   const values = resolvedInputDefaults(input, input);
-  return (schema.required ?? []).every((name) => name === MESSAGE || values[name] !== undefined);
+  return (schema.required ?? []).every((name) => name === field || values[name] !== undefined);
 }

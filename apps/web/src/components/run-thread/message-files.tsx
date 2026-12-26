@@ -46,7 +46,7 @@ export function MessageFiles({
   if (!query.data) {
     return query.error ? (
       <RunsReadError
-        message={t("run.conversation.filesError")}
+        message={t("run.thread.filesError")}
         error={query.error}
         retry={() => void query.refetch()}
       />

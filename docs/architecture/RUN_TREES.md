@@ -146,18 +146,22 @@ its conversation, so a later one always carries `conversation_id`. The condition
   acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
   says so on the folded row.
 
-### A conversation on its page
+### A conversation in the Journal
 
-The web app draws a conversation from the reads above, with no route of its own
-(`apps/web/src/pages/run-conversation.tsx`).
+The web app draws a conversation from the reads above, in the Journal of each of its runs
+(`apps/web/src/components/run-thread/`): the runs that one continues, then it, then a link to those that
+continue it. The page of its latest run is therefore the whole of its branch.
 
 - **One list read gives the order, the statuses and the figures** (`conversation_id=<key>`). It is made
   again whenever a run of the organization moves, so it never asks for an input or a result. What was
-  asked and the transcript are read message by message, one screen ahead of the reader; the whole
-  conversation's cost, from the detail of its latest run.
+  asked and the transcript are read run by run, one screen ahead of the reader.
+- **A transcript is read once for as long as the reader moves along the conversation**
+  (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview and the
+  Journal share it, and going to the next run, or to another branch, reads what is new alone.
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
-- **The opener is never looked up**: it may be deleted, or not the reader's. The space is the one of
-  the messages, and the key is only a filter.
+- **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
+- **A message of the chat has its run alone there**, and a link to the chat, which is where its
+  conversation is read.
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`). The parent
   of a message is the run it continues, when the reader may read it; else the message just before it in
   the order of the lists, with a gap between the two. Messages that continue the same unreadable run

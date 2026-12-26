@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How each block of a transcript is drawn, whoever lays the blocks out: the virtualised
- * `TranscriptView` (the run Journal) and the flat `TranscriptBlocks` (a chat reply inside
- * assistant-ui's message, a nested run on its rail). One rule for all; what a host
- * adds goes through its {@link TranscriptSlots}, never a second renderer.
+ * How each block of a transcript is drawn, wherever `TranscriptBlocks` lays it out: a run's Journal,
+ * a chat reply inside assistant-ui's message, a nested run on its rail. One rule for all; what a
+ * host adds goes through its {@link TranscriptSlots}, never a second renderer.
  */
 
 import * as React from "react";
-import { cn } from "../cn.ts";
 import { ActivityGroup, type ActivityGroupProps } from "./activity-group.tsx";
 import { ExternalToolBlock, type ExternalToolFacts } from "./external-tool-block.tsx";
 import { LogBlock, MessageBlock } from "./message-block.tsx";
@@ -18,7 +16,7 @@ import { runCallOf } from "./run-call.ts";
 import { RunsTogether } from "./runs-together.tsx";
 import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
-import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
+import { InstructionsBlock } from "./instructions-block.tsx";
 import { PreparingCallsLine, ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
@@ -55,7 +53,7 @@ export interface TranscriptSlots {
    * of the run (its title, its link, its files); `waitedOn`: {@link blockInHand}.
    */
   run?: (props: NestedRunBlockProps, waitedOn: boolean) => React.ReactNode;
-  /** A question to the person (the chat's card). Default: the line of a call. */
+  /** A question to the person, unless it was refused. Default: the line of a call. */
   question?: (item: ToolCallItem) => React.ReactNode;
 }
 
@@ -90,21 +88,19 @@ export function blockRenderer(
   const itemOpen = (item: TranscriptItem) =>
     open[item.id] ??
     (!!focusEntryId &&
-      (item.kind === "tool" || (item.kind === "message" && item.role === "system")) &&
+      (item.kind === "tool" || (item.kind === "message" && item.role !== "assistant")) &&
       itemHoldsEntry(item, focusEntryId));
 
-  const line = (item: TranscriptItem, body: React.ReactNode) => (
+  const line = (item: TranscriptItem, body: React.ReactNode, actions = itemActions?.(item)) => (
     <div
       data-entry-id={item.entryId ?? undefined}
-      className={cn(
-        "group/line flex min-w-0 items-start gap-2 rounded-md",
-        focusEntryId && itemHoldsEntry(item, focusEntryId) && "bg-accent/60",
-      )}
+      aria-current={(!!focusEntryId && itemHoldsEntry(item, focusEntryId)) || undefined}
+      className="group/line aria-[current]:bg-accent/60 flex min-w-0 items-start gap-2 rounded-md"
     >
       <div className="min-w-0 flex-1">{body}</div>
-      {itemActions ? (
+      {actions ? (
         <div className="desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center">
-          {itemActions(item)}
+          {actions}
         </div>
       ) : null}
     </div>
@@ -126,24 +122,17 @@ export function blockRenderer(
   const renderItem = (item: TranscriptItem, waitedOn = false): React.ReactNode => {
     switch (item.kind) {
       case "message":
-        if (item.role === "system") {
+        if (item.role !== "assistant") {
           return line(
             item,
-            <SystemInstructionsBlock
+            <InstructionsBlock
               item={item}
               open={itemOpen(item)}
               onOpenChange={(next) => onOpenChange(item.id, next)}
             />,
           );
         }
-        return line(
-          item,
-          item.role === "assistant" && slots?.text ? (
-            slots.text(item)
-          ) : (
-            <MessageBlock item={item} />
-          ),
-        );
+        return line(item, slots?.text ? slots.text(item) : <MessageBlock item={item} />);
       case "reasoning":
         return line(
           item,
@@ -157,7 +146,9 @@ export function blockRenderer(
         return externalToolLine(item);
       case "tool": {
         if (item.client) return externalToolLine(item);
-        if (item.question && slots?.question) return line(item, slots.question(item));
+        if (item.question && item.state !== "error" && slots?.question) {
+          return line(item, slots.question(item), null);
+        }
         const call = runCallOf(item);
         if (!call) return line(item, toolLine(item));
         const props: NestedRunBlockProps = {

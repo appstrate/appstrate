@@ -2,7 +2,7 @@
 
 /**
  * The runs list as roots that unfold, the way from a filter to the sub-runs it also matches, and a
- * conversation held with runs on one line, which leads to its page;
+ * conversation held with runs on one line, which leads to its last run;
  * then the sub-runs on the page of the run that launched them, in its tree and in its Journal.
  */
 
@@ -108,7 +108,7 @@ test("the filter on what waits for the reader is read whole, in both languages",
   }
 });
 
-test("a conversation held with runs is one line, which leads to its page and has a filter", async ({
+test("a conversation held with runs is one line, which leads to its last run and has a filter", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -117,7 +117,12 @@ test("a conversation held with runs is one line, which leads to its page and has
   const { sub_runs } = runs.find(({ id }) => id === "veille")!;
   runs.push(
     ...conversationRuns(
-      { spaceId: browserCtx.org.defaultSpaceId, agent_name, packageId: "@acme/assistant" },
+      {
+        spaceId: browserCtx.org.defaultSpaceId,
+        agent_name,
+        packageId: "@acme/assistant",
+        message_field: "message",
+      },
       [
         { id: "premier", runNumber: 51 },
         { id: "deuxieme", runNumber: 52, status: "failed" },
@@ -133,8 +138,11 @@ test("a conversation held with runs is one line, which leads to its page and has
   await expect(line).toBeVisible();
   await expect(table.getByRole("link", { name: /^Run #5/ })).toHaveCount(1);
 
-  // It opens the conversation on its last message; only the other roots unfold.
-  await expect(line).toHaveAttribute("href", /\/runs\/conversations\/premier\?message=troisieme$/);
+  // It opens the Journal of its last run; only the other roots unfold.
+  await expect(line).toHaveAttribute(
+    "href",
+    /\/agents\/@acme\/assistant\/runs\/troisieme#journal$/,
+  );
   await expect(table.getByRole("button", { name: /^Sous-runs de/ })).toHaveCount(1);
 
   // On a phone the name leaves its room to the figures, and nothing is drawn past the line.
@@ -243,10 +251,10 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
   // Whole on a wide column's own line in any system font, too long for it beside its figures.
   const long = "Rapport comparatif des fournisseurs, de leurs tarifs et délais";
   runs.find(({ id }) => id === "rapport")!.agent_name = long;
-  const children = ["rapport", "recherche"];
-  await mockRunTranscript(page, "veille", [
+  /** One message that launches `children`, its entries numbered from `first`. */
+  const launching = (first: number, children: string[]): TranscriptEntry[] => [
     {
-      id: "1",
+      id: String(first),
       turn_id: "trn_1",
       kind: "message",
       role: "assistant",
@@ -258,13 +266,17 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
       })),
     },
     ...children.map((runId, index): TranscriptEntry => ({
-      id: String(index + 2),
+      id: String(first + index + 1),
       turn_id: "trn_1",
       kind: "step",
       type: "run_launched",
       level: "info",
       data: { tool_call_id: `call_${runId}`, runId, spaceId, packageId: `@acme/${runId}` },
     })),
+  ];
+  await mockRunTranscript(page, "veille", [
+    ...launching(1, ["rapport", "recherche"]),
+    ...launching(4, ["fiche"]),
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
@@ -296,7 +308,12 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
 
   // A wide column has room beside a name, and under one too long for both.
   await page.setViewportSize({ width: 1024, height: 844 });
-  await expect.poll(() => under(duration, name)).toBe(false);
+  const alone = page.getByRole("button", { name: /^Fiche fournisseur/ });
+  await expect
+    .poll(() =>
+      under(alone.getByText("1 min 0 s ·", { exact: true }), alone.getByText("Fiche fournisseur")),
+    )
+    .toBe(false);
   const subRuns = longLine.getByText("1 sous-run", { exact: true });
   for (const text of [longName, subRuns]) {
     await expectWhole(text, longLine);
@@ -335,7 +352,7 @@ test("the launch record of a run is drawn only under a filter, in its Journal an
   await page.getByRole("tab", { name: /Journal/ }).click();
 
   const record = page.getByText("Environnement prêt", { exact: true });
-  await expect(page.getByText("Compare les offres", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Message reçu par l’agent" })).toBeVisible();
   await page.getByRole("button", { name: /^Recherche web/ }).click();
   await expect(
     page.getByText("Aucun transcript n’est conservé pour ce run.", { exact: true }),

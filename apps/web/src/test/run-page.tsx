@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** A run's page mounted for real over a fake API that holds one exchange, for the tests of its Journal. */
+
+import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
+import { act, Suspense } from "react";
+import { Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
+import { TooltipProvider } from "@appstrate/ui/components/tooltip";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import { client } from "../api/client.ts";
+import { ApiError } from "../api/errors.ts";
+import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
+import { runRest, studioPath } from "../lib/addresses.ts";
+import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
+import { orgSlugStore } from "../lib/request-scope.ts";
+import { RunDetailPage } from "../pages/run-detail.tsx";
+import { authStore } from "../stores/auth-store.ts";
+import { mountNode } from "./mount-node.tsx";
+import { continuing, makeRun } from "./run-fixture.ts";
+import { testSpace } from "./space-context.ts";
+
+const MEMBER = ["runs:read", "agents:read", "files:read"];
+
+/** Run `n` of the exchange `run_1` opened, which it continues after `after`; its reader launched it. */
+export const message = (
+  n: number,
+  after: number | null,
+  over: Partial<EnrichedRun> = {},
+): EnrichedRun =>
+  makeRun({
+    id: `run_${n}`,
+    runNumber: n,
+    spaceId: "spc_a",
+    userId: "usr_me",
+    runOrigin: "platform",
+    version_ref: "1.0.0",
+    root_run_id: null,
+    message_session_id: null,
+    agent_name: "reporter",
+    message_field: "message",
+    input: { message: `Question ${n}` },
+    file_counts: { input: 0, output: 0 },
+    tool_call_count: 0,
+    cost: 0.01,
+    unread: false,
+    ...(after === null
+      ? { previous_response_id: null, previous_run: null, conversation_id: null }
+      : { ...continuing({ id: `run_${after}`, runNumber: after }), conversation_id: "run_1" }),
+    ...over,
+  });
+
+/** What the agent wrote, as its transcript holds it. */
+export const said = (text: string, id = "1") => ({
+  id,
+  turn_id: "t",
+  kind: "message",
+  role: "assistant",
+  parts: [{ type: "text", content: text }],
+});
+
+interface Shown {
+  permissions?: string[];
+  /** The run whose page it is; the last one by default. */
+  at?: string;
+  space?: "spc_a" | "spc_b" | "all";
+  /** The tab, and what else the address says. */
+  rest?: string;
+  /** By run; a function answers instead, whole (a failure, an answer that waits, one page of several). */
+  transcripts?: Record<string, unknown[] | (() => unknown)>;
+  files?: unknown[];
+  /** The runs of the exchange cannot be read. */
+  exchange?: "failed";
+  /** The type of the message its agent takes. */
+  message?: "number";
+  /** The parts near the screen as the page opens; all of them by default. */
+  near?: readonly string[];
+  /** What a transcript's stream answers; it stays open, silent, by default. */
+  stream?: () => Response;
+  /** What a write answers; it never does by default. */
+  post?: (path: string, init: { body: Record<string, unknown> }) => unknown;
+}
+
+const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
+
+/** Called once per file, at its head, with what `installPlainDocument` returned. */
+export function runPage(container: () => HTMLElement) {
+  /** What the observed parts come near the screen by, by run. */
+  const watched = new Map<string, () => void>();
+  class FakeIntersectionObserver {
+    private ids: string[] = [];
+    constructor(private readonly report: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(el: { getAttribute: (name: string) => string | null }) {
+      const id = el.getAttribute("id")!.replace("part-", "");
+      this.ids.push(id);
+      watched.set(id, () => this.report([{ isIntersecting: true }]));
+    }
+    disconnect() {
+      for (const id of this.ids) watched.delete(id);
+    }
+  }
+  class SilentResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  let put: ReturnType<typeof spyOn>;
+  let stream: Shown["stream"];
+  let leave = () => {};
+  const streams: string[] = [];
+  const slugs = orgSlugStore.getState();
+  const auth = authStore.getState();
+  const real = {
+    fetch: globalThis.fetch,
+    IntersectionObserver: globalThis.IntersectionObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+    CSS: globalThis.CSS,
+  };
+  beforeAll(() => {
+    orgSlugStore.setState({ ids: { acme: "org_1" } });
+    authStore.setState({ user: { id: "usr_me", email: "me@acme.test", emailVerified: true } });
+    Object.assign(globalThis, {
+      IntersectionObserver: FakeIntersectionObserver,
+      ResizeObserver: SilentResizeObserver,
+      CSS: { escape: (text: string) => text },
+    });
+  });
+  afterAll(() => {
+    orgSlugStore.setState(slugs, true);
+    authStore.setState(auth, true);
+    Object.assign(globalThis, real);
+  });
+  beforeEach(() => {
+    streams.length = 0;
+    globalThis.fetch = ((url: string) => {
+      const { pathname, searchParams } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/realtime/transcript")) {
+        streams.push(searchParams.get("runId")!);
+        if (stream) return Promise.resolve(stream());
+      }
+      return new Promise(() => {});
+    }) as unknown as typeof fetch;
+    put = spyOn(client, "PUT").mockImplementation((async () => ({
+      data: {},
+      response: new Response(),
+    })) as never);
+  });
+  afterEach(() => {
+    leave();
+    leave = () => {};
+    put.mockRestore();
+    globalThis.fetch = real.fetch;
+  });
+
+  /** The page of the last of `messages`, given oldest first, answered. */
+  async function view(messages: EnrichedRun[], shown: Shown = {}) {
+    leave();
+    streams.length = 0;
+    stream = shown.stream;
+    const { permissions = MEMBER, space = "spc_a", rest = "#journal", files = [] } = shown;
+    const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
+    const reads: string[] = [];
+    const get = spyOn(client, "GET").mockImplementation((async (
+      path: string,
+      { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
+    ) => {
+      const id = params.path?.id ?? "";
+      const answer = () => {
+        if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
+          reads.push("exchange");
+          if (shown.exchange) throw new ApiError("forbidden", "no", 403);
+          const fields = String(params.query.fields).split(",");
+          const row = (run: EnrichedRun) =>
+            Object.fromEntries(Object.entries(run).filter(([name]) => fields.includes(name)));
+          return list([...messages].reverse().map(row));
+        }
+        if (path.endsWith("/runs/{id}")) {
+          reads.push(`run ${id}`);
+          const found = messages.find((run) => run.id === id);
+          if (!found) throw new ApiError("not_found", "gone", 404);
+          return structuredClone(found);
+        }
+        if (path === "/api/runs/{id}/transcript") {
+          reads.push(`transcript ${id}`);
+          const held = shown.transcripts?.[id] ?? [said(`Réponse ${id.slice(4)}`)];
+          return typeof held === "function" ? held() : list(held);
+        }
+        if (path === "/api/files") {
+          reads.push(`files ${params.query?.runId}`);
+          return list(files);
+        }
+        if (path === "/api/packages/agents/{scope}/{name}") {
+          return {
+            id: "@acme/reporter",
+            source: "local",
+            display_name: "Rapport trimestriel",
+            active: true,
+            home_writable: true,
+            space_ids: ["spc_a"],
+            dependencies: { skills: [], integrations: [] },
+            input: {
+              schema: {
+                type: "object",
+                properties: { message: { type: shown.message ?? "string" } },
+              },
+              in_force: { values: {}, sources: {} },
+            },
+            manifest: {},
+          };
+        }
+        if (path === "/api/library") return { object: "library", spaces: [], packages: {} };
+        return list([]);
+      };
+      const data = await answer();
+      // As long as it takes for what waits on it to be drawn.
+      await Bun.sleep(2);
+      return { data, response: new Response() };
+    }) as never);
+    const post = spyOn(client, "POST").mockImplementation((async (
+      path: string,
+      init: { body: Record<string, unknown> },
+    ) => {
+      if (!shown.post) return new Promise(() => {});
+      return { data: await shown.post(path, init), response: new Response() };
+    }) as never);
+
+    let address = "";
+    let go: ReturnType<typeof useNavigate>;
+    function Address() {
+      const { pathname, hash } = useLocation();
+      go = useNavigate();
+      window.location.pathname = pathname;
+      address = `${useNavigationType()} ${pathname.split("/").pop()}${hash}`;
+      return null;
+    }
+    let waits = 0;
+    /** What the route draws in place of the page while it suspends. */
+    function RouteWaits() {
+      waits += 1;
+      return null;
+    }
+    const mounted = await mountNode(
+      container(),
+      <TooltipProvider>
+        <ShellFrameProvider>
+          <HeaderSlotOutlet slot="lead" />
+          <HeaderSlotOutlet slot="actions" />
+          <Address />
+          <Suspense fallback={<RouteWaits />}>
+            <Routes>
+              <Route
+                path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
+                element={<RunDetailPage />}
+              />
+            </Routes>
+          </Suspense>
+        </ShellFrameProvider>
+      </TooltipProvider>,
+      [testSpace("spc_a", permissions), testSpace("spc_b", permissions)],
+      studioPath({ org: "acme", space }, runRest("@acme/reporter", at)) + rest,
+    );
+    leave = () => {
+      mounted.unmount();
+      get.mockRestore();
+      post.mockRestore();
+    };
+    const comeNear = (...ids: string[]) =>
+      act(async () => {
+        for (const id of ids) watched.get(id)?.();
+      });
+    const skeletons = () =>
+      mounted
+        .elements()
+        .filter(({ attributes }) => attributes.get("class")?.includes("animate-pulse")).length;
+    /** Until nothing is read any more; the most skeletons it showed meanwhile. */
+    const settle = async () => {
+      let most = 0;
+      for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
+        await act(() => Bun.sleep(1));
+        most = Math.max(most, skeletons());
+        if (!shown.near && watched.size > 0) await comeNear(...watched.keys());
+        idle = mounted.queryClient.isFetching() ? 0 : idle + 1;
+      }
+      return most;
+    };
+    await settle();
+    if (shown.near) await comeNear(...shown.near);
+    await settle();
+    const elements = mounted.elements;
+    const thread = () => elements().find((at) => at.attributes.get("role") === "log");
+    return {
+      ...mounted,
+      reads,
+      streams,
+      settle,
+      comeNear,
+      address: () => address,
+      go: (to: string) => act(async () => void go(to)),
+      /** Changes what the API answers, and says it did as a run's event does. */
+      moves: async (change: () => void) => {
+        change();
+        await act(async () => {
+          await mounted.queryClient.invalidateQueries({ queryKey: runConversationKeys.all });
+          await mounted.queryClient.invalidateQueries({ queryKey: runKeys.all });
+        });
+        await settle();
+      },
+      hrefs: () =>
+        elements().flatMap(({ tagName, attributes }) =>
+          tagName === "A" ? [attributes.get("href")!] : [],
+        ),
+      /** What the thread says. */
+      said: () => thread()?.textContent ?? "",
+      skeletons,
+      /** How many times the whole page gave way to its fallback. */
+      waits: () => waits,
+      parts: () => elements().filter(({ tagName }) => tagName === "ARTICLE"),
+      /** The messages in the thread, in order. */
+      questions: () => thread()?.textContent?.match(/Question \d/g) ?? [],
+    };
+  }
+  return {
+    view,
+    /** The runs marked read. */
+    markedRead: () =>
+      (put.mock.calls as unknown as [string, { params: { path: { id: string } } }][]).map(
+        ([, { params }]) => params.path.id,
+      ),
+  };
+}

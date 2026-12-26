@@ -5,6 +5,7 @@
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { TRANSCRIPT_FILTERS, type TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { TranscriptStatus } from "@appstrate/ui/transcript/use-transcript";
+import { RUN_THREAD_HASH } from "./addresses";
 
 /** The search parameter naming the Journal's entry: a link or a reload scrolls to it and opens it. */
 export const ENTRY_PARAM = "entry";
@@ -46,7 +47,7 @@ export function entryLink(path: string, entryId: string, toolCallId?: string): s
     [ENTRY_PARAM]: entryId,
     ...(toolCallId !== undefined && { [ACTION_PARAM]: toolCallId }),
   });
-  return `${path}?${params}#journal`;
+  return `${path}?${params}${RUN_THREAD_HASH}`;
 }
 
 /**

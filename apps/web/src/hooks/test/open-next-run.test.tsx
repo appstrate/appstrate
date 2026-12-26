@@ -4,7 +4,7 @@
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -14,13 +14,14 @@ installSpaStorage({ location });
 
 const { client } = await import("../../api/client.ts");
 const { i18nReady } = await import("../../i18n.ts");
+const { runKeys } = await import("../../lib/query-keys.ts");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { continuing, makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
 const { useAnswerRun, useSendMessage } = await import("../use-mutations.ts");
 await i18nReady;
 
-const EXCHANGE = "/o/acme/s/spc_a/runs/conversations/run_1";
+const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
 const ELSEWHERE = "/o/acme/s/spc_a/dashboard";
 const run = makeRun({ id: "run_1", spaceId: "spc_a" });
 const launched = {
@@ -29,7 +30,7 @@ const launched = {
   warnings: [],
 };
 
-describe("a run launched from an exchange", () => {
+describe("a run launched from a run's page", () => {
   const { mount, spies } = inAcme(container);
 
   it.each(["Répondre", "Envoyer"])(
@@ -49,10 +50,10 @@ describe("a run launched from an exchange", () => {
         let here = "";
         function Probe() {
           go = useNavigate();
-          const { pathname, search } = useLocation();
-          here = pathname + search;
+          const { pathname, hash } = useLocation();
+          here = `${useNavigationType()} ${pathname}${hash}`;
           const reply = useAnswerRun(run, { onSettle: () => {} });
-          const { send } = useSendMessage(run, { onSent: () => {} });
+          const { send } = useSendMessage(run, "message", { onSent: () => {} });
           return (
             <>
               <button onClick={() => reply.launch({ skipped: true }, "spc_a")}>Répondre</button>
@@ -60,8 +61,12 @@ describe("a run launched from an exchange", () => {
             </>
           );
         }
-        location.pathname = EXCHANGE;
-        const page = await mount(<Probe />, [testSpace("spc_a", ["runs:read"])], EXCHANGE);
+        location.pathname = PAGE;
+        const page = await mount(
+          <Probe />,
+          [testSpace("spc_a", ["runs:read", "agents:read"])],
+          PAGE,
+        );
         await page.press(label);
         if (leaves) {
           location.pathname = ELSEWHERE;
@@ -69,7 +74,13 @@ describe("a run launched from an exchange", () => {
         }
         answer();
         await page.settle();
-        expect(here).toBe(leaves ? ELSEWHERE : `${EXCHANGE}?message=run_2`);
+        const next = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2#journal";
+        expect(here).toBe(leaves ? `PUSH ${ELSEWHERE}` : `REPLACE ${next}`);
+        // Its page opens drawn.
+        const { queryClient } = page;
+        expect(queryClient.getQueryData(runKeys.detail("org_1", "spc_a", "run_2"))).toEqual(
+          launched,
+        );
       }
     },
   );

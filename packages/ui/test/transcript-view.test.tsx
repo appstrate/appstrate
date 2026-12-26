@@ -13,8 +13,8 @@ import {
 import { StepRow } from "../src/transcript/step-row.tsx";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
-import { scrollPlan } from "../src/transcript/transcript-scroll.ts";
-import { TranscriptView } from "../src/transcript/transcript-view.tsx";
+import { TranscriptScrollContext } from "../src/transcript/transcript-scroll.ts";
+import { TranscriptBlocks } from "../src/transcript/transcript-view.tsx";
 
 const entries: PublicTranscriptEntry[] = [
   {
@@ -94,27 +94,28 @@ describe("StepRow", () => {
   });
 });
 
-function render(props: Partial<Parameters<typeof TranscriptView>[0]> = {}, fold = true) {
+function render(props: Partial<Parameters<typeof TranscriptBlocks>[0]> = {}, fold = true) {
   const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold });
   return renderToStaticMarkup(
     <TranscriptTextContext value={{ t, locale: "en" }}>
-      <TranscriptView
+      <TranscriptBlocks
         blocks={blocks}
         open={{}}
         onOpenChange={() => {}}
         running={false}
-        aria-label="Journal"
         {...props}
       />
     </TranscriptTextContext>,
   );
 }
 
-describe("TranscriptView", () => {
+describe("TranscriptBlocks", () => {
   it("draws messages, a failed activity, a folded group of system steps and an error", () => {
     const html = render();
-    expect(html).toContain('role="log"');
-    expect(html).toContain("Summarize");
+    expect(html).toContain("transcript.role.user");
+    // What the run was given to read is folded.
+    expect(html).not.toContain("Summarize");
+    expect(render({ open: { "1": true } })).toContain("Summarize");
     expect(html).toContain("Done.");
     expect(html).toContain("tool.actions.done:1");
     expect(html).toContain("tool.reads.failed:1");
@@ -129,7 +130,7 @@ describe("TranscriptView", () => {
     const html = render({ focusEntryId: "5" });
     expect(html).toContain("hello");
     expect(html).toContain('data-entry-id="5"');
-    expect(html).toContain("bg-accent/60");
+    expect(html.split('aria-current="true"')).toHaveLength(2);
   });
 
   it("draws a reply to an agent under what was asked, or says it was passed", () => {
@@ -138,7 +139,7 @@ describe("TranscriptView", () => {
       const parts = [{ ...part, questions: [{ question: "Quelle période ?" }], reply }];
       const said = { id: "1", turn_id: "trn_1", kind: "message", role: "user", parts } as const;
       const items = transcriptItems([said], [], { running: false });
-      return render({ blocks: transcriptBlocks(items, { fold: true }) });
+      return render({ blocks: transcriptBlocks(items, { fold: true }), open: { "1": true } });
     };
     const answered = view({ answers: [{ choices: ["Mois"] }] });
     expect(answered).toContain("transcript.question.answerTo");
@@ -171,13 +172,7 @@ describe("TranscriptView", () => {
     const blocks = transcriptBlocks(transcriptItems(told, [], { running: false }), { fold: true });
     const view = (markdown?: (text: string) => React.ReactNode) => {
       const log = (
-        <TranscriptView
-          blocks={blocks}
-          open={{}}
-          onOpenChange={() => {}}
-          running={false}
-          aria-label="Journal"
-        />
+        <TranscriptBlocks blocks={blocks} open={{}} onOpenChange={() => {}} running={false} />
       );
       return renderToStaticMarkup(
         <TranscriptTextContext value={{ t, locale: "en" }}>
@@ -225,12 +220,11 @@ describe("TranscriptView", () => {
       return renderToStaticMarkup(
         <TranscriptTextContext value={{ t, locale: "en" }}>
           <TranscriptMarkdownContext value={(text) => <div data-markdown="">{text}</div>}>
-            <TranscriptView
+            <TranscriptBlocks
               blocks={blocks}
               open={Object.fromEntries(blocks.map((block) => [block.id, true]))}
               onOpenChange={() => {}}
               running={false}
-              aria-label="Journal"
             />
           </TranscriptMarkdownContext>
         </TranscriptTextContext>,
@@ -286,13 +280,7 @@ describe("TranscriptView", () => {
     });
     const view = (open: Record<string, boolean>, markdown?: (text: string) => React.ReactNode) => {
       const log = (
-        <TranscriptView
-          blocks={blocks}
-          open={open}
-          onOpenChange={() => {}}
-          running={false}
-          aria-label="Journal"
-        />
+        <TranscriptBlocks blocks={blocks} open={open} onOpenChange={() => {}} running={false} />
       );
       return renderToStaticMarkup(
         <TranscriptTextContext value={{ t, locale: "en" }}>
@@ -324,53 +312,37 @@ describe("TranscriptView", () => {
   });
 });
 
-describe("scrollPlan", () => {
-  const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold: true });
-  const none = { positionedOn: null, followTail: false };
-  const anchor = (id: string) => ({
-    to: "anchor" as const,
-    index: blockIndexOfEntry(blocks, id),
+describe("a long transcript, scrolled by what holds it", () => {
+  const long = Array.from({ length: 5000 }, (_, index): PublicTranscriptEntry => ({
+    id: String(index + 1),
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "text", content: `Line ${index + 1}` }],
+  }));
+  const blocks = transcriptBlocks(transcriptItems(long, [], { running: false }), { fold: true });
+  const mounted = (focusEntryId?: string) =>
+    renderToStaticMarkup(
+      <TranscriptTextContext value={{ t, locale: "en" }}>
+        <TranscriptScrollContext value={{ element: null }}>
+          <TranscriptBlocks
+            blocks={blocks}
+            open={{}}
+            onOpenChange={() => {}}
+            running={false}
+            focusEntryId={focusEntryId}
+          />
+        </TranscriptScrollContext>
+      </TranscriptTextContext>,
+    ).match(/data-entry-id="\d+"/g)!;
+
+  it("mounts the lines near the screen alone", () => {
+    expect(mounted().length).toBeLessThan(60);
   });
 
-  it("goes to the entry a link names, wherever the page it came with put it", () => {
-    expect(scrollPlan({ blocks, anchorEntryId: "7", ...none })).toEqual({
-      move: anchor("7"),
-      positionedOn: "7",
-    });
-    // Blocks of the first page only: the entry is not held, nothing moves yet.
-    expect(scrollPlan({ blocks: blocks.slice(0, 1), anchorEntryId: "7", ...none })).toEqual({
-      move: null,
-      positionedOn: null,
-    });
-  });
-
-  it("positions once per link, and again when the link changes", () => {
-    expect(
-      scrollPlan({ blocks, anchorEntryId: "7", positionedOn: "7", followTail: false }).move,
-    ).toBeNull();
-    expect(
-      scrollPlan({ blocks, anchorEntryId: "1", positionedOn: "7", followTail: false }).move,
-    ).toEqual(anchor("1"));
-  });
-
-  it("forgets the link once none is followed, so following it again repositions", () => {
-    const left = scrollPlan({ blocks, anchorEntryId: null, positionedOn: "7", followTail: false });
-    expect(left).toEqual({ move: null, positionedOn: null });
-    expect(scrollPlan({ blocks, anchorEntryId: "7", ...left, followTail: false }).move).toEqual(
-      anchor("7"),
-    );
-  });
-
-  it("follows the tail only when no link is waiting to be positioned", () => {
-    expect(
-      scrollPlan({ blocks, anchorEntryId: null, positionedOn: null, followTail: true }).move,
-    ).toEqual({ to: "tail" });
-    expect(
-      scrollPlan({ blocks, anchorEntryId: "7", positionedOn: null, followTail: true }).move,
-    ).toEqual(anchor("7"));
-    expect(
-      scrollPlan({ blocks: [], anchorEntryId: null, ...none, followTail: true }).move,
-    ).toBeNull();
+  it("mounts the line a link names, wherever it is", () => {
+    expect(mounted("2501")).toHaveLength(mounted().length + 1);
+    expect(mounted("2501")).toContain('data-entry-id="2501"');
   });
 });
 
@@ -411,7 +383,7 @@ describe("a run with external tools", () => {
   ) =>
     renderToStaticMarkup(
       <TranscriptTextContext value={{ t, locale: "en" }}>
-        <TranscriptView
+        <TranscriptBlocks
           blocks={transcriptBlocks(
             transcriptItems([entry].flat(), [], { running, handsOver: !running }),
             { fold: true },
@@ -420,7 +392,6 @@ describe("a run with external tools", () => {
           onOpenChange={() => {}}
           running={running}
           externalTool={facts && (() => facts)}
-          aria-label="Journal"
         />
       </TranscriptTextContext>,
     );

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext } from "react";
 import { ScrollTextIcon } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import {
@@ -11,16 +10,15 @@ import {
   ActivityLine,
   ActivityTrigger,
 } from "./activity-line.tsx";
-import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
+import { PartView } from "./message-block.tsx";
 import type { MessageItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 /**
- * A run's system instructions: one folded line at the top of its transcript, opening to their
- * text, markdown through the host's renderer when it provides one. The platform's launch message
- * joins them when it is all the run was told (`MessageItem.launchEntryId`).
+ * What a run was given to read, its system instructions or a user-role message: one folded line
+ * each, which is no part of the exchange a person reads.
  */
-export function SystemInstructionsBlock({
+export function InstructionsBlock({
   item,
   open,
   onOpenChange,
@@ -30,19 +28,23 @@ export function SystemInstructionsBlock({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranscriptText();
-  const markdown = useContext(TranscriptMarkdownContext);
-  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("\n\n");
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <ActivityLine lead={<ScrollTextIcon aria-hidden />}>
         <CollapsibleTrigger render={<ActivityTrigger />}>
-          <ActivityLabel>{t("transcript.system.label")}</ActivityLabel>
+          <ActivityLabel>
+            {t(item.role === "system" ? "transcript.system.label" : "transcript.role.user")}
+          </ActivityLabel>
           <ActivityChevron />
         </CollapsibleTrigger>
       </ActivityLine>
       <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
-        <div className={`${ACTIVITY_DETAIL_CLASS} text-muted-foreground text-sm`}>
-          {markdown ? markdown(text) : <p className="break-words whitespace-pre-wrap">{text}</p>}
+        <div
+          className={`${ACTIVITY_DETAIL_CLASS} text-muted-foreground flex flex-col gap-2 text-sm`}
+        >
+          {item.parts.map((part, index) => (
+            <PartView key={index} part={part} />
+          ))}
         </div>
       </CollapsibleContent>
     </Collapsible>

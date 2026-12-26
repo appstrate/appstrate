@@ -497,7 +497,7 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
     total.
   - A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté »
     links to that one); a phone's header keeps the last segment alone, so « Lancé par » stands
-    beside the title there. A message's « Conversation » link (`RunConversationLink`) stands there
+    beside the title there. A chat message's link to the chat (`RunChatLink`) stands there
     at every width. « Relancer » is refused before the press,
     with its reason, when the server is sure to refuse the turn (`turnReplayRefusal`).
   - **A run served by another model than the one chosen** is told after the launch, never as a band
@@ -904,43 +904,52 @@ picks a model uses this component.
   - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`; `everyRun`
     for a read that counts runs and draws none). The line shows the message the API chose, and says
     of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`) and, from two
-    messages on, their number (`MessagesPill`). From the first message on it opens the
-    conversation's page, or the chat for a message of it, unfolds nothing and does not count its
-    sub-runs (`isConversationLine`, `useRunLineLink`: a list's line goes through it, a link that
-    names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
+    runs on, their number (`ExchangePill`: « 2 messages » for an agent made to be talked to,
+    « 2 runs » for any other). From the first run on it unfolds nothing and does not count its
+    sub-runs (`isConversationLine`). It opens that run's page, or the chat for a message of it
+    (`useRunLineLink`: a list's line goes through it, a link that names one run keeps
+    `useRunPageLink`): on the Journal for an agent made to be talked to and for a run that waits for
+    an answer, on the overview otherwise. « Mode » (« Tâches », « Conversations ») is another
     filter than « Type » (agent, inline).
   - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
-    a `MessagesPill`; both share their drawing (`RunCountPill`). An inline run has a name and no
+    an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
     number.
     Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
     nothing is recorded; a sub-run unfolded under its parent leaves it blank.
-  - A row that opens a run which continues another (a sub-run under its parent, a run of « Arbre
-    d’exécution ») carries « Conversation » (`RunConversationLink`), a link of its own over the row's;
-    a line that already opens the conversation never does. `RunLine` is the one line that ties a run
-    to another page.
-- **A conversation's page** (`pages/run-conversation.tsx`): drawn as the chat's exchange and never as
-  a second one: the thread's column (`THREAD_WIDTH_CLASS`), one article per run, 32px apart.
-  - The person's side is `UserTurn`: files, then `UserBubble`. A question past its retention or never
-    recorded is said in words in its place; one the reader's role does not show, once, on the first
-    message. A run opened by an answer shows it there (`GivenAnswer`), who gave it underneath.
+  - `RunLine` is the one line that ties a run to another page.
+- **A run's Journal** (`run-detail/run-execution-view.tsx`) is the thread of its exchange
+  (`run-thread/run-thread.tsx`): the runs it continues, then it, then « Suite dans le run #66 » for
+  each run that continues it. It is drawn as the chat's exchange and never as a second one: the
+  thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart. A run alone is one part.
+  - The person's side is `UserTurn`: files, then `UserBubble`. It holds what a person said and nothing
+    else: the value of the message field its agent names (`runSaid`, whatever the type), an
+    inline run's prompt. The input of a task is on its overview. One past its retention is said in words
+    in its place; one the reader's role does not show, once, on the first part.
   - Under it the run's line, muted, breaking between two figures: status, « Run #42 » (the one link to
-    the run's page), duration, tools, cost with its sub-runs'. Then the work, folded, and the answer
-    (`RunWork`), on the column's edge without an icon as in the chat, the output, the files, and a
-    failure as an `Alert` where the answer would be, said once.
-  - A gap is a rule across the column with its words in the middle, above the message that follows it.
-  - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble. It
-    replaces `?message=`, so Back leaves the page; the message chosen stands where the other was, the
-    focus on the switch. A branch too short to scroll that far stands at the page's end.
-  - The page stands at the message its address names, else at its end; the reader's own scroll takes
-    over (`useThreadScroll`). Until a message comes near the screen its run's line is drawn over a
+    that run, absent on the page's own), duration, tools, cost with its sub-runs'. A run alone has none.
+    Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
+    chat, the output, the files, and a failure as an `Alert` where the answer would be, said once.
+  - What the platform wrote to the agent (its instructions, the launch message) is one folded line each
+    (`InstructionsBlock`), on the page's own run alone.
+  - **A question** (`run-question.tsx`) is one card where the agent asked it, in its turn:
+    `pendingQuestion` says which of its cases the reader is in, the form (`QuestionForm` of
+    `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once answered the
+    same card holds the answer and who gave it, and the next part says nothing of it; when the run that
+    asked is not on the page, the next part opens on the answer. Settled elsewhere, it says what was
+    being written was not sent, and shows it. On the other tabs « Répondre » in the header leads to it.
+  - A gap is a rule across the column with its words in the middle, above the part that follows it.
+  - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble, or
+    in the head of the card for an answer. It replaces the address, so Back leaves the page; the version
+    chosen stands where the other was, the focus on the switch.
+  - The thread stands at the entry its address names, else at its end when its run goes on or waits for
+    an answer, else at the head of its run; the reader's own scroll takes over (`createThreadScroll`,
+    the one controller of its scroll). Until a part comes near the screen its run's line is drawn over a
     skeleton.
+  - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
+    the thread, which stays under them.
+  - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
+    with an exchange of theirs. The page then moves to the new run: what is drawn stays.
   - A table or a code block wider than the column scrolls in its own box.
-  - Its end (`ExchangeEnd`) is one block: the question that waits, else the box where the reader goes on
-    with an exchange of theirs (`MessageBox`), else the way to the chat that launched the run.
-- **A question that waits** (`components/agent-question/agent-question.tsx`) is one card, on the run's
-  page and at the end of its conversation: `pendingQuestion` says which of its cases the reader is in,
-  the form (`QuestionForm` of `packages/ui`) or a sentence and at most one way on. « Abandonner » is
-  confirmed. Settled elsewhere, it says what was being written was not sent, and shows it.
 
 ### Model configurations
 
@@ -1431,8 +1440,9 @@ Check this table before writing one of these again. Paths without a prefix are i
   typed text (it owns its text from mount, push new text by remounting with a `key`),
   `DraftDiffView` for a diff.
 - **Read-only data**: `JsonView` (collapsible tree with copy), `Markdown`
-  (`components/markdown.tsx`, lazy), `TranscriptView` (`@appstrate/ui/transcript/transcript-view`)
-  for a run's journal: plain props over transcript blocks, virtualised, its words read from
+  (`components/markdown.tsx`, lazy), `TranscriptBlocks` (`@appstrate/ui/transcript/transcript-view`)
+  for a run's transcript: plain props over transcript blocks, only those near the screen mounted once
+  there are many (`TranscriptScrollContext` names what scrolls), its words read from
   `TranscriptTextContext` (the `chat` namespace's `tool.*` and `transcript.*` keys).
 
 ## 13. Chat

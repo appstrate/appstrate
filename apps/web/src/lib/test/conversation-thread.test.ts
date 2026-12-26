@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The branch a conversation's page shows, with its gaps and its choices. */
+/** What a run's thread shows of its exchange, with its gaps and its choices; where a branch ends. */
 
 import { describe, expect, it } from "bun:test";
-import { conversationThread } from "../conversation-thread.ts";
+import { conversationThread, newestOfBranch } from "../conversation-thread.ts";
 
 /**
  * Messages as text, oldest first: `a` opened the conversation, `b<a` continues `a`, `c<` continues
@@ -26,7 +26,7 @@ const rows = (text: string) =>
 const GAP = { deleted: "-", unreadable: "?" };
 
 /** `a b(b c) -d`: `b` competes with `c`; a message was deleted above `d` (`?`: is unreadable). */
-const shown = (text: string, target: string | null = null) =>
+const shown = (text: string, target: string) =>
   conversationThread(rows(text), target)
     .map(({ message, gap, choices }) => {
       const ids = choices.map((choice) => choice.id);
@@ -34,39 +34,32 @@ const shown = (text: string, target: string | null = null) =>
     })
     .join(" ");
 
-const CASES: [name: string, messages: string, target: string | null, shown: string][] = [
-  ["nothing for no message", "", null, ""],
-  ["one message", "a", null, "a"],
-  ["a chain, on its latest message", "a b<a c<b", null, "a b c"],
-  ["a chain whole, whichever message is named", "a b<a c<b", "a", "a b c"],
-  ["the latest message for an unknown one", "a b<a c<a", "gone", "a c(b c)"],
+const CASES: [name: string, messages: string, target: string, shown: string][] = [
+  ["nothing for a message it has not", "a b<a", "gone", ""],
+  ["one message", "a", "a", "a"],
+  ["a chain, up to the message named", "a b<a c<b", "c", "a b c"],
+  ["nothing of what continues the message named", "a b<a c<b", "a", "a"],
 
-  ["a fork, on the most recent side", "a b<a c<a d<b", null, "a b(b c) d"],
-  ["a fork, on the side named", "a b<a c<a d<b", "c", "a c(b c)"],
-  ["a fork from above, down its most recent side", "a b<a c<a d<b", "a", "a c(b c)"],
-  ["two forks in a row", "a b<a c<a d<c e<c", null, "a c(b c) e(d e)"],
-  ["two forks in a row, on the first side of each", "a b<a c<a d<c e<c", "d", "a c(b c) d(d e)"],
+  ["a fork, on the side named", "a b<a c<a d<b", "d", "a b(b c) d"],
+  ["the other side of it", "a b<a c<a d<b", "c", "a c(b c)"],
+  ["two forks in a row", "a b<a c<a d<c e<c", "e", "a c(b c) e(d e)"],
   ["three answers to one message", "a b<a c<a d<a", "c", "a c(b c d)"],
 
-  ["the opener deleted", "b< c<b", null, "-b c"],
+  ["the opener deleted", "b< c<b", "c", "-b c"],
   // Nothing says any more that both continued the opener: the second follows the first.
-  ["the opener of a fork deleted", "b< c<", null, "-b -c"],
-  ["a middle message deleted", "a c< d<c", null, "a -c d"],
-  ["a message deleted on one side of a fork", "a b<a c<a d<", null, "a c(b c) -d"],
-  ["two messages deleted", "a c< e<", null, "a -c -e"],
+  ["the opener of a fork deleted", "b< c<", "c", "-b -c"],
+  ["a middle message deleted", "a c< d<c", "d", "a -c d"],
+  ["a message deleted on one side of a fork", "a b<a c<a d<", "d", "a c(b c) -d"],
+  ["two messages deleted", "a c< e<", "e", "a -c -e"],
 
-  ["the opener unreadable", "b<a c<b", null, "?b c"],
-  ["the opener of a fork unreadable", "b<a c<a", null, "?c(b c)"],
-  ["the opener of a fork unreadable, on the side named", "b<a c<a", "b", "?b(b c)"],
-  ["the earliest readable message continuing another", "c<b d<c", null, "?c d"],
-  ["a middle message unreadable", "a c<x d<c", null, "a ?c d"],
-  ["two messages that continue the same unreadable one", "a c<x d<x", null, "a ?d(c d)"],
+  ["the opener unreadable", "b<a c<b", "c", "?b c"],
+  ["the opener of a fork unreadable", "b<a c<a", "c", "?c(b c)"],
+  ["the earliest readable message continuing another", "c<b d<c", "d", "?c d"],
+  ["a middle message unreadable", "a c<x d<c", "d", "a ?c d"],
+  ["two messages that continue the same unreadable one", "a c<x d<x", "d", "a ?d(c d)"],
   ["the same, the second one later", "a c<x d<c e<x", "d", "a ?c(c e) d"],
-  ["two unreadable messages in a row", "a c<x e<y", null, "a ?c ?e"],
-  ["a message that competes with one under a gap", "a c<x d<a", null, "a d(c d)"],
-
-  ["a new message that continues the leaf", "a b<a c<b", "b", "a b c"],
-  ["a new message that continues an earlier one", "a b<a c<b d<a", "c", "a b(b d) c"],
+  ["two unreadable messages in a row", "a c<x e<y", "e", "a ?c ?e"],
+  ["a message that competes with one under a gap", "a c<x d<a", "d", "a d(c d)"],
 ];
 
 describe("conversationThread", () => {
@@ -80,7 +73,7 @@ describe("conversationThread", () => {
     const dated = (text: string, started_at: string | null) =>
       rows(text).map((row) => ({ ...row, started_at }));
     const messages = [...dated("e<", null), ...dated("a d<a c<a", "2026-07-01T10:00:00.000Z")];
-    const turns = conversationThread(messages, null);
+    const turns = conversationThread(messages, "e");
     expect(turns.map(({ message }) => message.id)).toEqual(["a", "c", "e"]);
     expect(turns[1]!.choices.map(({ id }) => id)).toEqual(["d", "c"]);
   });
@@ -108,4 +101,9 @@ describe("conversationThread", () => {
       }
     }
   });
+});
+
+it("ends a branch on its newest message, the most recent side at each fork", () => {
+  const end = (id: string) => newestOfBranch(rows("a b<a c<a d<b e<b"), id)?.id;
+  expect(["a", "b", "c", "d", "gone"].map(end)).toEqual(["c", "e", "c", "d", undefined]);
 });

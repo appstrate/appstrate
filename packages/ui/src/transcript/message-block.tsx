@@ -8,7 +8,6 @@ import {
   FileIcon,
   MessageCircleQuestionIcon,
   PlugIcon,
-  UserIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../cn.ts";
@@ -32,10 +31,16 @@ function AgentAnswer({ part }: { part: Extract<UserPart, { type: "agent_answer" 
   );
 }
 
-function PartView({ part }: { part: UserPart }) {
+/** One part of a message the agent was given, its text drawn as the model's is. */
+export function PartView({ part }: { part: UserPart }) {
+  const markdown = useContext(TranscriptMarkdownContext);
   switch (part.type) {
     case "text":
-      return <p className="break-words whitespace-pre-wrap">{part.content}</p>;
+      return markdown ? (
+        markdown(part.content)
+      ) : (
+        <p className="break-words whitespace-pre-wrap">{part.content}</p>
+      );
     case "file":
       return (
         <span className="text-muted-foreground inline-flex max-w-full items-center gap-1.5 text-xs">
@@ -91,17 +96,16 @@ function Said({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /**
- * A text a user or the model wrote: its text and files, under who wrote it. The model's text is
- * markdown, drawn by the host's renderer when it provides one (`transcript-markdown.ts`).
+ * A text the model wrote, under who wrote it: markdown, drawn by the host's renderer when it
+ * provides one (`transcript-markdown.ts`).
  */
 export function MessageText({ item }: { item: MessageItem }) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
+  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
   return (
-    <Said label={t(`transcript.role.${item.role}`)}>
-      {item.role === "assistant" && markdown
-        ? markdown(item.parts.map((part) => (part.type === "text" ? part.content : "")).join(""))
-        : item.parts.map((part, index) => <PartView key={index} part={part} />)}
+    <Said label={t("transcript.role.assistant")}>
+      {markdown ? markdown(text) : <p className="break-words whitespace-pre-wrap">{text}</p>}
     </Said>
   );
 }
@@ -109,7 +113,7 @@ export function MessageText({ item }: { item: MessageItem }) {
 /** {@link MessageText} after the icon of who wrote it. */
 export function MessageBlock({ item }: { item: MessageItem }) {
   return (
-    <TextBlock icon={item.role === "user" ? UserIcon : BotIcon}>
+    <TextBlock icon={BotIcon}>
       <MessageText item={item} />
     </TextBlock>
   );

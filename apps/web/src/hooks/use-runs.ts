@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  queryOptions,
-  useQueries,
-  useQuery,
-  useQueryClient,
-  type InfiniteData,
-} from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client } from "../api/client";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
@@ -29,13 +23,12 @@ function runDetailQuery(orgId: string | null, spaceId: string | null, runId: str
   });
 }
 
-/** Those of the current space's runs `runIds` that are read, each in the entry {@link useRun} keeps. */
-export function useRunsRead(runIds: readonly string[]): EnrichedRun[] {
+/** Reads the current space's run `runId`, for its page to open drawn; a failure is that page's to say. */
+export function usePrefetchRun() {
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  return useQueries({
-    queries: runIds.map((runId) => runDetailQuery(orgId, spaceId, runId)),
-  }).flatMap(({ data }) => data ?? []);
+  const qc = useQueryClient();
+  return (runId: string) => qc.prefetchQuery(runDetailQuery(orgId, spaceId, runId));
 }
 
 /** `inSpace`: the run's own space, when the page is not in it (a conversation's run). */

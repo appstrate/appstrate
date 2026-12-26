@@ -1,146 +1,153 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The question a run ended on, after its exchange or above its own page: the form for who answers
- * it; the questions, and whom they wait for, for anyone else; on its own page, the answer it got.
- */
-
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { X } from "lucide-react";
 import { useStore } from "zustand";
-import type { AskedQuestion, QuestionAnswer } from "@appstrate/core/question";
+import type { AskedQuestion, QuestionAnswer, QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { GivenAnswer, QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useAnswerOf } from "../../hooks/use-given-answer";
 import { useAbandonRun, useAnswerRun, type SettleState } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
-import { useRun } from "../../hooks/use-runs";
-import { useConversationPageLink } from "../../hooks/use-run-page-href";
-import { useTranscriptWords } from "../../hooks/use-run-transcript";
+import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useChatPath } from "../../hooks/use-scope";
 import { errorMessage } from "../../lib/mutation-error";
 import { pendingQuestion, type PendingQuestion } from "../../lib/pending-question";
+import { threadQuestionId } from "../../lib/thread-scroll";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { ConfirmModal } from "../confirm-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { SkeletonLine } from "../skeleton-line";
-
-interface Unsent {
-  questions: readonly AskedQuestion[];
-  answers: readonly QuestionAnswer[];
-}
+import { useAnswerDraft } from "./thread-drafts";
 
 const NO_DRAFTS: readonly QuestionAnswer[] = [];
 
-/** What `drafts` answer to the questions of `run`; `null` when nothing is written. */
-function unsentOf(run: EnrichedRun, drafts = NO_DRAFTS): Unsent | null {
-  const questions = run.question?.asked?.questions;
-  const answers = questions && answersOf(questions, drafts);
-  return answers ? { questions, answers } : null;
-}
-
-/** `run`: the run's detail, `undefined` until it is read; what is being written outlives a new one. */
-export function AgentQuestion({
-  run,
-  className,
+/**
+ * The question run `run` asks, in its agent's turn: the form for who answers it, or whom it waits for;
+ * once it is settled, what was answered, and by whom.
+ */
+export function RunQuestion({
+  run: { id: runId, answered: isAnswered },
+  read: run,
+  questions,
+  next,
+  versions,
+  takesFocus,
 }: {
-  run: EnrichedRun | undefined;
-  className?: string;
+  run: MessageRun;
+  /** The run's detail, `undefined` until it is read. */
+  read: EnrichedRun | undefined;
+  /** As its call asks them, or as the run keeps them. */
+  questions: readonly AskedQuestion[];
+  /** The run its answer opens, when it is drawn under it. */
+  next: MessageRun | undefined;
+  /** The other answers it was given. */
+  versions?: ReactNode;
+  /** The reader came to answer it. */
+  takesFocus: boolean;
 }) {
-  const words = useTranscriptWords();
+  const { t } = useTranslation("agents");
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  const pending = run ? pendingQuestion(run, viewerId) : null;
-  const asked = run?.question?.asked?.questions;
+  const [{ drafts = NO_DRAFTS, sent }, write] = useAnswerDraft(runId);
+  const settle = (state: SettleState) =>
+    write((draft) => ({
+      ...draft,
+      sent: state === "refused" ? undefined : { ...draft.sent, taken: state === "taken" },
+    }));
 
-  // What is written for each run's question: another version of the message hides its form, which
-  // comes back as it was.
-  const [drafts, setDrafts] = useState<Record<string, readonly QuestionAnswer[]>>({});
-  // Whether what settles it from here is on its way, or taken.
-  const [sent, setSent] = useState<Record<string, boolean>>({});
-  // The run last written for. Settled elsewhere, its form goes for good: what was written in it is
-  // said, and shown, not to have left.
-  const [writtenFor, setWrittenFor] = useState<string>();
-  const { data: written, isPlaceholderData } = useRun(writtenFor);
-  const unsent =
-    written && !isPlaceholderData && !written.question?.awaiting && !sent[written.id]
-      ? unsentOf(written, drafts[written.id])
-      : null;
-  const settle = (runId: string) => (state: SettleState) =>
-    setSent((held) => ({ ...held, [runId]: state !== "refused" }));
+  const answered = isAnswered || !!(sent?.taken && sent.reply);
+  const pending = run && !answered ? pendingQuestion(run, viewerId) : null;
+  // Settled elsewhere, its form goes for good: what was written in it is said not to have left.
+  const unsent = run && !run.question?.awaiting && !sent ? answersOf(questions, drafts) : null;
 
   // The control that held the focus goes away with the question.
-  const place = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLElement>(null);
   const waits = pending !== null;
   const waited = useRef(waits);
+  const takeFocus = useEffectEvent(() => {
+    if (takesFocus) card.current?.focus({ preventScroll: true });
+  });
+  useEffect(() => takeFocus(), []);
   useEffect(() => {
     if (waited.current && !waits && document.activeElement === document.body) {
-      place.current?.focus({ preventScroll: true });
+      card.current?.focus({ preventScroll: true });
     }
     waited.current = waits;
   }, [waits]);
 
+  const count = questions.length || 1;
   return (
-    <TranscriptTextContext value={words}>
-      <div ref={place} tabIndex={-1} className={cn("flex flex-col gap-4 outline-none", className)}>
-        {unsent && <UnsentNotice {...unsent} onClose={() => setWrittenFor(undefined)} />}
-        {run && pending && (
-          <QuestionCard run={run} count={asked?.length ?? 1}>
-            {pending === "answer" && asked ? (
-              <AnswerForm
-                key={run.id}
-                run={run}
-                questions={asked}
-                drafts={drafts[run.id] ?? NO_DRAFTS}
-                onDrafts={(answers) => {
-                  setDrafts((held) => ({ ...held, [run.id]: answers }));
-                  setWrittenFor(run.id);
-                }}
-                onSettle={settle(run.id)}
-              />
-            ) : (
-              <WaitingQuestion run={run} pending={pending} onSettle={settle(run.id)} />
-            )}
-          </QuestionCard>
+    <div className="my-2 flex flex-col gap-4">
+      {unsent && (
+        <UnsentNotice questions={questions} answers={unsent} onClose={() => write(() => ({}))} />
+      )}
+      <QuestionFrame
+        ref={card}
+        id={threadQuestionId(runId)}
+        tabIndex={-1}
+        title={t(waits ? "run.question.title" : "run.question.titleAsked", { count })}
+        heading="h2"
+        actions={versions}
+        data-testid="run-question"
+        className="outline-none"
+      >
+        {run && pending === "answer" ? (
+          <AnswerForm
+            run={run}
+            questions={questions}
+            drafts={drafts}
+            onDrafts={(next) => write((draft) => ({ ...draft, drafts: next }))}
+            onReply={(reply) => write((draft) => ({ ...draft, sent: { reply, taken: false } }))}
+            onSettle={settle}
+          />
+        ) : run && pending ? (
+          <WaitingQuestion run={run} questions={questions} pending={pending} onSettle={settle} />
+        ) : run && answered ? (
+          <GivenReply run={run} questions={questions} next={next} sent={sent?.reply} />
+        ) : (
+          <QuestionAnswers questions={questions} outcome={undefined} />
         )}
-      </div>
-    </TranscriptTextContext>
+      </QuestionFrame>
+    </div>
   );
 }
 
-function QuestionCard({
+/** What was answered: `sent` from here, until the run that opens on it is read. */
+function GivenReply({
   run,
-  count,
-  className,
-  children,
+  questions,
+  next,
+  sent,
 }: {
-  run: Pick<EnrichedRun, "answered">;
-  count: number;
-  className?: string | undefined;
-  children: ReactNode;
+  run: EnrichedRun;
+  questions: readonly AskedQuestion[];
+  next: MessageRun | undefined;
+  sent: QuestionReply | undefined;
 }) {
-  const { t } = useTranslation("agents");
+  const { outcome, by, loading } = useAnswerOf(run, next, sent);
+  if (!outcome) {
+    return loading ? (
+      <SkeletonLine className="w-2/3" />
+    ) : (
+      <QuestionAnswers questions={questions} outcome={undefined} />
+    );
+  }
   return (
-    <QuestionFrame
-      title={t(run.answered ? "run.question.titleAsked" : "run.question.title", { count })}
-      heading="h2"
-      data-testid="agent-question"
-      className={className}
-    >
-      {children}
-    </QuestionFrame>
+    <>
+      <GivenAnswer questions={questions} outcome={outcome} />
+      {by && <p className="text-muted-foreground text-xs">{by}</p>}
+    </>
   );
 }
 
@@ -149,12 +156,14 @@ function AnswerForm({
   questions,
   drafts,
   onDrafts,
+  onReply,
   onSettle,
 }: {
   run: EnrichedRun;
   questions: readonly AskedQuestion[];
   drafts: readonly QuestionAnswer[];
   onDrafts: (drafts: readonly QuestionAnswer[]) => void;
+  onReply: (reply: QuestionReply) => void;
   onSettle: (state: SettleState) => void;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
@@ -170,7 +179,10 @@ function AnswerForm({
         drafts={drafts}
         onDrafts={onDrafts}
         pending={answer.isPending}
-        onReply={(reply) => answer.launch(reply, run.spaceId)}
+        onReply={(reply) => {
+          onReply(reply);
+          answer.launch(reply, run.spaceId);
+        }}
         note={
           <div className="text-muted-foreground flex flex-col gap-1 text-xs">
             <p>{t("chat:question.agentNote")}</p>
@@ -201,10 +213,12 @@ function AnswerForm({
 /** The question, and what its reader may do but answer it here. */
 function WaitingQuestion({
   run,
+  questions,
   pending,
   onSettle,
 }: {
   run: EnrichedRun;
+  questions: readonly AskedQuestion[];
   pending: PendingQuestion;
   onSettle: (state: SettleState) => void;
 }) {
@@ -223,9 +237,7 @@ function WaitingQuestion({
   }[pending];
   return (
     <>
-      {run.question?.asked && (
-        <QuestionAnswers questions={run.question.asked.questions} outcome={undefined} />
-      )}
+      {questions.length > 0 && <QuestionAnswers questions={questions} outcome={undefined} />}
       <p className="text-muted-foreground">{said}</p>
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {pending === "reply" && (
@@ -309,39 +321,15 @@ function AbandonButton({
   );
 }
 
-/** What was answered, on the page of the run that asked, and the way to what came of it. */
-export function AnsweredQuestion({ run, className }: { run: EnrichedRun; className?: string }) {
-  const { t } = useTranslation("agents");
-  const words = useTranscriptWords();
-  const { answering, outcome, by, loading } = useAnswerOf(run);
-  const to = useConversationPageLink();
-  const questions = run.question?.asked?.questions;
-  if (!run.answered || !questions) return null;
-  const href = answering && to(answering);
-  return (
-    <TranscriptTextContext value={words}>
-      <QuestionCard run={run} count={questions.length} className={className}>
-        {loading ? (
-          <SkeletonLine className="w-2/3" />
-        ) : outcome ? (
-          <GivenAnswer questions={questions} outcome={outcome} />
-        ) : (
-          <QuestionAnswers questions={questions} outcome={undefined} />
-        )}
-        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs empty:hidden">
-          {by && <span>{by}</span>}
-          {href && (
-            <Link to={href} className="hover:text-foreground underline">
-              {t("run.question.next")}
-            </Link>
-          )}
-        </div>
-      </QuestionCard>
-    </TranscriptTextContext>
-  );
-}
-
-function UnsentNotice({ questions, answers, onClose }: Unsent & { onClose: () => void }) {
+function UnsentNotice({
+  questions,
+  answers,
+  onClose,
+}: {
+  questions: readonly AskedQuestion[];
+  answers: readonly QuestionAnswer[];
+  onClose: () => void;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   return (
     <Alert

@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import { askedQuestions } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
+import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { RunWork } from "@appstrate/ui/transcript/run-work";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
-import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
 import type { VersionStep } from "@appstrate/ui/transcript/version-step";
 import { VersionSwitch } from "@appstrate/ui/transcript/version-switch";
@@ -22,16 +23,15 @@ import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
 import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
-import { useRunPageHref } from "../../hooks/use-run-page-href";
-import { useRefreshPublishedFiles } from "../../hooks/use-run-transcript";
-import { useRun, useRunsRead } from "../../hooks/use-runs";
-import { threadMessageId } from "../../hooks/use-thread-scroll";
+import { useRunThreadLink } from "../../hooks/use-run-page-href";
+import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import { shownRunNumber } from "../../lib/run-title";
 import { transcriptOutput } from "../../lib/run-transcript-facts";
 import { shownRunStatus } from "../../lib/shown-run-status";
-import { MessageAnswerSkeleton } from "../loading-skeletons";
+import { threadPartId, threadQuestionId } from "../../lib/thread-scroll";
+import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
@@ -40,51 +40,77 @@ import { RunLine } from "../run-line";
 import { RunTotalCost } from "../run-total-cost";
 import { RunsReadError } from "../runs-read-error";
 import { RunStatusBadge } from "../status-badge";
+import { TranscriptReadError } from "../transcript-read-error";
 import { MessageFiles } from "./message-files";
-import { MessageQuestion } from "./message-question";
+import { PersonSide } from "./person-side";
+import { RunQuestion } from "./run-question";
 
-/** The agent's words and its settled activities start on the column's edge, as in the chat. */
-const SLOTS: TranscriptSlots = {
-  text: (item) => <MessageText item={item} />,
-  activity: (_block, waitedOn) => (waitedOn ? undefined : { lead: null }),
-};
+type Turn = ConversationTurn<MessageRun>;
+
+/** What the page's own run adds to its part. */
+export interface CurrentPart {
+  /** The entry the address names. */
+  focusEntryId: string | null;
+  itemActions: (item: TranscriptItem) => ReactNode;
+  /** The reader came to answer its question. */
+  answering: boolean;
+}
+
+/** Goes to the branch the run `to` opens; `from` and `at`: the elements holding the switch, before and after. */
+export type ChooseVersion = (
+  to: string,
+  step: VersionStep,
+  held: { from: string; at: string },
+) => void;
+
+/** Whether `turn` opens on the answer to the question the run above it asked. */
+const answers = (turn: Turn | undefined, above: Turn | undefined) =>
+  !!turn && !turn.gap && above?.message.status === "input_required";
 
 /**
- * One message of a run conversation, which is one run: what was asked, the run's line, what the
- * agent did and answered, what came of it. Its run and its transcript are read once it comes near
- * the screen; until then its line alone is drawn, off the conversation's rows.
+ * One run of a thread: what the person said, the run's line, what the agent did and answered, what
+ * came of it. It is read once it comes near the screen; until then its line alone is drawn, off the
+ * exchange's rows.
  */
-export function ConversationMessage({
-  turn: { message: row, gap, choices },
-  first,
+export function ThreadPart({
+  turn,
+  above,
+  below,
+  alone,
+  current,
   following,
+  scroller,
   onChoose,
 }: {
-  turn: ConversationTurn<MessageRun>;
-  /** The first message shown: what holds for every message is said on it alone. */
-  first: boolean;
-  /** The ids of the messages that continue this one, whichever branch is shown. */
-  following: readonly string[];
-  onChoose: (messageId: string, step: VersionStep) => void;
+  turn: Turn;
+  above: Turn | undefined;
+  below: Turn | undefined;
+  /** It is the whole thread: the page says of its run what its line would. */
+  alone: boolean;
+  /** Set on the page's own run. */
+  current: CurrentPart | undefined;
+  /** The runs that continue it, shown or not; `undefined` until they are known. */
+  following: readonly MessageRun[] | undefined;
+  scroller: HTMLElement | null;
+  onChoose: ChooseVersion;
 }) {
   const { t } = useTranslation("agents");
+  const { message: row, gap } = turn;
   const ref = useRef<HTMLElement>(null);
-  const near = useNearScreen(ref);
+  const near = useNearScreen(ref, scroller, !!current);
   const query = useRun(near ? row.id : undefined);
   // A list's row may stand in for the run, without what was asked.
   const read = query.isPlaceholderData ? undefined : query.data;
   const run = read ?? row;
 
-  const over = isTerminalRunStatus(run.status);
-  const refreshFiles = useRefreshPublishedFiles(row.id, row.spaceId);
   const work = useRunWork({
     runId: row.id,
     spaceId: row.spaceId,
     read: near,
     status: run.status,
     error: run.error,
-    goes: !over,
-    onFilesPublished: over ? undefined : refreshFiles,
+    goes: !isTerminalRunStatus(run.status),
+    whole: !!current,
   });
   const { entries, status: reading } = work.reading;
 
@@ -96,19 +122,18 @@ export function ConversationMessage({
     isFailedRunStatus(run.status) &&
     reading === "ready" &&
     closing?.kind === "step" &&
-    closing.step.type === "error";
-  // The answer the run opens on is said on the person's side.
-  const answer = openingAnswer(work.items);
+    closing.step.type === "error" &&
+    closing.entryId !== current?.focusEntryId;
+  // An answer is said on the card of its question, or on the person's side.
   const blocks = (saidTwice ? work.blocks.slice(0, -1) : work.blocks).filter(
     (block) => !(block.kind === "client_result" && block.answer),
   );
+  const onCard = answers(turn, above);
 
-  // Whether a message brings the results of external tools is only on its run.
-  const handedOver = work.items.some(
-    (item) => item.kind === "tool" && item.client && item.state === "handed_over",
-  );
-  const turns = useRunsRead(handedOver ? following : []);
-  const externalTool = useExternalToolFacts(run, { turns, total: following.length });
+  const externalTool = useExternalToolFacts(run, {
+    turns: following ?? [],
+    total: following?.length,
+  });
 
   const counts = read?.file_counts;
   const files = useFiles({
@@ -117,57 +142,91 @@ export function ConversationMessage({
     enabled: !!counts && counts.input + counts.output > 0,
   });
 
+  /** Between the versions of `of`, on what `held` names in the thread. */
+  const versions = ({ message, choices }: Turn, held: (runId: string) => string) =>
+    choices.length > 1 && (
+      <VersionSwitch
+        ids={choices.map(({ id }) => id)}
+        shown={message.id}
+        labels={{
+          previous: t("run.thread.previousBranch"),
+          next: t("run.thread.nextBranch"),
+          position: (at, total) => t("run.thread.branchPosition", { at, total }),
+        }}
+        onShow={(id, step) => onChoose(id, step, { from: held(message.id), at: held(id) })}
+      />
+    );
+
+  const question = (call?: ToolCallItem) => (
+    <RunQuestion
+      run={row}
+      read={read}
+      questions={read?.question?.asked?.questions ?? askedQuestions(call?.arguments)}
+      next={below?.message}
+      versions={below && answers(below, turn) && versions(below, () => threadQuestionId(row.id))}
+      takesFocus={!!current?.answering}
+    />
+  );
+  // The agent's words and its settled activities start on the column's edge, as in the chat.
+  const slots: TranscriptSlots = {
+    text: (item) => <MessageText item={item} />,
+    activity: (_block, waitedOn) => (waitedOn ? undefined : { lead: null }),
+    question,
+  };
+  const asksInWork = blocks.some(
+    (block) => block.kind === "tool" && block.question && block.state !== "error",
+  );
+  const asks = run.status === "input_required" && !asksInWork && reading !== "loading";
+
   return (
-    <article ref={ref} id={threadMessageId(row.id)} className="flex flex-col gap-1">
+    <article ref={ref} id={threadPartId(row.id)} className="flex flex-col gap-1">
       {gap && (
         <p className="text-muted-foreground before:bg-border after:bg-border mb-3 flex items-center gap-3 text-xs before:h-px before:flex-1 after:h-px after:flex-1">
-          {t(gap === "deleted" ? "run.conversation.gapDeleted" : "run.conversation.gapUnreadable")}
+          {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </p>
       )}
-      <UserTurn>
+      <UserTurn className="empty:hidden">
         {read ? (
-          <MessageQuestion
+          <PersonSide
             run={read}
-            answer={answer}
-            answerUnread={read.previous_response_id !== null && reading === "loading" && !answer}
+            answer={onCard ? undefined : openingAnswer(work.items)}
             files={files}
-            saysRefusal={first}
-          />
-        ) : query.error ? (
-          <RunsReadError
-            message={t("run.conversation.messageError")}
-            error={query.error}
-            retry={() => void query.refetch()}
+            saysRefusal={!above}
           />
         ) : (
-          <UserTurnSkeleton width="w-2/5" />
-        )}
-        {choices.length > 1 && (
-          <div className="mt-1">
-            <VersionSwitch
-              ids={choices.map(({ id }) => id)}
-              shown={row.id}
-              labels={{
-                previous: t("run.conversation.previousBranch"),
-                next: t("run.conversation.nextBranch"),
-                position: (at, total) => t("run.conversation.branchPosition", { at, total }),
-              }}
-              onShow={onChoose}
+          query.error && (
+            <RunsReadError
+              message={t("run.thread.partError")}
+              error={query.error}
+              retry={() => void query.refetch()}
             />
-          </div>
+          )
         )}
+        {!onCard && versions(turn, threadPartId)}
       </UserTurn>
       <AgentTurn>
-        <MessageRunLine run={run} />
+        {!alone && <PartRunLine run={run} linked={!current} />}
         <AgentTurnBody>
           {!near ? (
-            <MessageAnswerSkeleton />
+            <ThreadAnswerSkeleton />
           ) : saidTwice && blocks.length === 0 ? null : (
             <RunWork
               work={{ ...work, blocks }}
-              loading={<MessageAnswerSkeleton />}
+              // Just launched under the one it continues, it has nothing to hold a place for.
+              loading={above && !work.ended ? null : <ThreadAnswerSkeleton />}
+              failure={(partial) => (
+                <TranscriptReadError
+                  error={work.reading.error}
+                  onRetry={work.reading.retry}
+                  retrying={work.reading.retrying}
+                  partial={partial}
+                  compact
+                />
+              )}
               externalTool={externalTool}
-              slots={SLOTS}
+              slots={slots}
+              focusEntryId={current?.focusEntryId}
+              itemActions={current?.itemActions}
               around={(content) => (
                 <RunTranscriptScope run={run} entries={entries}>
                   {content}
@@ -175,10 +234,11 @@ export function ConversationMessage({
               )}
             />
           )}
+          {asks && question()}
         </AgentTurnBody>
         {read && (
           <div className="mt-3 flex flex-col gap-3 empty:hidden">
-            <MessageOutput run={read} entries={entries} />
+            <PartOutput run={read} entries={entries} />
             {read.file_counts.output > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <MessageFiles
@@ -189,7 +249,7 @@ export function ConversationMessage({
                 />
               </div>
             )}
-            {failure !== null && <MessageFailure status={read.status} text={failure} />}
+            {failure !== null && <PartFailure status={read.status} text={failure} />}
           </div>
         )}
       </AgentTurn>
@@ -197,20 +257,23 @@ export function ConversationMessage({
   );
 }
 
-function MessageRunLine({ run }: { run: MessageRun }) {
+function PartRunLine({ run, linked }: { run: MessageRun; linked: boolean }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const href = useRunPageHref(run);
+  const thread = useRunThreadLink();
+  const href = linked ? thread(run) : undefined;
   const number = shownRunNumber(run);
   return (
     <div className="text-muted-foreground mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
       <RunStatusBadge status={shownRunStatus(run)} />
-      {(href || number !== null) && (
+      {href ? (
         <RunLine
           href={href}
           runNumber={number}
           icon={ArrowUpRight}
           label={number === null ? t("chat:run.openPage") : t("run.breadcrumb", { number })}
         />
+      ) : (
+        number !== null && <span>{t("run.breadcrumb", { number })}</span>
       )}
       <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
       {!!run.tool_call_count && (
@@ -222,7 +285,7 @@ function MessageRunLine({ run }: { run: MessageRun }) {
 }
 
 /** The structured output, as the run's Results tab shows it. */
-function MessageOutput({
+function PartOutput({
   run,
   entries,
 }: {
@@ -256,7 +319,7 @@ function failureText(
 }
 
 /** {@link failureText}, where the run's answer would be. */
-function MessageFailure({ status, text }: { status: string; text: string }) {
+function PartFailure({ status, text }: { status: string; text: string }) {
   const { t } = useTranslation("common");
   const failed = isFailedRunStatus(status);
   return (

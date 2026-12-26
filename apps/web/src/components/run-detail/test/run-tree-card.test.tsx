@@ -9,7 +9,7 @@ import type { RunsBelow } from "../../../hooks/use-run-tree.ts";
 import { ApiError } from "../../../api/errors.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
-import { continuing, makeRun, makeSubRuns } from "../../../test/run-fixture.ts";
+import { makeRun, makeSubRuns } from "../../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { RunTreeCard } from "../run-tree-card.tsx";
 
@@ -123,23 +123,6 @@ describe("the execution tree", () => {
     expect(rows[0]).not.toContain("<a ");
     expect(rows[0]).toContain('aria-current="page"');
     expect(rows[1]).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/Recherche"');
-  });
-
-  it("leads from a run that is a message to its conversation, beside the row's own link", () => {
-    const turn = continuing();
-    const below = {
-      ...BELOW,
-      rows: BELOW.rows.map((row) => ({ ...row, run: { ...row.run, ...turn } })),
-    };
-    // The head of the page says it of its own run.
-    const { rows, lines } = card({ of: { ...VEILLE, ...turn }, below });
-    expect(lines[0]).not.toContain("Conversation");
-    expect(lines[1]).toContain("Recherche #118 Conversation");
-    const [own, conversation] = rows[1]!.match(/<a (?!aria-hidden|[^>]*aria-hidden).*?<\/a>/gs)!;
-    expect(own).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/Recherche"');
-    expect(conversation).toContain(
-      'href="/o/acme/s/spc_a/runs/conversations/run_0?message=Recherche"',
-    );
   });
 
   it("puts every run on one axis, red for one that failed or timed out", () => {

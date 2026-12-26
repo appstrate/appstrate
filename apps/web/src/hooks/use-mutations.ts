@@ -43,8 +43,8 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useConversationPageLink } from "./use-run-page-href";
-import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
+import { useRunThreadLink } from "./use-run-page-href";
+import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
 // ["run"] alone, and invalidates the others by prefix, as these mutations do.
@@ -329,19 +329,19 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
- * Opens the exchange page on the run just launched in it, in place of an earlier message's address,
- * unless the reader left the page they sent it from (`sentFrom`, its path). Settled once that page
- * has read the run: until then the one before still ends the exchange.
+ * Opens the Journal of the run just launched, in place of the one it continues, unless the reader left
+ * the page they sent it from (`sentFrom`, its path). Its page starts from what the launch answered:
+ * nothing on screen waits for it.
  */
-function useOpenInExchange() {
+function useOpenNextRun() {
   const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
   const navigate = useNavigate();
-  const conversationHref = useConversationPageLink();
-  return (launched: Parameters<typeof conversationHref>[0], sentFrom: string) => {
-    const href = conversationHref(launched);
-    if (href && window.location.pathname === sentFrom) {
-      navigate(href, { replace: href.split("?")[0] === sentFrom });
-    }
+  const threadHref = useRunThreadLink();
+  return (launched: EnrichedRun, sentFrom: string) => {
+    qc.setQueryData(runKeys.detail(orgId, launched.spaceId, launched.id), launched);
+    const href = threadHref(launched);
+    if (href && window.location.pathname === sentFrom) navigate(href, { replace: true });
     return refreshRuns(qc);
   };
 }
@@ -389,7 +389,7 @@ const SETTLED_CODES: ReadonlySet<string> = new Set([
 ]);
 
 export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
-  const open = useOpenInExchange();
+  const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useSettleQuestion({
     onSettle,
@@ -430,12 +430,13 @@ export function useAbandonRun({ onSettle }: OnSettle) {
   });
 }
 
-/** Goes on with the exchange `run` ends by a message, at the version `run` executed. */
+/** Goes on with the exchange `run` ends by a message in `field`, at the version `run` executed. */
 export function useSendMessage(
   run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
+  field: string,
   { onSent }: { onSent: () => void },
 ) {
-  const open = useOpenInExchange();
+  const open = useOpenNextRun();
   const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
     const sentFrom = window.location.pathname;
@@ -448,7 +449,7 @@ export function useSendMessage(
     error: runAgent.error,
     send: (message: string) =>
       launcher.launch(
-        { input: { message }, previous_response_id: run.id, version: run.version_ref },
+        { input: { [field]: message }, previous_response_id: run.id, version: run.version_ref },
         run.spaceId,
       ),
   };

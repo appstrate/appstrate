@@ -21,11 +21,13 @@ const { RunDetailPage } = await import("../run-detail.tsx");
 const { useOrgScope } = await import("../../hooks/use-org-scope.ts");
 const { useRun } = await import("../../hooks/use-runs.ts");
 const { useAgents } = await import("../../hooks/use-packages.ts");
+const { makeRun } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { runKeys } = await import("../../lib/query-keys.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const SPACES = [
   testSpace("spc_a", ["runs:read", "agents:read", "persistence:read"], "Studio"),
@@ -122,6 +124,9 @@ describe("a run's page under « Tous les espaces »", () => {
     const fetchOf = (query: { queryKey: readonly unknown[]; options: object }) =>
       queryClient.fetchQuery({ ...query.options, queryKey: query.queryKey });
     await fetchOf(runQuery!);
+    // What is read of a run follows the run itself.
+    queryClient.setQueryData(runQuery!.queryKey, makeRun({ id: "run_1", spaceId: "spc_b" }));
+    renderRunPage(queryClient);
     const memory = queryClient
       .getQueryCache()
       .findAll({ queryKey: ["agent-persistence"] })

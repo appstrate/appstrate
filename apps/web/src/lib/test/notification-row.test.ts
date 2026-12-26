@@ -85,7 +85,7 @@ describe("notificationRow", () => {
       title: "Worker",
       detail: "Quelle période ?",
       sender: null,
-      target: RUN,
+      target: `${RUN}#journal`,
       action: "Voir l'exécution",
       link: null,
     });

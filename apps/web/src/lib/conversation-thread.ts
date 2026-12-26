@@ -19,15 +19,8 @@ interface Placed<T> {
   children: Placed<T>[];
 }
 
-/**
- * The branch of a conversation that `target` is in, oldest first, down to its most recent end.
- * `messages`: all those the reader may read, newest first, as the run lists order them. A null or
- * unknown `target` is the most recent one.
- */
-export function conversationThread<T extends MessageRow>(
-  messages: readonly T[],
-  target: string | null,
-): ConversationTurn<T>[] {
+/** Each of `messages`, newest first, under the one it continues. */
+function place<T extends MessageRow>(messages: readonly T[]) {
   const placed = new Map<string, Placed<T>>();
   /** What the messages that continue an unreadable one hang from, by the id of that one. */
   const aboveUnreadable = new Map<string, Placed<T> | null>();
@@ -57,14 +50,33 @@ export function conversationThread<T extends MessageRow>(
     placed.set(message.id, latest);
   }
 
-  const start = (target !== null && placed.get(target)) || latest;
-  const branch: Placed<T>[] = [];
-  for (let at = start; at; at = at.parent) branch.unshift(at);
-  const latestChild = (of: Placed<T> | null) => of?.children[of.children.length - 1];
-  for (let at = latestChild(start); at; at = latestChild(at)) branch.push(at);
-  return branch.map(({ message, gap, parent }) => ({
-    message,
-    gap,
-    choices: (parent?.children ?? roots).map((sibling) => sibling.message),
-  }));
+  return { placed, roots };
+}
+
+/**
+ * What led to the message `target`, oldest first, and it. `messages`: all those of its conversation
+ * the reader may read, newest first, as the run lists order them.
+ */
+export function conversationThread<T extends MessageRow>(
+  messages: readonly T[],
+  target: string,
+): ConversationTurn<T>[] {
+  const { placed, roots } = place(messages);
+  const thread: ConversationTurn<T>[] = [];
+  for (let at = placed.get(target) ?? null; at; at = at.parent) {
+    const { message, gap, parent } = at;
+    const choices = (parent?.children ?? roots).map((sibling) => sibling.message);
+    thread.unshift({ message, gap, choices });
+  }
+  return thread;
+}
+
+/** The newest message of the branch `messageId` opens. */
+export function newestOfBranch<T extends MessageRow>(
+  messages: readonly T[],
+  messageId: string,
+): T | undefined {
+  let at = place(messages).placed.get(messageId);
+  while (at?.children.length) at = at.children[at.children.length - 1];
+  return at?.message;
 }

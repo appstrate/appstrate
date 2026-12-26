@@ -2,9 +2,12 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api } from "../api/client";
 import { ReadSpaceProvider } from "../hooks/read-space";
 import { useAllSpaces, useCurrentOrgId } from "../hooks/use-scope";
+import { runKeys } from "../lib/query-keys";
 import { isQueryInFlight } from "../lib/query-state";
 import { ResourceErrorState } from "./page-states";
 
@@ -56,18 +59,23 @@ function AcrossSpaces({
 }) {
   const { t } = useTranslation();
   const orgId = useCurrentOrgId();
+  const qc = useQueryClient();
+  // A run read already, or just launched, tells its space: there is nothing to look for.
+  const known =
+    kind === "run"
+      ? qc
+          .getQueriesData<EnrichedRun>({ queryKey: [...runKeys.all, orgId] })
+          .find(([, run]) => run?.id === id)?.[1]?.spaceId
+      : undefined;
   const query = $api.useQuery(
     "get",
     ORG_PATH[kind],
     { params: { path: { orgId: orgId ?? "", id } } },
-    { enabled: !!orgId && !!id },
+    { enabled: !!orgId && !!id && !known },
   );
+  const spaceId = known ?? query.data?.spaceId;
+  if (spaceId) return <ReadSpaceProvider spaceId={spaceId}>{children}</ReadSpaceProvider>;
   if (isQueryInFlight(query)) return <>{pending}</>;
   // Not found, refused, or not askable (no organization): said, never waited for.
-  if (!query.data) {
-    return (
-      <ResourceErrorState error={query.error} hint={t("error.resourceUnavailableHintAcross")} />
-    );
-  }
-  return <ReadSpaceProvider spaceId={query.data.spaceId}>{children}</ReadSpaceProvider>;
+  return <ResourceErrorState error={query.error} hint={t("error.resourceUnavailableHintAcross")} />;
 }

@@ -25,7 +25,7 @@ import { DataTable, type DataColumn, type RowBelow } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { PackageIcon } from "../package-icon";
 import { isCostKnown, totalRunCost, type CostedRun } from "../run-cost";
-import { RunConversationLink } from "../run-conversation-link";
+import { RunChatLink } from "../run-chat-link";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunDuration } from "../run-duration";
 import { RunProvenanceBadges } from "../run-provenance-badges";
@@ -249,7 +249,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
         shown.id === run.id ? null : (
           // Under the name, past the tile.
           <div className="flex pl-8.5">
-            <RunConversationLink run={shown} name={runReference(agentName(shown), shown)} />
+            <RunChatLink run={shown} name={runReference(agentName(shown), shown)} />
           </div>
         ),
       placeholder: (

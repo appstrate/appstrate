@@ -548,7 +548,7 @@
   "context.calls.turn": "Turn {{turn}}",
   "context.showInThread": "See in the thread",
   "context.calls.notInThread": "This call is not shown in the thread.",
-  "transcript.role.user": "User message",
+  "transcript.role.user": "Message the agent received",
   "transcript.role.assistant": "Agent message",
   "transcript.system.label": "System instructions",
   "transcript.reasoning.redacted": "Reasoning withheld",

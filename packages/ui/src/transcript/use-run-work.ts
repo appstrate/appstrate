@@ -5,16 +5,16 @@ import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
 import { usePublishedFiles } from "./published-files.ts";
 import { handsOverCalls, isTerminalRunStatus } from "./run-call.ts";
 import { useRunTranscript } from "./run-transcript.ts";
-import { nestedRunItems, transcriptBlocks } from "./transcript-rows.ts";
+import { nestedRunItems, transcriptBlocks, transcriptItems } from "./transcript-rows.ts";
 
 async function noPage() {
   return null;
 }
 
 /**
- * Reads what run `runId` did, in `spaceId`, from where its host reads runs (`nested-run-host.ts`):
- * neither its system instructions nor its user-role messages, which are its page's. It also keeps
- * what is unfolded of it, since `RunWork`, which draws the result, may be unmounted meanwhile.
+ * Reads what run `runId` did, in `spaceId`, from where its host reads runs (`nested-run-host.ts`).
+ * It also keeps what is unfolded of it, since `RunWork`, which draws the result, may be unmounted
+ * meanwhile.
  */
 export function useRunWork({
   runId,
@@ -23,6 +23,7 @@ export function useRunWork({
   status,
   error,
   goes,
+  whole = false,
   onFilesPublished,
 }: {
   runId: string | null;
@@ -35,6 +36,8 @@ export function useRunWork({
   error?: string | null | undefined;
   /** Something says the run goes; its own transcript's end stops it, whatever that says. */
   goes: boolean;
+  /** With its system instructions and its user-role messages, which are its own page's. */
+  whole?: boolean;
   /** Called each time its transcript, once read, announces a file not seen yet. */
   onFilesPublished?: (() => void) | undefined;
 }) {
@@ -56,8 +59,12 @@ export function useRunWork({
   const inFlight = goes && !ended;
   usePublishedFiles(reading, onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
-    () => nestedRunItems(reading.entries, reading.live, { running: inFlight, handsOver }),
-    [reading.entries, reading.live, inFlight, handsOver],
+    () =>
+      (whole ? transcriptItems : nestedRunItems)(reading.entries, reading.live, {
+        running: inFlight,
+        handsOver,
+      }),
+    [reading.entries, reading.live, inFlight, handsOver, whole],
   );
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
   return { runId, spaceId, alreadyOpen, reading, items, blocks, ended, inFlight, open, setOpen };

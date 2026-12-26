@@ -9,6 +9,8 @@ import { transcriptItems, type TranscriptItem } from "@appstrate/ui/transcript/r
 import { $api } from "../api/client";
 import { answeredBy } from "../lib/run-answer";
 import { scopeHeader } from "../lib/scoping-headers";
+import type { MessageRun } from "./use-run-conversation";
+import { useRunTranscriptIn } from "./use-run-transcript";
 import { useRun } from "./use-runs";
 
 /** The answer a run opens on, off its transcript's `items`. */
@@ -33,11 +35,22 @@ export function useGivenAnswerFacts(
 /** The entries read to find a run's opening answer, which is the first of them. */
 const OPENING_ENTRIES = 5;
 
-/** The answer run `runId` opened on, and who gave it, for the page of the run that asked. */
-export function useAnswerOf({ answered_by_run_id: runId, spaceId }: EnrichedRun) {
+/**
+ * What the question of `run` was answered, and who gave it, off the run that opens on it: `next`, whose
+ * transcript is read as it is drawn, else the one the run names, whose first entries say it. `sent`:
+ * the answer given from here, for which nothing is read.
+ */
+export function useAnswerOf(
+  run: EnrichedRun,
+  next: MessageRun | undefined,
+  sent: QuestionOutcome | undefined,
+) {
   const { t } = useTranslation("agents");
+  const runId = next?.id ?? run.answered_by_run_id;
+  const { spaceId } = run;
   const answering = useRun(runId ?? undefined, spaceId).data;
-  const transcript = $api.useQuery(
+  const drawn = useRunTranscriptIn(next);
+  const opening = $api.useQuery(
     "get",
     "/api/runs/{id}/transcript",
     {
@@ -47,13 +60,17 @@ export function useAnswerOf({ answered_by_run_id: runId, spaceId }: EnrichedRun)
         header: scopeHeader({ spaceId }),
       },
     },
-    { enabled: runId !== null },
+    { enabled: !next && !sent && runId !== null },
   );
-  const entries = transcript.data?.data;
+  const entries = next ? drawn.entries : opening.data?.data;
   const outcome = useMemo(
     () => entries && openingAnswer(transcriptItems(entries, [], { running: false })),
     [entries],
   );
   const by = answering && answeredBy(answering, t);
-  return { answering, outcome, by, loading: transcript.isLoading };
+  return {
+    outcome: outcome ?? sent,
+    by,
+    loading: next ? drawn.status === "loading" : opening.isLoading,
+  };
 }

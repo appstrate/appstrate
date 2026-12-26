@@ -274,7 +274,6 @@ const DYNAMIC_KEY_PREFIXES = [
   "chat:tool.tag.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)
   "chat:tool.verb.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per HTTP method
   "chat:transcript.error_category.", // packages/ui/src/transcript/transcript-rows.ts — stepText(), one per model error category
-  "chat:transcript.role.", // packages/ui/src/transcript/message-block.tsx — t(`transcript.role.${role}`)
   "common:status.", // components/status-badge.tsx, packages/ui + module-chat run lines — one per run status
   "settings:creation.chat.draft.", // lib/creation-handoff.ts — buildChatCreationDraft(), one per package type
   "settings:creation.title.", // components/creation-handoff-modal.tsx — one per package type

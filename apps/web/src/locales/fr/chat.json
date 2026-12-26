@@ -548,7 +548,7 @@
   "context.calls.turn": "Tour {{turn}}",
   "context.showInThread": "Voir dans le fil",
   "context.calls.notInThread": "Cet appel n’est pas affiché dans le fil.",
-  "transcript.role.user": "Message de l’utilisateur",
+  "transcript.role.user": "Message reçu par l’agent",
   "transcript.role.assistant": "Message de l’agent",
   "transcript.system.label": "Instructions système",
   "transcript.reasoning.redacted": "Réflexion masquée",

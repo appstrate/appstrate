@@ -9,7 +9,6 @@ import {
   activityStep,
   filterTranscriptItems,
   itemAsText,
-  itemHoldsEntry,
   nestedRunItems,
   openBlocks,
   stepText,
@@ -584,20 +583,6 @@ describe("the result of an external tool the run before called", () => {
     ]);
   });
 
-  it("alone, leaves the platform's launch message to the instructions", () => {
-    const alone = transcriptItems(entries, [], { running: false, resultsAlone: true });
-    expect(alone.map((item) => item.id)).toEqual([
-      "3",
-      "client_result:c1",
-      "client_result:c2",
-      "tool:c1",
-    ]);
-    expect(itemAsText(alone[0]!, t)).toContain("Rules");
-    expect(itemAsText(alone[0]!, t)).toContain("Go on");
-    // A link to the message still finds it.
-    expect(alone.filter((item) => itemHoldsEntry(item, "4"))).toEqual([alone[0]!]);
-  });
-
   it("is counted among the messages: no tool call, no error", () => {
     expect(transcriptCounts(items.slice(0, 4))).toEqual({
       messages: 4,
@@ -619,8 +604,6 @@ describe("the result of an external tool the run before called", () => {
   it("is drawn in a run nested in another transcript too", () => {
     const nested = nestedRunItems(entries, [], { running: true });
     expect(nested.map((item) => item.kind)).toEqual(["client_result", "client_result", "tool"]);
-    // The launch message leaves with the instructions either way.
-    expect(nestedRunItems(entries, [], { running: true, resultsAlone: true })).toEqual(nested);
   });
 });
 

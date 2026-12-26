@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
+import { isTalkedTo } from "./exchange-message";
 
 /**
  * What the badge of `run` says: its status, but for a question that waits for nobody any more, and
@@ -11,6 +12,5 @@ export function shownRunStatus(
 ): string | null {
   // The run keeps `input_required` for good.
   if (run.status === "input_required" && run.answered) return "answered";
-  const spokenTo = run.message_field !== null && !run.of_assistant;
-  return run.status === "success" && spokenTo ? null : run.status;
+  return run.status === "success" && isTalkedTo(run) ? null : run.status;
 }

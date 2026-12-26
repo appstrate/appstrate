@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigationType, useSearchParams } from "react-router";
-import {
-  ArrowDown,
-  Check,
-  Copy,
-  Download,
-  PanelRightOpen,
-  ScrollText,
-  SearchX,
-} from "lucide-react";
+import { Check, Copy, Download, PanelRightOpen, SearchX } from "lucide-react";
+import { useStore } from "zustand";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
@@ -27,21 +20,22 @@ import {
   toolCallText,
   transcriptItems,
   TRANSCRIPT_FILTERS,
-  type ClientResultItem,
   type ToolCallItem,
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
-import { TranscriptView } from "@appstrate/ui/transcript/transcript-view";
+import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
+import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { openingAnswer, useGivenAnswerFacts } from "../../hooks/use-given-answer";
 import { useActionCalls } from "../../hooks/use-integration-usage";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { useNextTurns } from "../../hooks/use-next-turns";
+import { useExchange } from "../../hooks/use-run-conversation";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
+import { isOwnExchange } from "../../lib/exchange-message";
 import {
   ACTION_PARAM,
   ENTRY_PARAM,
@@ -50,12 +44,16 @@ import {
   transcriptExport,
   transcriptIsWhole,
 } from "../../lib/run-journal";
+import { createThreadScroll } from "../../lib/thread-scroll";
+import { authStore } from "../../stores/auth-store";
 import { CallDetail } from "../call-detail";
 import { DetailSheet } from "../detail-sheet";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
-import { JournalRowsSkeleton } from "../loading-skeletons";
+import { ThreadAnswerSkeleton, ThreadColumn } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState, ErrorState } from "../page-states";
+import { MessageBox } from "../run-thread/message-box";
+import { RunThread } from "../run-thread/run-thread";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunTranscriptScope } from "./run-transcript-scope";
 import { useExternalToolFacts } from "./use-external-tool-facts";
@@ -63,27 +61,31 @@ import { useExternalToolFacts } from "./use-external-tool-facts";
 const ENTRY_COMPANIONS = [ACTION_PARAM];
 
 /**
- * The run's Journal: its transcript ({@link TranscriptView}) under a toolbar that filters it by
- * kind and searches it, with its tools (copy, JSON export, follow the tail); a line opens in a
- * sheet, an action as {@link CallDetail} and any other entry as the API stores it, and its link
- * (`?entry=`, with `?action=` for one of the entry's actions) scrolls to it when followed.
+ * The run's Journal: the thread of its exchange ({@link RunThread}) and the box to go on with it,
+ * under a toolbar that acts on the run alone. Searched or filtered, its matching lines take the
+ * place of the thread, which waits under them. A line opens in a sheet, an action as
+ * {@link CallDetail} and any other entry as the API stores it, and its link (`?entry=`, with
+ * `?action=` for one of the entry's actions) opens the thread on it.
  */
 export function RunExecutionView({
   run,
   transcript,
-  resultsAlone = false,
+  agentName,
+  answering = false,
   headerActions,
   initialFilter,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
-  /** `launchedOnResultsAlone`. */
-  resultsAlone?: boolean;
+  agentName: string;
+  /** The reader came to answer the run's question. */
+  answering?: boolean;
   headerActions?: ReactNode;
   initialFilter?: TranscriptFilter | undefined;
 }) {
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
+  const viewerId = useStore(authStore, (s) => s.user?.id);
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
   const handsOver = handsOverCalls(run);
   const entryParam = useUrlModal(ENTRY_PARAM, ENTRY_COMPANIONS);
@@ -92,24 +94,33 @@ export function RunExecutionView({
   // The entry whose detail the list itself opened: no reason to move the list.
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<string[]>(initialFilter ? [initialFilter] : []);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  // A link to an entry reads from that entry, not from the end.
-  const [followTail, setFollowTail] = useState(running && !entryParam.value);
+  const [filters, setFilters] = useState<string[]>([]);
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
 
+  // They act on one run, as its address narrows it.
+  const address = `${run.id} ${initialFilter ?? ""}`;
+  const [narrowedFor, setNarrowedFor] = useState<string | null>(null);
+  if (narrowedFor !== address) {
+    setNarrowedFor(address);
+    setQuery("");
+    setFilters(initialFilter ? [initialFilter] : []);
+  }
+
+  const exchange = useExchange(run);
+  const next = exchange.runs.filter((each) => each.previous_response_id === run.id);
+  const [scroll] = useState(createThreadScroll);
+  const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
+  const field = run.message_field;
+  // Until those that continue it are known, its own row says whether there are any.
+  const goneOn = exchange.known ? next.length > 0 : (run.conversation?.total ?? 1) > 1;
+
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
-    () =>
-      transcriptItems(transcript.entries, transcript.live, { running, handsOver, resultsAlone }),
-    [transcript.entries, transcript.live, running, handsOver, resultsAlone],
+    () => transcriptItems(transcript.entries, transcript.live, { running, handsOver }),
+    [transcript.entries, transcript.live, running, handsOver],
   );
-  const externalToolFacts = useExternalToolFacts(run, useNextTurns(run));
-  const answerFacts = useGivenAnswerFacts(run, !!openingAnswer(items));
-  const externalTool = (item: ToolCallItem | ClientResultItem) =>
-    item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item);
   const shown = useMemo(
     () =>
       filterTranscriptItems(items, {
@@ -121,7 +132,6 @@ export function RunExecutionView({
     [items, filters, normalizedQuery, i18n.language, text],
   );
   const narrowed = filters.length > 0 || normalizedQuery.length > 0;
-  const blocks = useMemo(() => transcriptBlocks(shown, { fold: !narrowed }), [shown, narrowed]);
 
   const selected: PublicTranscriptEntry | null = entryParam.value
     ? (transcript.entries.find((entry) => entry.id === entryParam.value) ?? null)
@@ -161,153 +171,174 @@ export function RunExecutionView({
       </Button>
     ) : null;
   };
-
-  const failed = transcript.status === "error";
   const whole = transcriptIsWhole(transcript.status);
-  const loading = transcript.status === "loading" && transcript.entries.length === 0;
-  let body: ReactNode;
-  if (loading) body = <JournalRowsSkeleton />;
-  else if (failed && transcript.entries.length === 0) {
-    body = (
-      <TranscriptReadError
-        error={transcript.error}
-        onRetry={transcript.retry}
-        retrying={transcript.retrying}
-        partial={false}
+
+  return (
+    <div className="min-w-0">
+      <ListToolbar
+        search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}
+        filters={filterSpecs}
+        onReset={reset}
+        actions={
+          <div className="flex items-center gap-2">
+            {headerActions}
+            <PageActionsMenu>
+              <DropdownMenuItem
+                disabled={!whole}
+                onClick={() => void copy(transcriptAsText(shown, text.t))}
+              >
+                {copied ? <Check /> : <Copy />}
+                {copied ? t("common:btn.copied") : t("log.copyTranscript")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!whole} onClick={exportJson}>
+                <Download />
+                {t("log.exportJson")}
+              </DropdownMenuItem>
+              <DropdownMenuCheckboxItem
+                closeOnClick
+                checked={followed}
+                onCheckedChange={(checked) => scroll.follow(checked)}
+              >
+                {t("log.autoScroll")}
+              </DropdownMenuCheckboxItem>
+            </PageActionsMenu>
+          </div>
+        }
       />
-    );
-  } else if (items.length === 0) {
-    body = (
-      <div className="flex h-full items-center justify-center py-10">
-        <EmptyState compact icon={ScrollText} message={t("log.empty")} />
+
+      {/* The Journal's own card: it ends where the page does, and its thread scrolls inside it. */}
+      <div
+        ref={cardRef}
+        className="flex min-w-0 flex-col overflow-hidden rounded-lg border"
+        style={{ height: fillHeight }}
+      >
+        <div className="relative min-h-0 flex-1">
+          <RunThread
+            run={run}
+            exchange={exchange}
+            next={next}
+            current={{ focusEntryId: entryParam.value, itemActions, answering }}
+            anchorEntryId={journalAnchor({ entry: entryParam.value, navigation, openedFromList })}
+            scroll={scroll}
+            hidden={narrowed}
+          />
+          {narrowed && (
+            <MatchingLines
+              run={run}
+              transcript={transcript}
+              items={shown}
+              running={running}
+              itemActions={itemActions}
+              onReset={reset}
+            />
+          )}
+        </div>
+        {field !== null && !goneOn && !exchange.loading && isOwnExchange(run, viewerId) && (
+          <MessageBox run={run} field={field} agentName={agentName} />
+        )}
       </div>
-    );
-  } else if (shown.length === 0) {
+
+      <DetailSheet
+        open={!!selected}
+        onClose={entryParam.close}
+        title={action ? toolCallText(action, text.t).label : t("log.inspectorTitle")}
+        actions={
+          selected && (
+            <>
+              <CopyButton
+                variant="text"
+                label={t("log.copyEntry")}
+                value={JSON.stringify(selected, null, 2)}
+              />
+              <CopyButton
+                variant="text"
+                label={t("log.copyLink")}
+                getValue={() =>
+                  window.location.origin +
+                  entryLink(window.location.pathname, selected.id, action?.callId)
+                }
+              />
+            </>
+          )
+        }
+      >
+        {action ? (
+          <RunActionDetail run={run} action={action} />
+        ) : (
+          selected && <JsonView value={selected} />
+        )}
+      </DetailSheet>
+    </div>
+  );
+}
+
+/** The run's lines a search or a filter keeps, each on its own. */
+function MatchingLines({
+  run,
+  transcript,
+  items,
+  running,
+  itemActions,
+  onReset,
+}: {
+  run: EnrichedRun;
+  transcript: TranscriptReading;
+  items: readonly TranscriptItem[];
+  running: boolean;
+  itemActions: (item: TranscriptItem) => ReactNode;
+  onReset: () => void;
+}) {
+  const { t } = useTranslation(["agents", "common"]);
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const blocks = useMemo(() => transcriptBlocks(items, { fold: false }), [items]);
+  // Never said to go on: the next run's half of an external call is told in the thread.
+  const externalToolFacts = useExternalToolFacts(run, { turns: [], total: undefined });
+  const answerFacts = useGivenAnswerFacts(run, !!openingAnswer(items));
+  const { status, error, retry, retrying } = transcript;
+
+  let body: ReactNode;
+  if (items.length > 0) {
     body = (
-      <div className="flex h-full items-center justify-center py-10">
-        <EmptyState
-          compact
-          icon={SearchX}
-          message={t("log.noMatches")}
-          hint={t("log.noMatchesHint")}
-        >
-          <Button variant="ghost" size="sm" onClick={reset}>
-            {t("common:toolbar.clearAll")}
-          </Button>
-        </EmptyState>
-      </div>
-    );
-  } else {
-    body = (
-      <TranscriptView
+      <TranscriptBlocks
         blocks={blocks}
         open={open}
         onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
         running={running}
-        focusEntryId={entryParam.value}
-        anchorEntryId={journalAnchor({ entry: entryParam.value, navigation, openedFromList })}
-        followTail={followTail}
-        onFollowTailChange={setFollowTail}
         itemActions={itemActions}
-        externalTool={externalTool}
-        aria-label={t("log.listLabel")}
-        className="flex-1 py-2"
+        externalTool={(item) =>
+          item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item)
+        }
       />
     );
+  } else if (status === "loading") body = <ThreadAnswerSkeleton />;
+  else if (status !== "error") {
+    body = (
+      <EmptyState compact icon={SearchX} message={t("log.noMatches")} hint={t("log.noMatchesHint")}>
+        <Button variant="ghost" size="sm" onClick={onReset}>
+          {t("common:toolbar.clearAll")}
+        </Button>
+      </EmptyState>
+    );
   }
-
   return (
     <RunTranscriptScope run={run} entries={transcript.entries}>
-      <div className="min-w-0">
-        <ListToolbar
-          search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}
-          filters={filterSpecs}
-          onReset={reset}
-          actions={
-            <div className="flex items-center gap-2">
-              {headerActions}
-              <PageActionsMenu>
-                <DropdownMenuItem
-                  disabled={!whole}
-                  onClick={() => void copy(transcriptAsText(shown, text.t))}
-                >
-                  {copied ? <Check /> : <Copy />}
-                  {copied ? t("common:btn.copied") : t("log.copyTranscript")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!whole} onClick={exportJson}>
-                  <Download />
-                  {t("log.exportJson")}
-                </DropdownMenuItem>
-                <DropdownMenuCheckboxItem
-                  closeOnClick
-                  checked={followTail}
-                  onCheckedChange={(checked) => setFollowTail(checked)}
-                >
-                  {t("log.autoScroll")}
-                </DropdownMenuCheckboxItem>
-              </PageActionsMenu>
-            </div>
-          }
-        />
-
-        {/* The Journal's own card: it ends where the page does, and its list scrolls inside it. */}
-        <div
-          ref={cardRef}
-          className="bg-card relative flex min-w-0 flex-col overflow-hidden rounded-lg border"
-          style={{ height: fillHeight }}
-        >
-          {failed && transcript.entries.length > 0 ? (
+      <div
+        ref={setElement}
+        data-testid="matching-lines"
+        className="absolute inset-0 overflow-y-auto"
+      >
+        <ThreadColumn>
+          {status === "error" && (
             <TranscriptReadError
-              error={transcript.error}
-              onRetry={transcript.retry}
-              retrying={transcript.retrying}
-              partial
+              error={error}
+              onRetry={retry}
+              retrying={retrying}
+              partial={transcript.entries.length > 0}
             />
-          ) : null}
-          {body}
-          {running && !followTail && shown.length > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="absolute right-3 bottom-3 shadow-md"
-              onClick={() => setFollowTail(true)}
-            >
-              <ArrowDown />
-              {t("log.jumpToLatest")}
-            </Button>
           )}
-        </div>
-
-        <DetailSheet
-          open={!!selected}
-          onClose={entryParam.close}
-          title={action ? toolCallText(action, text.t).label : t("log.inspectorTitle")}
-          actions={
-            selected && (
-              <>
-                <CopyButton
-                  variant="text"
-                  label={t("log.copyEntry")}
-                  value={JSON.stringify(selected, null, 2)}
-                />
-                <CopyButton
-                  variant="text"
-                  label={t("log.copyLink")}
-                  getValue={() =>
-                    window.location.origin +
-                    entryLink(window.location.pathname, selected.id, action?.callId)
-                  }
-                />
-              </>
-            )
-          }
-        >
-          {action ? (
-            <RunActionDetail run={run} action={action} />
-          ) : (
-            selected && <JsonView value={selected} />
-          )}
-        </DetailSheet>
+          <TranscriptScrollContext value={{ element }}>{body}</TranscriptScrollContext>
+        </ThreadColumn>
       </div>
     </RunTranscriptScope>
   );

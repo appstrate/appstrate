@@ -2,17 +2,12 @@
 
 import { useCallback } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { runConversationRest, runRest } from "../lib/addresses";
-import {
-  conversationKey,
-  isConversationLine,
-  type ConversationLine,
-} from "../lib/run-conversation";
+import { RUN_THREAD_HASH, runRest } from "../lib/addresses";
+import { isTalkedTo } from "../lib/exchange-message";
 import { useReachableSpaceLink } from "./use-can-reach";
 import { useChatPath, useStudioPath } from "./use-scope";
 
 type RunPageTarget = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
-type MessageTarget = Pick<EnrichedRun, "id" | "conversation_id" | "message_session_id" | "spaceId">;
 
 /**
  * A run's page, entering its space when it is not the working one: none when the run has no
@@ -32,34 +27,36 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
   return useRunPageLink()(run);
 }
 
-/**
- * Where the conversation `run` is a message of opens: the chat for a chat message, else its page, on
- * that message. It needs no agent.
- */
-export function useConversationPageLink(): (run: MessageTarget) => string | undefined {
-  const linkInSpace = useReachableSpaceLink();
-  const studio = useStudioPath();
-  const chat = useChatPath();
+/** {@link useRunPageLink}, on its Journal: the thread of its exchange. */
+export function useRunThreadLink(): (run: RunPageTarget) => string | undefined {
+  const runPage = useRunPageLink();
   return useCallback(
-    (run) =>
-      run.message_session_id
-        ? chat(run.message_session_id, "all")
-        : linkInSpace(studio(runConversationRest(conversationKey(run), run.id)), run.spaceId),
-    [linkInSpace, studio, chat],
+    (run) => {
+      const page = runPage(run);
+      return page && page + RUN_THREAD_HASH;
+    },
+    [runPage],
   );
 }
 
 /**
- * Where the line of a listed run leads: its conversation, else its own page. A sub-run's row under
- * its parent carries no `conversation` and leads to its own.
+ * Where the line of a listed run leads: the chat for a chat message, else its page, on its Journal
+ * when that is what there is to read, an agent made to be talked to, or to do, a question to answer.
  */
 export function useRunLineLink(): (
-  run: RunPageTarget & MessageTarget & ConversationLine,
+  run: RunPageTarget &
+    Pick<EnrichedRun, "message_session_id" | "status" | "answered"> &
+    Parameters<typeof isTalkedTo>[0],
 ) => string | undefined {
   const runPage = useRunPageLink();
-  const conversationPage = useConversationPageLink();
+  const thread = useRunThreadLink();
+  const chat = useChatPath();
   return useCallback(
-    (run) => (isConversationLine(run) ? conversationPage(run) : runPage(run)),
-    [runPage, conversationPage],
+    (run) => {
+      if (run.message_session_id) return chat(run.message_session_id, "all");
+      const waits = run.status === "input_required" && !run.answered;
+      return (waits || isTalkedTo(run) ? thread : runPage)(run);
+    },
+    [runPage, thread, chat],
   );
 }

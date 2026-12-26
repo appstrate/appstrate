@@ -5,7 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { makeRun } from "../../test/run-fixture.ts";
-import { isAtRest, isOwnExchange, takesMessage } from "../exchange-message.ts";
+import { isAtRest, isOwnExchange, isTalkedTo, takesMessage } from "../exchange-message.ts";
 
 const own = (over: Partial<EnrichedRun> = {}) =>
   makeRun({
@@ -17,6 +17,13 @@ const own = (over: Partial<EnrichedRun> = {}) =>
     can_reply: false,
     ...over,
   });
+
+it("is read as a message where the agent names its field, whatever it took, but an assistant's", () => {
+  const talked = (over: Partial<EnrichedRun>) => isTalkedTo(makeRun(over));
+  expect(talked({ message_field: "request", input: null })).toBe(true);
+  expect(talked({ message_field: null, input: { message: "Hello" } })).toBe(false);
+  expect(talked({ message_field: "message", of_assistant: true })).toBe(false);
+});
 
 describe("isOwnExchange", () => {
   it("is an exchange its reader holds with a saved agent", () => {
@@ -58,19 +65,23 @@ describe("takesMessage", () => {
       typeof takesMessage
     >[0];
   const message = { type: "string" };
+  const takes = (...args: Parameters<typeof input>) => takesMessage(input(...args), "message");
 
-  it("asks for a text `message`, required or not", () => {
-    expect(takesMessage(input({ message }))).toBe(true);
-    expect(takesMessage(input({ message }, ["message"]))).toBe(true);
-    expect(takesMessage(input({ prompt: message }))).toBe(false);
-    expect(takesMessage(input({ message: { type: "object" } }))).toBe(false);
+  it("asks for the field to be a text, required or not", () => {
+    expect(takes({ message })).toBe(true);
+    expect(takes({ message }, ["message"])).toBe(true);
+    expect(takes({ prompt: message })).toBe(false);
+    expect(takes({ message: { type: "object" } })).toBe(false);
+    const file = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+    expect(takes({ message: file })).toBe(false);
+    expect(takesMessage(input({ prompt: message }), "prompt")).toBe(true);
   });
 
   it("is refused by another required field that nothing fills", () => {
     const month = { type: "string" };
-    expect(takesMessage(input({ message, month }, ["month"]))).toBe(false);
-    expect(takesMessage(input({ message, month }))).toBe(true);
+    expect(takes({ message, month }, ["month"])).toBe(false);
+    expect(takes({ message, month })).toBe(true);
     const filled = { ...month, default: "mai" };
-    expect(takesMessage(input({ message, month: filled }, ["month"]))).toBe(true);
+    expect(takes({ message, month: filled }, ["month"])).toBe(true);
   });
 });

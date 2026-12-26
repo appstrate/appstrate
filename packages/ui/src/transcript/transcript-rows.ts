@@ -66,8 +66,8 @@ export type UserPart = Extract<MessageEntry, { role: "user" }>["parts"][number];
 export type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
 
 /**
- * A text a user or the model wrote: a run of consecutive text parts, or a user's message; or a
- * run's system instructions, drawn folded (`system-instructions-block.tsx`).
+ * A text the model wrote, a run of consecutive text parts; or what the run was given to read, drawn
+ * folded (`instructions-block.tsx`).
  */
 export interface MessageItem {
   kind: "message";
@@ -77,8 +77,6 @@ export interface MessageItem {
   role: "system" | "user" | "assistant";
   parts: readonly UserPart[];
   live: boolean;
-  /** Of the system instructions: the platform's own launch message, which ends their parts. */
-  launchEntryId?: string;
 }
 
 export interface ReasoningItem {
@@ -193,11 +191,6 @@ interface TranscriptProgress {
   running: boolean;
   /** Its run's end hands over the calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
   handsOver?: boolean;
-  /**
-   * Its run was launched on results of external tools and nothing else: its first message is the
-   * platform's alone, and is read with the instructions.
-   */
-  resultsAlone?: boolean;
 }
 
 function callState(
@@ -350,20 +343,8 @@ export function transcriptItems(
         // instructions are read first.
         let results = items.length;
         while (items[results - 1]?.kind === "client_result") results -= 1;
-        const before = items[results - 1];
         if (item.role === "system") items.splice(results, 0, item);
-        else if (
-          progress.resultsAlone &&
-          before?.kind === "message" &&
-          before.role === "system" &&
-          !before.launchEntryId
-        ) {
-          items[results - 1] = {
-            ...before,
-            parts: [...before.parts, ...item.parts],
-            launchEntryId: entry.id,
-          };
-        } else items.push(item);
+        else items.push(item);
         break;
       }
       case "assistant": {
@@ -573,13 +554,9 @@ export function blockInHand(blocks: readonly TranscriptBlock[]): {
   return held ?? { block: blocks[blocks.length - 1], call: undefined };
 }
 
-/** The item stands for entry `entryId`: its own, a call's response, the message it was joined by. */
+/** The item stands for entry `entryId`: its own, or a call's response. */
 export function itemHoldsEntry(item: TranscriptItem, entryId: string): boolean {
-  return (
-    item.entryId === entryId ||
-    (item.kind === "tool" && item.responseEntryId === entryId) ||
-    (item.kind === "message" && item.launchEntryId === entryId)
-  );
+  return item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId);
 }
 
 /** The index of the block holding entry `entryId`, or -1. */

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { FieldError } from "@appstrate/ui/components/field";
 import { Textarea } from "@appstrate/ui/components/textarea";
+import { cn } from "@appstrate/ui/cn";
+import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useSendMessage } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
@@ -14,20 +15,21 @@ import { isAtRest, takesMessage } from "../../lib/exchange-message";
 import { errorMessage } from "../../lib/mutation-error";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { RunLaunchRecovery } from "../run-launch-recovery";
+import { useMessageDraft } from "./thread-drafts";
 
 /**
- * Where the reader goes on with an exchange of theirs (`isOwnExchange`) by a message, after `run`,
- * its last one: at the version `run` executed, when that version takes a message and asks for
- * nothing else. What was typed stays while a run goes, while it waits for an answer, and when a
- * launch is refused. `current`: `run` still ends the exchange.
+ * Where the reader goes on with an exchange of theirs (`isOwnExchange`) by a message in `field`, after
+ * `run`, its last one: at the version `run` executed, when that version takes one as a text and asks
+ * for nothing else. What was typed stays while a run goes, while it waits for an answer, and when a
+ * launch is refused.
  */
 export function MessageBox({
   run,
-  current,
+  field,
   agentName,
 }: {
   run: EnrichedRun;
-  current: boolean;
+  field: string;
   agentName: string;
 }) {
   const { t } = useTranslation("agents");
@@ -37,18 +39,18 @@ export function MessageBox({
     enabled: mayLaunch,
     version: run.version_ref,
   });
-  const [message, setMessage] = useState("");
-  const { send, error, ...launcher } = useSendMessage(run, { onSent: () => setMessage("") });
+  const [message, setMessage] = useMessageDraft();
+  const { send, error, ...launcher } = useSendMessage(run, field, { onSent: () => setMessage("") });
 
-  const rests = current && isAtRest(run);
-  if (!mayLaunch || !agent || !takesMessage(launchInput(agent.input))) return null;
+  const rests = isAtRest(run);
+  if (!mayLaunch || !agent || !takesMessage(launchInput(agent.input), field)) return null;
   if (run.status === "input_required") return null;
   const empty = !message.trim();
   const submit = () => {
     if (!empty && rests && !launcher.isPending) send(message.trim());
   };
   return (
-    <>
+    <div className={cn("mx-auto px-4 pb-4", THREAD_WIDTH_CLASS)}>
       <form
         data-testid="exchange-message"
         className="border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2"
@@ -104,6 +106,6 @@ export function MessageBox({
           integrationEntries={agent.dependencies.integrations}
         />
       )}
-    </>
+    </div>
   );
 }
