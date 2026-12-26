@@ -104,6 +104,8 @@ export const SANDBOX_DECLARATION = {
    * imported afterwards is an author's choice nothing counts or rewrites. An agent is the
    * package's `type` (the agent index and every package door key on it; a write keeps the
    * manifest's `type` equal to it); an inline run's shadow (`ephemeral`) is no agent of anyone's.
+   * A personal assistant is no agent of the previous release's either: `0078` creates them before
+   * that first boot, without the sandbox.
    * A NULL column (a package with no draft) holds no manifest; any other non-object is one the
    * script reports malformed and leaves, so it is counted until fixed by hand.
    */
@@ -112,6 +114,7 @@ export const SANDBOX_DECLARATION = {
     const col = sql.raw(m);
     return sql`(p.type = 'agent' AND NOT p.ephemeral AND ${col} IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM packages sb WHERE sb.id = ${id} AND sb.source = 'system')
+      AND NOT EXISTS (SELECT 1 FROM spaces s WHERE s.assistant_package_id = p.id)
       AND NOT COALESCE(
         jsonb_typeof(${col} -> 'dependencies' -> 'integrations' -> ${id}::text) = 'string'
           AND ${col} -> 'integrations_configuration' -> ${id}::text -> 'required' = 'true'::jsonb,

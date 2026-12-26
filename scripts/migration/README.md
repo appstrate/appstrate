@@ -115,7 +115,9 @@ the key. `bun packages/db/src/migrate.ts` runs the same way for step 3.
 ## Upgrading from `v1.0.0-beta.77`
 
 For the release after `v1.0.0-beta.77`, in order. The root `CHANGELOG.md` (Operators) holds the rest
-of what the upgrade asks.
+of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, the scripts of
+[the section above](#upgrading-to-v100-beta77) run in the same window: `0073` before step 2, then
+`0071`, `0074` and `0075` before `0076`.
 
 1. Stop the app and `pg_dump` the database: drizzle `0140` is one-way.
 2. Migrate. `0140` refuses, changing nothing and saying what to do, while the database holds a
@@ -290,7 +292,7 @@ in a manifest tells which of them uses them, so each one declares it, required.
 
 In one transaction,
 each agent manifest (the package's `type` is `agent`; an inline run's shadow, `ephemeral`, is
-none) of `package_versions.manifest` and `packages.draft_manifest` not declaring
+none, nor is a personal assistant, which `0078` creates) of `package_versions.manifest` and `packages.draft_manifest` not declaring
 `@appstrate/sandbox` with `required: true`:
 
 - gains `dependencies.integrations."@appstrate/sandbox"` = `^1.0.0` (a string range already there

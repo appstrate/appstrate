@@ -29,6 +29,7 @@ import {
   runConversationsToRuns,
   type ConversationsToRunsResult,
 } from "../migration/0078-chat-conversations-to-runs.ts";
+import { runDeclareSandbox } from "../migration/0071-declare-sandbox.ts";
 import {
   assertNoPendingDataScripts,
   PENDING_DATA_SCRIPTS,
@@ -692,5 +693,13 @@ describe("the boot refusal", () => {
     expect(boot()).rejects.toThrow(`${SCRIPT} (after drizzle 0151): 1 pending`);
     await convert();
     expect(await boot()).toBeUndefined();
+  });
+
+  it("is the last one on a database that skipped v1.0.0-beta.77", async () => {
+    // No release that ships the sandbox has served it: `0071` still counts the agents without it.
+    await runDeclareSandbox({ apply: true, out: () => {} });
+    await turn(await conversation(), [said("a")]);
+    expect((await convert()).result?.assistants).toBe(1);
+    expect(await assertNoPendingDataScripts(null)).toBeUndefined();
   });
 });
