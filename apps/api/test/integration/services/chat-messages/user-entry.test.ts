@@ -89,7 +89,7 @@ async function storedFileUri(
   message: SubmittedChatMessage,
   resolve: (uri: string) => ReturnType<typeof resolveChatAttachment>,
 ): Promise<string> {
-  const { entry } = await userEntryOf(message, null, resolve);
+  const { entry } = await userEntryOf(message, {}, resolve);
   const part = entry.parts.find((p) => p.type === "file") as { uri: string };
   return part.uri;
 }
@@ -136,7 +136,7 @@ describe("chat attachments", () => {
 
     const { entry, uploads } = await userEntryOf(
       fileMessage("m1", `upload://${uploadId}`, "rapport.txt"),
-      null,
+      {},
       resolverFor(scope, ctx.user.id, sessionId),
     );
 
@@ -210,7 +210,7 @@ describe("chat attachments", () => {
     const uploadId = await stageUpload(scope, ctx.user.id, "rapport.txt", bytes);
     const { entry } = await userEntryOf(
       fileMessage("m1", `upload://${uploadId}`, "rapport.txt"),
-      null,
+      {},
       resolverFor(scope, ctx.user.id, sessionId),
     );
     const fileUri = (entry.parts.find((p) => p.type === "file") as { uri: string }).uri;
@@ -244,7 +244,7 @@ describe("chat attachments", () => {
       await expect(
         userEntryOf(
           fileMessage("m1", `upload://${uploadId}`, "big.pdf"),
-          null,
+          {},
           resolverFor(scope, ctx.user.id, sessionId),
         ),
       ).rejects.toMatchObject({ status: 403, code: "storage_limit_exceeded" });

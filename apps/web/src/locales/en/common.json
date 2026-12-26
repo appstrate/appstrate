@@ -322,6 +322,7 @@
   "apiError.agent_has_no_message_input": "This agent takes no message: add a text field named \"message\" to its input.",
   "apiError.agent_requires_other_input": "This agent requires more input than a message: launch it with all of it filled in.",
   "apiError.ambiguous_agent_name": "Several agents of this conversation have this name: give its full name.",
+  "apiError.ambiguous_run_to_answer": "Several questions of this agent wait for an answer: say which one.",
   "apiError.attached_file_not_sent": "An attached file has no place in the agent's inputs: it was not sent.",
   "apiError.agent_has_no_history_input": "This agent takes no earlier messages: add a list named \"history\" to its input, or send only the last message.",
   "apiError.unsupported_parameter": "The request holds a parameter that is not supported: {{message}}",

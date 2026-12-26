@@ -7,6 +7,7 @@ import {
   runProducedFilesPath,
   launchStartRun,
   projectStartRunPayload,
+  START_RUN_HOW_TO_ANSWER,
   shapeStartRun,
   START_RUN_MAX_MS,
   RUN_CONNECT_OFFERS_HEADER,
@@ -159,7 +160,7 @@ describe("start_run client", () => {
       status: "input_required",
       done: true,
       result: { message: "One thing first." },
-      question: { questions },
+      question: { questions, how_to_answer: START_RUN_HOW_TO_ANSWER },
     });
     // Nothing asked, or nothing left to read of it.
     expect(projectStartRunPayload({ ...run, question: null }, true)).not.toHaveProperty("question");
@@ -1236,6 +1237,71 @@ describe("launchStartRun launch body", () => {
       });
     }
     expect(captured()).toBeUndefined();
+  });
+
+  it("kind:answer answers the run that asked, by its own route", async () => {
+    const overrides = { "@acme/crm": ["conn_1"] };
+    for (const [answer, reply] of [
+      [{ answers: [{ choices: ["PDF"] }] }, { answers: [{ choices: ["PDF"] }] }],
+      ["PDF", { answers: [{ text: "PDF" }] }],
+      [{ skipped: true }, { skipped: true }],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+      const result = await launchStartRun(
+        {
+          kind: "answer",
+          previous_response_id: "run_0",
+          answer,
+          connection_overrides: overrides,
+          // A model fills in what it does not use.
+          scope: "",
+          input: {},
+        },
+        {
+          origin: "https://test.local",
+          headers: {},
+          fetch: fetchImpl,
+          inlineRunModel: { modelId: "sonnet" },
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(captured()).toEqual({
+        url: "https://test.local/api/runs/run_0/answer",
+        method: "POST",
+        body: { ...reply, connection_overrides: overrides },
+      });
+    }
+  });
+
+  it("kind:answer refuses what the run that asked settles, and an answer it cannot read", async () => {
+    const answering = { kind: "answer", previous_response_id: "run_0", answer: "PDF" };
+    for (const [args, code, named] of [
+      [{ ...answering, input: { message: "PDF" } }, "invalid_argument", ["input"]],
+      [
+        { ...answering, modelId: "sonnet", prompt: "Go" },
+        "invalid_argument",
+        ["prompt", "modelId"],
+      ],
+      [{ kind: "answer", answer: "PDF" }, "missing_argument", ["previous_response_id"]],
+      [{ kind: "answer", previous_response_id: "run_0" }, "missing_argument", ["answer"]],
+      [{ ...answering, answer: { text: "PDF" } }, "invalid_argument", ["answer"]],
+      [
+        { kind: "agent", scope: "@acme", name: "writer", answer: "PDF" },
+        "invalid_argument",
+        ["answer"],
+      ],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+      const result = await launchStartRun(args, {
+        origin: "https://test.local",
+        headers: {},
+        fetch: fetchImpl,
+      });
+      const { payload } = (result as { step: { payload: Record<string, unknown> } }).step;
+      expect(payload).toMatchObject({ code });
+      expect([...(payload.arguments as string[])].sort()).toEqual([...named].sort());
+      expect(captured()).toBeUndefined();
+    }
   });
 
   // `connection_overrides` is the documented retry for a 409

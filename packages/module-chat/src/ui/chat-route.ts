@@ -10,14 +10,18 @@ import type { AppendMessage } from "@assistant-ui/react";
 import { realtimeTranscriptUrl } from "@appstrate/core/realtime-url";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
-import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
+import { AGENT_ANSWER_PART_TYPE, AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
   PATH_CHANGED,
   TRANSCRIPT_PAGE,
   type TranscriptSource,
 } from "@appstrate/ui/transcript/use-transcript";
-import type { QuestionOutcome, ChatQuestionReply } from "@appstrate/core/question";
+import type {
+  AgentQuestionReply,
+  ChatQuestionReply,
+  QuestionOutcome,
+} from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { ChatTurnAccepted } from "@appstrate/shared-types/chat/attachments";
@@ -59,7 +63,7 @@ export interface ConversationCreation {
 
 /** What a send says, beside the settings of its turn. */
 export interface TurnContent {
-  message?: SubmittedMessage;
+  message?: SubmittedMessage | AgentReplyMessage;
   /** In place of a message: the answer to a question of the assistant, given on its card. */
   answer?: ChatQuestionReply;
   /** The message this is another version of; with nothing else, the same thing again. */
@@ -77,6 +81,19 @@ interface SubmittedMessage {
   )[];
   metadata?: { appstrate: { resume: unknown } };
 }
+
+/** The person's reply on the card of an agent the conversation launched: a message of theirs. */
+interface AgentReplyMessage {
+  id: string;
+  role: "user";
+  parts: [{ type: typeof AGENT_ANSWER_PART_TYPE; data: AgentQuestionReply }];
+}
+
+export const agentReplyMessage = (id: string, data: AgentQuestionReply): AgentReplyMessage => ({
+  id,
+  role: "user",
+  parts: [{ type: AGENT_ANSWER_PART_TYPE, data }],
+});
 
 /** A message the composer (or a connect card, a retry) appends: what is sent, and what is shown. */
 export interface SubmittedTurn {

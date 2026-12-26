@@ -315,6 +315,7 @@ export const NOT_ON_ERRORS_PAGE = new Set<string>([
   "agent_has_no_message_input",
   "agent_requires_other_input",
   "ambiguous_agent_name",
+  "ambiguous_run_to_answer",
   "attached_file_not_sent",
   "no_run_to_continue",
   // Reasons of `checkCompanionFiles`: a response carries `missing_content` or `invalid_bundle`.

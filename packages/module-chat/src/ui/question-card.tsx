@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The assistant's question to the person, in the reply that asks it: the form that answers it, then
- * what was answered, which another version of the answer can change. What is typed in the composer
- * answers it too (`in_message`), and is changed as any message is.
+ * A question to the person, in the reply that asks it: the form that answers it, then what was
+ * answered, which another version of the answer can change. The assistant's own is answered by what is
+ * typed in the composer too (`in_message`), changed as any message is. That of an agent it launched
+ * stands under the agent's line, as the agent wrote it, for as long as its run waits.
  */
 
 import * as React from "react";
 import { useAuiState, useThreadViewportStore } from "@assistant-ui/react";
 import { MessageCircleQuestionIcon } from "lucide-react";
 import { Spinner } from "@appstrate/ui/components/spinner";
+import { cn } from "@appstrate/ui/cn";
 import { QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
@@ -20,16 +22,18 @@ import {
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
-import { chatSourceOf, type QuestionState } from "./chat-thread.ts";
+import { chatSourceOf, questionIn, type QuestionState } from "./chat-thread.ts";
 import { useConversationPath, useDraftKeptWhenGone } from "./conversation-path.ts";
 import { useConversationTurnCan } from "./conversation-scope.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { DoneStaysNote, OwnMessageActions } from "./own-message-actions.tsx";
+import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost, type ChatTranslate } from "./runtime-context.ts";
 import { LoadingLine } from "./thinking-status.tsx";
 import { CARD_ACTION_BAR_CLASS, CARD_ACTION_ROW_CLASS } from "./touch-targets.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { useLatest } from "./use-latest.ts";
+import { useAwaited } from "./use-run-status.ts";
 import { PlaceContext, turnAnchor } from "./version-place.ts";
 
 const draftsOf = (outcome: QuestionOutcome | undefined) =>
@@ -63,14 +67,46 @@ export function QuestionCard({ item }: { item: ToolCallItem }) {
   );
 }
 
+/** The `questions` the run of the call `callId` ends on for the person; `agent` names who asks. */
+export function AgentQuestionCard({
+  callId,
+  questions,
+  agent,
+}: {
+  callId: string;
+  questions: readonly AskedQuestion[];
+  agent: string;
+}) {
+  const question = useAuiState((s) => {
+    const source = chatSourceOf(s.message);
+    return source?.role === "assistant" ? questionIn(source, callId) : undefined;
+  });
+  const asking = useAuiState((s) => chatSourceOf(s.message)?.turnId ?? null);
+  const awaited = useAwaited(question?.run?.id, question?.run?.since);
+  if (!question) return null;
+  // Answered or abandoned otherwise than on this card.
+  const phase = question.phase === "open" ? awaited : question.phase;
+  return (
+    <Card
+      questions={questions}
+      asking={asking}
+      question={phase === question.phase ? question : { ...question, phase }}
+      agent={agent}
+    />
+  );
+}
+
 function Card({
   questions,
   asking,
   question,
+  agent,
 }: {
   questions: readonly AskedQuestion[];
   asking: string | null;
   question: QuestionState;
+  /** The agent that asks; the assistant does without. */
+  agent?: string;
 }) {
   const { t } = useChatHost();
   const canWrite = useConversationTurnCan()("chat:write");
@@ -100,7 +136,7 @@ function Card({
 
   const give = (said: QuestionReply) => {
     if (asking === null) return;
-    answer(asking, said);
+    answer(asking, question.callId, said);
     // The control that held the focus goes away with the form.
     card.current?.focus({ preventScroll: true });
   };
@@ -128,14 +164,19 @@ function Card({
   const viewport = useThreadViewportStore();
   const asks = phase === "open" || phase === "waiting";
   const { callId } = question;
+  // An agent's may wait far above.
+  const endsThread = useAuiState((s) => s.message.isLast);
   React.useLayoutEffect(() => {
-    if (asks && card.current && viewport.getState().isAtBottom)
+    if (asks && endsThread && card.current && viewport.getState().isAtBottom)
       showHead(card.current, `${asking}:${callId}`);
-  }, [asks, viewport, showHead, asking, callId]);
+  }, [asks, endsThread, viewport, showHead, asking, callId]);
 
-  const title = t(asks || changing !== null ? "question.title" : "question.titleAsked", {
-    count: questions.length,
-  });
+  const answering = asks || changing !== null;
+  const count = questions.length;
+  const title =
+    agent === undefined
+      ? t(answering ? "question.title" : "question.titleAsked", { count })
+      : t(answering ? "question.agentTitle" : "question.agentTitleAsked", { count, agent });
 
   return (
     <section
@@ -189,7 +230,16 @@ function Card({
                   change.ask();
                 }
           }
-          note={changing !== null && <DoneStaysNote turnId={changing} />}
+          note={
+            <>
+              {agent !== undefined && (
+                <p className={cn("text-muted-foreground", NOTE_TEXT_CLASS)}>
+                  {t("question.agentNote")}
+                </p>
+              )}
+              {changing !== null && <DoneStaysNote turnId={changing} />}
+            </>
+          }
         />
       ) : (
         <QuestionAnswers questions={questions} outcome={outcome} />
@@ -212,12 +262,14 @@ function Card({
 }
 
 function statusOf(
-  { phase, outcome, count }: QuestionState,
+  { phase, outcome, count, run }: QuestionState,
   elsewhere: boolean,
   t: ChatTranslate,
 ): string | null {
   if (phase === "sending") return t("question.sending");
-  if (phase === "closed") return t("common:apiError.chat_question_closed");
+  if (phase === "closed")
+    return t(run ? "question.agentClosed" : "common:apiError.chat_question_closed");
+  if (phase === "answered" && !outcome) return t("question.inConversation");
   if (phase !== "answered" || !outcome) return null;
   if ("in_message" in outcome) return t("question.inMessage");
   const said = "skipped" in outcome ? t("question.skipped", { count }) : null;

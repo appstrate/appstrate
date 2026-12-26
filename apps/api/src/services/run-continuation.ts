@@ -6,7 +6,7 @@
  * A message of a chat conversation is continued by the chat alone (`chat-messages/launch.ts`).
  */
 
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
@@ -18,6 +18,7 @@ import type { JudgedRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
+import { answeredOnOtherPaths } from "./chat-messages/agent-answer.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 import { askingColumns, assertAwaits, type AnswerDoor } from "./run-answer.ts";
@@ -154,11 +155,17 @@ export async function resolveRunContinuation(
   return { conversationId, turns, replays };
 }
 
-/** `by`, for a launch that may do `replays` again. */
-export const answerDoor = (
+/** `by`, for a launch that may do `replays` again, or answer on a path of its conversation of its own. */
+export function answerDoor(
   by: Pick<AnswerDoor, "actor" | "runId">,
-  replays: string | undefined,
-): AnswerDoor => ({ ...by, ...(replays === undefined ? {} : { again: eq(runs.id, replays) }) });
+  replays?: string | undefined,
+): AnswerDoor {
+  const again = or(
+    replays === undefined ? undefined : eq(runs.id, replays),
+    by.runId === null || by.actor === null ? undefined : answeredOnOtherPaths(by.runId, by.actor),
+  );
+  return again ? { ...by, again } : by;
+}
 
 /**
  * Whether the launch runs what a run recorded as `versionRef` ran. A run of a draft that is its

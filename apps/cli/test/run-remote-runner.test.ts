@@ -949,7 +949,7 @@ describe("runRemote — non-success terminals", () => {
     expect(outcome.exitCode).toBe(1);
   });
 
-  it("returns an exit code of its own on `input_required`, the question read from the transcript", async () => {
+  it("returns an exit code of its own on `input_required`, with the question and where to answer it", async () => {
     const asks = {
       id: "1",
       turn_id: "run_q",
@@ -979,12 +979,16 @@ describe("runRemote — non-success terminals", () => {
       },
       [],
     );
+    const baseOpts = buildBaseOpts({ fetchImpl, outputPath: "/tmp/asks.json" });
     const outcome = await runToTerminal(
-      withCapturedWriters(buildBaseOpts({ fetchImpl, outputPath: "/tmp/asks.json" })),
+      withCapturedWriters(baseOpts),
       new AbortController().signal,
     );
     expect(outcome.exitCode).toBe(EXIT_INPUT_REQUIRED);
-    expect(writers.stdout.join("")).toContain("Which mailbox?");
+    const page = "/o/org_1/s/spc_1/agents/@system/hello-world/runs/run_q";
+    expect(writers.stdout.join("")).toEndWith(
+      `  1. Which mailbox?\n  Answer on the run's page: ${new URL(page, baseOpts.instance).href}\n`,
+    );
     expect(JSON.parse(writers.files["/tmp/asks.json"]!)).toMatchObject({
       status: "input_required",
     });

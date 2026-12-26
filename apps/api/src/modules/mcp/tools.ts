@@ -56,6 +56,7 @@ import {
   type StartRunClientOptions,
   type StartRunFile,
   type StartRunLaunch,
+  type StartRunRequest,
   type StartRunStep,
 } from "@appstrate/core/start-run-client";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
@@ -1937,6 +1938,13 @@ export async function startRunResult(
   return blocks.length > 0 ? { ...result, content: [...result.content, ...blocks] } : result;
 }
 
+/** The operation each kind of launch is, on the audit of a call. */
+const LAUNCH_OPERATIONS: Record<StartRunRequest["kind"], string> = {
+  agent: "runAgent",
+  inline: "runInline",
+  answer: "answerRun",
+};
+
 function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolDefinition {
   // The route is the gate; this only decides what the model is told.
   const descriptor: Tool = {
@@ -1972,9 +1980,9 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       });
       return refusalResult({
         code: "invalid_argument",
-        error: "`kind` must be 'agent'.",
+        error: "`kind` must be 'agent' or 'answer'.",
         arguments: ["kind"],
-        accepted: ["agent"],
+        accepted: ["agent", "answer"],
       });
     }
 
@@ -2042,7 +2050,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
     emit(ctx, {
       tool: "start_run",
       durationMs: performance.now() - start,
-      operationId: args.kind === "agent" ? "runAgent" : "runInline",
+      operationId: LAUNCH_OPERATIONS[args.kind as StartRunRequest["kind"]],
       status: launched.launchStatus,
       outcome: "invoked",
     });

@@ -121,7 +121,7 @@ Once the run is launched the HTTP status is `200`, whatever happens to the run. 
 | `pending`             | `queued`                                                                                                          |
 | `running`             | `in_progress`                                                                                                     |
 | `success`             | `completed`                                                                                                       |
-| `input_required`      | `completed`: the run ended on a question to the person (Preview)                                                  |
+| `input_required`      | `completed`: the run ended on [a question](#questions-of-the-agent) (Preview)                                     |
 | `failed` or `timeout` | `failed`. `error.code` is `server_error`, and `error.message` holds the platform's reason and the run's own error |
 | `cancelled`           | `cancelled`                                                                                                       |
 
@@ -129,7 +129,7 @@ Once the run is launched the HTTP status is `200`, whatever happens to the run. 
 
 - **`message`**: each text the agent wrote, what it says before calling a tool included. The answer is the **last** one. The `output_text` of the official clients joins the texts of all of them.
 - **`mcp_call`**: each call the agent made to one of its own tools, with `server_label` (the integration's namespace), `name`, `arguments`, and `output` or `error`. A call's arguments and its result are cut at 2 KiB. The texts are whole.
-- **`function_call`**: a call to one of [your own tools](#your-own-tools), which your application must answer. It comes last, once the run has succeeded.
+- **`function_call`**: a call to one of [your own tools](#your-own-tools), or [a question of the agent](#questions-of-the-agent), which your application must answer. It comes last, once the run has succeeded.
 
 An agent that declares an [output schema](/features/agents#output) answers with it: the last message is what it gave to `output`, as JSON text. Reasoning, the system instructions and the steps the platform records are never sent.
 
@@ -345,6 +345,25 @@ The agent's input schema judges the message, as in any request. With results alo
 - **They show in the web app**, under the name of external tools. Anyone who may read the run sees the arguments of these calls and the results you send, whole.
 
 The model writes the arguments of a call. Before you execute it, check in your code what your user may do, as you would for a request from a browser. The result you send is text the model reads: it can misread it, or ignore it. Do not rely on the agent to enforce a rule or keep a secret; check on your side, and leave out of a result what the user must not see.
+
+## Questions of the agent
+
+An agent that selects [`ask_user`](/features/tools#asking-a-question) can end its run on a question (Preview). The response is `completed`, and its last item is a `function_call` named `ask_user`, whether or not you declared tools. Its `arguments` hold 1 to 4 `questions`, each with its `question` and, when the agent offers them, `choices` (a `label` and an optional `help`) and `multiple`:
+
+```json
+{
+  "questions": [
+    { "question": "Which period?", "choices": [{ "label": "Monthly" }, { "label": "Yearly" }] }
+  ]
+}
+```
+
+Show them to your user, then answer in one of two ways, with `previous_response_id`:
+
+- **With the output of the call**: a `function_call_output` with its `call_id`. The `output` is the JSON of the [answer to a run](/features/continuing-runs#answer-a-run-that-asked), `{ "answers": [{ "choices": ["Monthly"] }] }` with one item per question, or `{ "skipped": true }`. When there is one question, a plain text answers it. Anything else is refused (`400`) and leaves the question open.
+- **With a message**: what your user writes answers the question.
+
+When the response also calls your tools, each of those calls still needs its output, in the same request. A question is answered once, by the one the run waits for: the second answer gets `409 run_already_answered`.
 
 ## Stream
 

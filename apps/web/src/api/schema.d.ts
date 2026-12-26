@@ -4972,6 +4972,8 @@ export interface paths {
          *
          *     **Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.
          *
+         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). A message replies to it with one `data-agent-answer` part, `{ runId, answers }` or `{ run_id, skipped: true }`. The run is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
+         *
          *     **Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.
          *
          *     **Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.
@@ -7067,6 +7069,8 @@ export interface paths {
          *     **Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.
          *
          *     **Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.
+         *
+         *     **A question of the agent.** An agent that asks its person a question ends the run on it: the last item is a `function_call` named `ask_user`, its `arguments` holding the `questions`, whether tools were declared or not. Answer with the call's `function_call_output`, whose `output` is a body of `answerRun` as JSON (`answers` or `skipped`) or, for a single question, a text; or with a message. The calls beside it still each need their output. It is answered once, by the one the run waits for.
          *
          *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
          *
@@ -12536,6 +12540,8 @@ export interface components {
             /** @description What a run that ended `input_required` asks; absent on any other. */
             question?: {
                 questions: components["schemas"]["AskedQuestion"][];
+                /** @description The `start_run` call that answers them, told to the model. */
+                how_to_answer: string;
             };
             /** @description The run's own failure; never a wait outcome. */
             error?: string;
@@ -12634,6 +12640,28 @@ export interface components {
                 name: string;
                 title: string;
                 instructions: string;
+            } | {
+                /** @constant */
+                type: "agent_answer";
+                runId: string;
+                agent: string;
+                questions: {
+                    question: string;
+                    choices?: {
+                        label: string;
+                        help?: string;
+                    }[];
+                    multiple?: boolean;
+                }[];
+                reply: {
+                    answers: {
+                        choices?: string[];
+                        text?: string;
+                    }[];
+                } | {
+                    /** @constant */
+                    skipped: true;
+                };
             } | {
                 /** @constant */
                 type: "integration_resumed";
@@ -14758,7 +14786,7 @@ export interface operations {
                      *
                      *     Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.
                      *
-                     *     A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).
+                     *     A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.
                      *
                      *     Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again.
                      */
@@ -33115,6 +33143,28 @@ export interface operations {
                             };
                         } & {
                             [key: string]: unknown;
+                        }) | ({
+                            /** @constant */
+                            type: "data-agent-answer";
+                            /** @description The person's reply to a question of an agent this conversation launched. Either `answers` or `skipped`. */
+                            data: {
+                                /** @description The run that asked. */
+                                runId: string;
+                                /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
+                                answers?: {
+                                    /** @description Labels the question offers; one, unless it is `multiple`. */
+                                    choices?: string[];
+                                    /** @description The person's own words, alone or beside their choices. */
+                                    text?: string;
+                                }[];
+                                /**
+                                 * @description The person chose not to answer.
+                                 * @enum {boolean}
+                                 */
+                                skipped?: true;
+                            };
+                        } & {
+                            [key: string]: unknown;
                         }))[];
                     } & {
                         [key: string]: unknown;
@@ -33171,7 +33221,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         turn_id: string;
-                        /** @description How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message. */
+                        /** @description How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message (a question of the assistant only). */
                         answered: {
                             /** @description One item per question, in their order, `{}` for one left without an answer; one of them at least says something. */
                             answers?: {
@@ -33212,7 +33262,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` or `data-agent-answer` part, a reply to a run this conversation did not launch or that does not fit its questions (`param` is `message`), an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -33237,6 +33287,8 @@ export interface operations {
              *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
              *
              *     Or `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the message that asked was stopped or failed. Nothing was written.
+             *
+             *     Or, for a reply to an agent, `run_already_answered`: the run was answered otherwise than by a reply, by `answered_by_run_id`. Or `run_not_awaiting_answer`: it waits for no answer. Nothing was written.
              */
             409: {
                 headers: {

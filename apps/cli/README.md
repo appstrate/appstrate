@@ -607,13 +607,14 @@ Under `--json`, the detach is one `appstrate.remote.detached` line. A detached r
 | (not the status)    | Remote run: the final status does not set the exit code. Read `status` in the `--output` file. A setup or validation error exits `1`. |
 | `129`, `130`, `143` | Stopped by `SIGHUP`, `SIGINT` or `SIGTERM`, whether the run was cancelled or left running.                                            |
 
-A run that ended `input_required` neither succeeded nor failed. In place of `[run complete]`, the CLI prints the questions and their choices:
+A run that ended `input_required` neither succeeded nor failed. In place of `[run complete]`, the CLI prints the questions, their choices and the address of the run's page, where the person the run waits for answers:
 
 ```
 [waiting for an answer] the agent asks a question
   1. Which mailbox should I read?
      - Work: the shared inbox
      - Personal
+  Answer on the run's page: https://your-instance/o/…/runs/run_0194...
 ```
 
 When the transcript could not be read, the questions are missing and the exit code is still `2`.

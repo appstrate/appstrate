@@ -93,6 +93,8 @@ Anyone else gets `403 run_answer_not_yours`, here and on every launch that names
 
 A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. `answered_by_run_id`, in the lists too, names the run that answered, when you may read it.
 
+**From a tool.** An agent or an MCP client that launched the run with `start_run` reads the questions in its result, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the body above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
+
 **Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter.
 
 ## Continue an inline run
@@ -130,7 +132,7 @@ When the previous run failed, was cancelled or ran out of time, the text it had 
 
 A run launched by an application can end on a call to one of [the application's own tools](/api/responses-api#your-own-tools), which only that application can answer. Continued from anywhere else, by the run API or by a chat for example, the new run is told that the call has no result (Preview).
 
-A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) and is continued with a message, not [answered](#answer-a-run-that-asked) as such, tells the new run that its message answers the question (Preview). When the run also called an application's own tools, the results come with a message.
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) and is continued with a message, not [answered](#answer-a-run-that-asked) as such, tells the new run that its message answers the question (Preview). An application that sends the results of [its own tools](/api/responses-api#questions-of-the-agent) answers the question in the same request.
 
 ## The prompt cache
 

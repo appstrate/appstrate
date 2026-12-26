@@ -39,6 +39,7 @@ import { z } from "zod";
 import { boundContent, boundText, isCutText } from "./bounded-content.ts";
 import { isAttachmentUri } from "./file-uri.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
+import { answeredAgentShape } from "./question.ts";
 import { tokenUsageSchema } from "./token-usage.ts";
 
 /** `reason` of the `reprompt` step opening a chat turn that runs the conversation launched woke. */
@@ -144,6 +145,16 @@ const agentLaunchPartSchema = z.strictObject({
   instructions: z.string(),
 });
 
+/**
+ * The person's reply to a question of an agent the conversation launched, given on its card: what the
+ * platform read of the question, and the reply it checked against it.
+ */
+const agentAnswerPartSchema = z.strictObject({
+  type: z.literal("agent_answer"),
+  ...answeredAgentShape,
+});
+export type AgentAnswerPart = z.infer<typeof agentAnswerPartSchema>;
+
 /** The integration whose connection resumed the conversation (a connect card's message). */
 const integrationResumedPartSchema = z.strictObject({
   type: z.literal("integration_resumed"),
@@ -202,6 +213,7 @@ const publicUserParts = [
   textPartSchema,
   filePartSchema,
   agentLaunchPartSchema,
+  agentAnswerPartSchema,
   integrationResumedPartSchema,
 ] as const;
 

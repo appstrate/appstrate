@@ -10,7 +10,6 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import type { QuestionReply } from "@appstrate/core/question";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
-import { db } from "@appstrate/db/client";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
@@ -26,10 +25,9 @@ import { callerPermissions, callerSpaceGrant } from "../lib/permissions.ts";
 import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
-import { resolveAgentRunManifest, resolveAgentRunVersion } from "./agent-version-resolver.ts";
-import { continuedManifest, keptOptions, type AskedRun } from "./asked-run.ts";
+import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
+import { answeringLaunch, type AskedRun } from "./asked-run.ts";
 import { recordAuditsFromContext } from "./audit.ts";
-import { assertAwaits } from "./run-answer.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
@@ -101,7 +99,8 @@ interface AgentRunLaunch {
   /**
    * For a route that speaks for the application itself: the tools it executes, and its result of
    * every call the continued run handed over to it, each of which it owes. Any other route leaves
-   * it out, and may continue such a run without its calls answered.
+   * it out, and may continue such a run without its calls answered. A question it asked is one of
+   * those calls; a message answers it too.
    */
   application?: { tools: readonly ClientTool[]; results: readonly ClientToolResult[] };
   /** The reply it gives the run it continues, whose options `body` then restates. */
@@ -166,9 +165,9 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     saved: { agent, overrideVersionLabel },
     replays: replayed?.runId,
   });
-  const openingEntries = application
+  const opening = application
     ? await openingResults(getSpaceScope(c), continuation, application.results)
-    : [];
+    : { entries: [] };
   // A dependency opted into its working copy is the same act as
   // `version=draft` on the agent, one package down: the authority that
   // decides is the OVERRIDDEN package's, so ask it per entry — after the
@@ -197,14 +196,14 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     input,
     replayed: replayed?.input,
     continuation,
-    answer: answer ?? replayed?.answer,
+    answer: answer ?? opening.answer ?? replayed?.answer,
     launchedBy,
     // Empty for one that only answers calls: it is the application's to send again all the same.
     clientTools:
-      application && (application.tools.length > 0 || openingEntries.length > 0)
+      application && (application.tools.length > 0 || opening.entries.length > 0)
         ? application.tools
         : undefined,
-    openingEntries,
+    openingEntries: opening.entries,
   });
 }
 
@@ -248,24 +247,14 @@ export async function launchAnswer(
     connectionOverrides,
   }: { reply: QuestionReply; connectionOverrides?: ConnectionOverrides },
 ) {
-  const scope = getSpaceScope(c);
-  const by = continuesAs(c);
-  // Before what the launch asks for: whoever may not answer, or comes second, has nothing to fix.
-  await assertAwaits(db, scope.orgId, asked, by);
-  // A system agent ships its definition: it has no version to name.
-  const version = agent?.source === "system" ? undefined : asked.versionRef;
-  const manifest = agent
-    ? (await resolveAgentRunManifest(agent, version)).agent.manifest
-    : continuedManifest(asked.manifest);
-  const kept = await keptOptions(scope, by.actor, manifest, asked);
-  const body = {
-    ...kept,
-    connection_overrides: presentOrUndefined({
-      ...kept.connection_overrides,
-      ...connectionOverrides,
-    }),
-    previous_response_id: asked.id,
-  };
+  const { version, manifest, options } = await answeringLaunch(
+    getSpaceScope(c),
+    continuesAs(c),
+    asked,
+    agent,
+    connectionOverrides,
+  );
+  const body = { ...options, previous_response_id: asked.id };
   return agent
     ? launchAgentRun(c, { agent, version, body, answer: reply })
     : launchInlineRun(c, { ...body, manifest, prompt: asked.prompt }, reply);

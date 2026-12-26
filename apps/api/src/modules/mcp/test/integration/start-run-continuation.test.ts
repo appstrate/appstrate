@@ -170,32 +170,34 @@ describe("MCP start_run with previous_response_id", () => {
   it("answers a run that asked its caller, once, and no run another launched", async () => {
     const bearer = await mintMcpInstanceToken(app, owner);
     const [scope, name] = agentId.split("/");
-    const answering = (previous: string) =>
-      startRun(bearer, {
-        kind: "agent",
-        scope,
-        name,
-        input: { message: "Par mois." },
-        previous_response_id: previous,
-      });
-    const own = await seedAskingTurn(owner, agentId);
-    const { isError, payload } = await answering(own.id);
-    expect(isError, JSON.stringify(payload)).toBe(false);
-    expect(await answering(own.id)).toMatchObject({
-      isError: true,
-      payload: { status: 409, body: { code: "run_already_answered" } },
-    });
+    const hows = [
+      { kind: "agent", scope, name, input: { message: "Par mois." } },
+      { kind: "answer", answer: "Par mois." },
+    ];
+    const answering = (how: (typeof hows)[number], previous: string) =>
+      startRun(bearer, { ...how, previous_response_id: previous });
     const parent = await seedTurn(owner, agentId);
-    for (const overrides of [
-      { userId: operator.user.id },
-      { originRunId: parent.id, rootRunId: parent.id },
-    ]) {
-      const asked = await seedAskingTurn(owner, agentId, overrides);
-      expect(await answering(asked.id)).toMatchObject({
-        isError: true,
-        payload: { status: 403, body: { code: "run_answer_not_yours" } },
-      });
-      expect(await db.$count(runs, eq(runs.previousRunId, asked.id))).toBe(0);
+    for (const how of hows) {
+      const own = await seedAskingTurn(owner, agentId);
+      const { isError, payload } = await answering(how, own.id);
+      expect(isError, JSON.stringify(payload)).toBe(false);
+      for (const again of hows) {
+        expect(await answering(again, own.id)).toMatchObject({
+          isError: true,
+          payload: { status: 409, body: { code: "run_already_answered" } },
+        });
+      }
+      for (const overrides of [
+        { userId: operator.user.id },
+        { originRunId: parent.id, rootRunId: parent.id },
+      ]) {
+        const asked = await seedAskingTurn(owner, agentId, overrides);
+        expect(await answering(how, asked.id)).toMatchObject({
+          isError: true,
+          payload: { status: 403, body: { code: "run_answer_not_yours" } },
+        });
+        expect(await db.$count(runs, eq(runs.previousRunId, asked.id))).toBe(0);
+      }
     }
   });
 

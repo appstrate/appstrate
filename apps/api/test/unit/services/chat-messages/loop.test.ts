@@ -794,6 +794,7 @@ function runPlatform({
       }
       return [...last.values()];
     },
+    asked: async () => undefined,
   };
   return { fetch: platformFetch, organization, launches, details, touched };
 }

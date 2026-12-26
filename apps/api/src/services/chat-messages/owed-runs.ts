@@ -226,6 +226,8 @@ export interface AgentRun {
   status: string;
   /** What an inline run was composed with; absent, the run is a saved agent's. */
   inline?: InlineComposition;
+  /** Of the last run of an agent: its others whose question waits on this path, oldest first. */
+  waiting?: AgentRun[];
 }
 
 export interface InlineComposition {
@@ -241,7 +243,8 @@ export interface InlineComposition {
  * its package name or its full id, an inline one by its display name or the id of one of its runs'
  * packages.
  * Each inline run has a package of its own: those of one name that continue one another are one
- * agent. Several only when two agents share the name.
+ * agent. Several only when two agents share the name. Each comes with its other runs that still wait
+ * for an answer, launched beside it or left behind.
  */
 export async function lastAgentRuns(
   conversation: ConversationRef,
@@ -252,8 +255,23 @@ export async function lastAgentRuns(
   const exchange = (run: typeof runs | typeof named) =>
     sql`coalesce(${run.conversationId}, ${run.id})`;
   const key = sql`case when ${packages.ephemeral} then ${exchange(runs)} else ${runs.packageId} end`;
+  // The conversation is read off the row: DISTINCT ON and ORDER BY only match without parameters.
+  const path = pathTo(
+    sql`${runs}.org_id`,
+    sql`(SELECT session.head_run_id FROM ${chatSessions} session
+         WHERE session.id = ${runs}.origin_chat_session_id)`,
+  );
+  const waitingId = sql`case when ${runs.status} = 'input_required' and not exists (
+    SELECT 1 FROM ${runs} answering
+    WHERE answering.previous_run_id = ${runs}.id AND ${onPath(sql`answering.origin_run_id`, path)}
+  ) then ${runs.id} end`;
   const rows = await db
-    .selectDistinctOn([key], {
+    .selectDistinctOn([key, waitingId], {
+      agent: sql<string>`${key}`,
+      waits: sql<boolean>`${waitingId} is not null`,
+      lastId: sql<string>`first_value(${runs.id}) over (
+        partition by ${key} order by ${runs.startedAt} desc, ${runs.id} desc)`,
+      startedAt: runs.startedAt,
       run: {
         id: runs.id,
         packageId: packages.id,
@@ -302,8 +320,18 @@ export async function lastAgentRuns(
         ),
       ),
     )
-    .orderBy(key, desc(runs.startedAt), desc(runs.id));
-  return rows.map(({ run, ephemeral, inline }) => (ephemeral ? { ...run, inline } : run));
+    .orderBy(key, waitingId, desc(runs.startedAt), desc(runs.id));
+  const runOf = ({ run, ephemeral, inline }: (typeof rows)[number]): AgentRun =>
+    ephemeral ? { ...run, inline } : run;
+  // Beside the last run of an agent, only those that wait are read.
+  return rows
+    .filter(({ run, lastId }) => run.id === lastId)
+    .map((last) => {
+      const waiting = rows
+        .filter(({ agent, run, waits }) => agent === last.agent && waits && run.id !== last.lastId)
+        .toSorted((a, b) => +a.startedAt - +b.startedAt);
+      return { ...runOf(last), ...(waiting.length > 0 && { waiting: waiting.map(runOf) }) };
+    });
 }
 
 /** How many runs each of `sessionIds` launched itself and are not over; one with none is absent. */

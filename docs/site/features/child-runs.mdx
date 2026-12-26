@@ -18,16 +18,17 @@ The two tools exist only on runs whose loop the platform hosts, never on a [remo
 
 The agent's `start_run` takes the arguments of the [MCP server](/using-appstrate/mcp-clients)'s `start_run`:
 
-| Argument                     | What it launches or sets                                                                                                                                                                             |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind: "agent"`              | A saved agent of the space, named by `scope` and `name`, with an optional `version`, and its `input`.                                                                                                |
-| `kind: "inline"`             | An [inline agent](/features/runs#inline-runs), described by `manifest`, `prompt` and `input`.                                                                                                        |
-| `previous_response_id`       | [Continues](/features/continuing-runs) a finished run of the same agent, or another inline run with `kind: "inline"`, including one the calling run launched.                                        |
-| `connection_overrides`       | Which connections to use, as on the run endpoints.                                                                                                                                                   |
-| `modelId`, `reasoning_level` | The model and reasoning level. Without them a saved agent keeps its own and an inline child has its parent's. An unknown model is refused, with the usable ones named if the parent may list models. |
-| `context_files`              | Inline children only: files mounted read-only, beside those named in `input`.                                                                                                                        |
-| `workspace`                  | `"shared"` (default) or `"separate"`. See [Sandbox and files](#sandbox-and-files).                                                                                                                   |
-| `wait`                       | A boolean, `true` by default. The MCP server's argument of the same name is a number of seconds.                                                                                                     |
+| Argument                     | What it launches or sets                                                                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind: "agent"`              | A saved agent of the space, named by `scope` and `name`, with an optional `version`, and its `input`.                                                                                                  |
+| `kind: "inline"`             | An [inline agent](/features/runs#inline-runs), described by `manifest`, `prompt` and `input`.                                                                                                          |
+| `kind: "answer"`             | The [answer](#a-child-that-asks-a-question) to a child that asked: `previous_response_id` and `answer`. It takes `connection_overrides`, `workspace`, `wait` and `space_id` besides, and nothing else. |
+| `previous_response_id`       | [Continues](/features/continuing-runs) a finished run of the same agent, or another inline run with `kind: "inline"`, including one the calling run launched.                                          |
+| `connection_overrides`       | Which connections to use, as on the run endpoints.                                                                                                                                                     |
+| `modelId`, `reasoning_level` | The model and reasoning level. Without them a saved agent keeps its own and an inline child has its parent's. An unknown model is refused, with the usable ones named if the parent may list models.   |
+| `context_files`              | Inline children only: files mounted read-only, beside those named in `input`.                                                                                                                          |
+| `workspace`                  | `"shared"` (default) or `"separate"`. See [Sandbox and files](#sandbox-and-files).                                                                                                                     |
+| `wait`                       | A boolean, `true` by default. The MCP server's argument of the same name is a number of seconds.                                                                                                       |
 
 A file passed to a child must be one its member or end-user may read in this space, or one the calling run received or published.
 
@@ -57,6 +58,12 @@ With `wait: false` the call returns the child's `id` at once. The answer tells t
 The parent is told when such a child ends, with the same result. The same applies to a child that was still running when a waiting call stopped. A parent still working reads the notice at its next turn. A parent that had ended its turn is woken by a new turn, with all its tools. Ends that arrive together share one turn.
 
 Each notice says how many runs of the tree are still running below the parent. A child the parent cancelled itself is not announced: the `cancel_run` call already returned its end. The run's transcript shows each notice as a step.
+
+### A child that asks a question
+
+A child whose agent selects [`ask_user`](/features/tools#asking-a-question) can end on a question (Preview). Its result, waited for or announced, has the status `input_required`, the questions and how to answer them. The parent answers with `start_run` and `kind: "answer"`: this launches a new child, the same agent at the same version or the same inline agent, that goes on from there. The parent needs no `ask_user` of its own for that.
+
+A parent that does not know the answer can ask its own person, or say so in its last message. Its next run in the conversation can then answer the child. A child is [answered once](/features/continuing-runs#answer-a-run-that-asked), and may hold only [what the run that answers it holds](#what-a-child-may-hold).
 
 ### Progress and alerts
 

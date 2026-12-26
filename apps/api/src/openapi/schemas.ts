@@ -975,10 +975,14 @@ export const schemas = {
       question: {
         type: "object",
         description: "What a run that ended `input_required` asks; absent on any other.",
-        required: ["questions"],
+        required: ["questions", "how_to_answer"],
         additionalProperties: false,
         properties: {
           questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
+          how_to_answer: {
+            type: "string",
+            description: "The `start_run` call that answers them, told to the model.",
+          },
         },
       },
       error: { type: "string", description: "The run's own failure; never a wait outcome." },

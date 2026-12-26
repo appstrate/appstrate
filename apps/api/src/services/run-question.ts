@@ -14,8 +14,8 @@ import type { ClientTool } from "@appstrate/core/client-tools";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
-  ANSWER_TEXT_MAX_CHARS,
   ASK_USER_TOOL_NAME,
+  QUESTION_REPLY_FORMS,
   askedQuestions,
   questionOutcome,
   type AskedQuestion,
@@ -23,7 +23,7 @@ import {
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { invalidRequest } from "../lib/errors.ts";
@@ -112,7 +112,7 @@ export interface Question {
 }
 
 /** The first question among the entries of one run that nothing answers. */
-function unanswered(entries: readonly TranscriptEntry[]): Question | undefined {
+export function openQuestion(entries: readonly TranscriptEntryBody[]): Question | undefined {
   const pending = new Map<string, Question>();
   for (const entry of entries) {
     if (entry.kind !== "message") continue;
@@ -133,47 +133,40 @@ export const questionOf = async (
   scope: OrgScope,
   runId: string,
   executor: DbOrTx = db,
-): Promise<Question | undefined> => unanswered(await listLastCalls(scope, runId, executor));
+): Promise<Question | undefined> => openQuestion(await listLastCalls(scope, runId, executor));
 
-export const badAnswer = (detail: string) => invalidRequest(detail, "answer");
+export const badAnswer = (detail: string, param = "answer") => invalidRequest(detail, param);
 
-/** Refuse a reply that does not fit the questions asked. */
-export function checkReply(questions: readonly AskedQuestion[], reply: QuestionReply): void {
+/** Refuse a reply that does not fit the questions asked, naming the `param` that gave it. */
+export function checkReply(
+  questions: readonly AskedQuestion[],
+  reply: QuestionReply,
+  param?: string,
+): void {
   if ("skipped" in reply) return;
   const { answers } = reply;
   if (answers.length !== questions.length) {
-    throw badAnswer(`${questions.length} answers are expected, one per question, in their order.`);
+    throw badAnswer(
+      `${questions.length} answers are expected and ${answers.length} given: ${QUESTION_REPLY_FORMS}.`,
+      param,
+    );
   }
   if (answers.every(({ choices, text }) => !choices && text === undefined)) {
-    throw badAnswer("At least one question must be answered: send `skipped` to answer none.");
+    throw badAnswer(
+      "At least one question must be answered: send `skipped` to answer none.",
+      param,
+    );
   }
   for (const [i, { choices = [] }] of answers.entries()) {
     const { choices: offered = [], multiple } = questions[i]!;
     const labels = new Set(offered.map(({ label }) => label));
     if (new Set(choices).size !== choices.length || choices.some((label) => !labels.has(label))) {
-      throw badAnswer(`Answer ${i + 1} names a choice that question does not offer.`);
+      throw badAnswer(`Answer ${i + 1} names a choice that question does not offer.`, param);
     }
     if (choices.length > 1 && !multiple) {
-      throw badAnswer(`Question ${i + 1} takes one choice.`);
+      throw badAnswer(`Question ${i + 1} takes one choice.`, param);
     }
   }
-}
-
-/** The reply a text alone makes: a free answer to the one question asked. */
-export function textReply(questions: readonly AskedQuestion[], text: string): QuestionReply {
-  if (questions.length !== 1) {
-    throw badAnswer(
-      `A text answers one question and ${questions.length} were asked: send ` +
-        '`{ "answers": [{ "choices": [...], "text": "..." }, ...] }`, one item per question, in ' +
-        "their order.",
-    );
-  }
-  const said = text.trim();
-  if (!said) throw badAnswer("The answer is empty.");
-  if (said.length > ANSWER_TEXT_MAX_CHARS) {
-    throw badAnswer(`An answer holds ${ANSWER_TEXT_MAX_CHARS} characters at most.`);
-  }
-  return { answers: [{ text: said }] };
 }
 
 const saidOf = ({ choices, text }: QuestionAnswer): string =>
@@ -181,6 +174,12 @@ const saidOf = ({ choices, text }: QuestionAnswer): string =>
     ...(choices ? [`Chosen: ${choices.join("; ")}`] : []),
     ...(text !== undefined ? [`Written: ${text}`] : []),
   ].join("\n") || "No answer.";
+
+/** What was answered to each question, in their order, each under its `title`. */
+export const answersText = (
+  answers: readonly QuestionAnswer[],
+  title: (i: number) => string = () => "",
+): string => answers.map((answer, i) => `${i + 1}. ${title(i)}${saidOf(answer)}`).join("\n");
 
 function outcomeText(questions: readonly AskedQuestion[], outcome: QuestionOutcome): string {
   if ("in_message" in outcome) return "Answered by the message that follows.";
@@ -190,10 +189,7 @@ function outcomeText(questions: readonly AskedQuestion[], outcome: QuestionOutco
       "took, or say what cannot be done without the answer."
     );
   }
-  return [
-    "Answered.",
-    ...questions.map(({ question }, i) => `${i + 1}. ${question}\n${saidOf(outcome.answers[i]!)}`),
-  ].join("\n");
+  return `Answered.\n${answersText(outcome.answers, (i) => `${questions[i]!.question}\n`)}`;
 }
 
 /** The response to `question`, which the run that continues the one that asked opens on. */
@@ -227,7 +223,10 @@ export function recordedOutcome(
   return part?.name === ASK_USER_TOOL_NAME ? questionOutcome(part.response) : undefined;
 }
 
-/** How the run `runId` answered the one it continued, by its first entry. */
+/**
+ * How the run `runId` answered the one it continued, by its first entry: one that also opened on an
+ * application's results, which come before, is not replayed.
+ */
 export async function openingAnswer(
   { orgId }: OrgScope,
   runId: string,

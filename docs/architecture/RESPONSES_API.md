@@ -74,7 +74,8 @@ format is refused until somebody decides what it means here.
 | `output`               | what the caller may read of its transcript                                                                                                                  |
 
 An output item is a text the agent wrote (`message`), a call to one of its tools (`mcp_call`, whose
-`server_label` is the integration's namespace) or a call to a client tool (`function_call`). The system prompt, the task, reasoning and the platform's
+`server_label` is the integration's namespace) or a call the application answers (`function_call`: a client tool's, or
+the agent's question, "A question of the agent" below). The system prompt, the task, reasoning and the platform's
 steps are no items. What the run delivered with `output` is the last
 message, as JSON text. `tools` gives back those the request declared. An item has the same id, content and place in the stream, in the final response and in
 a later read: `projectOutput` makes all three, and the live transcript sends a message only once the
@@ -118,8 +119,8 @@ finished and never changes, so it can be answered several times, each answer on 
 later run of the conversation finds the results where the loop reads its history.
 
 **Which calls wait for an answer** is read from the transcript by one function, `pendingCalls`: the
-client calls of the last assistant message that nothing answers, for a run that succeeded or that
-ended on a question to the person beside them (`input_required`). A run that failed, timed out or
+client calls and the question of the last assistant message that nothing answers, for a run that
+succeeded or ended `input_required`. A run that failed, timed out or
 was cancelled handed nothing over: its response shows no `function_call`, and the next request
 brings no result. The projection and the launch both use it, so a response never shows a call that
 could not be answered.
@@ -132,8 +133,7 @@ API, the chat, `start_run`) do not know the tools. They may continue such a run 
 the model is told that the call has none.
 
 - Results come before the message, as the model reads them. With results alone, the run has no input
-  and the agent's input schema judges nothing. A run that asked the person a question beside its calls
-  takes no results alone: the message with them answers it.
+  and the agent's input schema judges nothing.
 - A result with no `previous_response_id`, after the last item the model wrote, is refused: there is no
   stored call it could answer. An older one is dropped with the calls of the history.
 - A result over the size of a transcript entry is refused, never cut.
@@ -145,6 +145,18 @@ the run says that the call stands: before it, the model may still be corrected, 
 or fail. The items are therefore made from the stored calls once the run has succeeded, after every
 other item, with the arguments whole. In a stream they come in one piece just before
 `response.completed`.
+
+**A question of the agent.** A run that ended on `ask_user` (`RUN_TREES.md`, "A run that ends on a
+question") hands that call over too, last, as a `function_call` named `ask_user`, on a response that
+declared no tool as well. `openingResults` takes its output apart from the others:
+
+- The output is the reply (`readQuestionReply`): a `QuestionReply` as JSON, or a text, which answers a
+  single question. It is recorded as the answer of any other door is, so a run it opens alone keeps
+  `client_tools` NULL and can be replayed.
+- The question is owed an answer like a call, by its output or by a message. Every call beside it is
+  owed its result all the same.
+- With both, the output is the answer, and the message is the task of the run.
+- Who may answer, and once, is the rule of every door (`services/run-answer.ts`).
 
 `rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an
 input, and neither the tools nor the results are part of it.

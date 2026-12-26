@@ -878,7 +878,17 @@ function userPartText(part: UserPart): string {
       return part.title;
     case "integration_resumed":
       return part.name ?? part.packageId ?? "";
+    case "agent_answer":
+      return agentAnswerText(part);
   }
+}
+
+/** What a reply to an agent says: the choices taken and the person's own words. */
+export function agentAnswerText({ reply }: Extract<UserPart, { type: "agent_answer" }>): string {
+  if ("skipped" in reply) return "";
+  return reply.answers
+    .flatMap(({ choices = [], text }) => [...choices, text ?? []].flat())
+    .join("\n");
 }
 
 /** The line of the calls being written. */

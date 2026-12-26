@@ -63,6 +63,7 @@ import {
 } from "../run-question.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
+import { resolveAgentAnswer, submittedAgentAnswer } from "./agent-answer.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
 import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
 import type { MessageAuthor } from "./author.ts";
@@ -80,6 +81,7 @@ import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.t
 import { untoldEnds } from "./owed-runs.ts";
 import {
   headMoved,
+  headOf,
   onCurrentPath,
   readReplaced,
   turnInFlight,
@@ -234,6 +236,10 @@ async function prepareAndStart(
       "message",
     );
   }
+  const reply = submittedAgentAnswer(message, again?.entry);
+  const onAgentCard =
+    reply && (await resolveAgentAnswer(conversationRef, user.id, reply, previousRunId));
+  if (onAgentCard && "answered" in onAgentCard) return onAgentCard;
   const response =
     question &&
     (again?.response ?? answerEntry(question, answer ? replyIn(answer) : { in_message: true }));
@@ -329,6 +335,11 @@ async function prepareAndStart(
       if (answer && !replaced && outcome.reason !== "moved") {
         return { answered: await answeredBefore(conversationRef, answer) };
       }
+      if (reply && !replaced && outcome.reason !== "moved") {
+        const head = headOf(orgId, chatSessionId);
+        const first = await resolveAgentAnswer(conversationRef, user.id, reply, head);
+        if ("answered" in first) return first;
+      }
       throw refusedClaim(outcome.reason, replaces !== undefined);
     })
     .catch((err: unknown) => {
@@ -365,7 +376,9 @@ async function prepareAndStart(
       typeof opening === "function"
         ? opening(authorizationOver(reach.spaces)).then((entry) => ({ ...entry, uploads: [] }))
         : message
-          ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
+          ? messageOpening(message, { launch, agentAnswer: onAgentCard?.part }, (uri) =>
+              resolveChatAttachment({ ...attachments, uri }),
+            )
           : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },
     ]);
     const history = [...before, ...tail];
@@ -635,10 +648,10 @@ const ownSkills = ({ manifest }: AssistantState): string[] =>
 
 async function messageOpening(
   message: SubmittedChatMessage,
-  launch: Parameters<typeof userEntryOf>[1],
+  resolved: Parameters<typeof userEntryOf>[1],
   resolve: Parameters<typeof userEntryOf>[2],
 ): Promise<Opening> {
-  const { entry, uploads } = await userEntryOf(message, launch, resolve);
+  const { entry, uploads } = await userEntryOf(message, resolved, resolve);
   if (entry.parts.length === 0) {
     throw invalidRequest("The message carries nothing to send.", "message");
   }

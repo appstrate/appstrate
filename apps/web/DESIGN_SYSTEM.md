@@ -1514,6 +1514,13 @@ answered are drawn by `packages/ui`, for any page: `QuestionForm` (`question-for
 gives a reply and never sends it, `QuestionAnswers` (`answer-lines.tsx`) reads the
 questions with their answers.
 
+The question of an agent the assistant launched is the same card, under the agent's line: its title
+names the agent, and a note above the buttons says that the agent wrote it, never to be answered with
+a password, a key or a code. It stays open past the messages that follow, and the composer does not
+answer it. The reply sent has no bubble: it is read on the card. Answered in the conversation or no
+longer waiting, the card says so and offers nothing. The agent's line reads « en attente de
+réponse », then « question posée ».
+
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
 versions, the switch « 1 / 2 » (`MessageVersions`), the same on an answered card
 (`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's

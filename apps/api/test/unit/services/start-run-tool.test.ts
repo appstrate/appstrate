@@ -11,7 +11,7 @@ const DOORS: Record<string, StartRunToolOptions> = {
   "the chat": { audience: "chat", inline: true, namesSpace: true },
   "a run": { audience: "run", namedSpaces: false },
 };
-type Property = { type: string; enum?: string[]; description: string };
+type Property = { type?: string; enum?: string[]; description: string };
 const propertiesOf = (options: StartRunToolOptions) =>
   startRunTool(options).inputSchema.properties as Record<string, Property>;
 
@@ -35,8 +35,15 @@ const INLINE = {
   context_files: ["appfile://file_1"],
 };
 
+const ANSWER = {
+  kind: "answer",
+  previous_response_id: "run_1",
+  answer: "Monthly",
+  connection_overrides: { "@acme/crm": ["conn_1"] },
+};
+
 describe("startRunTool", () => {
-  const shared = Object.keys({ ...LAUNCH, ...INLINE }).sort();
+  const shared = Object.keys({ ...LAUNCH, ...INLINE, ...ANSWER }).sort();
 
   for (const [door, options] of Object.entries(DOORS)) {
     it(`declares the same arguments to ${door}, each one the shared launch takes`, () => {
@@ -52,6 +59,7 @@ describe("startRunTool", () => {
       expect(startRunTool(options).inputSchema.required).toEqual(["kind"]);
       expect(shapeStartRun(LAUNCH).ok).toBe(true);
       expect(shapeStartRun(INLINE).ok).toBe(true);
+      expect(shapeStartRun(ANSWER).ok).toBe(true);
     });
   }
 
@@ -59,8 +67,16 @@ describe("startRunTool", () => {
     const followUp = (door: string) => propertiesOf(DOORS[door]!).previous_response_id!.description;
     expect(followUp("the chat")).toContain("when `continue_run` cannot");
     expect(followUp("the chat")).not.toContain(continueRunRule(true));
-    expect(followUp("a run")).toBe(continueRunRule(true));
+    expect(followUp("a run")).toContain(continueRunRule(true));
     expect(followUp("an MCP client")).toContain(continueRunRule(true));
+  });
+
+  it("takes the reply to a question as it is stored, or as a text", () => {
+    const { answer } = propertiesOf(DOORS["a run"]!) as unknown as {
+      answer: { anyOf: { type?: string; properties?: Record<string, unknown> }[] };
+    };
+    expect(answer.anyOf.map(({ type }) => type)).toEqual(["object", "string"]);
+    expect(Object.keys(answer.anyOf[0]!.properties!)).toEqual(["answers", "skipped"]);
   });
 
   it("speaks of another space, and of Appstrate, only to a run whose children may leave its own", () => {
@@ -75,7 +91,7 @@ describe("startRunTool", () => {
 
   it("leaves unsaid what only an inline run takes to a caller that may not compose one", () => {
     const properties = propertiesOf({ audience: "client", inline: false, namesSpace: false });
-    expect(properties.kind!.enum).toEqual(["agent"]);
+    expect(properties.kind!.enum).toEqual(["agent", "answer"]);
     for (const name of ["manifest", "prompt", "context_files"]) {
       expect(properties).not.toHaveProperty(name);
     }

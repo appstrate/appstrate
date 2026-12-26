@@ -113,6 +113,7 @@ ${tools(
     ),
 )}${runs(
     `- When the user's message answers an agent, or follows up on what it did, call \`continue_run\`. \`start_run\` is for an agent not used yet in this conversation, or for a new task.
+- An agent may end on a question (\`input_required\`). One the user is shown is theirs to answer: add nothing to it. When they reply, on its card or in a message, call \`continue_run\`. One that comes back to you, answer with the \`answer\` of \`continue_run\`: what you know from this conversation or a tool, else what you first ask the user${asks ? ` with \`${ASK_USER_TOOL_NAME}\`` : ""}, never a guess.
 - If the request needs external information or context and names no source, use an available integration rather than answering from memory.
 ${tools(
   "- Run an agent instead when the task needs a runtime — a shell, a filesystem, code execution, a file to produce, long multi-step processing, a fan-out — or the integration tools cannot do it:",

@@ -3,11 +3,15 @@
 /** What a question's call and its response hold, as every reader of a transcript reads them. */
 
 import { describe, expect, it } from "bun:test";
+import { AGENT_ANSWER_PART_TYPE, submittedChatMessageSchema } from "../src/chat-message.ts";
 import {
+  ANSWER_TEXT_MAX_CHARS,
+  agentQuestionReplySchema,
   askedQuestions,
   chatQuestionReplySchema,
   questionOutcome,
   questionReplySchema,
+  readQuestionReply,
 } from "../src/question.ts";
 
 describe("a question", () => {
@@ -55,6 +59,49 @@ describe("a question", () => {
         expect(read(refused).success).toBe(false);
       }
     }
+  });
+
+  it("reads a reply given as such, as its JSON, or as the text of one answer", () => {
+    const reply = { answers: [{ choices: ["PDF"] }, {}] };
+    expect(readQuestionReply(reply)).toEqual(reply);
+    expect(readQuestionReply(JSON.stringify(reply))).toEqual(reply);
+    expect(readQuestionReply('{"skipped":true}')).toEqual({ skipped: true });
+    expect(readQuestionReply(" PDF, please ")).toEqual({ answers: [{ text: "PDF, please" }] });
+    // JSON that is no reply is what the person wrote.
+    for (const text of ["42", '{"format":"PDF"}', '["PDF"]']) {
+      expect(readQuestionReply(text)).toEqual({ answers: [{ text }] });
+    }
+    const longest = "x".repeat(ANSWER_TEXT_MAX_CHARS);
+    expect(readQuestionReply(longest)).toEqual({ answers: [{ text: longest }] });
+    for (const given of ["  ", `${longest}x`, '{"answers":"PDF"}', { answers: "PDF" }, 42, null]) {
+      expect(readQuestionReply(given)).toBeUndefined();
+    }
+  });
+
+  it("of an agent, is replied to by naming its run, once in a message", () => {
+    const reply = { runId: "run_1", answers: [{ choices: ["A"], text: " or B " }] };
+    expect(agentQuestionReplySchema.safeParse(reply).data).toEqual({
+      runId: "run_1",
+      reply: { answers: [{ choices: ["A"], text: "or B" }] },
+    });
+    const accepts = (...replies: unknown[]) =>
+      submittedChatMessageSchema.safeParse({
+        id: "msg_1",
+        role: "user",
+        parts: replies.map((data) => ({ type: AGENT_ANSWER_PART_TYPE, data })),
+      }).success;
+    expect(accepts(reply)).toBe(true);
+    expect(accepts({ runId: "run_1", skipped: true })).toBe(true);
+    for (const given of [
+      { answers: reply.answers },
+      { ...reply, skipped: true },
+      { runId: "run_1" },
+      { ...reply, questions: [{ question: "Which?" }] },
+      undefined,
+    ]) {
+      expect(accepts(given)).toBe(false);
+    }
+    expect(accepts(reply, { runId: "run_2", skipped: true })).toBe(false);
   });
 
   it("names its question in the chat alone", () => {

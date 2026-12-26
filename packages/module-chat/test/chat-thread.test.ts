@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  agentsAloneAnswer,
   chatSourceOf,
   convertChatMessage,
   createChatThread,
@@ -13,7 +14,9 @@ import {
 } from "../src/ui/chat-thread.ts";
 import { EMPTY_TRANSCRIPT, transcriptReducer } from "@appstrate/ui/transcript/state";
 import {
+  askingRunResponse,
   assistantEntry,
+  inTurn,
   stepEntry,
   threadOf,
   toolCallPart,
@@ -316,6 +319,83 @@ describe("convertChatMessage", () => {
       type: "incomplete",
       reason: "cancelled",
     });
+  });
+});
+
+describe("a question of an agent the assistant launched", () => {
+  const PERIOD = { question: "Quelle période ?", choices: [{ label: "Mois" }, { label: "Année" }] };
+  const launching = (call: string, runId: string) => [
+    assistantEntry("2", [toolCallPart(call, "start_run")]),
+    stepEntry("3", "run_launched", { tool_call_id: call, runId, spaceId: "s", packageId: "@a/b" }),
+  ];
+  const asking = (shown = true) =>
+    inTurn(
+      "trn_q",
+      userEntry("1", "bilan"),
+      ...launching("c1", "run_1"),
+      toolEntry("4", [toolResponsePart("c1", askingRunResponse("run_1", [PERIOD], shown))]),
+      turnEndEntry("5"),
+    );
+  const reply = { answers: [{ choices: ["Mois"] }] };
+  const part = { type: "agent_answer" as const, agent: "Bilan", questions: [PERIOD], reply };
+  const replying = (runId: string, ...beside: { type: "text"; content: string }[]) =>
+    inTurn(
+      "trn_a",
+      userEntry("6", [{ ...part, runId }, ...beside]),
+      assistantEntry("7", "envoyé"),
+      turnEndEntry("8"),
+    );
+  const asksOf = (messages: readonly ChatThreadMessage[]) =>
+    messages.flatMap((message) =>
+      message.role === "assistant" ? (message.agentQuestions ?? []) : [],
+    );
+
+  it("waits on the message that shows it, with the runs launched since", () => {
+    const later = inTurn(
+      "trn_b",
+      userEntry("6", "et ?"),
+      stepEntry("7", "run_launched", {
+        tool_call_id: "c2",
+        runId: "run_2",
+        spaceId: "s",
+        packageId: "@a/b",
+      }),
+    );
+    const open = { callId: "c1", count: 1, phase: "open" as const };
+    expect(asksOf(threadOf(asking()))).toEqual([{ ...open, run: { id: "run_1", since: [] } }]);
+    expect(asksOf(threadOf([...asking(), ...later]))).toEqual([
+      { ...open, run: { id: "run_1", since: ["run_2"] } },
+    ]);
+  });
+
+  it("put to the assistant, is none of the person's", () => {
+    const messages = threadOf(asking(false));
+    expect(asksOf(messages)).toEqual([]);
+    expect(agentsAloneAnswer(messages.at(-1))).toBe(false);
+  });
+
+  it("speaks for itself: the reply names no model", () => {
+    expect(agentsAloneAnswer(threadOf(asking()).at(-1))).toBe(true);
+  });
+
+  it("holds the reply given on its card, whose message has no bubble", () => {
+    const messages = threadOf([...asking(), ...replying("run_1")]);
+    expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
+    expect(asksOf(messages)).toMatchObject([
+      { phase: "answered", outcome: reply, answeredBy: "trn_a" },
+    ]);
+    // The reply to it is said again from the card, never from the message above.
+    expect(startedUnwritten(messages.at(-1))).toBe(true);
+  });
+
+  it("leaves its bubble to a message that says more, or replies to an agent asked elsewhere", () => {
+    const more = threadOf([...asking(), ...replying("run_1", { type: "text", content: "merci" })]);
+    expect(more.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(asksOf(more)).toMatchObject([{ phase: "answered", outcome: reply }]);
+    const other = threadOf([...asking(), ...replying("run_9")]);
+    expect(other.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(asksOf(other)).toMatchObject([{ phase: "open" }]);
+    expect(convertChatMessage(other[2]!).content).toEqual([{ type: "text", text: "Mois" }]);
   });
 });
 

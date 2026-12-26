@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
+  agentAnswerText,
   externalToolResult,
   transcriptBlocks,
   transcriptItems,
@@ -99,5 +100,20 @@ describe("a question in a transcript", () => {
     ]);
     // Found and copied as what was answered, never as the text its model reads.
     expect(externalToolResult(items[0] as ClientResultItem)).toEqual({ skipped: true });
+  });
+});
+
+describe("a reply to an agent", () => {
+  const part = {
+    type: "agent_answer" as const,
+    runId: "run_1",
+    agent: "Bilan",
+    questions: ASKED.questions,
+  };
+
+  it("reads as what the person took and wrote", () => {
+    const answers = [{ choices: ["PDF"] }, { choices: ["A", "B"], text: "et C" }, {}];
+    expect(agentAnswerText({ ...part, reply: { answers } })).toBe("PDF\nA\nB\net C");
+    expect(agentAnswerText({ ...part, reply: { skipped: true } })).toBe("");
   });
 });

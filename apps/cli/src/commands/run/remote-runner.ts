@@ -29,6 +29,7 @@ import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { TERMINAL_RUN_STATUSES, type RunWireDto } from "@appstrate/shared-types";
+import { runPath } from "@appstrate/core/dashboard-addresses";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
@@ -516,6 +517,12 @@ export async function runRemote(
   // DI works for tests without monkeypatching `node:fs/promises`.
   const reconstructedResult = buildRunResultPayload(finalRecord, status);
   await consoleSink.finalize(reconstructedResult);
+  // Its agent deleted since, the run has no page.
+  if (status === "input_required" && finalRecord.packageId && !opts.json) {
+    const scope = { org: finalRecord.orgId, space: finalRecord.spaceId };
+    const page = new URL(runPath(scope, finalRecord.packageId, runId), opts.instance);
+    writeStdout(`  Answer on the run's page: ${page.href}\n`);
+  }
 
   if (opts.outputPath !== undefined) {
     await writeFile(opts.outputPath, JSON.stringify(reconstructedResult, null, 2) + "\n");

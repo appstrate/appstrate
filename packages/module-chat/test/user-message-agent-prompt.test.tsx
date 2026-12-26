@@ -69,6 +69,25 @@ describe("a user message that names an agent or a skill", () => {
     expect(html).not.toContain("rounded-2xl");
   });
 
+  it("says that the questions of an agent asked elsewhere were passed, and of nothing else", () => {
+    const passed = (count: number, ...beside: UserPartFixture[]) =>
+      render([
+        {
+          type: "agent_answer",
+          runId: "run_1",
+          agent: "Bilan",
+          questions: Array.from({ length: count }, () => ({ question: "Quelle période ?" })),
+          reply: { skipped: true },
+        },
+        ...beside,
+      ]);
+    expect(passed(1)).toContain("question.skipped");
+    expect(passed(1).match(/rounded-2xl/g)).toHaveLength(1);
+    const said = passed(1, { type: "text", content: "plus tard" });
+    expect(said).toContain("plus tard");
+    expect(said).not.toContain("question.skipped");
+  });
+
   it("draws an ordinary message as before: a bubble, no chip", () => {
     const html = render([{ type: "text", content: "hello :smile[x]" }]);
     expect(html).toContain("hello :smile[x]");

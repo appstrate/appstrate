@@ -8,6 +8,7 @@
  * (`@appstrate/core/start-run-client`).
  */
 
+import { z } from "zod";
 import type { Tool } from "@appstrate/mcp-transport";
 import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/afps-runtime/bundle";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
@@ -15,6 +16,7 @@ import {
   DEFAULT_MODEL_REASONING_LEVEL,
   MODEL_REASONING_LEVELS,
 } from "@appstrate/core/model-generation";
+import { QUESTION_REPLY_FORMS, questionReplyShape } from "@appstrate/core/question";
 import {
   CHILD_RUN_CALL,
   continueRunRule,
@@ -57,9 +59,11 @@ type ServerOptions = Extract<StartRunToolOptions, { inline: boolean }>;
 type RunOptions = Extract<StartRunToolOptions, { audience: "run" }>;
 type InlineArgument = "manifest" | "prompt" | "context_files";
 
+const { $schema: _dialect, ...replySchema } = z.toJSONSchema(questionReplyShape);
+
 /** The shape of each argument, the same for every caller. */
 const ARGUMENT_TYPES: Record<StartRunArgument, Record<string, unknown>> = {
-  kind: { type: "string", enum: ["agent", "inline"] },
+  kind: { type: "string", enum: ["agent", "inline", "answer"] },
   scope: { type: "string" },
   name: { type: "string" },
   version: { type: "string" },
@@ -71,7 +75,12 @@ const ARGUMENT_TYPES: Record<StartRunArgument, Record<string, unknown>> = {
   connection_overrides: { type: "object", additionalProperties: connectionIdSetJsonSchema },
   modelId: { type: "string" },
   reasoning_level: { type: "string", enum: [...MODEL_REASONING_LEVELS] },
+  answer: { anyOf: [replySchema, { type: "string" }] },
 };
+
+/** `answer`, and what `previous_response_id` names beside it, as every caller is told. */
+const ANSWER_ARGUMENT = `REQUIRED for kind:answer: ${QUESTION_REPLY_FORMS}`;
+const ASKED_RUN = " For kind:answer, the run that asked.";
 
 /** What a caller is told of an argument: its description, or the schema keys it sets itself. */
 type ArgumentText = string | Record<string, unknown>;
@@ -98,6 +107,7 @@ function serverDescription({ audience, inline, namesSpace }: ServerOptions): str
       ? 'an agent run (`kind:"agent"`, by `scope`/`name`) or an inline run (`kind:"inline"`, ' +
         "by `manifest`+`prompt`)"
       : 'a run of an existing agent (`kind:"agent"`, by `scope`/`name`)') +
+    ', or the run that answers one that asked (`kind:"answer"`, by `previous_response_id`+`answer`)' +
     ", then waits for it within this call (" +
     (chat ? "as long as your turn allows" : `${START_RUN_DEFAULT_WAIT_SECONDS} s`) +
     " unless `wait` says otherwise; `wait: 0` returns right after the launch, for long or " +
@@ -107,7 +117,7 @@ function serverDescription({ audience, inline, namesSpace }: ServerOptions): str
     (namesSpace ? ", space" : "") +
     " }` when the run reaches a terminal status; `result` is the run's `{ output }` or, when it " +
     "gave none, `{ message }`, its last message; `question` is what a run that ended " +
-    "`input_required` asks, no failure; `error` is the run's own failure" +
+    "`input_required` asks, no failure, and how to answer; `error` is the run's own failure" +
     (namesSpace ? " and `space` the space it ran in" : "") +
     `. ${START_RUN_WARNINGS_PHRASE}. If its wait ends first, it ` +
     `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
@@ -214,10 +224,11 @@ function serverArguments({
   const chat = audience === "chat";
   return {
     kind: {
-      enum: inline ? ["agent", "inline"] : ["agent"],
-      description: inline
-        ? "`agent` runs a published/draft agent by scope+name; `inline` runs a manifest."
-        : "`agent` runs a published/draft agent by scope+name.",
+      enum: inline ? ["agent", "inline", "answer"] : ["agent", "answer"],
+      description:
+        "`agent` runs a published/draft agent by scope+name" +
+        (inline ? "; `inline` runs a manifest" : "") +
+        "; `answer` answers a run that ended `input_required`.",
     },
     scope: "REQUIRED for kind:agent. Agent scope, keep the leading `@`.",
     name: "REQUIRED for kind:agent. Agent name.",
@@ -233,7 +244,8 @@ function serverArguments({
       "with a `contentMediaType`) accept `appfile://` and `upload://` URIs directly — " +
       "pass an attached file's `appfile://` URI verbatim and the file is streamed " +
       "into the run's workspace.",
-    previous_response_id: chat ? CHAT_PREVIOUS_RUN : continueRunRule(inline),
+    previous_response_id: (chat ? CHAT_PREVIOUS_RUN : continueRunRule(inline)) + ASKED_RUN,
+    answer: ANSWER_ARGUMENT,
     ...(inline ? INLINE_ARGUMENTS : {}),
     wait: {
       type: "integer",
@@ -324,6 +336,8 @@ function runDescription({ namedSpaces }: RunOptions): string {
     "child again only with what made it fail changed; otherwise go on without it and say that it " +
     "failed. This run does not end while a child is running: cancel with `cancel_run` one you no " +
     `longer need. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once.\n\n` +
+    "A child that ends `input_required` asks you `question`, which says how to answer. This run, or a " +
+    "later one of its conversation, may answer.\n\n" +
     "In the shared workspace nothing is locked: give children running side by side paths of their " +
     'own, or `workspace: "separate"`. What they write under `./outputs/` is published when the run ' +
     "that owns the workspace ends.\n\n" +
@@ -350,7 +364,8 @@ function runArguments({
     name: 'Required for kind "agent": its name',
     version: 'kind "agent": a published version; omitted, the latest',
     input: "The child run's input",
-    previous_response_id: continueRunRule(true),
+    previous_response_id: continueRunRule(true) + ASKED_RUN,
+    answer: ANSWER_ARGUMENT,
     manifest: 'Required for kind "inline": the partial AFPS manifest',
     prompt: 'Required for kind "inline": the task, as a top-level argument',
     context_files: 'kind "inline": appfile:// URIs of files to give the child',

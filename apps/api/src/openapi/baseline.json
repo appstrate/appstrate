@@ -2621,7 +2621,7 @@
                   },
                   "rerun_from": {
                     "type": "string",
-                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again."
+                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again."
                   },
                   "previous_response_id": {
                     "type": "string",
@@ -6907,7 +6907,7 @@
         "operationId": "createResponse",
         "tags": ["Responses"],
         "summary": "Create a response with a saved agent",
-        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.",
+        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n**A question of the agent.** An agent that asks its person a question ends the run on it: the last item is a `function_call` named `ask_user`, its `arguments` holding the `questions`, whether tools were declared or not. Answer with the call's `function_call_output`, whose `output` is a body of `answerRun` as JSON (`answers` or `skipped`) or, for a single question, a text; or with a message. The calls beside it still each need their output. It is answered once, by the one the run waits for.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -52492,7 +52492,7 @@
           "question": {
             "type": "object",
             "description": "What a run that ended `input_required` asks; absent on any other.",
-            "required": ["questions"],
+            "required": ["questions", "how_to_answer"],
             "additionalProperties": false,
             "properties": {
               "questions": {
@@ -52500,6 +52500,10 @@
                 "items": {
                   "$ref": "#/components/schemas/AskedQuestion"
                 }
+              },
+              "how_to_answer": {
+                "type": "string",
+                "description": "The `start_run` call that answers them, told to the model."
               }
             }
           },
@@ -61075,6 +61079,100 @@
                             }
                           },
                           "required": ["type", "name", "title", "instructions"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "agent_answer"
+                            },
+                            "runId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "agent": {
+                              "type": "string"
+                            },
+                            "questions": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "question": {
+                                    "type": "string"
+                                  },
+                                  "choices": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string"
+                                        },
+                                        "help": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["label"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "multiple": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["question"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "reply": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "answers": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "choices": {
+                                            "minItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "text": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 4000
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["answers"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "skipped": {
+                                      "type": "boolean",
+                                      "const": true
+                                    }
+                                  },
+                                  "required": ["skipped"],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["type", "runId", "agent", "questions", "reply"],
                           "additionalProperties": false
                         },
                         {

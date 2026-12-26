@@ -25,6 +25,7 @@ import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import { askedQuestions, type AskedQuestion } from "@appstrate/core/question";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 
 /**
@@ -41,6 +42,10 @@ export interface RunUpdate {
   rootRunId?: string | null | undefined;
   toolCalls?: number | null | undefined;
   subRuns?: { total: number; active: number; failed: number } | null | undefined;
+  /** The run it continues. */
+  previousRunId?: string | null | undefined;
+  /** The run that answered what it asked. */
+  answeredBy?: string | null | undefined;
 }
 
 const runResourceSchema = z
@@ -55,13 +60,26 @@ const runResourceSchema = z
       .object({ total: z.number(), active: z.number(), failed: z.number() })
       .nullable()
       .optional(),
+    previous_response_id: z.string().nullable().optional(),
+    answered_by_run_id: z.string().nullable().optional(),
   })
-  .transform(({ agent_name, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
-    ...rest,
-    agentName: agent_name,
-    toolCalls: tool_call_count,
-    subRuns: sub_runs,
-  }));
+  .transform(
+    ({
+      agent_name,
+      tool_call_count,
+      sub_runs,
+      previous_response_id,
+      answered_by_run_id,
+      ...rest
+    }): RunUpdate => ({
+      ...rest,
+      agentName: agent_name,
+      toolCalls: tool_call_count,
+      subRuns: sub_runs,
+      previousRunId: previous_response_id,
+      answeredBy: answered_by_run_id,
+    }),
+  );
 
 const runPageSchema = z.object({ data: z.array(runResourceSchema), hasMore: z.boolean() });
 
@@ -76,6 +94,7 @@ export function runFactsOf({
   duration,
   toolCalls,
   subRuns,
+  answeredBy,
 }: RunUpdate): RunFacts {
   return {
     status,
@@ -83,6 +102,7 @@ export function runFactsOf({
     duration: duration ?? null,
     toolCalls: toolCalls ?? null,
     subRuns: subRuns ?? null,
+    answered: !!answeredBy,
   };
 }
 
@@ -195,6 +215,34 @@ export function shownAnswerOf(response: unknown): string | null {
     shownAnswers.set(stored, answer);
   }
   return answer;
+}
+
+/** What an agent asks the person, and the run that asks. */
+export interface ShownQuestion {
+  runId: string;
+  questions: AskedQuestion[];
+}
+
+const shownQuestions = new WeakMap<object, ShownQuestion | null>();
+
+/**
+ * The agent's question the platform showed the person, off a launch's stored response; `null` for any
+ * other: one the run's agent asked the assistant is not theirs to answer.
+ */
+export function shownQuestionOf(response: unknown): ShownQuestion | null {
+  const stored = asRecordOrNull(response);
+  if (stored?.shownToUser !== true) return null;
+  let shown = shownQuestions.get(stored);
+  if (shown === undefined) {
+    const run = asRecordOrNull(unwrapMcpResult(stored));
+    const questions = askedQuestions(run?.question);
+    shown =
+      run?.status === "input_required" && typeof run.id === "string" && questions.length > 0
+        ? { runId: run.id, questions }
+        : null;
+    shownQuestions.set(stored, shown);
+  }
+  return shown;
 }
 
 const filePageSchema = z.object({

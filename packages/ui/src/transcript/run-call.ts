@@ -170,7 +170,12 @@ export function runsProgress(
   return { finished: known ? finished : null, failed };
 }
 
-export function runStatusLabel(t: TranscriptTranslate, status: RunStatus): string {
+export function runStatusLabel(
+  t: TranscriptTranslate,
+  status: RunStatus,
+  facts?: Pick<RunFacts, "answered">,
+): string {
+  if (status === "input_required" && facts?.answered) return t("transcript.run.asked");
   return t(status === "success" ? "transcript.run.ended" : `common:status.${status}`);
 }
 
@@ -204,7 +209,7 @@ export function runSummary(
   const head = launching
     ? t("run.starting")
     : isTerminalRunStatus(status)
-      ? runStatusLabel(t, status)
+      ? runStatusLabel(t, status, facts)
       : running
         ? runStatusLabel(t, waiting ? "pending" : "running")
         : ended

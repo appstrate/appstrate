@@ -7,17 +7,20 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
-import { runs } from "@appstrate/db/schema";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { packages, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import { QUESTION_REPLY_FORMS } from "@appstrate/core/question";
+import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import { ASK_USER_TOOL } from "../../../src/services/run-question.ts";
+import { ASK_USER_TOOL, openingAnswer } from "../../../src/services/run-question.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { actingSuite, serveScripts, type Turn } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
+import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
 import { launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
 import { seedAgent, seedApiKey, seedPublishedVersion, seedSchedule } from "../../helpers/seed.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
@@ -356,6 +359,192 @@ describe("an agent that asks a question", () => {
       expect(next.status).toBe("success");
       expect(opening(await runTranscript(next.id))[0]).toMatchObject(IN_MESSAGE);
       expect(turns["You are parent"]!.at(-1)!.results.at(-1)).toContain("In France, then.");
+    });
+  });
+
+  describe("answered by the run that launched it, with `start_run`", () => {
+    const CHILD = { kind: "agent", scope: "@acting", name: "child" };
+    /** The answer to the run the last result of `turn` names. */
+    const answering = (answer: unknown) => (turn: Turn) => ({
+      name: "start_run",
+      arguments: {
+        kind: "answer",
+        previous_response_id: /run_[\w-]+/.exec(turn.results.at(-1)!)![0],
+        answer,
+      },
+    });
+    const starting = (call: Record<string, unknown>) => () => ({
+      name: "start_run",
+      arguments: call,
+    });
+    /** The children of `parents`, oldest first. */
+    const childrenOf = (...parents: string[]) =>
+      db.select().from(runs).where(inArray(runs.originRunId, parents)).orderBy(asc(runs.startedAt));
+    const succeeds = async (runId: string) =>
+      expect(await runEnded(runId)).toMatchObject({ status: "success", error: null });
+
+    it("a child of a published agent, by a run that asks nobody itself", async () => {
+      const turns = serveScripts({
+        "You are child": [() => ASK, () => "In France, then."],
+        "You are parent": [starting(CHILD), answering("France"), () => "Done."],
+      });
+      await seedAsker("child");
+      const parent = await launch(await seedAsker("parent", ["start_run"]));
+      await succeeds(parent);
+      const [asked, next] = await childrenOf(parent);
+      await expectAsked(asked!.id);
+      expect(next).toMatchObject({
+        status: "success",
+        previousRunId: asked!.id,
+        rootRunId: parent,
+        packageId: asked!.packageId,
+        versionRef: asked!.versionRef,
+        input: null,
+      });
+      expect(await openingAnswer(ctx, next!.id)).toEqual({ answers: [{ text: "France" }] });
+      const [asking, answered] = turns["You are parent"]!.at(-1)!.results.map(
+        (text) => JSON.parse(text) as Record<string, unknown>,
+      );
+      expect(asking).toMatchObject({
+        status: "input_required",
+        done: true,
+        question: { questions: QUESTIONS, how_to_answer: START_RUN_HOW_TO_ANSWER },
+      });
+      expect(answered).toMatchObject({
+        id: next!.id,
+        status: "success",
+        result: { message: "In France, then." },
+      });
+      const { results } = turns["You are child"]!.at(-1)!;
+      expect(results).toEqual(["Answered.\n1. Which country?\nWritten: France"]);
+    });
+
+    it("an inline child, which goes on under the prompt and manifest it had", async () => {
+      const turns = serveScripts({
+        "Do it inline": [() => ASK, () => "In France, then."],
+        "You are parent": [
+          starting({
+            kind: "inline",
+            prompt: "Do it inline",
+            manifest: { display_name: "Counter", timeout: 100, ...selecting(["ask_user"]) },
+          }),
+          answering({ answers: [{ choices: ["France"] }] }),
+          () => "Done.",
+        ],
+      });
+      const parent = await launch(await seedAsker("parent", [...TOOLS, "start_run"]));
+      await succeeds(parent);
+      const [asked, next] = await childrenOf(parent);
+      expect(next).toMatchObject({
+        status: "success",
+        previousRunId: asked!.id,
+        agentName: asked!.agentName,
+      });
+      const { results, offered } = turns["Do it inline"]!.at(-1)!;
+      expect(results).toEqual(["Answered.\n1. Which country?\nChosen: France"]);
+      expect(offered).toEqual(turns["Do it inline"]![0]!.offered);
+      const manifestOf = async (id: string | null) =>
+        (await db.select().from(packages).where(eq(packages.id, id!)))[0]!.draftManifest as Record<
+          string,
+          unknown
+        >;
+      expect((await manifestOf(asked!.packageId)).timeout).toBe(100);
+      // Its budget is what this run has left, never what the earlier one had.
+      expect((await manifestOf(next!.packageId)).timeout).not.toBe(100);
+    });
+
+    it("by its next run, once the person answered that one", async () => {
+      const again = { name: "ask_user", arguments: { questions: QUESTIONS } };
+      const turns = serveScripts({
+        "You are child": [() => ASK, () => "In Canada, then."],
+        "You are parent": [
+          starting(CHILD),
+          () => again,
+          ({ results }) => answering("Canada")({ results: [results[0]!] } as Turn),
+          () => "Done.",
+        ],
+      });
+      await seedAsker("child");
+      const parentAgent = await seedAsker("parent", [...TOOLS, "start_run"]);
+      const first = await launch(parentAgent);
+      await expectAsked(first);
+      const second = await launched(
+        await app.request(`/api/runs/${first}/answer`, {
+          method: "POST",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({ answers: [{ choices: ["Canada"] }] }),
+        }),
+      );
+      await succeeds(second);
+      const [asked, next] = await childrenOf(first, second);
+      expect(asked!.originRunId).toBe(first);
+      expect(next).toMatchObject({
+        originRunId: second,
+        rootRunId: second,
+        previousRunId: asked!.id,
+        status: "success",
+      });
+      expect(turns["You are parent"]!.at(-1)!.results.at(-1)).toContain("In Canada, then.");
+    });
+
+    it("each time it asks, once", async () => {
+      const refused = Promise.withResolvers<string>();
+      const first = answering("France");
+      const turns = serveScripts({
+        "You are child": [() => ASK, () => ASK, () => "Done, twice."],
+        "You are parent": [
+          starting(CHILD),
+          first,
+          ({ results }) => first({ results: [results[0]!] } as Turn),
+          ({ results }) => {
+            refused.resolve(results.at(-1)!);
+            return answering("Canada")({ results: [results[1]!] } as Turn);
+          },
+          () => "Done.",
+        ],
+      });
+      await seedAsker("child");
+      const parent = await launch(await seedAsker("parent", ["start_run"]));
+      await succeeds(parent);
+      expect(await refused.promise).toContain("run_already_answered");
+      const children = await childrenOf(parent);
+      expect(children.map(({ status }) => status)).toEqual([
+        "input_required",
+        "input_required",
+        "success",
+      ]);
+      expect(children[2]!.previousRunId).toBe(children[1]!.id);
+      expect(turns["You are child"]!.at(-1)!.results).toEqual([
+        "Answered.\n1. Which country?\nWritten: France",
+        "Answered.\n1. Which country?\nWritten: Canada",
+      ]);
+    });
+
+    it("with an item per question when there are several, a text alone being refused with their shape", async () => {
+      const several = [...QUESTIONS, { question: "Which year?" }];
+      const at = answering({ answers: [{ choices: ["France"] }, { text: "2026" }] });
+      const turns = serveScripts({
+        "You are child": [
+          (): CompletionAnswer => ({ name: "ask_user", arguments: { questions: several } }),
+          () => "France, 2026.",
+        ],
+        "You are parent": [
+          starting(CHILD),
+          answering("France, 2026"),
+          ({ results }) => at({ results: [results[0]!] } as Turn),
+          () => "Done.",
+        ],
+      });
+      await seedAsker("child");
+      const parent = await launch(await seedAsker("parent", ["start_run"]));
+      await succeeds(parent);
+      const [, refusal, answered] = turns["You are parent"]!.at(-1)!.results;
+      expect(JSON.parse(refusal!)).toMatchObject({
+        error: `2 answers are expected and 1 given: ${QUESTION_REPLY_FORMS}.`,
+      });
+      expect(answered).toContain("France, 2026.");
+      // What is refused leaves nothing behind.
+      expect(await childrenOf(parent)).toHaveLength(2);
     });
   });
 });

@@ -8,7 +8,13 @@
 
 import type { Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
-import { assistantText, turnEnd, type TranscriptEntry } from "./chat-transcript.ts";
+import {
+  assistantText,
+  toolCallEntry,
+  toolResultEntry,
+  turnEnd,
+  type TranscriptEntry,
+} from "./chat-transcript.ts";
 
 interface Turn {
   id: string;
@@ -49,6 +55,24 @@ export const questionEntry = (id: number, questions: unknown[]): TranscriptEntry
     },
   ],
 });
+
+/** An agent the assistant launched for the person, whose run `runId` ends on `questions`. */
+export function agentQuestionEntries(
+  id: number,
+  runId: string,
+  questions: unknown[],
+): TranscriptEntry[] {
+  const callId = `call_${id}`;
+  const args = { kind: "agent", scope: "@acme", name: "facturier", answer_to: "user" };
+  const run = { id: runId, status: "input_required", done: true, question: { questions } };
+  return [
+    toolCallEntry(id, { id: callId, name: "start_run", arguments: args }),
+    toolResultEntry(id + 1, callId, {
+      content: [{ type: "text", text: JSON.stringify(run) }],
+      shownToUser: true,
+    }),
+  ];
+}
 
 /** A new conversation holding `turns`, one following the other, open on the last. */
 export async function stubConversation(
@@ -182,11 +206,15 @@ function userEntryOf(message: NonNullable<ChatSend["message"]>): TranscriptEntry
     turn_id: "",
     kind: "message",
     role: "user",
-    parts: message.parts.map((part) =>
-      part.type === "file"
-        ? { type: "file", uri: part.url, mime_type: part.mediaType, name: part.filename }
-        : { type: "text", content: part.text },
-    ),
+    parts: message.parts.map((part) => {
+      if (part.type === "file")
+        return { type: "file", uri: part.url, mime_type: part.mediaType, name: part.filename };
+      if (part.type !== "data-agent-answer") return { type: "text", content: part.text };
+      const { runId, ...reply } = part.data as Record<string, unknown>;
+      // The card reads what was asked off the run that asked.
+      const questions = [{ question: "Question ?" }];
+      return { type: "agent_answer", runId, agent: "facturier", questions, reply };
+    }),
   };
 }
 

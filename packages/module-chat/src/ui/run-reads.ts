@@ -27,6 +27,8 @@ const RUN_FIELDS = [
   "duration",
   "tool_call_count",
   "sub_runs",
+  "previous_response_id",
+  "answered_by_run_id",
 ].join(",");
 
 /** Every row of an organization list under `filters`: it holds what the reader may read, whatever its space. */

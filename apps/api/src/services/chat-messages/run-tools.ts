@@ -15,6 +15,14 @@ import {
 } from "@appstrate/core/start-run-client";
 import { RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import {
+  ANSWER_TEXT_MAX_CHARS,
+  ASK_USER_TOOL_NAME,
+  askedQuestions,
+  QUESTION_REPLY_FORMS,
+  readQuestionReply,
+  type QuestionReply,
+} from "@appstrate/core/question";
+import {
   defaultMcpSpaceId,
   projectActiveInSpaces,
   spaceIdRefusal,
@@ -25,6 +33,7 @@ import { unsafeSchema, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
 import { continuedManifest } from "../asked-run.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
+import type { AskedOfConversation } from "./agent-answer.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
 import type { AgentRun, InlineComposition } from "./owed-runs.ts";
@@ -57,6 +66,10 @@ interface RunToolsContext {
 }
 
 type Payload = Record<string, unknown>;
+interface RunToolSchema {
+  properties?: Record<string, unknown>;
+  required?: string[];
+}
 type TurnSpace = TurnSpaces["spaces"][number];
 
 /** Where a run is launched, and every space the same call could name instead. */
@@ -97,7 +110,7 @@ const ANSWER_TO_PARAMETER = {
   description: ANSWER_TO_DESCRIPTION,
 };
 
-const CONTINUE_RUN_PARAMETERS = {
+const continueRunParameters = (startRun: RunToolSchema) => ({
   type: "object",
   properties: {
     agent: {
@@ -111,11 +124,18 @@ const CONTINUE_RUN_PARAMETERS = {
         "The text to send in place of the user's message, when the agent must receive something " +
         "else: part of it is for you or for another agent, or you are the one talking to the agent.",
     },
+    answer: {
+      ...(startRun.properties?.answer as object | undefined),
+      description:
+        "The answer to the question the agent's last run ended on, when you know it or the user " +
+        `gave it: ${QUESTION_REPLY_FORMS}. Leave it out when the user replied on the agent's card: ` +
+        "their reply is sent as they gave it.",
+    },
     answer_to: ANSWER_TO_PARAMETER,
   },
   required: ["agent", "answer_to"],
   additionalProperties: false,
-};
+});
 
 /** Judge the space of a launch: one of the turn's, where the caller may launch and read a run. */
 function launchSpace(
@@ -153,16 +173,26 @@ function launchSpace(
   return { space, eligible };
 }
 
-/** `space_id` and `answer_to` are the chat's own: the shared launch refuses what it does not declare. */
-function planStart(
+/**
+ * `space_id` and `answer_to` are the chat's own: the shared launch refuses what it does not declare.
+ * An answer goes where the run that asked is.
+ */
+async function planStart(
   { organization }: RunToolsContext,
   { space_id: explicit, answer_to: answerTo, ...args }: Payload,
-): RunPlan {
+): Promise<RunPlan> {
   const inline = args.kind === "inline";
+  const askedId = args.kind === "answer" ? args.previous_response_id : undefined;
+  const asked =
+    explicit === undefined && typeof askedId === "string"
+      ? await organization.asked(askedId)
+      : undefined;
   const spaceId =
     explicit !== undefined
       ? explicit
-      : defaultMcpSpaceId(organization.spaces, organization.originSpaceId, inline);
+      : asked
+        ? asked.spaceId
+        : defaultMcpSpaceId(organization.spaces, organization.originSpaceId, inline);
   const at = launchSpace(organization, spaceId, inline);
   return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo };
 }
@@ -213,6 +243,12 @@ function inlineLaunch(
   };
 }
 
+/** Models fill an optional argument they have nothing for with an empty one. */
+const isGiven = (value: unknown): boolean =>
+  typeof value === "object" && value !== null
+    ? Object.keys(value).length > 0
+    : value !== undefined && value !== null && value !== "";
+
 /** The refusal of an agent that takes more or other than a text. */
 function inputRefusal(input: AgentInput, withStartRun: Payload): Payload | undefined {
   if (!Object.hasOwn(input.schema.properties ?? {}, "message")) {
@@ -232,14 +268,66 @@ function inputRefusal(input: AgentInput, withStartRun: Payload): Payload | undef
   };
 }
 
+/** What an answer to `run` is, in the words of the user or of the model; none for a text it cannot be. */
+function replyTo(
+  { questions, replied }: AskedOfConversation,
+  ctx: RunToolsContext,
+  { answer, message }: { answer: QuestionReply | undefined; message: string | undefined },
+): QuestionReply | undefined {
+  // The user's own reply first, when the message of this turn is what brings it.
+  if (replied?.turnId === ctx.turnBudget.runId) return replied.reply;
+  if (answer) return answer;
+  // One an earlier message brought, which ended before it was passed on.
+  if (replied) return replied.reply;
+  const answers =
+    message !== undefined &&
+    questions.length === 1 &&
+    message.trim().length <= ANSWER_TEXT_MAX_CHARS &&
+    // An answer holds no file: with some, it is a message to an agent that takes one.
+    !ctx.userParts.some((part) => part.type === "file");
+  return answers ? { answers: [{ text: message.trim() }] } : undefined;
+}
+
+/** The refusal of a call that answers nothing the agent asked, when it takes no message either. */
+const answerRequired = ({ questions }: AskedOfConversation): Payload => ({
+  code: "missing_argument",
+  error: `The agent's last run asked a question that this call does not answer: write \`answer\`, ${QUESTION_REPLY_FORMS}. Ask the user for what only they know.`,
+  arguments: ["answer"],
+  question: { questions },
+});
+
+/** The refusal of a call that may answer a run and does not say which: `run` is the agent's last. */
+async function ambiguousAnswer({ organization }: RunToolsContext, run: AgentRun) {
+  const asks = run.status === "input_required";
+  const waiting = await Promise.all(
+    [...(run.waiting ?? []), ...(asks ? [run] : [])].map(async ({ id }) => ({
+      previous_response_id: id,
+      questions: (await organization.asked(id))?.questions,
+    })),
+  );
+  const goOn = asks
+    ? ""
+    : " To go on from the agent's last run instead, which waits for no answer, write `message`.";
+  return {
+    code: "ambiguous_run_to_answer",
+    error: `This agent has runs that wait for an answer, in \`waiting\`, and this call does not say which one it is for. Answer each with \`start_run\`: \`kind: "answer"\`, its \`previous_response_id\` and \`answer\`. If you cannot tell which one the user means, ask them.${goOn}`,
+    waiting,
+  };
+}
+
 async function planContinue(
   ctx: RunToolsContext,
-  call: { agent: string; message?: string; answer_to: AnswerTo },
+  call: { agent: string; message?: string; answer?: unknown; answer_to: AnswerTo },
   signal: AbortSignal,
 ): Promise<RunPlan> {
   const { agent } = call;
   const lastRuns = await ctx.organization.lastRuns(agent);
-  const [run] = lastRuns;
+  // The run whose card the user replied on in this message, until it is answered; else the last one.
+  const card = ctx.userParts.find((part) => part.type === "agent_answer")?.runId;
+  const replied = lastRuns
+    .flatMap((last) => [last, ...(last.waiting ?? [])])
+    .find(({ id }) => id === card);
+  const run = replied ?? lastRuns[0];
   if (!run) {
     return {
       refusal: {
@@ -248,7 +336,7 @@ async function planContinue(
       },
     };
   }
-  if (lastRuns.length > 1) {
+  if (!replied && lastRuns.length > 1) {
     const accepted = lastRuns.map(({ packageId }) => packageId);
     return {
       refusal: {
@@ -259,6 +347,10 @@ async function planContinue(
       },
     };
   }
+  const written = call.message?.trim() ? call.message : undefined;
+  const followsUp =
+    written !== undefined && !isGiven(call.answer) && run.status !== "input_required";
+  if (!replied && run.waiting && !followsUp) return { refusal: await ambiguousAnswer(ctx, run) };
   const { inline } = run;
   const at = launchSpace(ctx.organization, run.spaceId, inline !== undefined);
   if ("refusal" in at) return at;
@@ -281,9 +373,41 @@ async function planContinue(
     };
   }
 
-  // Models fill an optional text they have nothing for with an empty one.
-  const written = call.message?.trim() ? call.message : undefined;
   const message = written ?? sentText(ctx.userParts);
+  const answer = isGiven(call.answer) ? readQuestionReply(call.answer) : undefined;
+  if (isGiven(call.answer) && !answer) {
+    return {
+      refusal: {
+        code: "invalid_argument",
+        error: `\`answer\` is ${QUESTION_REPLY_FORMS}. A text holds ${ANSWER_TEXT_MAX_CHARS} characters at most.`,
+        arguments: ["answer"],
+      },
+    };
+  }
+  const asked = run.status === "input_required" ? await ctx.organization.asked(run.id) : undefined;
+  if (answer && !asked) {
+    return {
+      refusal: {
+        code: "run_not_awaiting_answer",
+        error: "The agent's last run asked no question: write `message` instead of `answer`.",
+        arguments: ["answer"],
+      },
+    };
+  }
+  const reply = asked && replyTo(asked, ctx, { answer, message });
+  if (reply) {
+    return {
+      args: { kind: "answer", previous_response_id: run.id, answer: reply },
+      at,
+      answerTo: call.answer_to,
+      filesNotSent: ctx.userParts.flatMap((part) =>
+        part.type === "file"
+          ? [{ file: part.name ?? part.uri, reason: "an answer to a question holds no file" }]
+          : [],
+      ),
+    };
+  }
+  if (message === undefined && asked) return { refusal: answerRequired(asked) };
   if (message === undefined) {
     return {
       refusal: {
@@ -316,7 +440,7 @@ async function planContinue(
   const read = await readAgentInput(ctx, run, signal);
   if ("refusal" in read) return read;
   const refusal = inputRefusal(read.input, withStartRun);
-  if (refusal) return { refusal };
+  if (refusal) return { refusal: asked ? answerRequired(asked) : refusal };
   const { values, notSent } = placeFiles(
     read.input,
     ctx.userParts.filter((part) => part.type === "file"),
@@ -350,6 +474,16 @@ const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them 
 const RECOMPOSE_NOTE =
   "To continue that run composed otherwise, use `start_run` with the arguments in `start_run`, a `manifest` and a `prompt`, without what was refused.";
 
+/** What a question shown to the user tells the model: they answer the agent, not the assistant. */
+const SHOWN_QUESTION_NOTE =
+  "The user sees this question on the agent's card and answers it there or in a message: do not ask it again and add nothing about it. Their next message brings the answer, for `continue_run`.";
+
+/** The same, when the user must also be told what the call left out. */
+const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\` or \`warnings\` says.`;
+
+/** What a question that comes back to the model asks of it. */
+const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of \`continue_run\` what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
+
 /**
  * Whether the platform refused a launch for what it is made of: a model, a connection picked, a
  * file. A connection the user is shown a card for is theirs to make, and the same call then goes.
@@ -363,25 +497,55 @@ function refusedAsComposed({ status, body }: Payload): boolean {
   );
 }
 
+/** What the user reads of a run as it is, whether that ends the turn, and what the model is told. */
+interface ToUser {
+  text?: string;
+  endsTurn?: true;
+  note: string;
+}
+
+/**
+ * Whether the user must be told no more than what the run gave: every file of their message went to
+ * the agent, and no integration was warned about. The warnings about the run itself are for the
+ * agent's author.
+ */
+function saysItAll(payload: Payload): boolean {
+  const warnings = (payload.warnings ?? []) as { code?: string }[];
+  const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
+  return (
+    payload.files_not_sent === undefined && warnings.every(({ code }) => aboutRun.includes(code))
+  );
+}
+
 /**
  * What the user reads of an answer meant for them: its `text` as it is, none when it goes back to
  * the model instead; `undefined` when the call meant the answer for the model, or the run gave none.
  * The one place that decides. Only a text the run succeeded in giving whole is shown (a payload that
- * was cut has no `result`), and never when the user must be told more: a file of their message the
- * agent was not given, or a warning about an integration. The warnings about the run itself are for
- * the agent's author.
+ * was cut has no `result`), and never when the user must be told more ({@link saysItAll}).
  */
-function answerToUser(answerTo: AnswerTo, payload: Payload): { text?: string } | undefined {
+function answerToUser(answerTo: AnswerTo, payload: Payload): ToUser | undefined {
   if (answerTo !== "user" || payload.done !== true || payload.status !== "success")
     return undefined;
   const { message, ...data } = (payload.result ?? {}) as Payload;
   const onlyText = payload.truncated !== true && Object.keys(data).length === 0;
   if (onlyText && String(message ?? "").trim() === "") return undefined;
-  const warnings = (payload.warnings ?? []) as { code?: string }[];
-  const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
-  const saysItAll =
-    payload.files_not_sent === undefined && warnings.every(({ code }) => aboutRun.includes(code));
-  return onlyText && saysItAll && typeof message === "string" ? { text: message } : {};
+  return onlyText && saysItAll(payload) && typeof message === "string"
+    ? { text: message, endsTurn: true, note: SHOWN_ANSWER_NOTE }
+    : { note: UNSHOWN_ANSWER_NOTE };
+}
+
+/**
+ * {@link answerToUser} of a run that ended on a question. Meant for the user, it is shown whatever
+ * else they must be told, which alone the turn then goes on for: nobody else puts it as the agent did.
+ */
+function questionToUser(answerTo: AnswerTo, payload: Payload): ToUser | undefined {
+  const questions = payload.status === "input_required" ? askedQuestions(payload.question) : [];
+  if (questions.length === 0) return undefined;
+  if (answerTo === "you") return { note: OWN_QUESTION_NOTE };
+  const text = questions.map(({ question }) => question).join("\n");
+  return saysItAll(payload)
+    ? { text, endsTurn: true, note: SHOWN_QUESTION_NOTE }
+    : { text, note: QUESTION_AND_MORE_NOTE };
 }
 
 /**
@@ -455,10 +619,11 @@ function runToolExtension(
         const { id, done } = finalPayload;
         const result = toPiToolResult(finalPayload, scope);
         // Read off the redacted payload: the text the reader is drawn.
-        const answer = answerToUser(planned.answerTo, result.details as Payload);
-        const shownAnswer = answer?.text;
+        const read = result.details as Payload;
+        const answer =
+          answerToUser(planned.answerTo, read) ?? questionToUser(planned.answerTo, read);
         let nextStep: string | undefined;
-        if (answer) nextStep = shownAnswer === undefined ? UNSHOWN_ANSWER_NOTE : SHOWN_ANSWER_NOTE;
+        if (answer) nextStep = answer.note;
         else if (done === false) nextStep = START_RUN_CHAT_RESUME;
         else if (recompose) nextStep = RECOMPOSE_NOTE;
         return withTurnBudgetNote(
@@ -466,7 +631,8 @@ function runToolExtension(
             ...result,
             actedSpaceIds: [space.id],
             ...(done === true && typeof id === "string" && { endedRunId: id }),
-            ...(shownAnswer !== undefined && { shownAnswer, terminate: true }),
+            ...(answer?.text !== undefined && { shownAnswer: answer.text }),
+            ...(answer?.endsTurn && { terminate: true }),
           },
           turnBudget,
           nextStep,
@@ -477,10 +643,7 @@ function runToolExtension(
 }
 
 /** The platform's `start_run` as the chat declares it, beside its `continue_run`. */
-function chatStartRunSchema(schema: {
-  properties?: Record<string, unknown>;
-  required?: string[];
-}): Record<string, unknown> {
+function chatStartRunSchema(schema: RunToolSchema): Record<string, unknown> {
   return {
     ...schema,
     properties: {
@@ -496,15 +659,14 @@ export function runToolExtensions(
   startRun: { description?: string; inputSchema: unknown },
   ctx: RunToolsContext,
 ): ExtensionFactory[] {
+  const schema = startRun.inputSchema as RunToolSchema;
   return [
     runToolExtension(
       ctx,
       {
         name: START_RUN_TOOL,
         description: startRun.description ?? "Launch an Appstrate run.",
-        parameters: chatStartRunSchema(
-          startRun.inputSchema as Parameters<typeof chatStartRunSchema>[0],
-        ),
+        parameters: chatStartRunSchema(schema),
       },
       (args) => planStart(ctx, args),
     ),
@@ -516,7 +678,7 @@ export function runToolExtensions(
           "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. " +
           "The files attached to that message go with it either way. " +
           "When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
-        parameters: CONTINUE_RUN_PARAMETERS,
+        parameters: continueRunParameters(schema),
       },
       (args, signal) => planContinue(ctx, args as Parameters<typeof planContinue>[1], signal),
     ),

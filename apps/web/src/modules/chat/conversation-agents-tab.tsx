@@ -104,7 +104,9 @@ export function AgentFacts({
         !onPage && status === "success" && "sr-only",
       )}
     >
-      {status === "timeout" ? t("context.agents.timedOut") : runStatusLabel(words.t, status)}
+      {status === "timeout"
+        ? t("context.agents.timedOut")
+        : runStatusLabel(words.t, status, { answered: !!run.answered_by_run_id })}
     </span>
   );
   const parts: [string, ReactNode][] = [];

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The assistant's question in the thread, in every state the transcript can hold it, and what the
- * person's own messages offer beside it. Static markup: the clicks and the keyboard are in
+ * A question in the thread, the assistant's and that of an agent it launched, in every state the
+ * transcript can hold it, and what the person's own messages offer beside it. Static markup: the clicks and the keyboard are in
  * `e2e/tests/chat/question-card.ui.spec.ts` and `go-back.ui.spec.ts`.
  */
 
@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { ChatThreadInput, PendingTurn } from "../src/ui/chat-thread.ts";
+import type { RunUpdate } from "../src/ui/run-events.ts";
 import {
   ConversationPathProvider,
   INERT_PATH,
@@ -26,6 +27,7 @@ import { testHost } from "./test-host.ts";
 import {
   ThreadRuntime,
   answerEntry,
+  askingRunResponse,
   assistantEntry,
   inTurn,
   questionPart,
@@ -74,10 +76,13 @@ function render(
   {
     actions = {},
     reader = false,
+    rows = [],
     ...input
   }: Partial<Omit<ChatThreadInput, "entries">> & {
     actions?: Partial<ConversationPathActions>;
     reader?: boolean;
+    /** The rows of runs already read. */
+    rows?: RunUpdate[];
   } = {},
 ) {
   const host = testHost({
@@ -85,8 +90,10 @@ function render(
     can: () => !reader,
     canIn: () => !reader,
   });
+  const client = new QueryClient();
+  for (const row of rows) client.setQueryData(["chat", "run", "org_1", row.id], row);
   const html = renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <ChatHostProvider value={host}>
         <ChatTransportProvider value={transportOf(() => ({ "X-Org-Id": "org_1" }))}>
           <ConversationPathProvider value={path({ locked: input.running ?? false, ...actions })}>
@@ -291,6 +298,130 @@ describe("a question nobody can answer any more", () => {
     const { card, html } = render(entries);
     expect(card).toBe("");
     expect(html).toContain("je continue");
+  });
+});
+
+describe("a question of an agent the assistant launched", () => {
+  const launching = (turn = "trn_q") =>
+    inTurn(
+      turn,
+      userEntry("1", "prépare"),
+      assistantEntry("2", [toolCallPart("c1", "start_run", { scope: "@acme", name: "digest" })]),
+    );
+  const shown = (questions = [FORMAT], toPerson = true) => [
+    ...launching(),
+    ...inTurn(
+      "trn_q",
+      toolEntry("3", [toolResponsePart("c1", askingRunResponse("run_1", questions, toPerson))]),
+      turnEndEntry("4"),
+    ),
+  ];
+  const reply = { answers: [{ choices: ["Word"], text: "en couleur" }] };
+  const part = {
+    type: "agent_answer" as const,
+    runId: "run_1",
+    agent: "Digest",
+    questions: [FORMAT],
+    reply,
+  };
+  const replied = inTurn(
+    "trn_a",
+    userEntry("5", [part]),
+    assistantEntry("6", "C’est envoyé."),
+    turnEndEntry("7"),
+  );
+  /** Another run launched by the conversation since. */
+  const laterRun = inTurn(
+    "trn_b",
+    userEntry("5", "en Word"),
+    stepEntry("6", "run_launched", {
+      tool_call_id: "c2",
+      runId: "run_2",
+      spaceId: "spc_1",
+      packageId: "@acme/digest",
+    }),
+    turnEndEntry("7"),
+  );
+
+  it("is put by the agent, with who wrote it, and nothing of the assistant beside it", () => {
+    const { html, card, phase } = render(shown());
+    expect(phase).toBe("open");
+    expect(card).toContain("question.agentTitle:1/@acme/digest");
+    expect(card).toContain("question.agentNote");
+    expect(card).toContain("Quel format ?");
+    expect(buttonNamed(card, "question.skip")).not.toContain('disabled=""');
+    expect(html).not.toContain("question.title:");
+  });
+
+  it("asked the assistant, has no card", () => {
+    expect(render(shown([FORMAT], false)).card).toBe("");
+  });
+
+  it("has nothing to press while a message runs, nor for a reader", () => {
+    const { card, phase } = render(shown().slice(0, -1), { running: true });
+    expect(phase).toBe("waiting");
+    expect(buttonNamed(card, "question.skip")).toContain('disabled=""');
+    expect(render(shown(), { reader: true }).card).not.toContain("<button");
+  });
+
+  it("waits on past the messages that follow", () => {
+    const later = inTurn("trn_b", userEntry("5", "sinon ?"), turnEndEntry("6"));
+    expect(render([...shown(), ...later]).phase).toBe("open");
+  });
+
+  it("answered, holds the reply the person gave, which no message repeats", () => {
+    const { html, card, phase } = render([...shown(), ...replied]);
+    expect(phase).toBe("answered");
+    expect(card).toContain("question.agentTitleAsked:1/@acme/digest");
+    expect(card).toContain("Word");
+    expect(html.match(/en couleur/g)).toHaveLength(1);
+    expect(buttonNamed(card, "question.change")).toBeDefined();
+    expect(html).toContain("C’est envoyé.");
+  });
+
+  it("is answered at once by the reply being sent", () => {
+    const pending = [answerSent()];
+    const { card, phase } = render(shown(), { pending, running: true });
+    expect(phase).toBe("sending");
+    expect(card).toContain("Word");
+  });
+
+  it("answered in the conversation without the card, says so and takes no reply", () => {
+    const answering = { id: "run_2", status: "success", previousRunId: "run_1" } as const;
+    const { card, phase } = render([...shown(), ...laterRun], { rows: [answering] });
+    expect(phase).toBe("answered");
+    expect(card).toContain("question.inConversation");
+    expect(card).not.toContain("<button");
+  });
+
+  it("stays open for a run of the conversation that answers something else", () => {
+    const rows = [
+      { id: "run_1", status: "input_required" },
+      { id: "run_2", status: "success", previousRunId: null },
+    ] as const;
+    expect(render([...shown(), ...laterRun], { rows: [...rows] }).phase).toBe("open");
+  });
+
+  it("abandoned, says so and takes no reply", () => {
+    const { card, phase } = render(shown(), { rows: [{ id: "run_1", status: "cancelled" }] });
+    expect(phase).toBe("closed");
+    expect(card).toContain("question.agentClosed");
+    expect(card).not.toContain("<button");
+  });
+
+  it.each([
+    ["run_already_answered", "answered"],
+    ["run_not_awaiting_answer", "closed"],
+  ])("takes the server's word for it: %s", (code, expected) => {
+    const pending = [answerSent({ refusal: { status: 409, code } })];
+    expect(render(shown(), { pending }).phase).toBe(expected);
+  });
+
+  it("refused for another reason, says why and stays open", () => {
+    const pending = [answerSent({ refusal: { status: 429, code: "chat_capacity" } })];
+    const { card, phase } = render(shown(), { pending });
+    expect(phase).toBe("open");
+    expect(card).toContain('role="alert"');
   });
 });
 

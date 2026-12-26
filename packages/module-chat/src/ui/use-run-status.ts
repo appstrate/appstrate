@@ -67,6 +67,8 @@ function laterRun(held: RunUpdate | null | undefined, next: RunUpdate): RunUpdat
     // The counts are the row's alone: its `null` says none, where a frame says nothing.
     toolCalls: next.toolCalls === undefined ? held?.toolCalls : next.toolCalls,
     subRuns: next.subRuns === undefined ? held?.subRuns : next.subRuns,
+    previousRunId: next.previousRunId === undefined ? held?.previousRunId : next.previousRunId,
+    answeredBy: next.answeredBy === undefined ? held?.answeredBy : next.answeredBy,
   };
 }
 
@@ -86,6 +88,13 @@ function runKeyOf(transport: ChatTransport | null, runId: string | undefined): Q
 
 const treeKeyOf = (runKey: QueryKey): QueryKey => [...runKey, "tree"];
 
+/** Reads again the row of a run that asked, once one that continues it is read: no frame says it was answered. */
+function readAnswered(client: QueryClient, queryKey: QueryKey): void {
+  const asked = client.getQueryData<RunUpdate | null>(queryKey);
+  if (asked?.status !== "input_required" || asked.answeredBy) return;
+  void client.invalidateQueries({ queryKey, exact: true });
+}
+
 function runRowQuery(
   client: QueryClient,
   transport: ChatTransport | null,
@@ -99,6 +108,7 @@ function runRowQuery(
     queryFn: async (): Promise<RunUpdate | null> => {
       const answer = await runReadsOf(transport!).row(runId!);
       const held = client.getQueryData<RunUpdate | null>(queryKey);
+      if (answer?.previousRunId) readAnswered(client, runKeyOf(transport, answer.previousRunId));
       return answer ? laterRun(held, answer) : (held ?? null);
     },
     initialData:
@@ -127,6 +137,29 @@ export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunF
       runId ? [{ ...runRowQuery(client, transport, runId, status), enabled: false }] : [],
     ),
     combine: factsOfReads,
+  });
+}
+
+/** Whether a run that asked still waits: `answered` by one of `since`, or `closed` without an answer. */
+type Awaited = "open" | "answered" | "closed";
+
+/**
+ * How far the question of run `askedRunId` is, by the rows {@link useRunStatus} keeps: its own, and
+ * those of the runs the conversation launched `since`. An answer given on another version of the
+ * conversation is none here: the question is still to answer on this one.
+ */
+export function useAwaited(askedRunId: string | undefined, since: readonly string[] = []): Awaited {
+  const transport = useChatTransport();
+  const client = useQueryClient();
+  return useQueries({
+    queries: (askedRunId ? [askedRunId, ...since] : []).map((runId) => ({
+      ...runRowQuery(client, transport, runId, undefined),
+      enabled: false,
+    })),
+    combine: ([asked, ...later]): Awaited => {
+      if (later.some(({ data }) => data?.previousRunId === askedRunId)) return "answered";
+      return !asked?.data || asked.data.status === "input_required" ? "open" : "closed";
+    },
   });
 }
 
@@ -173,7 +206,8 @@ export function useRunStatus(
     enabled: readsRun,
   });
   const over = isTerminalRunStatus(run?.status);
-  const moves = !over || (run?.subRuns?.active ?? 0) > 0;
+  // One that asked may still be abandoned.
+  const moves = !over || run?.status === "input_required" || (run?.subRuns?.active ?? 0) > 0;
 
   useEffect(() => {
     if (!readsRun || !moves) return;

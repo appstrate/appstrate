@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
-import { ANSWER_TEXT_MAX_CHARS, type AskedQuestion } from "@appstrate/core/question";
+import { QUESTION_REPLY_FORMS, type AskedQuestion } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   answerEntry,
@@ -12,7 +12,6 @@ import {
   holdsAskUser,
   recordedOutcome,
   selectsAskUser,
-  textReply,
 } from "../../../src/services/run-question.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 
@@ -72,20 +71,14 @@ describe("a reply to a question", () => {
     );
     expect(answers({}, { text: "none" })).toBe(null);
     expect(refusal(() => checkReply(asked, { skipped: true }))).toBe(null);
-    expect(answers({ choices: ["PDF"] })).toContain("2 answers are expected");
+    // As a text alone is, for one question.
+    expect(answers({ text: "PDF" })).toBe(
+      `2 answers are expected and 1 given: ${QUESTION_REPLY_FORMS}.`,
+    );
     expect(answers({}, {})).toContain("At least one question");
     expect(answers({ choices: ["Excel"] }, {})).toContain("Answer 1 names a choice");
     expect(answers({}, { choices: ["Sales", "Sales"] })).toContain("Answer 2 names a choice");
     expect(answers({ choices: ["PDF", "Word"] }, {})).toBe("Question 1 takes one choice.");
-  });
-
-  it("is a text alone for one question, whatever its choices", () => {
-    expect(textReply([FORMAT], " PDF, please ")).toEqual({ answers: [{ text: "PDF, please" }] });
-    expect(refusal(() => textReply([FORMAT, TEAMS], "PDF"))).toContain('"answers"');
-    expect(refusal(() => textReply([FORMAT], "  "))).toBe("The answer is empty.");
-    const longest = "x".repeat(ANSWER_TEXT_MAX_CHARS);
-    expect(refusal(() => textReply([FORMAT], longest))).toBe(null);
-    expect(refusal(() => textReply([FORMAT], `${longest}x`))).toContain("4000 characters");
   });
 
   it("is told to the model without saying where it was given, and read back", () => {

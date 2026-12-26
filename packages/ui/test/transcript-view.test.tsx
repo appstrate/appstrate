@@ -132,6 +132,22 @@ describe("TranscriptView", () => {
     expect(html).toContain("bg-accent/60");
   });
 
+  it("draws a reply to an agent under what was asked, or says it was passed", () => {
+    const view = (reply: { skipped: true } | { answers: { choices: string[] }[] }) => {
+      const part = { type: "agent_answer" as const, runId: "run_1", agent: "Bilan" };
+      const parts = [{ ...part, questions: [{ question: "Quelle période ?" }], reply }];
+      const said = { id: "1", turn_id: "trn_1", kind: "message", role: "user", parts } as const;
+      const items = transcriptItems([said], [], { running: false });
+      return render({ blocks: transcriptBlocks(items, { fold: true }) });
+    };
+    const answered = view({ answers: [{ choices: ["Mois"] }] });
+    expect(answered).toContain("transcript.question.answerTo");
+    expect(answered).toContain("Quelle période ?");
+    expect(answered).toContain("Mois");
+    expect(answered).not.toContain("question.skipped");
+    expect(view({ skipped: true })).toContain("question.skipped:1");
+  });
+
   it("draws what the agent told its user whole, as its text, outside any group", () => {
     const told: PublicTranscriptEntry[] = [
       { id: "1", turn_id: "trn_1", kind: "step", type: "compaction", level: "info", data: {} },

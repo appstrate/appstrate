@@ -11,6 +11,7 @@ import {
   type RunFollower,
 } from "../src/ui/runtime-context.ts";
 import {
+  useAwaited,
   useRunFacts,
   useRunsBelow,
   useRunStatus,
@@ -23,7 +24,7 @@ const container = installPlainDocument();
 
 const RUN = "run_1";
 const FIELDS =
-  "fields=id%2Cstatus%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs&limit=100";
+  "fields=id%2Cstatus%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered_by_run_id&limit=100";
 const rowsPath = (...ids: string[]) => `/api/orgs/org_1/runs?id=${ids.join("%2C")}&${FIELDS}`;
 const filesPath = (...ids: string[]) =>
   `/api/orgs/org_1/files?runId=${ids.join("%2C")}&purpose=agent_output&limit=100`;
@@ -433,6 +434,7 @@ describe("what a run's line says of it, kept up to date", () => {
       duration: 72_000,
       toolCalls: 14,
       subRuns: null,
+      answered: false,
     });
     expect(stream.followers.size).toBe(0);
     line.unmount();
@@ -603,5 +605,95 @@ describe("what a run's line says of it, kept up to date", () => {
     line.unmount();
     await wait(2_100);
     expect(calls).toEqual([ROW]);
+  });
+});
+
+describe("useAwaited", () => {
+  const NEXT = "run_2";
+
+  /** What the card of {@link RUN}'s question reads, beside the lines of both runs. */
+  async function card(
+    asked: Record<string, unknown>,
+    next: Record<string, unknown>,
+    lines = [RUN, NEXT],
+  ) {
+    const { transport, stream, calls } = fakeTransport({
+      [rowsPath(RUN, NEXT)]: () =>
+        page([
+          { id: RUN, ...asked },
+          { id: NEXT, ...next },
+        ]),
+      [ROW]: () => ({ id: RUN, ...asked }),
+      [rowsPath(NEXT)]: () => page([{ id: NEXT, ...next }]),
+    });
+    let said: string | undefined;
+    let facts: RunFacts | undefined;
+    const Line = ({ runId }: { runId: string }) => {
+      useRunStatus(runId, undefined, undefined, { runs: true, files: false });
+      return null;
+    };
+    const Card = () => {
+      said = useAwaited(RUN, [NEXT]);
+      facts = useRunFacts([{ runId: RUN, launchFailed: false }]).get(RUN);
+      return null;
+    };
+    mounted = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRoot(container());
+    const show = async (runIds: string[]) => {
+      const drawn = runIds.map((runId) => createElement(Line, { key: runId, runId }));
+      act(() =>
+        root.render(
+          createElement(
+            QueryClientProvider,
+            { client: mounted },
+            createElement(ChatTransportProvider, { value: transport }, createElement(Card), drawn),
+          ),
+        ),
+      );
+      await settle();
+    };
+    await show(lines);
+    return {
+      said: () => said,
+      facts: () => facts,
+      show,
+      stream,
+      calls,
+      unmount: () => act(() => root.unmount()),
+    };
+  }
+
+  it("is answered by a run launched since that continues the one that asked, and by no other", async () => {
+    const asked = { status: "input_required" };
+    const answered = await card(asked, { status: "running", previous_response_id: RUN });
+    expect(answered.said()).toBe("answered");
+    // The rows its lines read are enough.
+    expect(answered.calls).toEqual([rowsPath(RUN, NEXT)]);
+    answered.unmount();
+    const other = await card(asked, { status: "success", previous_response_id: "run_0" });
+    expect(other.said()).toBe("open");
+    other.unmount();
+  });
+
+  it("has the line of the run that asked say it was answered, once the answering run is read", async () => {
+    const asked: Record<string, unknown> = { status: "input_required", answered_by_run_id: null };
+    const next = { status: "running", previous_response_id: RUN };
+    const { facts, show, unmount } = await card(asked, next, [RUN]);
+    expect(facts()).toMatchObject({ status: "input_required", answered: false });
+    asked.answered_by_run_id = NEXT;
+    await show([RUN, NEXT]);
+    expect(facts()).toMatchObject({ status: "input_required", answered: true });
+    unmount();
+  });
+
+  it("is closed as soon as the run is abandoned", async () => {
+    const asked = { status: "input_required" };
+    const { said, stream, unmount } = await card(asked, { status: "success" });
+    expect(said()).toBe("open");
+    asked.status = "cancelled";
+    stream.update({ id: RUN, status: "cancelled" });
+    await settle();
+    expect(said()).toBe("closed");
+    unmount();
   });
 });

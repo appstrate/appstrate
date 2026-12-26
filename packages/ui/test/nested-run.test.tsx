@@ -228,6 +228,10 @@ describe("runCallOf", () => {
       expect(runSummary(TEXT, { ...base, status: "input_required" })).toEqual([
         "common:status.input_required",
       ]);
+      const answered = facts({ answered: true });
+      expect(runSummary(TEXT, { ...base, status: "input_required", facts: answered })).toEqual([
+        "transcript.run.asked",
+      ]);
     });
 
     it("names the runs below it as the page does", () => {

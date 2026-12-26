@@ -105,6 +105,17 @@ describe("full persona invariants", () => {
     for (const persona of [FULL, REDUCED]) expect(persona.split(rule)).toHaveLength(2);
   });
 
+  it("leaves the user the question an agent puts them, and sends one put to it to `answer`", () => {
+    const said = "An agent may end on a question (`input_required`)";
+    expect(FULL).toContain(said);
+    expect(FULL).toContain("One the user is shown is theirs to answer: add nothing to it.");
+    expect(FULL).toContain("answer with the `answer` of `continue_run`");
+    // Asked with the assistant's own question, where it has one.
+    const silent = assistantRules(caps(BUILDER), { memory: true, asks: false });
+    expect(silent).toContain("else what you first ask the user, never a guess.");
+    expect(NO_RUNS_AUTHOR).not.toContain(said);
+  });
+
   it("has a result presented when it comes back, never one the user has read", () => {
     for (const persona of [FULL, REDUCED]) {
       expect(persona).toContain("When a successful run's answer comes back to you, deliver it");

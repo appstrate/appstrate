@@ -11,7 +11,8 @@
  * is still writing joins the reply left open.
  *
  * A question the assistant asks is a card of the message that asked ({@link QuestionState}): the
- * entry that answers it opens the next message and is drawn on that card, never in the reply.
+ * entry that answers it opens the next message and is drawn on that card, never in the reply. So is
+ * the question of an agent it launched, when it is the person's: its answer is a message of theirs.
  *
  * A reply is drawn by the shared transcript renderer, off its items ({@link replyItems}); its
  * assistant-ui content holds one part per item, in the same order, so a text item, or an agent's
@@ -23,10 +24,15 @@ import {
   type AppendMessage,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { RUNS_ENDED_REASON, type PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  RUNS_ENDED_REASON,
+  runLaunchedStepDataSchema,
+  type PublicTranscriptEntry,
+} from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
+  agentAnswerText,
   opensOnAnswer,
   transcriptItems,
   type StepEntry,
@@ -36,17 +42,21 @@ import {
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { askedQuestions, questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
-import { shownAnswerOf } from "./run-events.ts";
+import { shownAnswerOf, shownQuestionOf } from "./run-events.ts";
 import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
-/** How far the assistant's question to the person is. */
+/** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
+  /** The call that asked, or that launched the agent. */
   callId: string;
+  /** An agent's: its run that asks, and those the conversation launched since, one of which may answer it. */
+  run?: { id: string; since: readonly string[] };
   /** How many questions its card asks. */
   count: number;
   /**
    * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: that
-   * message was stopped or failed, nobody can answer any more.
+   * message was stopped or failed, nobody can answer any more. An agent's run is read apart
+   * (`useAwaited`): it may be answered without the card, or abandoned.
    */
   phase: "waiting" | "open" | "sending" | "answered" | "closed";
   outcome?: QuestionOutcome;
@@ -73,6 +83,10 @@ export interface AssistantThreadMessage {
   turnId: string | null;
   /** The question it ends on. */
   question?: QuestionState;
+  /** Those its agents ended on, for the person to answer. */
+  agentQuestions?: readonly QuestionState[];
+  /** What it answers was given on an agent's card: no user message above it. */
+  repliesToCard?: true;
   /** The reply's assistant messages, tool responses and steps, in order. */
   entries: readonly PublicTranscriptEntry[];
   /** What the model is writing now. */
@@ -160,6 +174,67 @@ export function questionsWaiting(messages: readonly ChatThreadMessage[]): number
   return 0;
 }
 
+/** The questions the agents launched by the calls of `entries` ask the person. */
+function agentsAsking(
+  entries: readonly PublicTranscriptEntry[],
+  launched: readonly { entryId: string; runId: string }[],
+): QuestionState[] {
+  return entries.flatMap((entry) => {
+    if (entry.kind !== "message" || entry.role !== "tool") return [];
+    return entry.parts.flatMap((part) => {
+      const shown = shownQuestionOf(part.response);
+      if (!shown) return [];
+      const since = launched.filter(({ entryId }) => Number(entryId) > Number(entry.id));
+      return {
+        callId: part.id,
+        run: { id: shown.runId, since: since.map(({ runId }) => runId) },
+        count: shown.questions.length,
+        phase: "open" as const,
+      };
+    });
+  });
+}
+
+/** The question of `message` that the call `callId` put, the assistant's own or an agent's. */
+export function questionIn(
+  { question, agentQuestions = [] }: AssistantThreadMessage,
+  callId: string,
+): QuestionState | undefined {
+  return question?.callId === callId
+    ? question
+    : agentQuestions.find((asked) => asked.callId === callId);
+}
+
+/** The question the message `turnId` of the person answers on its card, and the message that asks it. */
+export function questionAnsweredBy(
+  messages: readonly ChatThreadMessage[],
+  turnId: string,
+): { asking: AssistantThreadMessage; question: QuestionState } | undefined {
+  for (const asking of messages) {
+    if (asking.role !== "assistant") continue;
+    const question = [asking.question, ...(asking.agentQuestions ?? [])].find(
+      (asked) => asked?.answeredBy === turnId,
+    );
+    if (question) return { asking, question };
+  }
+  return undefined;
+}
+
+/** `message` with `state` on its question `callId`. */
+function withQuestion(
+  message: AssistantThreadMessage,
+  callId: string,
+  state: Partial<QuestionState>,
+): AssistantThreadMessage {
+  const { question, agentQuestions } = message;
+  const set = (asked: QuestionState) => (asked.callId === callId ? { ...asked, ...state } : asked);
+  return {
+    ...message,
+    ...(question ? { question: set(question) } : {}),
+    ...(agentQuestions ? { agentQuestions: agentQuestions.map(set) } : {}),
+  };
+}
+
 /** What `entry` answers to the question `asking` ends on; `undefined` when it is no answer to it. */
 function answerIn(
   entry: PublicTranscriptEntry,
@@ -178,6 +253,7 @@ function sameQuestion(a: QuestionState | undefined, b: QuestionState | undefined
     a.phase === b.phase &&
     a.answeredBy === b.answeredBy &&
     a.refused === b.refused &&
+    a.run?.since.length === b.run?.since.length &&
     JSON.stringify(a.outcome) === JSON.stringify(b.outcome)
   );
 }
@@ -187,8 +263,11 @@ function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
   if (a.role === "user" || b.role === "user") {
     return a.role === "user" && b.role === "user" && a.parts === b.parts;
   }
+  const { agentQuestions = [] } = a;
   return (
     sameQuestion(a.question, b.question) &&
+    agentQuestions.length === (b.agentQuestions?.length ?? 0) &&
+    agentQuestions.every((asked, i) => sameQuestion(asked, b.agentQuestions?.[i])) &&
     a.entries.length === b.entries.length &&
     a.entries.every((entry, i) => entry === b.entries[i]) &&
     a.live.length === b.live.length &&
@@ -201,16 +280,23 @@ function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
 /** The stored entries as messages, each question's answer on the message that asked. */
 function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMessage[] {
   const messages: ChatThreadMessage[] = [];
-  type Reply = Pick<AssistantThreadMessage, "id" | "turnId" | "end"> & {
+  type Reply = Pick<AssistantThreadMessage, "id" | "turnId" | "end" | "repliesToCard"> & {
     entries: PublicTranscriptEntry[];
   };
   let reply: Reply | null = null;
   // The last message that asked, until another one follows it.
   let asking: AssistantThreadMessage | undefined;
   let previous = "start";
+  let onCard = false;
+  const launched = entries.flatMap((entry) => {
+    if (entry.kind !== "step" || entry.type !== "run_launched") return [];
+    const { data } = runLaunchedStepDataSchema.safeParse(entry.data);
+    return data ? [{ entryId: entry.id, runId: data.runId }] : [];
+  });
   const closeReply = () => {
     if (!reply) return;
     const asked = askedCall(reply.entries);
+    const agentQuestions = agentsAsking(reply.entries, launched);
     const asks = reply.end?.finishReason === "stop" || reply.end?.finishReason === "deadline";
     const message: AssistantThreadMessage = {
       ...reply,
@@ -218,6 +304,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
       live: [],
       running: false,
       ...(asked && { question: { ...asked, phase: asks ? "open" : "closed" } }),
+      ...(agentQuestions.length > 0 && { agentQuestions }),
     };
     messages.push(message);
     // A notice posted since leaves the question open.
@@ -226,11 +313,22 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
   };
   const settle = (state: Partial<QuestionState>) => {
     if (!asking?.question) return;
-    messages[messages.indexOf(asking)] = {
-      ...asking,
-      question: { ...asking.question, ...state },
-    };
+    messages[messages.indexOf(asking)] = withQuestion(asking, asking.question.callId, state);
     asking = undefined;
+  };
+  /** Whether what the message `turnId` replies to an agent is drawn on that agent's card. */
+  const settleAgent = (parts: readonly UserPart[], turnId: string): boolean => {
+    const given = parts.find((part) => part.type === "agent_answer");
+    if (!given) return false;
+    for (const [at, message] of messages.entries()) {
+      if (message.role !== "assistant") continue;
+      const asked = message.agentQuestions?.find(({ run }) => run?.id === given.runId);
+      if (!asked) continue;
+      const answered = { phase: "answered", outcome: given.reply, answeredBy: turnId } as const;
+      messages[at] = withQuestion(message, asked.callId, answered);
+      return parts.length === 1;
+    }
+    return false;
   };
   for (const entry of entries) {
     const answer = answerIn(entry, asking);
@@ -247,9 +345,18 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
     if (entry.turn_id !== asking?.turnId && !isNotice(entry)) settle({ phase: "closed" });
     if (entry.kind === "message" && entry.role === "user") {
       closeReply();
-      messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts: entry.parts });
+      onCard = settleAgent(entry.parts, entry.turn_id);
+      if (!onCard)
+        messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts: entry.parts });
     } else {
-      reply ??= { id: `reply:${previous}`, turnId: entry.turn_id, entries: [], end: null };
+      reply ??= {
+        id: `reply:${previous}`,
+        turnId: entry.turn_id,
+        entries: [],
+        end: null,
+        ...(onCard && { repliesToCard: true }),
+      };
+      onCard = false;
       reply.entries.push(entry);
       if (isTurnEnd(entry)) {
         reply.end = parseTurnEnd(entry.data);
@@ -262,6 +369,13 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
   return messages;
 }
 
+/** What a card becomes of an answer refused with one of these: it takes none any more. */
+const REFUSED_PHASE: Partial<Record<string, QuestionState["phase"]>> = {
+  chat_question_closed: "closed",
+  run_not_awaiting_answer: "closed",
+  run_already_answered: "answered",
+};
+
 /** `messages` with the state `turn`, an answer or a new version the server refused, gives one of them. */
 function withRefused(messages: ChatThreadMessage[], turn: PendingTurn): void {
   const { answer, replaces } = turn;
@@ -269,20 +383,16 @@ function withRefused(messages: ChatThreadMessage[], turn: PendingTurn): void {
     answer
       ? message.role === "assistant" &&
         message.turnId === answer.turnId &&
-        message.question?.callId === answer.callId
+        questionIn(message, answer.callId) !== undefined
       : message.role === "user" && message.turnId === replaces,
   );
   const message = messages[at];
   if (message?.role === "user") messages[at] = { ...message, refused: turn };
-  if (message?.role !== "assistant" || !message.question) return;
-  const { question } = message;
+  if (message?.role !== "assistant" || !answer) return;
   // Answered in another tab meanwhile: what was refused here is no answer to that.
-  if (question.answeredBy !== replaces) return;
-  const closed = refusalCode(turn.refusal) === "chat_question_closed";
-  messages[at] = {
-    ...message,
-    question: closed ? { ...question, phase: "closed" } : { ...question, refused: turn },
-  };
+  if (questionIn(message, answer.callId)?.answeredBy !== replaces) return;
+  const phase = REFUSED_PHASE[refusalCode(turn.refusal) ?? ""];
+  messages[at] = withQuestion(message, answer.callId, phase ? { phase } : { refused: turn });
 }
 
 function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
@@ -302,17 +412,21 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
     }
     // The path already moved: the transcript brings what this one sent.
     if (turn.replaces && cut === -1) continue;
-    const asked = messages.findIndex(
-      (message) => message.role === "assistant" && message.question?.phase === "open",
-    );
-    const asking = messages[asked];
-    if (!refused && asking?.role === "assistant" && asking.question) {
-      const { answer } = turn;
-      if (!answer || answer.callId === asking.question.callId) {
-        const outcome: QuestionOutcome = answer?.outcome ?? { in_message: true };
-        const phase = answer ? "sending" : "answered";
-        messages[asked] = { ...asking, question: { ...asking.question, phase, outcome } };
-      }
+    const { answer } = turn;
+    /** What is sent answers: a card's question, or a plain message the one the assistant waits on. */
+    const answeredIn = (message: AssistantThreadMessage) => {
+      const asked = answer ? questionIn(message, answer.callId) : message.question;
+      return asked?.phase === "open" ? asked.callId : undefined;
+    };
+    for (const [at, message] of refused ? [] : messages.entries()) {
+      if (message.role !== "assistant") continue;
+      const callId = answeredIn(message);
+      if (callId === undefined) continue;
+      const state = answer
+        ? ({ phase: "sending", outcome: answer.outcome } as const)
+        : ({ phase: "answered", outcome: { in_message: true } } as const);
+      messages[at] = withQuestion(message, callId, state);
+      break;
     }
     if (turn.answer) continue;
     messages.push({ id: turn.localId, role: "user", turnId: null, parts: turn.parts });
@@ -339,6 +453,9 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
         live: input.live,
         running: true,
         ...(last.question ? { question: { ...last.question, phase: "waiting" } } : {}),
+        ...(last.agentQuestions
+          ? { agentQuestions: last.agentQuestions.map((asked) => ({ ...asked, phase: "waiting" })) }
+          : {}),
       };
     } else if (last?.role !== "assistant" || last.end !== null) {
       // The reply has nothing stored yet: drawn empty, under the id its first entry keeps.
@@ -403,8 +520,9 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
  */
 export function startedUnwritten(message: unknown): boolean {
   const source = chatSourceOf(message);
+  if (source?.role !== "assistant") return false;
   return (
-    source?.role === "assistant" &&
+    source.repliesToCard === true ||
     source.entries.some(
       (entry) =>
         entry.kind === "step" &&
@@ -469,11 +587,15 @@ function itemPart(item: TranscriptItem): LikePart {
   return text === null ? { type: "data-item", data: { id: item.id } } : { type: "text", text };
 }
 
-/** Whether agents alone speak in the reply behind `message`: the model wrote no text beside their answers. */
+/** Whether agents alone speak in the reply behind `message`: the model wrote no text beside what they say or ask. */
 export function agentsAloneAnswer(message: unknown): boolean {
   const source = chatSourceOf(message);
   if (source?.role !== "assistant") return false;
-  const said = replyItems(source).filter((item) => itemText(item) !== null);
+  const said = replyItems(source).filter(
+    (item) =>
+      itemText(item) !== null ||
+      (item.kind === "tool" && shownQuestionOf(item.response?.response) !== null),
+  );
   return said.length > 0 && said.every((item) => item.kind === "tool");
 }
 
@@ -530,6 +652,11 @@ function userMessage(message: UserThreadMessage): ThreadMessageLike {
       // The resume a connect card sent is read off the source message (`resume-metadata.ts`).
       case "integration_resumed":
         break;
+      // Drawn on the agent's card; in the message itself when the thread shows no such card.
+      case "agent_answer":
+        if (message.parts.length === 1 && !("skipped" in part.reply))
+          content.push({ type: "text", text: agentAnswerText(part) });
+        break;
     }
   }
   return {
@@ -538,6 +665,13 @@ function userMessage(message: UserThreadMessage): ThreadMessageLike {
     content,
     ...(attachments.length > 0 ? { attachments } : {}),
   };
+}
+
+/** How many questions of an agent `message` passes, saying nothing else; `0` for any other. */
+export function questionsPassed(message: ChatThreadMessage | null): number {
+  if (message?.role !== "user" || message.parts.length !== 1) return 0;
+  const [part] = message.parts;
+  return part?.type === "agent_answer" && "skipped" in part.reply ? part.questions.length : 0;
 }
 
 /** The external store's `convertMessage`. */

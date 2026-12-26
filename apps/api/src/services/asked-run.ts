@@ -12,14 +12,19 @@ import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
 } from "@appstrate/core/dependencies";
+import type { ConnectionOverrides } from "@appstrate/core/integration";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
+import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 import { runNamed } from "../lib/db-helpers.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
+import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
 import { listReachableConnections } from "./integration-connections.ts";
-import { askingColumns, awaitedAnswerer, mayAnswerRun } from "./run-answer.ts";
+import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswerRun } from "./run-answer.ts";
+import { presentOrUndefined } from "./run-launch.ts";
+import { answerDoor } from "./run-continuation.ts";
 import { questionOf } from "./run-question.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
@@ -61,7 +66,7 @@ export const continuedManifest = ({
  * gone, an integration or a dependency the present draft no longer declares. A model that is gone
  * falls back at the launch.
  */
-export async function keptOptions(
+async function keptOptions(
   { spaceId }: SpaceScope,
   actor: Actor,
   manifest: Record<string, unknown>,
@@ -95,6 +100,38 @@ export async function keptOptions(
     dependency_overrides: Object.fromEntries(
       Object.entries(run.dependencyOverrides ?? {}).filter(([id]) => dependencies.has(id)),
     ),
+  };
+}
+
+/**
+ * What the run that answers `asked` launches, for the route and for a run's own launch: `agent`, the
+ * saved agent it was, at the version it ran, or without one the inline definition it ran. Refuses
+ * first whoever may not answer, or comes second: they have nothing to fix in the rest.
+ */
+export async function answeringLaunch(
+  scope: SpaceScope,
+  by: { actor: Actor; runId: string | null },
+  asked: AskedRun,
+  agent: LoadedPackage | undefined,
+  connectionOverrides: ConnectionOverrides | undefined,
+) {
+  await assertAwaits(db, scope.orgId, asked, answerDoor(by));
+  // A system agent ships its definition: it has no version to name.
+  const version = agent?.source === "system" ? undefined : asked.versionRef;
+  const manifest = agent
+    ? (await resolveAgentRunManifest(agent, version)).agent.manifest
+    : continuedManifest(asked.manifest);
+  const kept = await keptOptions(scope, by.actor, manifest, asked);
+  return {
+    version,
+    manifest,
+    options: {
+      ...kept,
+      connection_overrides: presentOrUndefined({
+        ...kept.connection_overrides,
+        ...connectionOverrides,
+      }),
+    },
   };
 }
 

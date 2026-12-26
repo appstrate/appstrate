@@ -6,14 +6,36 @@ import {
   BotIcon,
   CircleAlertIcon,
   FileIcon,
+  MessageCircleQuestionIcon,
   PlugIcon,
   UserIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../cn.ts";
+import { QuestionAnswers } from "./answer-lines.tsx";
 import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import { stepText, type MessageItem, type StepItem, type UserPart } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
+
+/** A reply given on an agent's card, under what the agent asked. */
+function AgentAnswer({ part }: { part: Extract<UserPart, { type: "agent_answer" }> }) {
+  const { t } = useTranscriptText();
+  const title = t("transcript.question.answerTo", { agent: part.agent });
+  return (
+    <section aria-label={title} className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
+      <p className="text-muted-foreground flex items-start gap-2">
+        <MessageCircleQuestionIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+        <span className="min-w-0 break-words">{title}</span>
+      </p>
+      <QuestionAnswers questions={part.questions} outcome={part.reply} />
+      {"skipped" in part.reply && (
+        <p className="text-muted-foreground">
+          {t("question.skipped", { count: part.questions.length })}
+        </p>
+      )}
+    </section>
+  );
+}
 
 function PartView({ part }: { part: UserPart }) {
   switch (part.type) {
@@ -40,6 +62,8 @@ function PartView({ part }: { part: UserPart }) {
           <span className="truncate">{part.name ?? part.packageId}</span>
         </span>
       );
+    case "agent_answer":
+      return <AgentAnswer part={part} />;
   }
 }
 

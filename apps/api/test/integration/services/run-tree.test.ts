@@ -28,7 +28,10 @@ import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { emptyRunResult } from "@appstrate/afps-runtime/runner";
-import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
+import {
+  RUN_RESULT_INLINE_MAX_BYTES,
+  START_RUN_HOW_TO_ANSWER,
+} from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
@@ -710,6 +713,12 @@ describe("run trees", () => {
       expect(await refusal("run_\u0000")).toEqual(missing);
     });
 
+    const answering = (previousResponseId: string) => ({
+      kind: "answer" as const,
+      previousResponseId,
+      answer: { answers: [{ choices: ["Monthly"] }] },
+    });
+
     it("answers what a run of its parent's exchange was asked, once, and no run of another", async () => {
       const opening = await seedTurn(ctx, agentId);
       const parent = await hostedParent({
@@ -719,21 +728,74 @@ describe("run trees", () => {
       const other = await seedTurn(ctx, agentId);
       const by = (origin: { id: string }) =>
         seedAskingTurn(ctx, agentId, { originRunId: origin.id, rootRunId: origin.id });
-      for (const asked of [await by(parent), await by(opening)]) {
-        const { runId } = await launch(parent.id, continuing(asked.id));
-        expect((await rowOf(runId)).previousRunId).toBe(asked.id);
-        expect(await refusalCode(launch(parent.id, continuing(asked.id)))).toBe(
-          "run_already_answered",
-        );
+      for (const how of [continuing, answering]) {
+        for (const asked of [await by(parent), await by(opening)]) {
+          const { runId } = await launch(parent.id, how(asked.id));
+          expect(await rowOf(runId)).toMatchObject({
+            previousRunId: asked.id,
+            originRunId: parent.id,
+            packageId: agentId,
+            versionRef: "1.0.0",
+          });
+          for (const again of [continuing, answering]) {
+            expect(await refusalCode(launch(parent.id, again(asked.id)))).toBe(
+              "run_already_answered",
+            );
+          }
+        }
       }
       const elsewhere = await seedAskingTurn(ctx, agentId, {
         originChatSessionId: await seedConversation(ctx),
       });
       for (const { id } of [await by(other), elsewhere]) {
-        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("run_answer_not_yours");
+        for (const how of [continuing, answering]) {
+          expect(await refusalCode(launch(parent.id, how(id)))).toBe("run_answer_not_yours");
+        }
       }
       // The person's own run: its parent acts for them.
-      await launch(parent.id, continuing((await seedAskingTurn(ctx, agentId)).id));
+      for (const how of [continuing, answering]) {
+        await launch(parent.id, how((await seedAskingTurn(ctx, agentId)).id));
+      }
+    });
+
+    it("answers for whoever may continue the run that asked, any other being a missing one", async () => {
+      const member = await memberHolding(ctx, ["agents:run", "runs:read"]);
+      const parent = await hostedParent({ userId: member.user.id });
+      const refusal = async (id: string) => {
+        const refused = await launch(parent.id, answering(id)).catch((err: unknown) => err);
+        const { status, code, message } = refused as Record<string, unknown>;
+        return { status, code, message };
+      };
+      const missing = await refusal("run_missing");
+      expect(missing).toMatchObject({ status: 404, code: "not_found" });
+      expect(await refusal((await seedAskingTurn(ctx, agentId)).id)).toEqual(missing);
+      const idle = await seedTurn(ctx, agentId, { userId: member.user.id });
+      expect(await refusalCode(launch(parent.id, answering(idle.id)))).toBe(
+        "run_not_awaiting_answer",
+      );
+    });
+
+    it("answers under the model and level of the run that asked, its parent's once that model is gone", async () => {
+      const modelId = await secondModel();
+      const generationConfigOverride = { reasoning_level: "low" as const };
+      const parent = await hostedParent();
+      const by = { originRunId: parent.id, rootRunId: parent.id, generationConfigOverride };
+      const packageId = await seedInlineAgent({
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        manifest: inlineAgentManifest() as unknown as AgentManifest,
+        prompt: "Résume la situation.",
+      });
+      const kept = await seedAskingTurn(ctx, packageId, { ...by, modelId });
+      const gone = await seedAskingTurn(ctx, packageId, { ...by, modelId: crypto.randomUUID() });
+      const answers = async (id: string) => rowOf((await launch(parent.id, answering(id))).runId);
+      expect(await answers(kept.id)).toMatchObject({
+        modelId,
+        generationConfigOverride,
+      });
+      // As any inline child of this parent.
+      const plain = await rowOf((await launch(parent.id, inline())).runId);
+      expect((await answers(gone.id)).modelId).toBe(plain.modelId);
     });
 
     it("asks of a member what the launch route asks, but not of the runs its parent launched", async () => {
@@ -874,6 +936,39 @@ describe("run trees", () => {
       expect(await refusalCode(launch(older.id, inline(platformChild(["log"]))))).toBe(
         "run_tree_version_mismatch",
       );
+    });
+
+    it("is judged by the run that answers it, which may hold less than the one that launched it", async () => {
+      const shipped = { [PLATFORM]: { version: null, source: "system" as const } };
+      const holding = (...tools: string[]) => ({ tools: new Map([[PLATFORM, new Set(tools)]]) });
+      const opening = await hostedParent(
+        { resolvedIntegrationVersions: shipped, conversationId: null },
+        holding("log", "note"),
+      );
+      await db.update(runs).set({ conversationId: opening.id }).where(eq(runs.id, opening.id));
+      const { runId } = await launch(opening.id, inline(platformChild(["log", "note"])));
+      await appendTranscriptEntry(ctx, { runId }, { kind: "message", role: "user", parts: [] });
+      await appendTranscriptEntry(ctx, { runId }, askedCall("call_q", { question: "Lequel ?" }));
+      await endRun(runId, { status: "input_required" });
+      const later = {
+        previousRunId: opening.id,
+        conversationId: opening.id,
+        resolvedIntegrationVersions: shipped,
+      };
+      const answering = {
+        kind: "answer" as const,
+        previousResponseId: runId,
+        answer: { answers: [{ text: "Le premier" }] },
+      };
+      const narrower = await hostedParent(later, holding("log"));
+      expect(await refusalCode(launch(narrower.id, answering))).toBe("run_tree_tool_not_held");
+      expect(await childrenOf(narrower.id)).toEqual([]);
+      // Refused, it left the question open.
+      const { runId: next } = await launch(
+        (await hostedParent(later, holding("log", "note"))).id,
+        answering,
+      );
+      expect((await rowOf(next)).previousRunId).toBe(runId);
     });
 
     it("refuses a connection its parent is not bound to, and binds the parent's when none is named", async () => {
@@ -2038,7 +2133,7 @@ describe("run trees", () => {
         id: child!.id,
         status: "input_required",
         done: true,
-        question: { questions: [asking] },
+        question: { questions: [asking], how_to_answer: START_RUN_HOW_TO_ANSWER },
       };
       expect(result.structuredContent).toMatchObject(payload);
       // Its result address gives the same, where a child with neither says that it has none.

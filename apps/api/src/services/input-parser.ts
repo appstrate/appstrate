@@ -417,7 +417,7 @@ export async function resolveReplayedRun(
   if (prior.clientTools !== null) {
     throw conflict(
       "run_has_client_tools",
-      `Run '${rerunFrom}' was launched with an application's own tools, or its results of their calls: send the request again from that application`,
+      `Run '${rerunFrom}' was launched with an application's own tools, or its results of their calls: continue it with \`previous_response_id\`, or send a new request from that application`,
     );
   }
   const input = prior.input;
@@ -430,7 +430,7 @@ export async function resolveReplayedRun(
     prior.previousRunId === null
       ? undefined
       : await openingAnswer({ orgId: c.get("orgId") }, rerunFrom);
-  const answeredAlone = answer !== undefined && !("in_message" in answer);
+  const answeredAlone = answer !== undefined && !("in_message" in answer) && input === null;
   return {
     runId: rerunFrom,
     input: answeredAlone ? undefined : ((input as Record<string, unknown> | null) ?? {}),

@@ -6,8 +6,9 @@
  * runs as a run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
  * a text renders through assistant-ui's part at its index (streamed markdown, copy); a call's line
  * opens it in the context panel and says its space; a call keeps its card in view (connect,
- * created package, skill read); a question to the person is its card (`QuestionCard`); a run is followed live (`ChatRunBlock`), its agent's answer under it
- * when the platform shows it as it is; the activity or the run the turn is on holds its status region.
+ * created package, skill read); a question to the person is its card (`QuestionCard`); a run is
+ * followed live (`ChatRunBlock`), under it its agent's answer when the platform shows it as it is, or
+ * its question to the person as a card; the activity or the run the turn is on holds its status region.
  *
  * An activity opens as the reader sets it and when the context panel reveals one of its calls;
  * left alone, it follows the transcript's own rule (`openBlocks`), the one a run's Journal and a
@@ -41,7 +42,12 @@ import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
 import { readTranscriptPage } from "./chat-route.ts";
 import { MarkdownText, WholeMarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
-import { orgSpaceFromHeaders, requestInSpace, shownAnswerOf } from "./run-events.ts";
+import {
+  orgSpaceFromHeaders,
+  requestInSpace,
+  shownAnswerOf,
+  shownQuestionOf,
+} from "./run-events.ts";
 import {
   forgetRevealedToolCalls,
   REVEAL_RING_CLASS,
@@ -130,6 +136,9 @@ function callIdsOf(block: TranscriptBlock): string[] {
 /** The run's agent answers the person itself ({@link shownAnswerOf}). */
 const answersPerson = (item: ToolCallItem) => shownAnswerOf(item.response?.response) !== null;
 
+/** The run's agent asks the person ({@link shownQuestionOf}). */
+const asksPerson = (item: ToolCallItem) => shownQuestionOf(item.response?.response) !== null;
+
 export function ChatReply() {
   const { t, lang } = useChatHost();
   const source = useAuiState((s) => chatSourceOf(s.message));
@@ -144,7 +153,8 @@ export function ChatReply() {
     inHand.call !== undefined ||
     inHand.block?.kind === "activity" ||
     inHand.block?.kind === "message" ||
-    (inHand.block?.kind === "runs" && inHand.block.items.every(answersPerson));
+    (inHand.block?.kind === "runs" &&
+      inHand.block.items.every((item) => answersPerson(item) || asksPerson(item)));
   const contentIndex = React.useMemo(
     () => new Map(items.map((item, index) => [item.id, index])),
     [items],
