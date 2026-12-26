@@ -45,9 +45,11 @@ import {
   parseUrlFormPattern,
 } from "@appstrate/afps-shared/authorized-uris";
 import {
+  HTTP_DELIVERY_PLACEMENTS,
   injectsHttpCredential,
   isBareAuthSchemePrefix,
   type AfpsHttpDelivery,
+  type HttpDeliveryPlacement,
 } from "@appstrate/afps-shared/delivery-http";
 import { normaliseMcpToolBody, normaliseMcpToolNamespace } from "@appstrate/afps-shared/mcp-naming";
 import { isPlainObject } from "./safe-json.ts";
@@ -657,6 +659,56 @@ export function findCleartextInjectedCredentials(
   return found;
 }
 
+type AuthMethod = NonNullable<AfpsIntegrationManifest["auths"]>[string];
+
+/** The {@link HTTP_DELIVERY_PLACEMENTS} each auth type may declare. */
+export const AUTH_TYPE_HTTP_PLACEMENTS: Readonly<
+  Record<AuthMethod["type"], readonly HttpDeliveryPlacement[]>
+> = {
+  api_key: HTTP_DELIVERY_PLACEMENTS,
+  custom: HTTP_DELIVERY_PLACEMENTS,
+  oauth2: ["header"],
+  basic: ["header"],
+  mtls: [],
+};
+
+/** What a `delivery.http.in` that is no {@link HTTP_DELIVERY_PLACEMENTS} should be instead. */
+export const UNKNOWN_HTTP_PLACEMENT =
+  'must be "header" or, on an api_key or custom auth, "query". A key the API wants in the URL ' +
+  "path or in the body is declared under delivery.env, and the call places it: write " +
+  "{{field}} in the api_call target or body.";
+
+/**
+ * Why `authType` may not deliver over `http` where it says, and what to write instead. Takes an
+ * unvalidated manifest's block too: a runner of a local bundle reads one.
+ */
+export function httpPlacementRefusal(
+  authType: string,
+  http: { in?: string; name?: string; prefix?: string },
+): string | null {
+  const placement = http.in ?? "header";
+  if (placement === "cookie") {
+    const prefix = JSON.stringify(`${http.name ?? "<cookie name>"}=${http.prefix ?? ""}`);
+    return `delivery.http.in "cookie" is not accepted: a cookie is a request header. Write in: "header", name: "Cookie", prefix: ${prefix}.`;
+  }
+  if (!HTTP_DELIVERY_PLACEMENTS.some((known) => known === placement)) {
+    return `delivery.http.in ${UNKNOWN_HTTP_PLACEMENT}`;
+  }
+  const accepted: readonly string[] = AUTH_TYPE_HTTP_PLACEMENTS[authType as AuthMethod["type"]] ?? [
+    "header",
+  ];
+  if (accepted.includes(placement)) return null;
+  const refused = `delivery.http.in "${placement}" is not accepted on an auth of type ${authType}`;
+  switch (authType) {
+    case "oauth2":
+      return `${refused}: an access token must not travel in a URL (RFC 9700 §4.3.2). Write in: "header", name: "Authorization", prefix: "Bearer ".`;
+    case "basic":
+      return `${refused}: HTTP Basic is a header scheme (RFC 7617). Write in: "header", name: "Authorization", prefix: "Basic ", encoding: "base64". A key the API reads from a query parameter is an api_key or custom auth.`;
+    default:
+      return `${refused}.`;
+  }
+}
+
 export const integrationManifestSchema = afpsIntegrationManifestSchema.superRefine((m, ctx) => {
   const manifest = m as unknown as IntegrationManifest;
   const auths = manifest.auths ?? {};
@@ -743,18 +795,15 @@ export const integrationManifestSchema = afpsIntegrationManifestSchema.superRefi
       });
     }
 
-    // (1c) §7.6 install gate — `delivery.http.in` other than "header" is not
-    // yet implemented by the Appstrate sidecar MITM injector (only "header"
-    // dispatch exists in `packages/connect/src/afps-delivery.ts`). Rejecting
-    // at import time gives manifest authors a loud error instead of a
-    // silent runtime no-op.
-    const httpDelivery = (
-      auth as { delivery?: { http?: { in?: string; name?: string; prefix?: string } } }
-    ).delivery?.http;
-    if (httpDelivery?.in !== undefined && httpDelivery.in !== "header") {
+    // (1c) §7.6 install gate — a placement the auth type cannot use is refused here, where its
+    // author can act on it. On `mtls` the whole `delivery.http` block is refused by (1e).
+    const httpDelivery = auth.delivery.http;
+    const refusedPlacement =
+      httpDelivery && auth.type !== "mtls" ? httpPlacementRefusal(auth.type, httpDelivery) : null;
+    if (refusedPlacement !== null) {
       ctx.addIssue({
         code: "custom",
-        message: `delivery.http.in "${httpDelivery.in}" is not yet supported by the Appstrate runtime — only "header" is implemented. Track in CHANGELOG.`,
+        message: refusedPlacement,
         path: ["auths", authKey, "delivery", "http", "in"],
       });
     }
@@ -767,12 +816,10 @@ export const integrationManifestSchema = afpsIntegrationManifestSchema.superRefi
     // so the defect is caught here — where the manifest author can act on it —
     // instead of at request time inside a run. The grammar itself lives in
     // `@appstrate/afps-shared`: the portable runtime gates a hand-authored
-    // creds file the same way, and one rule may not have two spellings.
-    const httpPrefix = httpDelivery?.prefix;
-    if (
-      typeof httpPrefix === "string" &&
-      isBareAuthSchemePrefix(httpDelivery?.name ?? "", httpPrefix)
-    ) {
+    // creds file the same way, and one rule may not have two spellings. An auth
+    // scheme exists in a header only: a query parameter's prefix is any literal.
+    const httpPrefix = httpDelivery?.in === "header" ? httpDelivery.prefix : undefined;
+    if (httpPrefix !== undefined && isBareAuthSchemePrefix(httpDelivery?.name ?? "", httpPrefix)) {
       ctx.addIssue({
         code: "custom",
         message: `delivery.http.prefix "${httpPrefix}" is a bare auth scheme — prefix is a literal (AFPS §7.6) and is concatenated verbatim, so it must include its own separator. Write "${httpPrefix} ".`,

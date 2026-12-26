@@ -63,9 +63,94 @@ This is the shape of the shipped Stripe integration, with your own scope:
 ```
 
 - `credentials.schema` is a JSON Schema 2020-12 that drives the hosted form the user fills in. A `$schema` that names another draft is refused.
-- `delivery.http` says where the platform puts the credential. `{$credential.<field>}` reads a field of the connection's credential. The only other template expression the platform evaluates is `{$variable.<name>}`, which reads a declared [connection variable](#connection-variables).
+- `delivery.http` says where the platform puts the credential: a header here. For a key that goes in the URL or in the body, see [Choose where the key goes](#choose-where-the-key-goes). `{$credential.<field>}` reads a field of the connection's credential. The only other template expression the platform evaluates is `{$variable.<name>}`, which reads a declared [connection variable](#connection-variables).
 - `_meta["dev.appstrate/api"]` opts the auth into the `api_call` tool. Without it the integration exposes no `api_call`, and the import refuses a manifest whose `default_tools` names `api_call` anyway.
 - `default_tools` is what an agent gets when it does not select tools itself.
+
+### Choose where the key goes
+
+| The API reads its key from  | Declare                                       | Who places it in the request                           |
+| --------------------------- | --------------------------------------------- | ------------------------------------------------------ |
+| A header                    | `delivery.http` with `"in": "header"`         | The platform, on every request                         |
+| A query parameter (Preview) | `delivery.http` with `"in": "query"`          | The platform, on every request                         |
+| The URL path, or the body   | `delivery.env`, and a `{{field}}` in the call | The agent writes `{{field}}`, the platform fills it in |
+
+Use a header whenever the API accepts one, even if its documentation also shows a query parameter: servers and proxies commonly write query strings in their logs. A cookie is a header too: write `"in": "header"`, `"name": "Cookie"` and `"prefix": "<cookie name>="`. `"in": "cookie"` is refused.
+
+#### In a query parameter
+
+<Callout type="info" title="Preview">
+  Delivering a key as a query parameter is not yet in the latest release.
+</Callout>
+
+For an API that reads its key only from the URL, such as `https://api.acme.com/v1/items?api_key=…`, change the `delivery` of the manifest above:
+
+```json
+"delivery": {
+  "http": {
+    "in": "query",
+    "name": "api_key",
+    "value": "{$credential.api_key}"
+  }
+}
+```
+
+`"in": "query"` is accepted on an `api_key` or `custom` auth. It is refused on `oauth2`, whose access token must not travel in a URL, and on `basic`, which is a header scheme.
+
+- The agent writes the URL without the key. A parameter it writes under the same name is replaced, unless the manifest sets `allow_server_override: true`. Parameter names are case-sensitive.
+- The value is percent-encoded. `prefix` and `encoding` work as they do for a header.
+- `authorized_uris` is matched against the URL as the agent writes it, before the key is added, and the key is never sent outside it. The host rules of a header credential apply too.
+- The key does not appear in the platform's errors, logs or call journal. When a response header repeats the parameter with its value (`api_key=…`), the value reads `REDACTED`. The agent can call such a URL as is: the platform puts the key back. A header that holds the value alone is not rewritten.
+- **The response body is not rewritten.** If the API repeats the request URL in its body, for example in a link to the next page, the agent sees the key. Check a real response before you choose `query`.
+
+#### In the URL path or in the body
+
+Declare the key under `delivery.env`. With `source.kind: "none"` there is no server to receive the variable: the entry declares the key without having the platform add it to requests. The agent then writes the field's name between double braces where the API expects the key.
+
+```json
+{
+  "name": "@acme/push",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Acme Push",
+  "description": "Send push notifications to a device",
+  "source": { "kind": "none" },
+  "default_tools": ["api_call"],
+  "auths": {
+    "primary": {
+      "type": "api_key",
+      "authorized_uris": ["https://push.acme.com/**"],
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "required": ["device_key"],
+          "properties": {
+            "device_key": { "type": "string", "writeOnly": true, "description": "Device key" }
+          }
+        }
+      },
+      "delivery": {
+        "env": {
+          "ACME_DEVICE_KEY": { "value": "{$credential.device_key}", "sensitive": true }
+        }
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/api": { "auths": { "primary": {} } }
+  }
+}
+```
+
+- **In the path**, the agent calls `https://push.acme.com/{{device_key}}/send`. The value is percent-encoded as one path segment.
+- **In the body**, the agent sends `{ "device_key": "{{device_key}}", "title": "Done" }` and turns substitution on for that call. The argument is `substitute_body` in the chat and over MCP, and `substituteBody` in a run. It is off by default, and the body needs a [supported `Content-Type`](/features/tools#arguments-of-api_call).
+
+The agent never sees the value, but it has to know the field's name. Write it in the package's `INTEGRATION.md`, with an example call: a run does not list the fields of a credential.
+
+A call that fills in a `{{field}}` goes only to `authorized_uris`, and a redirect that leaves them is refused. As with `query`, a response body that repeats the key is not rewritten.
+
+The shipped Telegram (bot token in the path) and Webhooks (whole URL in a field) integrations work this way.
 
 ## OAuth 2.0
 
@@ -211,7 +296,7 @@ cd my-integration && zip -r ../my-integration.afps manifest.json
 appstrate api POST /api/packages/import -F file=@../my-integration.afps
 ```
 
-The import validates the manifest and rejects what the platform cannot run: unknown template expressions (only `{$credential.<field>}` and a declared `{$variable.<name>}` are evaluated), a non-snake_case `identity_claims` key, an unbounded injected credential, a scope outside `scope_catalog`.
+The import validates the manifest and rejects what the platform cannot run: unknown template expressions (only `{$credential.<field>}` and a declared `{$variable.<name>}` are evaluated), a non-snake_case `identity_claims` key, an unbounded injected credential, a `delivery.http.in` the auth type cannot use, a scope outside `scope_catalog`.
 
 In the dashboard, **New integration** on the **Integrations** page (with `integrations:write`) offers four ways in: **From an MCP URL**, **Create manually**, **Build with Chat** and **Import a package**.
 
@@ -236,6 +321,7 @@ Activate the integration in a space, register an OAuth client if it needs one, t
 | Symptom                                                                                                                  | Cause                                                                                                                                                                                                                            | Fix                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Import refused with a field error naming `identity_claims`, a `{$...}` expression, or `authorized_uris`                  | The manifest uses something the platform cannot evaluate or cannot bound                                                                                                                                                         | Fix the field the error names. Only `{$credential.<field>}` and a declared `{$variable.<name>}` are valid templates.                                              |
+| Import refused on `delivery.http.in`                                                                                     | The value is `cookie`, or `query` (Preview) on an `oauth2` or `basic` auth                                                                                                                                                       | See [Choose where the key goes](#choose-where-the-key-goes)                                                                                                       |
 | Saving or publishing an agent fails with `no_tools_selected` on `integrations_configuration.{id}.tools`                  | The integration exposes no callable tool for that selection                                                                                                                                                                      | Select a tool, give the integration `default_tools`, or remove the dependency                                                                                     |
 | Saving or importing is refused on `source.remote.transport`, or a run with `integration_transport_unsupported` (Preview) | The manifest declares the SSE transport; only Streamable HTTP is supported                                                                                                                                                       | Set `transport` to `streamable-http` and `url` to the server's Streamable HTTP URL                                                                                |
 | Connecting answers 409 `oauth_client_not_registered`                                                                     | An OAuth integration with no client reaching the space                                                                                                                                                                           | Register a client: your own, or the platform client when the operator provides one in `SYSTEM_INTEGRATIONS`                                                       |

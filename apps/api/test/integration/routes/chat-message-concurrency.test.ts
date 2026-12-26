@@ -9,12 +9,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
+import {
+  chatSessions,
+  organizationMembers,
+  packages,
+  runs,
+  transcriptEntries,
+} from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { findAssistant } from "../../../src/services/assistant/assistant.ts";
 import { piChatConcurrencyStats } from "../../../src/services/chat-messages/seats.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
+import { memberContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
 import { chatOf, messageOf, seedChat, useChatScript, wordsOf } from "../../helpers/chat.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
@@ -119,6 +126,24 @@ describeRequiresPostgres("a message and another change at once", () => {
     expect(again.status).toBe("success");
     expect(again.packageId).toBe((await assistantOf(ctx)).packageId);
     expect(again.packageId).not.toBe(packageId);
+  });
+
+  it("a refusal, answered once the assistant created beside it is there", async () => {
+    const other = await memberContext(ctx, "member");
+    // What creating their assistant waits for, and nothing else of the message.
+    const joining = await holding((tx) =>
+      tx
+        .select()
+        .from(organizationMembers)
+        .where(eq(organizationMembers.userId, other.user.id))
+        .for("update"),
+    );
+    const sending = chatOf(other).send(id, "suite");
+    await waitsOn(joining.pid);
+    // Long enough for the refusal, known by then, to be answered if nothing holds it back.
+    void Bun.sleep(100).then(joining.release);
+    expect((await sending).status).toBe(404);
+    expect(await findAssistant(ctx.orgId, other.user.id)).not.toBeNull();
   });
 
   describe("an answer to a question", () => {

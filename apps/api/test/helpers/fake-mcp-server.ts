@@ -94,7 +94,7 @@ export interface FakeMcpServer {
   /** The HTTP methods received, in order. */
   methods: string[];
   /** Every request's headers and body text, in order. */
-  requests: { headers: Headers; body: string }[];
+  requests: { url: string; headers: Headers; body: string }[];
   /** Lists the tools in the reverse order from now on (stateless eras: the next request). */
   reverseTools(): void;
   /** Serves exactly `next` from now on (stateless eras: the next request). */
@@ -124,7 +124,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
   };
   const authorizations: (string | null)[] = [];
   const methods: string[] = [];
-  const requests: { headers: Headers; body: string }[] = [];
+  const requests: { url: string; headers: Headers; body: string }[] = [];
 
   const era = opts.era ?? "legacy";
   const legacy = legacyMcpHandler({ ...served, ...(opts.sse ? { sse: true } : {}) });
@@ -140,7 +140,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
       const body = await req.text();
       authorizations.push(req.headers.get("authorization"));
       methods.push(req.method);
-      requests.push({ headers: req.headers, body });
+      requests.push({ url: req.url, headers: req.headers, body });
       const hold = opts.hold;
       if (hold && body.includes(`"${hold.method}"`)) {
         hold.arrived?.();

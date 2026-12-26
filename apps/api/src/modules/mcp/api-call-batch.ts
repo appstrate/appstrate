@@ -124,17 +124,20 @@ const requestSchema = z.strictObject({
     .string()
     .min(1)
     .describe(
-      "Absolute URL matching one of the connection's `authorized_uris`. Where an entry writes " +
-        "`{$credential.<field>}`, write `{{<field>}}` at that place (`{{webhook_url}}`, " +
-        "`{{site_url}}/wp-json/…`): the proxy substitutes the connection's value, which you " +
-        "never see, ask for or type.",
+      "Absolute URL matching one of the connection's `authorized_uris`. `{{<field>}}` anywhere in " +
+        "it, a path segment or a query value included, takes that field of the connection's " +
+        "credential, which you never see, ask for or type: `https://api.example.com/{{api_key}}/send`, " +
+        "or `{{site_url}}/wp-json/…` where an entry writes `{$credential.site_url}`. The fields are, " +
+        "on an `oauth2` auth, `access_token`; else, in `getIntegration` under " +
+        "`manifest.auths.<auth_key>`, the `outputs` of `connect.login` or the `produces` of a " +
+        "`connect.tool`, and with no `connect`, the properties of `credentials.schema`.",
     ),
   headers: z
     .record(z.string(), z.string())
     .optional()
     .describe(
-      "Extra request headers. The proxy injects the credential: Authorization, Cookie and its " +
-        "own control headers are refused.",
+      "Extra request headers, `{{<field>}}` filled in as in `target`. The proxy injects the " +
+        "credential: Authorization, Cookie and its own control headers are refused.",
     ),
   body: z
     .union([z.string(), z.array(z.unknown()), z.record(z.string(), z.unknown())])
@@ -147,8 +150,8 @@ const requestSchema = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      "Also substitute `{{field}}` placeholders in the body. Off by default, so a credential " +
-        "never lands in a payload by accident.",
+      "Also fill in `{{<field>}}` in the body, for an API that takes its key there. Off by " +
+        "default, so a credential never lands in a payload by accident.",
     ),
   connection_id: z
     .uuid()
