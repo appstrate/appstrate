@@ -1750,11 +1750,11 @@ describe("api_call tool source", () => {
       expect(rest).toEqual([]);
     });
 
-    it("names a 502 for a status no response can carry, and journals the one received", async () => {
+    it("names, and journals, a status no HTTP response can carry", async () => {
       const invalid = startInvalidStatusUpstream();
       try {
         expect(await textsOf("/", undefined, {}, invalid.origin)).toEqual([
-          "[api_call status=502]",
+          "[api_call status=999]",
           "no",
         ]);
       } finally {

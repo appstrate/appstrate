@@ -185,9 +185,9 @@ interface ProxyCallResult {
   connectionId: string;
   /** The target's host as its template names it: what a message about the upstream echoes. */
   redactedHost: string;
-  /** The status the caller is answered: the upstream's, or 502 for one no response can carry. */
+  /** What an HTTP response relays it with: `receivedStatus`, or 502 for one it cannot carry. */
   status: number;
-  /** The status the upstream sent: what the call journal and `Proxy-Status` name. */
+  /** The status the upstream sent. */
   receivedStatus: number;
   headers: Headers;
   body: ReadableStream<Uint8Array> | null;

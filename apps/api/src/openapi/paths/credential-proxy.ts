@@ -293,8 +293,8 @@ const proxyResponses = {
   },
   default: {
     description:
-      "An upstream response relayed verbatim at the upstream's own status (a status listed " +
-      "above included, and 502 for one outside 200-599) with its headers and body, marked " +
+      "An upstream response relayed with its headers and body, at the upstream's own status (a " +
+      "status listed above included) or as a 502 when that is outside 200-599, marked " +
       "`Proxy-Status: appstrate; " +
       "received-status=<n>` — which is how a caller tells it from the proxy's own problem " +
       "document. `Set-Cookie` is never relayed.",

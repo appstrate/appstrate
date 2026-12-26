@@ -226,7 +226,8 @@ interface ToolCall {
 /** The `callTool` an exchange is sent for: several share one session, each its own row. */
 const toolCallInFlight = new AsyncLocalStorage<ToolCall>();
 
-type Reached = (connectionId: string | null, outcome: string) => void;
+/** Journals an exchange as having reached the server: the status it sent, or a failure's code. */
+type Reached = (connectionId: string | null, outcome: number | ProxyProblemCode) => void;
 
 /**
  * The journal rows of an operation. A tool call is one row, on every path. What else its session
@@ -335,7 +336,7 @@ function operationJournal(input: McpOperationInput, failed: AbortSignal) {
           connectionId,
           method,
           host: templateHost(target),
-          outcome,
+          outcome: String(outcome),
           durationMs: Date.now() - started,
           calledAt: new Date(started),
           ...(mcpMethod !== undefined ? { mcp: { method: mcpMethod } } : {}),
@@ -384,8 +385,7 @@ interface Exchange {
   init: RequestInit | undefined;
   /** The request's own signal joined to the operation's. */
   signal: AbortSignal;
-  /** Journals the exchange as having reached the server: the status it sent, or a failure's code. */
-  reached: (connectionId: string | null, outcome: number | ProxyProblemCode) => void;
+  reached: Reached;
   /** Fails the whole operation (see {@link McpOperation.guard}). */
   fail(err: Error): void;
 }
@@ -419,7 +419,7 @@ function mcpOperation(
         signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
         reached: (connectionId, outcome) => {
           if (typeof outcome === "number") receivedStatus = outcome;
-          reached(connectionId, String(outcome));
+          reached(connectionId, outcome);
         },
         fail,
       }),

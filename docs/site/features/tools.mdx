@@ -255,7 +255,7 @@ Without `toFile`, large responses still stay out of the model's context. A text 
 
 ### Status and failure codes
 
-Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status; an empty body leaves that line alone (Preview). With `toFile`, the descriptor carries `status`. A status outside 200-599, such as the `999` of some anti-bot services, reads `502` (Preview).
+Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status; an empty body leaves that line alone (Preview). With `toFile`, the descriptor carries `status`.
 
 When a service answers 400 or above with a text body, the descriptor also carries `excerpt`, the first 500 characters of that body, so the model reads why the call was refused without opening the file (Preview):
 

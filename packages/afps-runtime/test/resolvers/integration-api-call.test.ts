@@ -2268,6 +2268,17 @@ describe("LocalIntegrationResolver — a key delivered in the query", () => {
     expect(sent[0]!.headers.get("authorization")).toBe(KEY);
   });
 
+  it.each(["header", "query"])(
+    "gives the status the service sent, even one no `Response` can be built with, the key in the %s",
+    async (placement) => {
+      const answer = Object.defineProperty(new Response("no"), "status", { value: 999 });
+      const { call } = await localTool({ placement }, [answer]);
+      const { content, isError } = await call("https://api.acme.com/v1");
+      expect(isError).toBe(true);
+      expect(content).toMatchObject([{ text: expect.stringContaining('"status":999') }]);
+    },
+  );
+
   it("calls an exact authorized_uris entry, the key on the wire and in no header", async () => {
     const url = "https://api.acme.com/v1/items";
     const { call, sent } = await localTool({ authorizedUris: [url] });

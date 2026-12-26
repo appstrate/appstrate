@@ -302,7 +302,6 @@ export interface FetchApiCallOptions {
   logger?: ApiCallLogger;
 }
 
-/** What {@link fetchApiCall} resolves with. */
 export interface ApiCallAnswer extends GuardedFetchResult {
   /** The status the upstream sent: a scrubbed `response` has {@link relayableStatus} of it. */
   receivedStatus: number;
@@ -419,14 +418,9 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<ApiCallAn
         ...(opts.resolveHost ? { resolve: opts.resolveHost } : {}),
       },
     );
-    const { response } = result;
-    const receivedStatus = response.status;
-    if (!queryCredential && !substitutesCredential) return { ...result, receivedStatus };
-    return {
-      ...result,
-      receivedStatus,
-      response: scrubbedResponse(response, scrubbed, queryCredential),
-    };
+    const answer = { ...result, receivedStatus: result.response.status };
+    if (!queryCredential && !substitutesCredential) return answer;
+    return { ...answer, response: scrubbedResponse(result.response, scrubbed, queryCredential) };
   } catch (err) {
     if (err instanceof ApiCallRefusedError || err instanceof InvalidHeaderValueError) throw err;
     if (!(err instanceof SsrfBlockedError)) throw scrubTransportError(err, scrubbed);
