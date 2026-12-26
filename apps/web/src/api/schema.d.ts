@@ -39263,7 +39263,7 @@ export interface operations {
                     tools?: {
                         /** @constant */
                         type: "function";
-                        /** @description 1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool every agent may hold, whatever the case. */
+                        /** @description 1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool the platform gives an agent, whatever the case. */
                         name: string;
                         /** @description What the tool does, for the model. */
                         description?: string | null;

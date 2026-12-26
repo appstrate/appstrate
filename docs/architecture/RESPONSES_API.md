@@ -106,7 +106,7 @@ again. It is also what the format describes: a response that ends on its calls.
 - The tools are offered after every tool of the agent's, which stay the prefix the provider cached.
   They are the root run's alone: a child run is given none.
 - The task message says that calling them ends the run and that the answer comes in the next one.
-- A name cannot be one the platform gives a run (`RUN_OWN_TOOLS`), nor hold the `__` of an
+- A name cannot be one the platform gives a run (`RUN_OWN_TOOLS`, `ask_user`), nor hold the `__` of an
   integration's tool, so a client tool never replaces one of the agent's.
 
 **Where things are stored.** The declared tools are on the run (`runs.client_tools`): NULL when the
@@ -132,7 +132,8 @@ API, the chat, `start_run`) do not know the tools. They may continue such a run 
 the model is told that the call has none.
 
 - Results come before the message, as the model reads them. With results alone, the run has no input
-  and the agent's input schema judges nothing.
+  and the agent's input schema judges nothing. A run that asked the person a question beside its calls
+  takes no results alone: the message with them answers it.
 - A result with no `previous_response_id`, after the last item the model wrote, is refused: there is no
   stored call it could answer. An older one is dropped with the calls of the history.
 - A result over the size of a transcript entry is refused, never cut.

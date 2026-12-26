@@ -82,7 +82,7 @@ A run launched by a conversation and not waited for owes it its end (`runs.chat_
 
 ### Questions
 
-`ask_user` is how the assistant asks the person something (`question.ts`). It is a tool of `@appstrate/platform` selected by name, like the tools that act in Appstrate: neither `"*"` nor the default selection holds it. A new assistant has it, and only a message is given it: not a run, however launched, nor a message under a role preview, whose answer would not be the person's to give.
+`ask_user` is how the assistant asks the person something. It is a tool of `@appstrate/platform` that any run the platform hosts is given when its agent selects it by name (`services/run-question.ts`, `RUN_TREES.md`, "A run that ends on a question"); what follows is what a conversation adds (`chat-messages/question.ts`). A new assistant has it. A message under a role preview goes without: its answer would not be the person's to give.
 
 - **The call ends the message.** `PiRunner` ends the loop on it as on a program's own tools, by an option of its own (`question`, beside `clientTools`): the call's part says `question: true`, the run ends `input_required`, `runs.client_tools` stays empty, and no door of the Responses API sees the question or answers it. The other tools of the step answer first; a second question of a step is refused to the model, which has put everything in one card.
 - **The question is open while its message is the head.** The status of its run says that it asked, and keeps saying so once the answer is given: nothing else is stored. A message stopped or failed has another status and leaves its question closed: the model is told that the call has no answer, as for any call cut short.

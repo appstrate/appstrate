@@ -8,6 +8,7 @@ import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { resolveSummaryCheckpoint, type PiRunnerOptions } from "@appstrate/runner-pi";
 import type { OrgScope } from "../../lib/scope.ts";
 import { opensTurn, type ConversationTurn, type RunContinuation } from "../run-continuation.ts";
+import { recordedOutcome } from "../run-question.ts";
 import { listConversationEntries } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
 import type { AppstrateRunPlan } from "./types.ts";
@@ -94,9 +95,11 @@ export async function loadRunHistory(
       )
       .map((turn) => turn.runId),
   );
-  const answered = entries.some(
+  const responses = entries.filter(
     (entry) => entry.turn_id === runId && entry.kind === "message" && entry.role === "tool",
   );
+  const outcomes = responses.flatMap((entry) => recordedOutcome(entry) ?? []);
+  const [outcome] = outcomes;
   const previousEnd = unfinished(turns.at(-1)!);
   return {
     history: {
@@ -108,7 +111,8 @@ export async function loadRunHistory(
     continues: {
       known: readKnownContext(entries, platformToolName("pin")),
       ...(previousEnd ? { previousEnd } : {}),
-      ...(answered ? { answered } : {}),
+      ...(responses.length > outcomes.length ? { results: true } : {}),
+      ...(outcome ? { question: "in_message" in outcome ? "in_message" : "answered" } : {}),
     },
   };
 }

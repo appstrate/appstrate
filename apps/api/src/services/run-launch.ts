@@ -11,7 +11,7 @@ import { asJSONSchemaObject } from "@appstrate/core/form";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { prefixedId } from "@appstrate/db/ids";
-import type { ResolutionFieldError } from "../lib/errors.ts";
+import { invalidRequest, type ResolutionFieldError } from "../lib/errors.ts";
 import { assertConnectionOverridesAllowed } from "../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
@@ -45,6 +45,7 @@ import {
   resolveRunPreflight,
   type RunPipelineParams,
 } from "./run-pipeline.ts";
+import { answerEntry, questionOf } from "./run-question.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { assertAssistantLaunch } from "./assistant/launch.ts";
 
@@ -200,6 +201,16 @@ export async function launchRun(
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
   // The agent's input schema is for a message: results alone bring none.
   const answersAlone = !!asked.openingEntries?.length && input === undefined && !replayed;
+  const previous = asked.continuation?.turns.at(-1);
+  const question =
+    previous?.status === "input_required" ? await questionOf({ orgId }, previous.runId) : undefined;
+  if (question && answersAlone) {
+    throw invalidRequest(
+      `Run '${previous!.runId}' also asked a question, which the results do not answer: send a ` +
+        "message with them.",
+      "input",
+    );
+  }
   const inputSchema =
     agent.manifest.input?.schema && !answersAlone
       ? asJSONSchemaObject(agent.manifest.input.schema)
@@ -226,6 +237,14 @@ export async function launchRun(
       ...recorded,
       ...launched,
       ...asked,
+      ...(question
+        ? {
+            openingEntries: [
+              ...(asked.openingEntries ?? []),
+              answerEntry(question, { in_message: true }),
+            ],
+          }
+        : {}),
       runId,
       orgId,
       spaceId,

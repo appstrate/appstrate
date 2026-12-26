@@ -2362,26 +2362,37 @@ describe("an integration the run gets nothing callable from", () => {
   });
 
   /** The start of `toolAllowlist` on the platform's own integration, and what the run records missing. */
-  async function platformRun(toolAllowlist: string[], ofAssistant = false) {
+  async function platformRun(
+    toolAllowlist: string[],
+    { ofAssistant = false, blocked = false } = {},
+  ) {
     host.ofAssistant = ofAssistant;
-    const verdict = await verdictOn([platformSpec(toolAllowlist)], true);
+    const spec = platformSpec(toolAllowlist);
+    const verdict = await verdictOn(
+      [blocked ? { ...spec, blockedTools: toolAllowlist } : spec],
+      true,
+    );
     return { ...verdict, unavailable: await unavailableOf(host.id) };
   }
 
-  it("goes without what only an assistant is given, untold, alone or beside another tool", async () => {
+  it("leaves out what the loop serves, and what only an assistant is given, untold", async () => {
     const untold = { stopped: [], told: [], unavailable: [] };
     for (const name of ["propose_settings", "ask_user"]) {
       expect(await platformRun([name])).toEqual({ tools: [], ...untold });
       expect(await platformRun(["note", name])).toEqual({ tools: ["platform__note"], ...untold });
     }
+    expect(await platformRun(["propose_settings", "ask_user"], { ofAssistant: true })).toEqual({
+      tools: ["platform__propose_settings"],
+      ...untold,
+    });
   });
 
-  it("gives an assistant's run `propose_settings`, and never `ask_user`", async () => {
-    expect(await platformRun(["propose_settings", "ask_user"], true)).toEqual({
-      tools: ["platform__propose_settings"],
+  it("records `ask_user` as missing when the space blocks it", async () => {
+    expect(await platformRun(["ask_user"], { blocked: true })).toEqual({
+      tools: [],
       stopped: [],
       told: [],
-      unavailable: [],
+      unavailable: [{ integration_id: ID, name: "ask_user", reason: "blocked_in_space" }],
     });
   });
 

@@ -146,12 +146,12 @@ describe("RunExecutionView", () => {
 describe("a run that opens on the answer to a question", () => {
   /** The words of the block that holds `outcome`, the reader's alone. */
   const answered = (outcome: object) => {
-    const content = [{ type: "text", text: "The user answered. Chosen: PDF" }];
+    const content = [{ type: "text", text: "Answered.\n1. Which format?\nChosen: PDF" }];
     const response = { content, ...outcome };
     const part = { type: "tool_call_response", id: "c1", name: "ask_user", response };
     const answer = { ...entries[0]!, role: "tool", parts: [{ ...part, is_error: false }] };
     const html = journal(reading({ entries: [answer as PublicTranscriptEntry] }));
-    expect(html).not.toContain("The user answered");
+    expect(html).not.toContain("Which format?");
     const [, block] = /aria-label="Réponse à la question"[^>]*>(.*?)<\/section>/s.exec(html)!;
     return block!
       .replace(/<li>/g, "- ")

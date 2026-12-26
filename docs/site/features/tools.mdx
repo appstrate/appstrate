@@ -45,7 +45,7 @@ The runner registers two tools without any declaration:
 
 ## Platform tools
 
-The `@appstrate/platform` system integration serves the tools below from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run` and `cancel_run`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`. The same integration also serves the [tools that act in Appstrate](#tools-that-act-in-appstrate), on conditions of their own (Preview).
+The `@appstrate/platform` system integration serves the tools below from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run`, `cancel_run` and `ask_user`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`, and `ask_user` under that name. The same integration also serves the [tools that act in Appstrate](#tools-that-act-in-appstrate), on conditions of their own (Preview).
 
 | Tool            | Purpose                                                                                                                                                                                                                                                                                      |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,6 +59,7 @@ The `@appstrate/platform` system integration serves the tools below from the pla
 | `notify`        | Sends an in-app [notification](/features/notifications) (title up to 100 characters, message up to 500) to the run's recipients (whoever launched it, else the organization's owners and admins), once per run. It opens the run with the message at its top (Preview). Selected explicitly. |
 | `start_run`     | Launches a [child run](/features/child-runs) and, by default, waits for its result. Selected explicitly (Preview).                                                                                                                                                                           |
 | `cancel_run`    | Cancels a living child run, or one of its own children. Selected explicitly (Preview).                                                                                                                                                                                                       |
+| `ask_user`      | Asks the person the agent works for 1 to 4 questions, and ends the run on them. See [Asking a question](#asking-a-question). Selected explicitly (Preview).                                                                                                                                  |
 
 Excerpt of the agent manifest:
 
@@ -68,8 +69,6 @@ Excerpt of the agent manifest:
   "integrations_configuration": { "@appstrate/platform": { "tools": ["log", "note"] } }
 }
 ```
-
-The integration also lists `ask_user`, which asks the person a question on a card and waits for their answer (Preview). Only your personal assistant gets it, in a [chat conversation](/using-appstrate/chat#answer-the-assistants-questions). Any other agent that selects it goes without it, and so does the assistant in a run you launch or schedule. An agent that lacks a detail says so in its answer, and you [continue its run](/features/continuing-runs).
 
 `note`, `edit_note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
@@ -109,6 +108,16 @@ A run launched by a schedule, an API key, the CLI, an MCP client or the [Respons
 An agent shared with a team does not get these tools in the team's spaces. To let it act in Appstrate, each person connects their own account to the organization's [MCP server](/using-appstrate/mcp-clients), declared as an integration.
 
 To launch agents, select `start_run`: with these tools, it can also launch [in another space](/features/child-runs#in-another-space).
+
+### Asking a question
+
+An agent that selects `ask_user` can ask the person it works for what only they know or decide (Preview). It holds 1 to 4 questions, each with choices to pick from or left to answer freely. Selecting every tool of the integration does not select this one, a child run gets it only when its own manifest names it, and a space can block it like any other.
+
+The run ends on the question, with the [status](/features/runs) `input_required`, whatever launched it: a person, an API key, a schedule or another run. A structured output that the agent declares may then be missing. The questions are in the run's transcript, in the `run.input_required` [webhook](/features/webhooks) and, for a run launched by another run or a chat, in what it returns.
+
+To answer, [continue the run](/features/continuing-runs#continue-a-run) with your answer as its input. In the chat, your assistant asks on [a card](/using-appstrate/chat#answer-the-assistants-questions).
+
+Two agents go without it: one executed by a [remote run](/features/runs#remote-runs), and an assistant answering under another role.
 
 ### Run context
 

@@ -227,7 +227,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     (`services/run-tools-mcp.ts`). `start_run` / `cancel_run` work only on a loop this platform
     hosts; a child's end reaches its parent's loop through `PiRunner`'s `childRuns` port
     (`packages/runner-pi/src/child-runs.ts`, `../../docs/architecture/RUN_TREES.md`). `ask_user`, of the
-    same integration, exists for a chat message alone (`services/chat-messages/question.ts`).
+    same integration, is served by the loop itself to a run whose agent selects it by name, a chat
+    message included, and ends it `input_required` (`services/run-question.ts`).
   - Outbound third-party API access goes through integrations only.
 - **Personal assistant** (`spaces.assistant_package_id`, `services/assistant/`): an agent only its
   owner changes, from the dashboard. A new write that names an agent, or a skill it loads, takes an

@@ -41,7 +41,7 @@ const MEMORY_RULES = `**Your memory.** You keep notes for this user from one con
 /** What the person chose, so that it is neither guessed at nor worked around. */
 const MEMORY_OFF = `**Your memory.** The user switched it off: you keep nothing from one conversation to the next, and what you kept before is not given to you. When they ask you to remember something for later, or for something they told you in another conversation, say that your memory is off and offer to switch it on again, as a change of your settings they accept. Do not write in your instructions, instead, what they wanted remembered.`;
 
-const QUESTION_RULES = `**Asking the user.** Ask with \`${ASK_USER_TOOL_NAME}\`, not at the end of a message, when two readings of the request lead to different work, or before a choice that costs something to undo and that the user has not made. Otherwise take the most likely reading and say which one you took. Look first for what a tool or this conversation can tell you. What they answer there is their word, like a message they write.`;
+const QUESTION_RULES = `**Asking the user.** Ask with \`${ASK_USER_TOOL_NAME}\`, not at the end of a message, when two readings of the request lead to different work, or before a choice that costs something to undo and that the user has not made. Otherwise take the most likely reading and say which one you took. Look first for what a tool or this conversation can tell you. A missing connection has a card of its own: do not ask about it there. What they answer there is their word, like a message they write.`;
 
 /**
  * Instructions for an act the message cannot perform are ABSENT rather than

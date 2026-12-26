@@ -32,7 +32,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { ModelChoice } from "@appstrate/core/model-generation";
 import type { UsageRejection } from "@appstrate/core/module";
 import type { SubmittedChatMessage } from "@appstrate/core/chat-message";
-import type { QuestionReply } from "@appstrate/core/question";
+import type { ChatQuestionReply } from "@appstrate/core/question";
 import {
   fitTranscriptEntry,
   platformPartOf,
@@ -54,6 +54,13 @@ import { describeProposalAnswers } from "../assistant/proposals.ts";
 import { readAssistantState, type AssistantState } from "../assistant/settings.ts";
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
+import {
+  answerEntry,
+  badAnswer,
+  checkReply,
+  recordedOutcome,
+  selectsAskUser,
+} from "../run-question.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
@@ -89,13 +96,9 @@ import {
 import {
   answeredBefore,
   answeredStep,
-  answerEntry,
-  badAnswer,
-  checkReply,
+  noSuchQuestion,
   openQuestion,
-  recordedOutcome,
-  replyOutcome,
-  selectsAskUser,
+  replyIn,
   type AnsweredQuestion,
 } from "./question.ts";
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
@@ -116,7 +119,7 @@ interface Opening {
 /** What a person sends: a message, or an answer, on the head or in place of an earlier message. */
 export interface PersonOpening {
   message?: SubmittedChatMessage | undefined;
-  answer?: QuestionReply | undefined;
+  answer?: ChatQuestionReply | undefined;
   /** The message it is another version of; it says the same again when nothing else is given. */
   replaces?: string | undefined;
   /** The last message on their screen. */
@@ -217,11 +220,12 @@ async function prepareAndStart(
   const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
   const question = await openQuestion(orgId, previousRunId);
   if (answer) {
-    if (question?.turnId !== answer.turn_id) {
+    if (!question || previousRunId !== answer.turn_id) {
       if (replaced) throw badAnswer("The message to replace did not follow this question.");
       return { answered: await answeredBefore(conversationRef, answer) };
     }
-    checkReply(question, answer);
+    if (question.callId !== answer.call_id) throw noSuchQuestion();
+    checkReply(question.questions, answer);
   }
   const again = replaced && !message && !answer ? sameOpening(replaced) : undefined;
   if (again && !again.entry) {
@@ -232,8 +236,7 @@ async function prepareAndStart(
   }
   const response =
     question &&
-    (again?.response ??
-      answerEntry(question, answer ? replyOutcome(answer) : { in_message: true }));
+    (again?.response ?? answerEntry(question, answer ? replyIn(answer) : { in_message: true }));
   const readAt = Date.now();
   const { assistant, state, scope } = answerer;
   // A role preview is answered as somebody else: what it asked would not be the person's to decide.

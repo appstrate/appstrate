@@ -8,7 +8,7 @@
 
 import type { ModelGenerationSettings } from "./model-generation.ts";
 import type { SubmittedChatMessage } from "./chat-message.ts";
-import type { QuestionReply } from "./question.ts";
+import type { ChatQuestionReply } from "./question.ts";
 
 /** What `POST /api/orgs/:orgId/chat` takes, parsed: the conversation, and what the person says. */
 export interface ChatSendBody {
@@ -16,7 +16,7 @@ export interface ChatSendBody {
   id: string;
   message?: SubmittedChatMessage | undefined;
   /** In place of `message`: what they answer on the card of a question. */
-  answer?: QuestionReply | undefined;
+  answer?: ChatQuestionReply | undefined;
   /**
    * The message this one is another version of: it goes on from the same one. With neither `message`
    * nor `answer`, it says the same thing again.

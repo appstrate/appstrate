@@ -22,6 +22,7 @@ import { bundleSkillFileUri, type BundleSkill, type BundleSkills } from "./bundl
 import { PI_SKILLS_DIR } from "./workspace-layout.ts";
 import { promptPart, stateParts, type KnownContext } from "./carried-state.ts";
 import { filesPart, type LeftOutFile } from "./files-part.ts";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
@@ -194,6 +195,9 @@ export interface PlatformPromptOptions {
    */
   appstrateManual?: { namespace: string; instructions: string };
 
+  /** It can ask the person a question ({@link ASK_USER_TOOL_NAME}), which ends it. */
+  asksQuestions?: boolean;
+
   /** The names of the tools the application that launched it executes itself. */
   clientTools?: readonly string[];
 
@@ -207,7 +211,9 @@ export interface PlatformPromptOptions {
     /** The files of its runs this one is not given again. */
     leftOutFiles?: readonly LeftOutFile[];
     /** It ends on the application's results of the calls the run before this one handed over. */
-    answered?: boolean;
+    results?: boolean;
+    /** The run before this one asked a question: answered there already, or by this message. */
+    question?: "answered" | "in_message";
   };
 }
 
@@ -302,7 +308,10 @@ function renderEnding(
  * `appstrate run`, the user every message.
  */
 function renderAudience(
-  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "hostedWorkspace">,
+  opts: Pick<
+    PlatformPromptOptions,
+    "outputSchema" | "launchedBy" | "hostedWorkspace" | "asksQuestions"
+  >,
 ): string[] {
   if (!opts.hostedWorkspace) {
     return [
@@ -317,8 +326,10 @@ function renderAudience(
         : "**Your last message, and only that one, is the answer the user reads.** The platform may " +
           "retain what you write before it, outside a tool call, as a debug execution trace for run " +
           "operators, but it is delivered to no one.\n",
-      `Every result, finding, question, or error ${opts.launchedBy ? `that ${opts.launchedBy}` : "the user"} ` +
-        "needs MUST be in your last message. What the user must receive from this run itself, such " +
+      `Every result, finding${opts.asksQuestions ? "" : ", question"}, or error ` +
+        `${opts.launchedBy ? `that ${opts.launchedBy}` : "the user"} needs MUST be in your last message. ` +
+        (opts.asksQuestions ? `Ask what you need to know with \`${ASK_USER_TOOL_NAME}\`. ` : "") +
+        "What the user must receive from this run itself, such " +
         "as a file, goes through a tool that conveys it.\n",
     ];
   }
@@ -501,8 +512,12 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     return prop ? !isFileField(prop) : true;
   });
 
-  // Launched on the application's results alone, it was given no input to list the fields of.
-  const answersAlone = opts.continues?.answered && Object.keys(input).length === 0;
+  // Launched on results or an answer alone, it was given no input to list the fields of.
+  const { results, question } = opts.continues ?? {};
+  const answersAlone =
+    (results || question === "answered") &&
+    question !== "in_message" &&
+    Object.keys(input).length === 0;
   if (nonFileInputEntries.length > 0 || (inputProps && !answersAlone)) {
     const lines = ["## User Input\n"];
     if (inputProps) {
@@ -628,6 +643,12 @@ const PREVIOUS_RUN_ENDED: Record<PreviousRunEnd, string> = {
   timeout: "ran out of time",
 };
 
+const QUESTION_ANSWERED: Record<"answered" | "in_message", string> = {
+  answered: "your question was answered",
+  in_message: "you asked the question this message answers",
+};
+
+const ALL = new Intl.ListFormat("en");
 const EITHER = new Intl.ListFormat("en", { type: "disjunction" });
 
 /** When the run starts, what it may spend, and, for one that continues another, from where. */
@@ -658,16 +679,22 @@ function launchParagraphs(opts: PlatformPromptOptions): string[] {
     );
   }
   if (continues) {
-    const answered = continues.answered ? ", where the application answered your calls" : "";
+    const happened = [
+      ...(continues.results ? ["the application answered your calls"] : []),
+      ...(continues.question ? [QUESTION_ANSWERED[continues.question]] : []),
+    ];
+    const where = happened.length > 0 ? `, where ${ALL.format(happened)}` : "";
     let follow = ": follow the instructions given there again, with what this message gives.";
     if (continues.promptIsRequest) {
       follow = ": what to do now is at the end of this message.";
     } else if (newInstructions(opts)) {
       follow =
         ", under new instructions: follow those at the end of this message, no longer the earlier ones.";
+    } else if (continues.question) {
+      follow = ": carry on from there, with what you were answered.";
     }
     paragraphs.push(
-      `This run continues the conversation above${answered}${follow} What it does not state again has not changed.`,
+      `This run continues the conversation above${where}${follow} What it does not state again has not changed.`,
     );
     if (continues.previousEnd) {
       paragraphs.push(

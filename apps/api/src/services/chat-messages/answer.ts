@@ -40,7 +40,7 @@ import { platformMcpSurfaceKey } from "./mcp-surface-cache.ts";
 import type { MessageModel, PickedModel } from "./model.ts";
 import { platformMcpAccess } from "./platform-connection.ts";
 import type { MessageSkills } from "./prompt.ts";
-import { ASK_USER_TOOL } from "./question.ts";
+import { ASK_USER_TOOL } from "../run-question.ts";
 import type { Reach } from "./reach.ts";
 import type { PiChatSlot } from "./seats.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";

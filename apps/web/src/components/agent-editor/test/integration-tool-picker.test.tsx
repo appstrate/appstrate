@@ -7,16 +7,21 @@
  * inferred, which are the ones a run requires.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { useState } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
-import { $api } from "../../../api/client.ts";
+import { installPlainDocument } from "../../../../../../packages/ui/test/plain-document.ts";
+import { $api, client } from "../../../api/client.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { inAcme } from "../../../test/mount-node.tsx";
 import { render } from "../../../test/render.tsx";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { IntegrationToolPicker } from "../integration-tool-picker.tsx";
 import type { ResourceEntry } from "../types.ts";
+
+const { mount, spies } = inAcme(installPlainDocument());
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -447,5 +452,107 @@ describe("IntegrationToolPicker — the tools acting in Appstrate", () => {
     const kept = renderAt("spc_me", seeded(blocked), platform(["search"]));
     expect(boxTag(kept, "search")).not.toContain(' disabled=""');
     expect(kept).toContain('data-testid="tool-reason-search"');
+  });
+});
+
+// An agent stops to ask, and its run waits for a person, only when its author chose it.
+describe("IntegrationToolPicker — the question tool", () => {
+  const PLATFORM = "@appstrate/platform";
+  const TEAM = testSpace("spc_a", ["integrations:read"]);
+  const available = { status: "available", origin: "declared", modified: false };
+  const ASK = { ...available, name: "ask_user", description: "The English text the model reads" };
+  const detail = (ask: object = ASK) => ({
+    manifest: { auths: {}, default_tools: ["log"] },
+    auths: [],
+    active: true,
+    allow_undeclared_tools: false,
+    tool_catalog: [{ ...available, name: "log" }, { ...available, name: "start_run" }, ask],
+  });
+  const boxTag = (html: string) =>
+    /<button[^>]*data-testid="ask-user-tool"[^>]*>/.exec(html)?.[0] ?? "";
+  const renderOver = (tools?: string[], ask?: object, id = PLATFORM) =>
+    renderInSpace(
+      <IntegrationToolPicker
+        packageId={id}
+        homeSpaceId="spc_a"
+        entry={{ id, version: "^1.0.0", tools }}
+        onChange={() => {}}
+      />,
+      {
+        queryClient: seedDetail(memberSpaceClient([TEAM]), detail(ask), "spc_a", id),
+        spanning: false,
+      },
+    );
+
+  /** The picker mounted over `tools`, and the selection its reader makes. */
+  async function open(tools?: string[]) {
+    spies.push(
+      spyOn(client, "GET").mockImplementation((async () => ({
+        data: detail(),
+        response: new Response(),
+      })) as never),
+    );
+    let selection: ResourceEntry["tools"];
+    function Host() {
+      const [entry, setEntry] = useState<ResourceEntry>({ id: PLATFORM, version: "^1.0.0", tools });
+      selection = entry.tools;
+      return (
+        <IntegrationToolPicker
+          packageId={PLATFORM}
+          homeSpaceId="spc_a"
+          entry={entry}
+          onChange={setEntry}
+        />
+      );
+    }
+    const drawn = await mount(<Host />, [TEAM]);
+    const button = (name: string) => drawn.buttons().find((node) => node.textContent === name)!;
+    return {
+      ...drawn,
+      selection: () => selection,
+      disabled: (name: string) => button(name).attributes.has("disabled"),
+    };
+  }
+
+  it("has a row of its own that says the run may wait, whatever launched it", () => {
+    const html = renderOver([]);
+    expect(html).not.toContain("Sélectionner ask_user");
+    expect(html).not.toContain("The English text the model reads");
+    expect(html).toContain(">Poser des questions");
+    expect(html).toContain("quelle que soit la façon dont il a été lancé");
+    expect(boxTag(html)).not.toContain('data-checked=""');
+    expect(boxTag(renderOver(["ask_user"]))).toContain('data-checked=""');
+  });
+
+  it("is not selected with the integration's default tools", () => {
+    expect(boxTag(renderOver(undefined))).not.toContain('data-checked=""');
+  });
+
+  it("is never taken nor dropped by a bulk action, which counts all selected without it", async () => {
+    const without = await open([]);
+    await without.press("Tout sélectionner");
+    expect(without.selection()).toEqual(["log", "start_run"]);
+    expect(without.disabled("Tout sélectionner")).toBe(true);
+
+    const kept = await open(["ask_user"]);
+    expect(kept.disabled("Tout désélectionner")).toBe(true);
+    await kept.press("Tout sélectionner");
+    expect(kept.selection()).toEqual(["ask_user", "log", "start_run"]);
+    await kept.press("Tout désélectionner");
+    expect(kept.selection()).toEqual(["ask_user"]);
+  });
+
+  it("cannot be added where the space blocks it, and a kept one can be removed", () => {
+    const blocked = { ...ASK, status: "blocked", block_level: "space" };
+    const fresh = renderOver([], blocked);
+    expect(boxTag(fresh)).toContain(' disabled=""');
+    expect(fresh).toContain('data-testid="tool-reason-ask_user"');
+    expect(boxTag(renderOver(["ask_user"], blocked))).not.toContain(' disabled=""');
+  });
+
+  it("is another integration's plain tool under the same name", () => {
+    const html = renderOver([], ASK, ID);
+    expect(boxTag(html)).toBe("");
+    expect(html).toContain("Sélectionner ask_user");
   });
 });

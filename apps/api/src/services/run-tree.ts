@@ -43,7 +43,7 @@ import type { launchChildRun } from "./run-tree-launch.ts";
 import type { RunTreeWatch } from "./run-tree-watch.ts";
 
 /** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
-type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
+export type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
 
 /** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
 type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;

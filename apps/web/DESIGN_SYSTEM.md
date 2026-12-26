@@ -1509,7 +1509,10 @@ with one choice to make is answered by the click on it; from the keyboard a choi
 since the arrows go through all of them. The composer stays usable, its placeholder says it answers
 the card. Answered, the card reads as questions and answers, with « Changer la réponse »; answered in
 another tab or by a plain message, what was being typed in it goes to the composer. The run that opens on the answer shows the
-same answers in its journal (`AnswerLines`), never the text its model reads.
+same answers in its journal (`AnswerLines`), never the text its model reads. What asks and what is
+answered are drawn by `packages/ui`, for any page: `QuestionForm` (`question-form.tsx`)
+gives a reply and never sends it, `QuestionAnswers` (`answer-lines.tsx`) reads the
+questions with their answers.
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
 versions, the switch « 1 / 2 » (`MessageVersions`), the same on an answered card

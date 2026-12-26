@@ -25,7 +25,7 @@
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { recordAnswer } from "./chat-messages/conversation.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
-import { questionOf } from "./chat-messages/question.ts";
+import { questionOf } from "./run-question.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";

@@ -25,6 +25,7 @@ import {
   specTools,
   type HostedRunTreeScope,
 } from "../run-tree.ts";
+import { ASK_USER_TOOL, holdsAskUser } from "../run-question.ts";
 import { readChildFile, readChildResultText } from "../run-tree-tools.ts";
 import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
@@ -725,6 +726,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         )?.definition.descriptor.name ?? null)
       : null;
     const launchesRuns = holdsTool(tools, PLATFORM_INTEGRATION_ID, "start_run");
+    const asksQuestions = holdsAskUser(tools);
     const resources = {
       runId,
       bundle: plan.bundle,
@@ -742,6 +744,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
+      asksQuestions,
       ...(openedSources?.appstrateManual ? { appstrateManual: openedSources.appstrateManual } : {}),
       ...(conversation
         ? {
@@ -779,6 +782,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),
       ...(plan.clientTools ? { clientTools: plan.clientTools } : {}),
+      ...(asksQuestions ? { question: ASK_USER_TOOL } : {}),
       transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),

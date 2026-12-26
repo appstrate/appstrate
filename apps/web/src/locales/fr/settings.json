@@ -1206,6 +1206,8 @@
   "agentEditor.integrations.tools.title": "Outils autorisés pour cet agent",
   "agentEditor.integrations.tools.noneNotice": "Aucun outil sélectionné. En l'état, l'intégration n'expose rien à l'agent : la publication sera refusée et l'exécution échouera au démarrage. Cochez au moins un outil (ou « Tout sélectionner »), ou retirez l'intégration des dépendances.",
   "agentEditor.integrations.tools.explicitNotice": "Seuls les outils cochés seront exposés à l'agent à l'exécution. Les scopes OAuth requis sont inférés automatiquement.",
+  "agentEditor.integrations.askUser.title": "Poser des questions",
+  "agentEditor.integrations.askUser.description": "L'agent peut s'arrêter pour poser des questions à la personne pour qui il travaille. Le run attend alors une réponse, quelle que soit la façon dont il a été lancé : à la main, par une planification, par l'API ou par un autre agent. « Tout sélectionner » n'inclut pas cet outil.",
   "agentEditor.integrations.appstrateTools.title": "Agir dans Appstrate",
   "agentEditor.integrations.appstrateTools.condition": "Ces outils agissent dans Appstrate avec vos droits. L'agent ne les reçoit que s'il appartient à « $t(spaces.personal.title) », s'y exécute et que vous le lancez vous-même depuis le tableau de bord ou le chat, jamais par une planification, l'API ou un autre client. Cochez ceux qu'il lui faut : « Tout sélectionner » ne les inclut pas.",
   "agentEditor.integrations.appstrateTools.noEffect": "Cet agent n'appartient pas à « $t(spaces.personal.title) » : ces outils n'auront aucun effet.",

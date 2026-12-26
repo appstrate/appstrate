@@ -3,7 +3,12 @@
 /** What a question's call and its response hold, as every reader of a transcript reads them. */
 
 import { describe, expect, it } from "bun:test";
-import { askedQuestions, questionOutcome, questionReplySchema } from "../src/question.ts";
+import {
+  askedQuestions,
+  chatQuestionReplySchema,
+  questionOutcome,
+  questionReplySchema,
+} from "../src/question.ts";
 
 describe("a question", () => {
   it("is read from its call, whatever else that holds", () => {
@@ -19,7 +24,7 @@ describe("a question", () => {
   });
 
   it("has one of three outcomes, or none", () => {
-    const content = [{ type: "text", text: "The user answered." }];
+    const content = [{ type: "text", text: "Answered." }];
     expect(questionOutcome({ content, answers: [{ choices: ["A"] }, {}] })).toEqual({
       answers: [{ choices: ["A"] }, {}],
     });
@@ -30,14 +35,31 @@ describe("a question", () => {
   });
 
   it("takes answers or a skip, never both nor neither", () => {
-    const reply = { turn_id: "run_1", call_id: "call_1" };
-    const takes = (body: Record<string, unknown>) =>
-      questionReplySchema.safeParse({ ...reply, ...body }).success;
-    expect(takes({ answers: [{ text: " yes " }, {}] })).toBe(true);
-    expect(takes({ skipped: true })).toBe(true);
-    expect(takes({})).toBe(false);
-    expect(takes({ answers: [{}], skipped: true })).toBe(false);
-    expect(takes({ skipped: false })).toBe(false);
-    expect(takes({ answers: [{ choices: [] }] })).toBe(false);
+    const ids = { turn_id: "run_1", call_id: "call_1" };
+    for (const [schema, named] of [
+      [questionReplySchema, {}],
+      [chatQuestionReplySchema, ids],
+    ] as const) {
+      const read = (body: Record<string, unknown>) => schema.safeParse({ ...named, ...body });
+      expect(read({ answers: [{ text: " yes " }, {}] }).data).toEqual({
+        ...named,
+        answers: [{ text: "yes" }, {}],
+      } as never);
+      expect(read({ skipped: true }).data).toEqual({ ...named, skipped: true } as never);
+      for (const refused of [
+        {},
+        { answers: [{}], skipped: true },
+        { skipped: false },
+        { answers: [{ choices: [] }] },
+      ]) {
+        expect(read(refused).success).toBe(false);
+      }
+    }
+  });
+
+  it("names its question in the chat alone", () => {
+    const skipped = true;
+    expect(chatQuestionReplySchema.safeParse({ skipped }).success).toBe(false);
+    expect(questionReplySchema.safeParse({ skipped, call_id: "call_1" }).success).toBe(false);
   });
 });

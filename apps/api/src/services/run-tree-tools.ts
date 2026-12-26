@@ -28,7 +28,7 @@ import type { Actor } from "../lib/actor.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readFinalMessage } from "./state/transcript.ts";
-import { questionOf } from "./chat-messages/question.ts";
+import { questionOf } from "./run-question.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { readChildProgress } from "./run-progress.ts";
 import { descendantIds, hostedRunTreeScope } from "./run-tree.ts";

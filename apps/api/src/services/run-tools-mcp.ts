@@ -714,11 +714,12 @@ const RUN_TOOL_DESCRIPTIONS = new Map([
     "Propose a change of the assistant's own settings, which the person applies or refuses on a " +
       "card in the chat. Given only to a personal assistant: any other agent goes without it.",
   ],
-  // Served by the chat to its messages, never by this module.
+  // Served by the run's own loop, never by this module.
   [
     ASK_USER_TOOL_NAME,
-    "Ask the person a question on a card and wait for their answer. Given only to their personal " +
-      "assistant, in a chat conversation: any other agent, and any run, goes without it.",
+    "Ask the person the agent works for a question, with choices to pick from. The run ends on it, " +
+      "and another goes on from there once it is answered: until then the work waits, even when the " +
+      "run was launched by a schedule or an application.",
   ],
 ]);
 
@@ -744,8 +745,8 @@ const ASSISTANT_ONLY: ReadonlySet<string> = new Set(
 );
 
 /**
- * Whether a run that is no message goes without the tool `name`, and is told nothing: nobody is
- * there to answer the one that asks, and only an assistant is served an `assistantOnly` one.
+ * Whether this server leaves the tool `name` out of a run, which is told nothing: the run's loop
+ * serves the one that asks itself, and only an assistant is served an `assistantOnly` one.
  */
 export const runGoesWithout = (run: Pick<RunToolsRun, "ofAssistant">, name: string): boolean =>
   name === ASK_USER_TOOL_NAME || (!run.ofAssistant && ASSISTANT_ONLY.has(name));

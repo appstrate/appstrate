@@ -112,6 +112,11 @@ continue a run of any tree, or of none.
   before the `system` and `user` messages. Only the Responses API brings them, and owes them; another
   door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
+- **A run that ended on a question** (`input_required`) opens the run that continues it on the
+  question's response, after the results above: `launchRun` writes it for every door, as answered by
+  the message of the new run (`in_message`). Results alone leave the question without an answer, and
+  are refused (400 on `input`).
+
 ### A conversation in the run lists
 
 The key of a run's conversation is `coalesce(conversation_id, id)`. The opener is the earliest run of
@@ -456,6 +461,20 @@ A member that outlives its parent anyway (the parent's process died before its c
 cancel failed) is cancelled by the watchdog's tick (`runWatchdogTick`): it lists the living members
 whose `origin_run_id` row is terminal under its sweep lock (`listOrphanedTreeRuns`), and cancels
 them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLivingChildren` uses too).
+
+## A run that ends on a question
+
+`ask_user` lets a run ask the person it acts for (`services/run-question.ts`).
+
+- **Who is given it.** Every run whose loop this platform hosts, whatever launched it, when its agent
+  selects the tool by name (`holdsAskUser`, on what the run holds once the space's blocks are taken
+  off): neither `"*"` nor the default selection holds it, and an inline child does not inherit it. A
+  run outside the platform goes without.
+- **The loop serves it**, not the run MCP server: `PiRunner` takes it as `question`, offers it last
+  under its bare name, and ends the run on the call as on a client tool's. The other calls of the
+  step answer first. The run is `input_required` and owes no `output`.
+- **What launched a child** reads its questions in the result of `start_run`.
+- **The answer** is what the run that continues it brings ("Continuing a run").
 
 ## Waiting
 

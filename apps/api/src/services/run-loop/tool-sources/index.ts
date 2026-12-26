@@ -30,6 +30,7 @@ import {
 } from "@appstrate/runner-pi";
 import { logger } from "../../../lib/logger.ts";
 import { isAppstrateToolName, type IntegrationManifest } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import {
   loadToolPolicy,
@@ -271,6 +272,10 @@ async function openSources(
     if (server?.platformEndpoint) {
       const selected = spec.toolAllowlist?.filter(isAppstrateToolName) ?? [];
       const goesWithout = (name: string) => runGoesWithout(host, name);
+      // No server lists it: the loop's own (`run-question.ts`).
+      const asksBlocked =
+        spec.toolAllowlist?.includes(ASK_USER_TOOL_NAME) &&
+        spec.blockedTools?.includes(ASK_USER_TOOL_NAME);
       const runTools = spec.toolAllowlist && {
         toolAllowlist: spec.toolAllowlist.filter(
           (name) => !isAppstrateToolName(name) && !goesWithout(name),
@@ -287,12 +292,18 @@ async function openSources(
         selected.length > 0
           ? await openAppstrateTools({ ...spec, toolAllowlist: selected })
           : { unavailable: [] };
-      // The selected tools the platform's own server cannot expose.
+      // The selected tools the run cannot be given.
       await recordRunObservedTools({
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
         integrationId: spec.integrationId,
         connectionId: spec.connection?.id ?? null,
-        unavailable: [...source.exposure.unavailable, ...own.unavailable],
+        unavailable: [
+          ...source.exposure.unavailable,
+          ...own.unavailable,
+          ...(asksBlocked
+            ? [{ name: ASK_USER_TOOL_NAME, reason: "blocked_in_space" as const }]
+            : []),
+        ],
       });
       // Appstrate tools the run is not given leave it a warning, never a failed integration.
       const error =

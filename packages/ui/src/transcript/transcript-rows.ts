@@ -25,8 +25,8 @@
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
- * - a question the assistant asks the person is a block of its own too, and the step opening the
- *   message their answer starts is no line: the answer says it.
+ * - a question the agent asks is a block of its own too, and the step opening the run its answer
+ *   starts is no line: the answer says it.
  *
  * A filter or a search in force folds and hides nothing: the reader is looking for lines.
  */

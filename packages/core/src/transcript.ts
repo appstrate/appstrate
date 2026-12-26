@@ -98,8 +98,8 @@ const toolCallPartSchema = z.strictObject({
    */
   client: z.literal(true).optional(),
   /**
-   * The call asks the person (`@appstrate/core/question`). Of a message that ended, such a call with
-   * no response waits for theirs, which opens the next message; a refused one has its error.
+   * The call asks a question (`@appstrate/core/question`). Of a run that ended, such a call with no
+   * response waits for its answer, which opens the next run; a refused one has its error.
    */
   question: z.literal(true).optional(),
 });

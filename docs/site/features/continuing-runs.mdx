@@ -94,6 +94,8 @@ When the previous run failed, was cancelled or ran out of time, the text it had 
 
 A run launched by an application can end on a call to one of [the application's own tools](/api/responses-api#your-own-tools), which only that application can answer. Continued from anywhere else, by the run API or by a chat for example, the new run is told that the call has no result (Preview).
 
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) is continued like any other: the new run is told that its message answers the question (Preview). When the run also called an application's own tools, the results come with a message.
+
 ## The prompt cache
 
 The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed.

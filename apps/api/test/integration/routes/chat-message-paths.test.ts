@@ -316,7 +316,7 @@ describe("a conversation that goes back", () => {
       const a3 = await replaced(a2, {});
       expect(result()).toContain("Chosen: Canada");
       const a4 = await replaced(a3, { message: messageOf("la Suisse") });
-      expect(result()).toContain("a message of their own");
+      expect(result()).toContain("Answered by the message that follows.");
       expect(await pathOf()).toEqual({
         head_turn_id: a4,
         versions: [{ turn_id: a4, turn_ids: [a, a2, a3, a4] }],

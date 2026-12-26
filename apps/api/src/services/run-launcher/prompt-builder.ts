@@ -61,6 +61,8 @@ export interface PlatformPromptFacts {
   launchedBy?: RunLauncher;
   /** It holds `start_run`. */
   launchesRuns?: boolean;
+  /** It holds `ask_user`. */
+  asksQuestions?: boolean;
   /** It holds Appstrate's own tools: what their server says of them. */
   appstrateManual?: PlatformPromptOptions["appstrateManual"];
   continues?: PlatformPromptOptions["continues"];
@@ -78,6 +80,7 @@ export function buildPlatformPrompt(
     launchedAt,
     sharedRoot = "",
     launchesRuns = false,
+    asksQuestions = false,
     appstrateManual,
     ...facts
   }: PlatformPromptFacts = {},
@@ -121,6 +124,7 @@ export function buildPlatformPrompt(
     ...(launchedAt ? { launchedAt } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(launchesRuns ? { launchesRuns } : {}),
+    ...(asksQuestions ? { asksQuestions } : {}),
     ...(appstrateManual
       ? {
           appstrateManual: {

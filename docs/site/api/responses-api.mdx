@@ -328,7 +328,7 @@ The agent's input schema judges the message, as in any request. With results alo
 ### Declare the tools
 
 - Only tools of `type: "function"`, with `name`, `description`, `parameters` and `strict`. The hosted tools of the format (`web_search`, `file_search`, `mcp` and the others) are refused with `unsupported_parameter`, and any other field of a tool with `validation_failed`.
-- `name` has 1 to 64 letters, digits, `-` or `_`, without `__`, which names the tools of an integration. `output`, `publish_file` and `read_resource` are taken by the platform. Two names that differ only in case count as the same.
+- `name` has 1 to 64 letters, digits, `-` or `_`, without `__`, which names the tools of an integration. `output`, `publish_file`, `read_resource` and `ask_user` are taken by the platform. Two names that differ only in case count as the same.
 - `parameters` is a JSON Schema of type `object`. Leave it out for a tool without arguments. Put `anyOf`, `oneOf` and `allOf` inside a property, not at the root: some providers show the model only the `properties` and `required` of the root.
 - At most 128 tools, and 512 KiB for all of them as JSON.
 - `strict` changes nothing: the arguments are always checked against your schema, as the agent wrote them (a number written as text is not a number). A call that does not match goes back to the agent as an error, and you never receive it.

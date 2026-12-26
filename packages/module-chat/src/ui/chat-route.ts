@@ -17,7 +17,7 @@ import {
   TRANSCRIPT_PAGE,
   type TranscriptSource,
 } from "@appstrate/ui/transcript/use-transcript";
-import type { QuestionOutcome, QuestionReply } from "@appstrate/core/question";
+import type { QuestionOutcome, ChatQuestionReply } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { ChatTurnAccepted } from "@appstrate/shared-types/chat/attachments";
@@ -61,7 +61,7 @@ export interface ConversationCreation {
 export interface TurnContent {
   message?: SubmittedMessage;
   /** In place of a message: the answer to a question of the assistant, given on its card. */
-  answer?: QuestionReply;
+  answer?: ChatQuestionReply;
   /** The message this is another version of; with nothing else, the same thing again. */
   replaces_turn_id?: string;
 }

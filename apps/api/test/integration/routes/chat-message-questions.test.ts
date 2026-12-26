@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { assistantProposals, packages, runs } from "@appstrate/db/schema";
-import { PLATFORM_INTEGRATION_ID, platformToolName } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -17,7 +17,6 @@ import { refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { authorNow } from "../../../src/services/chat-messages/author.ts";
 import { openSession } from "../../../src/services/chat-messages/conversation.ts";
 import { launchMessage, type PersonOpening } from "../../../src/services/chat-messages/launch.ts";
-import { answerEntry, ASK_USER_TOOL } from "../../../src/services/chat-messages/question.ts";
 import { postOwedNotices } from "../../../src/services/chat-messages/owed-runs.ts";
 import {
   sweepOwedConversations,
@@ -25,9 +24,9 @@ import {
 } from "../../../src/services/chat-messages/wake.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { runGateStats } from "../../../src/services/run-loop/run-gate.ts";
+import { answerEntry, ASK_USER_TOOL } from "../../../src/services/run-question.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { seedActingAgent } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { authHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -46,8 +45,8 @@ import { db } from "../../helpers/db.ts";
 import { askedCall, said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
-import { seedApiKey, seedSchedule } from "../../helpers/seed.ts";
+import { hang, runEnded } from "../../helpers/scripted-model.ts";
+import { seedSchedule } from "../../helpers/seed.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const COUNTRY = {
@@ -162,7 +161,6 @@ describe("a question of the assistant", () => {
     const { description } = tool.function;
     expect(description).toBe(ASK_USER_TOOL.description!);
     expect(description).toContain("Never ask for a password, a key or a code");
-    expect(description).toContain("missing connection");
     expect(tool.function.parameters).toMatchObject({
       properties: {
         questions: {
@@ -186,6 +184,7 @@ describe("a question of the assistant", () => {
       },
     });
     expect(systemTextOf(requests[0]!)).toContain("`ask_user`");
+    expect(systemTextOf(requests[0]!)).toContain("A missing connection has a card of its own");
   });
 
   it("past its bounds is refused to the model, which goes on in the same message", async () => {
@@ -236,7 +235,7 @@ describe("a question of the assistant", () => {
       const read = requests.at(-1)!.messages;
       expect(read.slice(-3).map(({ role }) => role)).toEqual(["assistant", "tool", "user"]);
       expect(textOf(read.at(-2))).toBe(
-        "The user answered.\n" +
+        "Answered.\n" +
           "1. Quel pays ?\nChosen: Canada\nWritten: au Québec\n" +
           "2. Quelles équipes ?\nChosen: Ventes; Compta\n" +
           "3. Une échéance ?\nNo answer.",
@@ -251,7 +250,7 @@ describe("a question of the assistant", () => {
       const next = await chat.open(id, { answer: { ...question, skipped: true } });
       expect(answerIn(await entriesOf(next.id))!.response).toMatchObject({ skipped: true });
       expect(textOf(requests.at(-1)!.messages.at(-2))).toStartWith(
-        "The user chose not to answer. Do not ask it again",
+        "No answer: go on without asking it again.",
       );
     });
 
@@ -290,9 +289,7 @@ describe("a question of the assistant", () => {
     });
     expect(user).toMatchObject({ role: "user", parts: [{ content: "plutôt la Suisse" }] });
     const read = requests.at(-1)!.messages;
-    expect(textOf(read.at(-2))).toBe(
-      "The user answered with a message of their own, which follows.",
-    );
+    expect(textOf(read.at(-2))).toBe("Answered by the message that follows.");
     expect(textOf(read.at(-1))).toEndWith("plutôt la Suisse");
   });
 
@@ -594,7 +591,7 @@ describe("a question of the assistant", () => {
           status: "running",
           previousRunId: run.id,
           lastHeartbeatAt: new Date(Date.now() - 120_000),
-          entries: [answerEntry({ turnId: run.id, callId, questions }, outcome)],
+          entries: [answerEntry({ callId, questions }, outcome)],
         });
         expect(await watchdog()).toBe(1);
         return { replaces_turn_id: dead.id, head_turn_id: dead.id };
@@ -681,8 +678,8 @@ describe("a question of the assistant", () => {
     });
   });
 
-  describe("is asked in the chat alone", () => {
-    it("by an assistant that has the tool, as its author", async () => {
+  describe("is asked by an assistant that has the tool", () => {
+    it("in the chat, as its author", async () => {
       const { requests } = script(() => "Vu.");
       await chat.say(id, "un");
       expect(toolNames(requests[0]!)).toContain("ask_user");
@@ -695,7 +692,15 @@ describe("a question of the assistant", () => {
     });
 
     it("not by one whose owner took the tool from it", async () => {
-      await withTools((tools) => tools.filter((name) => name !== "ask_user"));
+      const { packageId } = await assistantOf(ctx);
+      const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
+      const manifest = structuredClone(row!.draftManifest) as {
+        integrations_configuration: Record<string, { tools: string[] }>;
+      };
+      const platform = manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!;
+      expect(platform.tools).toContain("ask_user");
+      platform.tools = platform.tools.filter((name) => name !== "ask_user");
+      await db.update(packages).set({ draftManifest: manifest }).where(eq(packages.id, packageId));
       const { requests } = script(() => "Vu.");
       await chat.say(id, "un");
       expect(toolNames(requests[0]!)).toContain("start_run");
@@ -703,94 +708,44 @@ describe("a question of the assistant", () => {
       expect(systemTextOf(requests[0]!)).not.toContain("ask_user");
     });
 
-    /** The assistant with the platform tools `change` makes of its own. */
-    async function withTools(change: (tools: string[]) => string[]) {
-      const { packageId, scope } = await assistantOf(ctx);
-      const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
-      const manifest = structuredClone(row!.draftManifest) as {
-        integrations_configuration: Record<string, { tools: string[] }>;
+    describe("out of the chat too, ending the run", () => {
+      const input = { message: "Fais-le" };
+      const placed = async () => {
+        const { packageId, scope } = await assistantOf(ctx);
+        return { packageId, spaceId: scope.spaceId };
       };
-      const platform = manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!;
-      expect(platform.tools).toContain("ask_user");
-      platform.tools = change(platform.tools);
-      await db.update(packages).set({ draftManifest: manifest }).where(eq(packages.id, packageId));
-      return { packageId, spaceId: scope.spaceId };
-    }
-
-    /** The run `runId`, over, was served the platform's tools and not the one that asks. */
-    async function expectNotAsked(runId: string, { requests }: ReturnType<typeof script>) {
-      const run = await runEnded(runId);
-      expect({ status: run.status, error: run.error }).toMatchObject({ status: "success" });
-      const offered = toolNames(requests[0]!);
-      expect(offered).toContain(platformToolName("log"));
-      expect(offered.filter((name) => name.endsWith("ask_user"))).toEqual([]);
-      // Nor is it told missing: nothing went wrong.
-      expect(run.metadata ?? {}).not.toHaveProperty("unavailable_tools");
-      return run;
-    }
-
-    it("never by a run that is no message, whatever its agent selects", async () => {
-      for (const tools of [["log", "ask_user"], undefined]) {
-        const scripted = script(() => "Vu.");
-        const runId = await launchInlineRun(ctx, "Fais-le", {
-          display_name: "Demandeur",
-          dependencies: { integrations: { "@appstrate/platform": "*" } },
-          ...(tools ? { integrations_configuration: { "@appstrate/platform": { tools } } } : {}),
+      const expectAsked = async (runId: string) =>
+        expect(await runEnded(runId)).toMatchObject({
+          status: "input_required",
+          ofAssistant: true,
+          messageSessionId: null,
+          error: null,
         });
-        await expectNotAsked(runId, scripted);
-      }
-    });
 
-    describe("nor by a saved agent that selects it", () => {
-      const launch = async (agentId: string, headers: Record<string, string>, input = {}) => {
-        const response = await getTestApp().request(`/api/agents/${agentId}/run`, {
+      it("launched by hand", async () => {
+        const { packageId, spaceId } = await placed();
+        script(() => ask(COUNTRY));
+        const response = await getTestApp().request(`/api/agents/${packageId}/run`, {
           method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
+          headers: {
+            ...authHeaders(ctx),
+            "X-Space-Id": spaceId,
+            "Content-Type": "application/json",
+          },
           body: JSON.stringify({ input }),
         });
-        const launched = (await response.json()) as { id: string };
-        expect({ status: response.status, launched }).toMatchObject({ status: 201 });
-        return launched.id;
-      };
-
-      /** The assistant, which has the tool, with one the test tells a run's tools by. */
-      const withLog = () => withTools((tools) => [...tools, "log"]);
-      const input = { message: "Fais-le" };
-
-      it("the assistant, launched by hand", async () => {
-        const { packageId, spaceId } = await withLog();
-        const scripted = script(() => "Vu.");
-        const headers = { ...authHeaders(ctx), "X-Space-Id": spaceId };
-        const run = await expectNotAsked(await launch(packageId, headers, input), scripted);
-        expect(run).toMatchObject({ ofAssistant: true, messageSessionId: null });
+        expect(response.status).toBe(201);
+        await expectAsked(((await response.json()) as { id: string }).id);
       });
 
-      it("the assistant, on its schedule", async () => {
-        const { packageId, spaceId } = await withLog();
+      it("on its schedule", async () => {
+        const { packageId, spaceId } = await placed();
         const at = { packageId, orgId: ctx.orgId, spaceId, userId: ctx.user.id };
         const schedule = await seedSchedule({ ...at, input });
-        const scripted = script(() => "Vu.");
+        script(() => ask(COUNTRY));
         await triggerScheduledRun(schedule.id);
         const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
-        await expectNotAsked(run!.id, scripted);
-      });
-
-      it("an agent of a team, launched with an API key", async () => {
-        const at = { orgId: ctx.orgId, createdBy: ctx.user.id };
-        const agent = await seedActingAgent({
-          id: `@${ctx.org.slug}/demandeur`,
-          ...at,
-          homeSpaceId: ctx.defaultSpaceId,
-          tools: ["log", "ask_user"],
-        });
-        const key = await seedApiKey({
-          ...at,
-          spaceId: ctx.defaultSpaceId,
-          scopes: ["agents:read", "agents:run"],
-        });
-        const scripted = script(() => "Vu.");
-        const headers = { Authorization: `Bearer ${key.rawKey}` };
-        await expectNotAsked(await launch(agent, headers), scripted);
+        await expectAsked(run!.id);
       });
     });
   });

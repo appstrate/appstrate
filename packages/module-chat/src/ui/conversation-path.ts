@@ -9,13 +9,10 @@
 import { createContext, useContext, useEffect } from "react";
 import { useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
-import type { QuestionOutcome } from "@appstrate/core/question";
+import type { QuestionReply } from "@appstrate/core/question";
 import type { ChatThreadMessage } from "./chat-thread.ts";
 import { conversationTools } from "./conversation-tools.ts";
 import { useLatest } from "./use-latest.ts";
-
-/** What the person answers on a card. */
-export type CardAnswer = Exclude<QuestionOutcome, { in_message: true }>;
 
 /** What was typed in a message, and not sent. */
 export interface KeptDraft {
@@ -36,7 +33,7 @@ export interface ConversationPathActions {
   /** Says the message `turnId` again as it was. */
   tryAgain: (turnId: string) => void;
   /** Answers the question the message `turnId` ends on, or changes the answer it has. */
-  answer: (turnId: string, answer: CardAnswer) => void;
+  answer: (turnId: string, answer: QuestionReply) => void;
   /** Sends the refused send `localId` again. */
   resend: (localId: string) => void;
   /** Forgets the refused send `localId`. */

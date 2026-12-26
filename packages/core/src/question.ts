@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A question the assistant asks the person in the chat: what its call holds, what the person sends
- * back, and what the transcript keeps of it. The call is a `tool_call` part marked `question`; the
- * message after the one that asked opens on its response.
+ * A question an agent asks the person its run acts for: what its call holds, what is answered, and
+ * what the transcript keeps of it. The call is a `tool_call` part marked `question`; the run that
+ * continues the one that asked opens on its response.
  */
 
 import { z } from "zod";
 
-/** The tool of `@appstrate/platform` an assistant asks with. */
+/** The tool of `@appstrate/platform` an agent asks with. */
 export const ASK_USER_TOOL_NAME = "ask_user";
 
-/** The most a person writes in answer to one question. */
+/** The most that is written in answer to one question. */
 export const ANSWER_TEXT_MAX_CHARS = 4_000;
 
 const askedSchema = z.object({
@@ -31,29 +31,45 @@ export function askedQuestions(args: unknown): AskedQuestion[] {
   return askedSchema.safeParse(args).data?.questions ?? [];
 }
 
-/** The answer to one question: labels of its choices, the person's own words, or neither. */
+/** The answer to one question: labels of its choices, words of one's own, or neither. */
 const answerSchema = z.strictObject({
   choices: z.array(z.string()).min(1).optional(),
   text: z.string().trim().min(1).max(ANSWER_TEXT_MAX_CHARS).optional(),
 });
 export type QuestionAnswer = z.infer<typeof answerSchema>;
 
-/** What the person answers on the card: one item per question, in their order, or nothing at all. */
-export const questionReplySchema = z
-  .strictObject({
+const replyShape = z.strictObject({
+  answers: z.array(answerSchema).optional(),
+  skipped: z.literal(true).optional(),
+});
+type ReplyShape = z.infer<typeof replyShape>;
+
+const saysOne = ({ answers, skipped }: ReplyShape): boolean =>
+  (answers === undefined) !== (skipped === undefined);
+const NEITHER_OR_BOTH = { error: "Either answers or skipped is required" };
+
+/** The reply to a question: one item per question asked, in their order, or none at all. */
+export type QuestionReply = { answers: QuestionAnswer[] } | { skipped: true };
+
+const replyOf = ({ answers }: ReplyShape): QuestionReply =>
+  answers ? { answers } : { skipped: true };
+
+/** A run asks one question at most, so a reply beside the run's id names no call. */
+export const questionReplySchema = replyShape.refine(saysOne, NEITHER_OR_BOTH).transform(replyOf);
+
+/** A reply given on a card of the chat, which says which of the conversation's questions it is for. */
+export const chatQuestionReplySchema = replyShape
+  .extend({
     /** The message that asked. */
     turn_id: z.string().min(1),
     /** The `id` of its call. */
     call_id: z.string().min(1),
-    answers: z.array(answerSchema).optional(),
-    skipped: z.literal(true).optional(),
   })
-  .refine(({ answers, skipped }) => (answers === undefined) !== (skipped === undefined), {
-    error: "Either answers or skipped is required",
-  });
-export type QuestionReply = z.infer<typeof questionReplySchema>;
+  .refine(saysOne, NEITHER_OR_BOTH)
+  .transform(({ turn_id, call_id, ...reply }) => ({ turn_id, call_id, ...replyOf(reply) }));
+export type ChatQuestionReply = z.infer<typeof chatQuestionReplySchema>;
 
-/** How a question was answered; `in_message`: by the person's message, which follows the response. */
+/** How a question was answered; `in_message`: by the message that follows the response. */
 const outcomeSchema = z.union([
   z.object({ answers: z.array(answerSchema) }),
   z.object({ skipped: z.literal(true) }),
