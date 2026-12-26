@@ -191,18 +191,22 @@ async function prepareAndStart(
   const said = typeof opening === "function" ? undefined : opening;
   const { message, answer, replaces } = said ?? {};
 
-  const [conversation, read, replaced, answerer, models, previews] = await Promise.all([
+  const reading = [
     request.conversation,
     replaces === undefined
       ? readShown(conversationRef)
       : readConversation(conversationRef, { to: previousOf(orgId, chatSessionId, replaces) }),
     replaces !== undefined && said?.headRunId !== undefined
       ? readReplaced(orgId, chatSessionId, replaces, said.headRunId)
-      : undefined,
+      : Promise.resolve(undefined),
     loadAnswerer(author),
     listOrgModels(orgId, user.id),
     previewedMessages(conversationRef),
-  ]);
+  ] as const;
+  // A first message creates the conversation and the assistant here: a refusal by one of these is
+  // answered once the others have ended, so that no write goes on behind it.
+  await Promise.allSettled(reading);
+  const [conversation, read, replaced, answerer, models, previews] = await Promise.all(reading);
   if (said) await refuseOffScreen(conversationRef, said, conversation, replaced);
   // Another version came on screen while the conversation's row was waited for: the message goes on
   // from that one, so that is what its model reads.
