@@ -188,7 +188,7 @@ Open a run from **Runs**, from an agent's runs tab or from a notification. The s
 In the **Journal**:
 
 - The system instructions are folded into one line at the top, and consecutive system steps into one line.
-- Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text; the `log` call behind it shows only if it failed, or under a filter or a search.
+- Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed, or under a filter or a search.
 - The call of an external tool, one of [the tools of the application](/api/responses-api#your-own-tools) that launched the run, is a frame that shows its arguments. It links the run that received the result, or says **Result awaited**. In the run that received it, a frame right after the system instructions shows the result, names the application's API key and links the run that made the call (Preview).
 - A launched run is one line named after its agent, with its status, duration, tool call count and number of runs below it. It opens on that run's own transcript. Runs launched by one message are grouped under a line saying how many are over and how many failed (Preview).
 - You can filter by kind, search, copy one entry or the whole transcript, and export it as JSON.

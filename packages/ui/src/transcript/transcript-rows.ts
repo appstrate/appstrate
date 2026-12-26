@@ -13,13 +13,14 @@
  * - the calls of one assistant message that launched runs are one block ({@link RunsBlock}), where
  *   the first stands: runs launched together, never a step of an activity;
  * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
- *   warning or an error stays in view, a line of its own;
+ *   warning, an error, and what the agent did itself (its words, a file it published, its output)
+ *   stay in view, a line each;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
  * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
  *   a step telling runs ended gives that call how its run ended;
- * - a call of the platform's `log` tool is no line: the `log` step it writes holds its words. One
- *   that failed wrote none, and is drawn;
+ * - a call that wrote a step of its own is no line, the step says it: the platform's `log` (its
+ *   words), `publish_file` (the file's name), `output`. One that failed wrote none, and is drawn;
  * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
@@ -222,13 +223,22 @@ function callState(
 
 const LOG_CALL = platformToolName("log");
 
-/** A call the `log` step it writes stands for, from its start on: drawn, it would flash. */
+/** The runner's own tools whose success writes a step, by the step's type. */
+const RUNNER_CALL_STEPS: Readonly<Record<string, string>> = {
+  publish_file: "file_published",
+  output: "output",
+};
+
+const AGENT_STEPS: ReadonlySet<string> = new Set(["log", ...Object.values(RUNNER_CALL_STEPS)]);
+
+/**
+ * A call the step it wrote stands for. A `log` call from its start on: it was never announced, so
+ * drawn, it would flash.
+ */
 function saidByItsStep(item: TranscriptItem): boolean {
-  return (
-    item.kind === "tool" &&
-    item.name === LOG_CALL &&
-    (item.state === "running" || item.state === "success")
-  );
+  if (item.kind !== "tool" || item.client) return false;
+  if (item.name === LOG_CALL) return item.state === "running" || item.state === "success";
+  return Object.hasOwn(RUNNER_CALL_STEPS, item.name) && item.state === "success";
 }
 
 /** The run's launch timings: a record to look up, which tells the reader of a run nothing. */
@@ -497,11 +507,11 @@ export function isAgentLog(item: TranscriptItem): boolean {
   return item.kind === "step" && item.step.type === "log";
 }
 
-/** A step folds among its neighbours unless it warns, fails or is the agent's words. */
+/** A step folds among its neighbours unless it warns, fails or is the agent's own act. */
 function foldable(item: TranscriptItem): item is StepItem {
   return (
     item.kind === "step" &&
-    !isAgentLog(item) &&
+    !AGENT_STEPS.has(item.step.type) &&
     (item.step.level === "info" || item.step.level === "debug")
   );
 }

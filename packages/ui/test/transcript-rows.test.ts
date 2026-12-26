@@ -123,6 +123,46 @@ describe("a call of the platform's log tool", () => {
   });
 });
 
+describe("a call of the runner that writes its own step", () => {
+  const published = step("3", "file_published", "info", { name: "report.md" });
+  const recorded = step("6", "output", "info", { output: { ok: true } });
+  const blocks = (entries: PublicTranscriptEntry[], running = false, fold = true) =>
+    transcriptBlocks(transcriptItems(entries, [], { running }), { fold }).map(({ id }) => id);
+
+  it("is one line, the step's: a file by its name, then the output", () => {
+    const entries = [
+      assistant("1", [{ type: "text", content: "Writing." }]),
+      call("2", "c1", "publish_file"),
+      published,
+      response("4", "c1"),
+      call("5", "c2", "output"),
+      recorded,
+      response("7", "c2"),
+    ];
+    expect(blocks(entries)).toEqual(["1:0", "3", "6"]);
+    expect(blocks(entries, false, false)).toEqual(["1:0", "tool:c1", "3", "tool:c2", "6"]);
+  });
+
+  it("is drawn while it runs, and once it failed", () => {
+    const running = call("2", "c1", "publish_file");
+    expect(blocks([running], true)).toEqual(["activity:tool:c1"]);
+    expect(blocks([running, response("3", "c1", true)])).toEqual(["activity:tool:c1"]);
+  });
+
+  it("is a frame when the tool is the application's own", () => {
+    const own = assistant("1", [
+      { type: "tool_call", id: "c1", name: "output", arguments: {}, client: true },
+    ]);
+    expect(blocks([own, response("2", "c1")])).toEqual(["tool:c1"]);
+  });
+
+  it("keeps each file in view, and folds only the platform's own steps", () => {
+    const swept = ["1", "2"].map((id) => step(id, "file_published", "info", { name: id }));
+    const system = [step("3", "compaction", "info"), step("4", "retry", "info")];
+    expect(blocks([...swept, ...system])).toEqual(["1", "2", "steps:3"]);
+  });
+});
+
 describe("transcriptItems", () => {
   it("draws a call with its response, and a call left unanswered as running or interrupted", () => {
     const entries = [
