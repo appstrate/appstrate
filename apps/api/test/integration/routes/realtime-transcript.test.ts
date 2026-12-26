@@ -19,7 +19,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedMessage } from "../../helpers/message-fixtures.ts";
+import { said, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { runTranscriptRows } from "../../helpers/transcript.ts";
 import { seedAgent, seedEndUser, seedRun, seedSpace } from "../../helpers/seed.ts";
@@ -36,11 +36,7 @@ const app = getTestApp();
 
 const wait = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const say = (content: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "assistant",
-  parts: [{ type: "text", content }],
-});
+const say = (content: string) => said("assistant", content);
 
 function stream(path: string, ctx: TestContext, headers: Record<string, string> = {}) {
   const separator = path.includes("?") ? "&" : "?";
@@ -385,22 +381,15 @@ describe("GET /api/realtime/transcript", () => {
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
-      const said = (text: string) => [
-        {
-          kind: "message" as const,
-          role: "user" as const,
-          parts: [{ type: "text" as const, content: text }],
-        },
-      ];
       /** Two versions of a second message: the first of them, then the one on screen. */
       async function twoVersions() {
-        const a = await seedMessage(ctx, null, sessionId, { entries: said("a") });
+        const a = await seedMessage(ctx, null, sessionId, { entries: [said("user", "a")] });
         const b = await seedMessage(ctx, null, sessionId, {
-          entries: said("b"),
+          entries: [said("user", "b")],
           previousRunId: a.id,
         });
         const b2 = await seedMessage(ctx, null, sessionId, {
-          entries: said("b2"),
+          entries: [said("user", "b2")],
           previousRunId: a.id,
         });
         return { b, b2 };

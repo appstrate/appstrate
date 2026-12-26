@@ -17,11 +17,7 @@ import {
   deleteSpace,
   emptyAndDeletePersonalSpace,
 } from "../../../src/services/spaces.ts";
-import {
-  claimMessage,
-  releaseMessage,
-  type MessageClaim,
-} from "../../../src/services/chat-messages/claim.ts";
+import { claimMessage, releaseMessage } from "../../../src/services/chat-messages/claim.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
 import { initRunLimits } from "../../../src/services/run-limits.ts";
 import { createRun, lockRunAdmission } from "../../../src/services/state/runs.ts";
@@ -33,8 +29,9 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { messageClaim } from "../../helpers/message-fixtures.ts";
 import { everyRow, seedPersonData, type PersonData } from "../../helpers/person-data.ts";
-import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
+import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 
@@ -75,6 +72,10 @@ describeRequiresPostgres("an erasure and another event at once", () => {
     return { acting, release: blocker.release };
   }
 
+  /** `write` is not over while the locks it needs are held. */
+  const stillWaiting = async (write: Promise<unknown>) =>
+    expect(await Promise.race([write, Bun.sleep(300).then(() => "waiting")])).toBe("waiting");
+
   const rejoin = () => addOrgMember(owner.orgId, leaver.user.id, "member");
   const provision = (tx: Tx) => ensurePersonalSpace(tx, owner.orgId, leaver.user.id);
 
@@ -102,8 +103,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
     const rows = await privateRows();
     await rejoin();
     const returning = await holding(provision);
-    const sweeping = sweep();
-    sweeping.catch(() => {});
+    const sweeping = quiet(sweep());
     await waitsOn(returning.pid);
     await returning.release();
     await expect(sweeping).rejects.toMatchObject({ code: "personal_space_not_orphaned" });
@@ -113,9 +113,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
   it("the sweep first: the return waits, then starts from an empty space", async () => {
     const sweeping = await stoppedInside(sweep);
     const returning = rejoin().then(() => db.transaction(provision));
-    expect(await Promise.race([returning, Bun.sleep(300).then(() => "waiting" as const)])).toBe(
-      "waiting",
-    );
+    await stillWaiting(returning);
     await sweeping.release();
     await sweeping.acting;
     expect((await returning)!.id).not.toBe(theirs.spaceId);
@@ -125,8 +123,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
   it("a message starting first: the conversion sees it in progress and refuses", async () => {
     const rows = await privateRows();
     const message = await holding(startMessage);
-    const converting = convert();
-    converting.catch(() => {});
+    const converting = quiet(convert());
     await waitsOn(message.pid);
     await message.release();
     await expect(converting).rejects.toMatchObject({ code: "space_has_active_runs" });
@@ -136,9 +133,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
   it("the conversion first: the message waits, then finds no conversation", async () => {
     const converting = await stoppedInside(convert);
     const starting = db.transaction(startMessage);
-    expect(await Promise.race([starting, Bun.sleep(300).then(() => "waiting" as const)])).toBe(
-      "waiting",
-    );
+    await stillWaiting(starting);
     await converting.release();
     await converting.acting;
     expect(await starting).toBeNull();
@@ -170,8 +165,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
         status: "pending",
       });
     });
-    const converting = convert();
-    converting.catch(() => {});
+    const converting = quiet(convert());
     await waitsOn(admitting.pid);
     await admitting.release();
     await expect(converting).rejects.toMatchObject({ code: "space_has_active_runs" });
@@ -179,11 +173,8 @@ describeRequiresPostgres("an erasure and another event at once", () => {
 
   it("the conversion first: a launch from the conversation waits, then names none", async () => {
     const converting = await stoppedInside(convert);
-    const launching = launch();
-    launching.catch(() => {});
-    expect(await Promise.race([launching, Bun.sleep(300).then(() => "waiting" as const)])).toBe(
-      "waiting",
-    );
+    const launching = quiet(launch());
+    await stillWaiting(launching);
     await converting.release();
     await converting.acting;
     await launching.catch(() => {});
@@ -212,11 +203,9 @@ describeRequiresPostgres("an erasure and another event at once", () => {
     const placement = await holding((tx) =>
       tx.select().from(spacePackages).where(eq(spacePackages.spaceId, closing.id)).for("update"),
     );
-    const deleting = deleteSpace(owner.orgId, closing.id);
-    deleting.catch(() => {});
+    const deleting = quiet(deleteSpace(owner.orgId, closing.id));
     await waitsOn(placement.pid);
-    const converting = convert();
-    converting.catch(() => {});
+    const converting = quiet(convert());
     await Bun.sleep(300);
     await placement.release();
     await Promise.all([deleting, converting]);
@@ -225,21 +214,19 @@ describeRequiresPostgres("an erasure and another event at once", () => {
   });
 
   /** A message of the first conversation, whose last one is `theirs.erasedRuns[0]`. */
-  const message = (): MessageClaim => ({
-    runId: "run_sent",
-    scope: { orgId: owner.orgId, spaceId: theirs.spaceId },
-    userId: leaver.user.id,
-    chatSessionId: theirs.conversations[0]!,
-    read: { spaceId: theirs.spaceId, restricted: false, headRunId: theirs.erasedRuns[0]! },
-    previousRunId: theirs.erasedRuns[0]!,
-    entries: [],
-    packageId: theirs.assistantId,
-    agentScope: null,
-    agentName: "My assistant",
-    model: { modelLabel: "Test", modelSource: "org", modelId: "m1", inferenceRoute: "proxy" },
-    ceiling: { permissions: null, spaceIds: null, chatSessionId: theirs.conversations[0]! },
-    choices: {},
-  });
+  const message = () =>
+    messageClaim(
+      {
+        packageId: theirs.assistantId,
+        scope: { orgId: owner.orgId, spaceId: theirs.spaceId },
+        userId: leaver.user.id,
+      },
+      {
+        runId: "run_sent",
+        chatSessionId: theirs.conversations[0]!,
+        read: { spaceId: theirs.spaceId, restricted: false, headRunId: theirs.erasedRuns[0]! },
+      },
+    );
 
   /** As the storage of one of its entries does. */
   const holdingFirstMessage = () =>
@@ -256,11 +243,9 @@ describeRequiresPostgres("an erasure and another event at once", () => {
   for (const [act, erase] of erasures) {
     it(`${act} and a message sent: the message waits, then finds no conversation`, async () => {
       const { pid, release } = await holdingFirstMessage();
-      const erasing = erase();
-      erasing.catch(() => {});
+      const erasing = quiet(erase());
       await waitsOn(pid);
-      const claiming = claimMessage(message());
-      claiming.catch(() => {});
+      const claiming = quiet(claimMessage(message()));
       await Bun.sleep(300);
       await release();
       await erasing;
@@ -281,8 +266,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
             tx,
           ),
       );
-      const erasing = erase();
-      erasing.catch(() => {});
+      const erasing = quiet(erase());
       await waitsOn(storing.pid);
       await storing.release();
       await erasing;
@@ -294,11 +278,9 @@ describeRequiresPostgres("an erasure and another event at once", () => {
       const entry = await holding((tx) =>
         tx.select().from(runs).where(eq(runs.id, "run_sent")).for("key share"),
       );
-      const releasing = releaseMessage(message(), theirs.erasedRuns[0]!);
-      releasing.catch(() => {});
+      const releasing = quiet(releaseMessage(message(), theirs.erasedRuns[0]!));
       await waitsOn(entry.pid);
-      const erasing = erase();
-      erasing.catch(() => {});
+      const erasing = quiet(erase());
       await Bun.sleep(300);
       await entry.release();
       await releasing;
@@ -308,11 +290,9 @@ describeRequiresPostgres("an erasure and another event at once", () => {
 
     it(`${act} and the deletion of a conversation: both end`, async () => {
       const entry = await holdingFirstMessage();
-      const deleting = deleteConversation(owner.orgId, theirs.conversations[0]!);
-      deleting.catch(() => {});
+      const deleting = quiet(deleteConversation(owner.orgId, theirs.conversations[0]!));
       await waitsOn(entry.pid);
-      const erasing = erase();
-      erasing.catch(() => {});
+      const erasing = quiet(erase());
       await Bun.sleep(300);
       await entry.release();
       await deleting;
@@ -341,8 +321,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
           ofAssistant: true,
         }),
     );
-    const converting = convert();
-    converting.catch(() => {});
+    const converting = quiet(convert());
     await waitsOn(preview.pid);
     await preview.release();
     await expect(converting).rejects.toMatchObject({ code: "space_has_active_runs" });

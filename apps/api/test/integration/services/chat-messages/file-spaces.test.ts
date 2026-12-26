@@ -8,7 +8,6 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { truncateAll } from "../../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../../helpers/auth.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
@@ -23,18 +22,13 @@ import { chatSessions, files } from "@appstrate/db/schema";
 import { touchSessionSpaces, touchedSpaces } from "@appstrate/db/conversation-spaces";
 import { fileSpaceId } from "../../../../src/services/chat-messages/conversation.ts";
 import { platformMcpAccess } from "../../../../src/services/chat-messages/platform-connection.ts";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { authorNow } from "../../../../src/services/chat-messages/author.ts";
 import { reachOf } from "../../../../src/services/chat-messages/reach.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
-import { MESSAGE, messageLargeResults } from "../../../unit/services/chat-messages/turn-fixture.ts";
+import { platformToolsOf } from "../../../unit/services/chat-messages/pi-turn.ts";
+import { MESSAGE } from "../../../unit/services/chat-messages/turn-fixture.ts";
 
 await registerTestPlatformApp();
-
-interface FileTool {
-  name: string;
-  execute: (id: string, params: unknown) => Promise<{ content: Array<{ text?: string }> }>;
-}
 
 let colleague: TestContext;
 let caller: TestContext;
@@ -104,19 +98,10 @@ async function fileTools() {
     user: { id: caller.user.id, email: caller.user.email, name: caller.user.name },
     conversationSpaces: spaceIds,
   });
-  const built = await buildPlatformMcpTools({
-    largeResults: messageLargeResults(),
+  const built = await platformToolsOf<{ content: Array<{ text?: string }> }>({
     ...platformMcpAccess(caller.orgId, authorization),
     organization,
-    fileDelivery: { image: false, pdf: false },
-    signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, runId: MESSAGE },
   });
-  const registered = new Map<string, FileTool>();
-  const pi = {
-    registerTool: (tool: FileTool) => registered.set(tool.name, tool),
-  } as unknown as ExtensionAPI;
-  for (const factory of built.extensionFactories) factory(pi);
   return {
     built,
     touched: async () => {
@@ -129,8 +114,8 @@ async function fileTools() {
       return rows.map((row) => row.spaceId);
     },
     readFile: (uri: string, spaceId: string) =>
-      registered.get("read")!.execute("c1", { uri, space_id: spaceId }),
-    readResource: (uri: string) => registered.get("read_resource")!.execute("c2", { uri }),
+      built.tool("read").execute("c1", { uri, space_id: spaceId }),
+    readResource: (uri: string) => built.tool("read_resource").execute("c2", { uri }),
     personal,
   };
 }

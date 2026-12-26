@@ -20,6 +20,7 @@ import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { readCollapsedGroups, setGroupFolded } from "../src/ui/collapsed-groups.ts";
 import { LOCAL_STORAGE_KEYS, storageKey } from "@appstrate/ui/local-storage";
 import { transportOf } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
 const COLLAPSED_GROUPS_KEY = storageKey(LOCAL_STORAGE_KEYS.chatCollapsedGroups);
 
@@ -48,19 +49,8 @@ function stubStorage(initial: Record<string, string> = {}, throwing = false) {
 
 function render(activeId: string | null = null): string {
   const qc = new QueryClient();
-  const row = (id: string, title: string) => ({
-    id,
-    title,
-    unread: false,
-    generating: false,
-    active_runs: 0,
-    model_id: null,
-    generation: null,
-    updatedAt: new Date().toISOString(),
-    spaceId: "spc_a",
-    restricted: false,
-    space_ids: ["spc_a"],
-  });
+  const row = (id: string, title: string) =>
+    sessionRow({ id, title, updatedAt: new Date().toISOString() });
   qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
     pages: [{ data: [row("chs_1", "Budget"), row("chs_2", "Roadmap")], hasMore: false }],
     pageParams: [undefined],

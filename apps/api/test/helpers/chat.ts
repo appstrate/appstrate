@@ -2,17 +2,20 @@
 
 /** A conversation as the chat's screen holds it: its messages sent and read over the API. */
 
-import { expect } from "bun:test";
+import { afterEach, expect } from "bun:test";
 import { eq } from "drizzle-orm";
 import { chatSessions } from "@appstrate/db/schema";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { mintSessionId } from "../../../../packages/module-chat/src/session-id.ts";
 import { getTestApp } from "./app.ts";
-import { orgOnlyHeaders, type TestContext } from "./auth.ts";
-import { db } from "./db.ts";
+import { assistantOf } from "./assistant.ts";
+import { createTestContext, orgOnlyHeaders, type TestContext } from "./auth.ts";
+import { db, truncateAll } from "./db.ts";
 import { registerTestPlatformApp } from "./platform-app.ts";
 import type { CompletionAnswer } from "../../../../e2e/helpers/completion-stream.ts";
-import { runEnded, scriptProvider } from "./scripted-model.ts";
+import { hang, runEnded, scriptProvider, seedScriptedModel } from "./scripted-model.ts";
+import { seedUpload } from "./seed.ts";
 
 await registerTestPlatformApp();
 
@@ -39,6 +42,19 @@ export const platformTextOf = (request: ModelRequest) =>
 export const systemTextOf = (request: ModelRequest) =>
   textOf(request.messages.find(({ role }) => role === "system"));
 
+/** The words of a message of a model request, less what the platform said before them. */
+export const wordsOf = (message: ModelRequest["messages"][number]) =>
+  textOf(message).replace(/^[\s\S]*<\/appstrate_context>\s*/, "");
+
+export const toolNames = (request: ModelRequest) =>
+  (request.tools ?? []).map((tool) => tool.function.name);
+
+/** The notices of ended runs among `entries`. */
+export const noticesOf = (entries: readonly PublicTranscriptEntry[]) =>
+  entries.flatMap((entry) =>
+    entry.kind === "step" && entry.data.run_notice ? [entry.data.run_notice as RunNotice] : [],
+  );
+
 /** The prompt of a request, in the order a provider reads it: tools, then messages. */
 const promptOf = ({ tools, messages }: ModelRequest) => JSON.stringify([tools, messages]);
 
@@ -56,22 +72,59 @@ export function expectExtends(next: ModelRequest, previous: ModelRequest) {
 type ChatAnswer = CompletionAnswer | Response;
 
 /**
- * Answers the requests of the conversations' messages with `answer`, and keeps them. The requests
- * for a title, which carry no tool, go to `title`. The caller restores the provider.
+ * Scripts the model of the conversations' messages, for the tests of the calling `describe`: the
+ * provider is put back after each.
  */
-export function scriptChat(
-  answer: (request: ModelRequest, signal: AbortSignal) => ChatAnswer | Promise<ChatAnswer>,
-  title: (signal: AbortSignal) => ChatAnswer | Promise<ChatAnswer> = () => "A title",
-): { requests: ModelRequest[]; titles: ModelRequest[]; restore: () => void } {
-  const requests: ModelRequest[] = [];
-  const titles: ModelRequest[] = [];
-  const restore = scriptProvider(async (body, signal) => {
-    const request = JSON.parse(body) as ModelRequest;
-    const asksTitle = !request.tools;
-    (asksTitle ? titles : requests).push(request);
-    return asksTitle ? title(signal) : answer(request, signal);
-  });
-  return { requests, titles, restore };
+export function useChatScript() {
+  let restore = () => {};
+  const putBack = () => {
+    restore();
+    restore = () => {};
+  };
+  afterEach(putBack);
+  /**
+   * Answers the requests of the messages with `answer`, in place of the script before, and keeps
+   * them. The requests for a title, which carry no tool, go to `title`.
+   */
+  function script(
+    answer: (request: ModelRequest, signal: AbortSignal) => ChatAnswer | Promise<ChatAnswer>,
+    title: (signal: AbortSignal) => ChatAnswer | Promise<ChatAnswer> = () => "A title",
+  ) {
+    putBack();
+    const requests: ModelRequest[] = [];
+    const titles: ModelRequest[] = [];
+    restore = scriptProvider(async (body, signal) => {
+      const request = JSON.parse(body) as ModelRequest;
+      const asksTitle = !request.tools;
+      (asksTitle ? titles : requests).push(request);
+      return asksTitle ? title(signal) : answer(request, signal);
+    });
+    return { requests, titles };
+  }
+  /** Answers `answer`, the requests that `when` tells held until `open()` or a stop. */
+  script.held = (answer = "Bien.", when: (request: ModelRequest) => boolean = () => true) => {
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const scripted = script(async (request, signal) => {
+      if (when(request)) {
+        entered.resolve();
+        await Promise.race([gate.promise, hang(signal)]);
+      }
+      return answer;
+    });
+    return { ...scripted, entered: entered.promise, open: () => gate.resolve() };
+  };
+  return script;
+}
+
+/** An empty base but for a person, their assistant, a scripted model and an id to converse under. */
+export async function seedChat() {
+  await truncateAll();
+  const ctx = await createTestContext();
+  await assistantOf(ctx);
+  const modelId = await seedScriptedModel(ctx.orgId);
+  const chat = chatOf(ctx);
+  return { ctx, chat, id: chat.newId(), modelId };
 }
 
 export const messageOf = (text: string) => ({
@@ -79,6 +132,20 @@ export const messageOf = (text: string) => ({
   role: "user",
   parts: [{ type: "text", text }],
 });
+
+/** A message carrying `file`, and the upload it names, in the space that takes a person's. */
+export async function fileMessage(
+  ctx: TestContext,
+  words: string,
+  file: Parameters<typeof seedUpload>[1],
+) {
+  const { scope } = await assistantOf(ctx);
+  const url = await seedUpload({ ...ctx, defaultSpaceId: scope.spaceId }, file);
+  const { name: filename, mime: mediaType = "text/plain" } = file;
+  const message = messageOf(words);
+  const parts = [...message.parts, { type: "file", url, mediaType, filename }];
+  return { uri: url, message: { ...message, parts } };
+}
 
 export function chatOf(ctx: TestContext, headers: Record<string, string> = {}) {
   // At each call: another file of the process may have reset what the modules grant.

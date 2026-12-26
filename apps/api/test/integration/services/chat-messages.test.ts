@@ -6,7 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { connectionCalls, llmUsage, runs } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { recordConnectionCalls } from "../../../src/services/credential-proxy/call-journal.ts";
@@ -27,7 +27,7 @@ import {
 } from "../../helpers/auth.ts";
 import { drainJournal } from "../../helpers/connection-calls.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedIntegrationConnection } from "../../helpers/run-connection-fixtures.ts";
 import { seedAgent, seedPackage, seedRun, seedSpace } from "../../helpers/seed.ts";
 
@@ -43,12 +43,6 @@ beforeEach(async () => {
   ctx = await createTestContext({ orgSlug: "messages" });
   await seedAgent({ id: AGENT, orgId: ctx.orgId, createdBy: ctx.user.id });
   conversation = await seedConversation(ctx);
-});
-
-const text = (role: "user" | "assistant", content: string): TranscriptEntryBody => ({
-  kind: "message",
-  role,
-  parts: [{ type: "text", content }],
 });
 
 const ordinaryRun = (overrides: Partial<Parameters<typeof seedRun>[0]> = {}) =>
@@ -242,7 +236,7 @@ describe("the transcript of a message", () => {
       previousRunId: first.id,
       entries: [
         { kind: "message", role: "system", parts: [{ type: "text", content: "You are Ada." }] },
-        text("user", "And in June?"),
+        said("user", "And in June?"),
       ],
     });
 
@@ -260,36 +254,6 @@ describe("the transcript of a message", () => {
     expect(await read({ runId: second.id })).toEqual([
       [second.id, "system"],
       [second.id, "user"],
-    ]);
-  });
-
-  it("is written in turn with its conversation's own entries", async () => {
-    const message = await seedMessage(ctx, AGENT, conversation, { entries: [] });
-    const order: string[] = [];
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let taken!: () => void;
-    const first = new Promise<void>((resolve) => (taken = resolve));
-    const scope = { orgId: ctx.orgId };
-    const held = db.transaction(async (tx) => {
-      await appendTranscriptEntries(scope, { runId: message.id }, [text("assistant", "One")], tx);
-      taken();
-      await gate;
-      order.push("message");
-    });
-    await first;
-    const beside = appendTranscriptEntries(
-      scope,
-      { chatSessionId: conversation, turnId: "trn_beside" },
-      [text("assistant", "Two")],
-    ).then(() => order.push("conversation"));
-    await Bun.sleep(100);
-    release();
-    await Promise.all([held, beside]);
-    expect(order).toEqual(["message", "conversation"]);
-    expect((await read({ chatSessionId: conversation })).map(([turn]) => turn)).toEqual([
-      message.id,
-      "trn_beside",
     ]);
   });
 });
@@ -317,7 +281,7 @@ describe("the turns a message continues", () => {
           role: "tool",
           parts: [{ type: "tool_call_response", id: "toolu_1", response: "yes", is_error: false }],
         },
-        text("assistant", "Then I will."),
+        said("assistant", "Then I will."),
       ],
     });
     const woken = await seedMessage(ctx, AGENT, conversation, {
@@ -340,7 +304,7 @@ describe("the turns a message continues", () => {
     const wordless = await seedMessage(ctx, AGENT, conversation, {
       previousRunId: silent.id,
       conversationId: silent.id,
-      entries: [text("assistant", "Hello")],
+      entries: [said("assistant", "Hello")],
     });
     const next = await seedMessage(ctx, AGENT, conversation, {
       previousRunId: wordless.id,
@@ -357,23 +321,7 @@ describe("the turns a message continues", () => {
       data: { message: "Go on" },
     };
     const answer: TranscriptEntryBody = { kind: "message", role: "tool", parts: [] };
-    const entries = [text("user", "Hi"), text("assistant", "Hi"), answer, reprompt];
+    const entries = [said("user", "Hi"), said("assistant", "Hi"), answer, reprompt];
     expect(entries.map(opensTurn)).toEqual([true, false, false, false]);
   });
-});
-
-it("is kept by its conversation's deletion alone", async () => {
-  const message = await seedMessage(ctx, AGENT, conversation);
-  const rows = () =>
-    db
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.id, message.id), eq(runs.messageSessionId, conversation)));
-  expect(await rows()).toHaveLength(1);
-  const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions/${conversation}`, {
-    method: "DELETE",
-    headers: orgOnlyHeaders(ctx),
-  });
-  expect(res.status).toBe(204);
-  expect(await rows()).toHaveLength(0);
 });

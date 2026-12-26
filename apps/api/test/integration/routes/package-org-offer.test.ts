@@ -729,6 +729,22 @@ describe("the spaces chosen one by one", () => {
     expect(await rowIn(hidden, AGENT)).toMatchObject({ placedByOffer: true });
   });
 
+  it("turning the team axis off keeps running a chosen space it reached, for a caller who may not activate there", async () => {
+    const a = await teamSpace("A");
+    expect((await offer(admin.headers(teamId), AGENT, TEAMS)).status).toBe(200);
+    const change = await setPackageAccess({
+      orgId: ctx.orgId,
+      packageId: AGENT,
+      actor: admin.userId,
+      next: { allTeamSpaces: false, spaceIds: [a] },
+      mayOffer: true,
+      placeAs: { sharedBy: admin.userId, authorizeHome: () => true },
+      destinations: new Map([[a, { enabled: false }]]),
+    });
+    expect(change.activatedSpaceIds).toEqual([]);
+    expect(await rowIn(a, AGENT)).toMatchObject({ enabled: true, placedByOffer: false });
+  });
+
   it("turning the team axis on makes each chosen space an offer row, with its state and schedules", async () => {
     const headers = admin.headers(teamId);
     const a = await teamSpace("A");

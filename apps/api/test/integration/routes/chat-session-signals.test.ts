@@ -20,7 +20,7 @@ import { emitEvent } from "../../../src/lib/modules/module-loader.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { chatOf, scriptChat } from "../../helpers/chat.ts";
+import { chatOf, useChatScript } from "../../helpers/chat.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 
 const app = getTestApp();
@@ -50,6 +50,7 @@ async function createSession(ctx: TestContext): Promise<{ id: string; userId: st
 
 describe("chat_session_update SSE fan-out", () => {
   let ctx: TestContext;
+  const script = useChatScript();
 
   beforeAll(async () => {
     await initRealtime();
@@ -142,11 +143,7 @@ describe("chat_session_update SSE fan-out", () => {
       body: JSON.stringify({ title: "Named" }),
     });
     expect(named.ok).toBe(true);
-    const gate = Promise.withResolvers<void>();
-    const { restore } = scriptChat(async () => {
-      await gate.promise;
-      return "Bonjour.";
-    });
+    const { open } = script.held();
     const chat = chatOf(ctx);
     /** How many signals the owner's page gets from `act`: asking for one too many is the count. */
     const signalled = async (act: () => Promise<unknown>) => {
@@ -158,17 +155,12 @@ describe("chat_session_update SSE fan-out", () => {
         (err: Error) => err.message,
       );
     };
-    try {
-      expect(await signalled(() => chat.accepted(session.id, "hello"))).toContain("collected 1/2");
-      const ended = signalled(async () => {
-        gate.resolve();
-        await chat.ended(session.id);
-      });
-      expect(await ended).toContain("collected 1/2");
-    } finally {
-      gate.resolve();
-      restore();
-    }
+    expect(await signalled(() => chat.accepted(session.id, "hello"))).toContain("collected 1/2");
+    const ended = signalled(async () => {
+      open();
+      await chat.ended(session.id);
+    });
+    expect(await ended).toContain("collected 1/2");
   });
 
   it("never delivers another user's session frame (exact-owner gate)", async () => {

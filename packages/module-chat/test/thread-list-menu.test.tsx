@@ -15,23 +15,12 @@ import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { ChatConversationMenu } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider, type ConversationContextViews } from "../src/ui/runtime-context.ts";
-import { sessionsQueryKey, type SessionsCache, type SessionSummary } from "../src/ui/sessions.ts";
+import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
-const budget: SessionSummary = {
-  id: "chs_1",
-  title: "Budget",
-  unread: false,
-  generating: false,
-  active_runs: 0,
-  model_id: null,
-  generation: null,
-  updatedAt: "",
-  spaceId: "spc_a",
-  restricted: false,
-  space_ids: ["spc_a", "spc_b"],
-};
+const budget = sessionRow({ title: "Budget", space_ids: ["spc_a", "spc_b"] });
 
 function render(node: React.ReactElement): string {
   const qc = new QueryClient();

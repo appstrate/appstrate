@@ -25,7 +25,7 @@ import {
 import { appendTranscriptEntries } from "../../src/services/state/transcript.ts";
 import type { TestContext } from "./auth.ts";
 import { assistantOf } from "./assistant.ts";
-import { seedConversation, seedMessage } from "./message-fixtures.ts";
+import { said, seedConversation, seedMessage } from "./message-fixtures.ts";
 import {
   seedInlineAgent,
   seedPackage,
@@ -46,12 +46,6 @@ export interface PersonData {
   /** Read by a kept run in its own space, or published by one. */
   keptFiles: string[];
 }
-
-const said = (role: "user" | "assistant", content: string) => ({
-  kind: "message" as const,
-  role,
-  parts: [{ type: "text" as const, content }],
-});
 
 /** One of everything for `ctx`'s user, whose name in the marks is `person`. */
 export async function seedPersonData(ctx: TestContext, person: string): Promise<PersonData> {

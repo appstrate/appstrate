@@ -5,73 +5,46 @@
  * memory, and nothing at all under a role preview.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { orgModels, packagePersistence, runs, spaces } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
-import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
-import { buildModuleInitContext } from "../../../src/lib/modules/registry.ts";
 import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, changeAssistant } from "../../helpers/assistant.ts";
-import {
-  authHeaders,
-  createTestContext,
-  memberContext,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { authHeaders, memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
   lastUserText,
   platformTextOf,
-  scriptChat,
+  seedChat,
   systemTextOf,
   textOf,
-  type ModelRequest,
+  toolNames,
+  useChatScript,
 } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
-import { hang, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { db } from "../../helpers/db.ts";
+import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
-import { getDiscoveredModules, restoreDiscoveredModules } from "../../helpers/test-modules.ts";
+import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
 const app = getTestApp();
-
-const said = (role: "user" | "assistant", content: string): TranscriptEntryBody => ({
-  kind: "message",
-  role,
-  parts: [{ type: "text", content }],
-});
-const toolNames = (request: ModelRequest) =>
-  (request.tools ?? []).map((tool) => tool.function.name);
 
 describe("a conversation and its author's assistant", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let modelId: string;
-  let restore: () => void;
-
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    const scripted = scriptChat(...args);
-    restore = scripted.restore;
-    return scripted;
-  }
+  const script = useChatScript();
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
-    ctx = await createTestContext();
-    chat = chatOf(ctx);
-    modelId = await seedScriptedModel(ctx.orgId);
+    ({ ctx, chat, modelId } = await seedChat());
     await defaultModel.setDefault(ctx.orgId, modelId);
-    await assistantOf(ctx);
   });
-  afterEach(() => restore());
 
   describe("that replies to one of its runs", () => {
     /** As the platform words it for the model, around what was asked. */
@@ -81,7 +54,7 @@ describe("a conversation and its author's assistant", () => {
       { kind: "message", role: "system", parts: [{ type: "text", content: "Run instructions." }] },
       said("user", TASK),
       said("assistant", "Trois factures sont en retard."),
-      { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+      END,
     ] as TranscriptEntryBody[];
 
     /** A run of `who`'s assistant, as its schedule launches it. */
@@ -277,16 +250,8 @@ describe("a conversation and its author's assistant", () => {
 
     it("is not offered by an instance without the chat", async () => {
       const run = await assistantRun(ctx);
-      resetModules();
-      await loadModulesFromInstances(
-        getDiscoveredModules().filter((module) => module.manifest.id !== "chat"),
-        buildModuleInitContext(),
-      );
-      try {
-        expect(await canReply(run)).toBe(false);
-      } finally {
-        await restoreDiscoveredModules();
-      }
+      const others = getDiscoveredModules().filter((module) => module.manifest.id !== "chat");
+      await withModules(others, async () => expect(await canReply(run)).toBe(false));
     });
   });
 
@@ -325,16 +290,10 @@ describe("a conversation and its author's assistant", () => {
     });
 
     it("is changed between two messages, or while one is answered", async () => {
-      const gate = Promise.withResolvers<void>();
-      const entered = Promise.withResolvers<void>();
-      script(async (_request, signal) => {
-        entered.resolve();
-        await Promise.race([gate.promise, hang(signal)]);
-        return "Oui.";
-      });
+      const { entered, open } = script.held("Oui.");
       const id = chat.newId();
       await chat.accepted(id, "un");
-      await entered.promise;
+      await entered;
       const changed = await patch(id, { model_id: other, generation: { temperature: 0.1 } });
       expect(changed.status).toBe(204);
       expect(await chat.session(id)).toMatchObject({
@@ -342,7 +301,7 @@ describe("a conversation and its author's assistant", () => {
         model_id: other,
         generation: { temperature: 0.1 },
       });
-      gate.resolve();
+      open();
       expect((await chat.ended(id)).modelId).toBe(modelId);
       expect(await chat.say(id, "deux")).toMatchObject({
         modelId: other,
@@ -543,10 +502,7 @@ describe("a conversation and its author's assistant", () => {
     const id = await seedConversation(ctx);
     // A turn whose opening words were lost, then two notices written by the conversation alone.
     const message = await seedMessage(ctx, null, id, {
-      entries: [
-        said("assistant", "J'ai lancé le rapport."),
-        { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
-      ],
+      entries: [said("assistant", "J'ai lancé le rapport."), END],
     });
     const notice = {
       runId: "run_report",
@@ -567,7 +523,7 @@ describe("a conversation and its author's assistant", () => {
     ]);
     await alone("run_notice_run_older", [
       said("assistant", "Run `run_older` finished (success)."),
-      { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+      END,
     ]);
 
     const { requests } = script(() => "Il est prêt.");

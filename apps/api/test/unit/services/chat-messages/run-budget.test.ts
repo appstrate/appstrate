@@ -18,7 +18,7 @@ import {
 import type { StartRunStep } from "@appstrate/core/start-run-client";
 import { startRunStepsWithinTurnBudget } from "../../../../src/services/chat-messages/run-budget.ts";
 import { withTurnBudgetNote } from "@appstrate/runner-pi/platform-result";
-import { blockText } from "./turn-fixture.ts";
+import { blockText } from "../../../../../../packages/runner-pi/test/helpers.ts";
 
 const NOW = 1_800_000_000_000;
 

@@ -33,89 +33,72 @@ import { defaultModel } from "../../../src/services/org-models.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, writeSkill } from "../../helpers/assistant.ts";
-import {
-  createTestContext,
-  memberContext,
-  orgOnlyHeaders,
-  type TestContext,
-} from "../../helpers/auth.ts";
+import { memberContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
   expectExtends,
+  fileMessage,
   lastUserText,
   messageOf,
+  noticesOf,
   platformTextOf,
-  scriptChat,
+  seedChat,
   textOf,
+  useChatScript,
+  wordsOf,
   type ModelRequest,
 } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { db } from "../../helpers/db.ts";
+import {
+  END,
+  seedConversation,
+  seedLaunchedRun,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
-import { seedRun, seedUpload } from "../../helpers/seed.ts";
-
-const wordsOf = (message: ModelRequest["messages"][number]) =>
-  textOf(message).replace(/^[\s\S]*<\/appstrate_context>\s*/, "");
+import { runEnded } from "../../helpers/scripted-model.ts";
 
 /** What a request holds of the conversation: who said what, in order. */
 const threadOf = (request: ModelRequest) =>
   request.messages.slice(1).map((message) => `${message.role}: ${wordsOf(message)}`);
 
 const noticesIn = (entries: readonly PublicTranscriptEntry[]) =>
-  entries.flatMap((entry) =>
-    entry.kind === "step" && entry.data.run_notice
-      ? [(entry.data.run_notice as { runId: string }).runId]
-      : [],
-  );
+  noticesOf(entries).map(({ runId }) => runId);
 
 describe("a conversation that goes back", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let id: string;
-  let modelId: string;
   let requests: ModelRequest[];
-  let restore: () => void;
   let uninstall: () => void;
 
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    const scripted = scriptChat(...args);
-    ({ restore, requests } = scripted);
-    return scripted;
-  }
+  const script = useChatScript();
   /** Answers each message with its own words. */
-  const echo = () => script((request) => `re ${wordsOf(request.messages.at(-1)!)}`);
+  const echo = () => {
+    ({ requests } = script((request) => `re ${wordsOf(request.messages.at(-1)!)}`));
+  };
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
+    let modelId: string;
+    ({ ctx, chat, id, modelId } = await seedChat());
     uninstall = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext();
-    chat = chatOf(ctx);
-    modelId = await seedScriptedModel(ctx.orgId);
     await defaultModel.setDefault(ctx.orgId, modelId);
-    await assistantOf(ctx);
-    id = chat.newId();
     echo();
   });
-  afterEach(() => {
-    restore();
-    uninstall();
-  });
+  afterEach(() => uninstall());
 
   const headOf = async () => (await chat.row(id))!.headRunId!;
   const conversation = () => ({ orgId: ctx.orgId, sessionId: id });
   const said = async (text: string) => (await chat.say(id, text)).id;
+  /** Another version of `turnId`, whose screen shows `head`. */
+  const replacing = (turnId: string, head: string, text = "bis") => ({
+    message: messageOf(text),
+    replaces_turn_id: turnId,
+    head_turn_id: head,
+  });
   /** Sends `text` in place of `turnId`, from the head. */
   const edit = async (turnId: string, text: string) =>
-    (
-      await chat.open(id, {
-        message: messageOf(text),
-        replaces_turn_id: turnId,
-        head_turn_id: await headOf(),
-      })
-    ).id;
+    (await chat.open(id, replacing(turnId, await headOf(), text))).id;
   const show = async (turnId: string, headTurnId?: string) =>
     chat.request(`/sessions/${id}/head`, "PUT", {
       turn_id: turnId,
@@ -144,20 +127,14 @@ describe("a conversation that goes back", () => {
   /** A run launched by the message `originRunId`. */
   const launchedBy = async (
     originRunId: string,
-    over: Partial<Parameters<typeof seedRun>[0]> = {},
+    over: Parameters<typeof seedLaunchedRun>[2] = {},
   ) =>
     (
-      await seedRun({
-        packageId: null,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
+      await seedLaunchedRun(ctx, id, {
         status: "success",
         completedAt: new Date(Date.now() - 1_000),
         result: { output: "42 factures" },
-        originChatSessionId: id,
         originRunId,
-        chatEndOwed: true,
         ...over,
       })
     ).id;
@@ -217,23 +194,11 @@ describe("a conversation that goes back", () => {
     });
 
     it("its files and the skills it was given included", async () => {
-      const { scope } = await assistantOf(ctx);
       const tone = await writeSkill(ctx, "tone", "Rhyme.");
       const cite = `Utilise :skill[tone]{name=${tone}} ici`;
-      const uri = await seedUpload(
-        { ...ctx, defaultSpaceId: scope.spaceId },
-        { name: "notes.txt", text: "Kiwi" },
-      );
+      const { message } = await fileMessage(ctx, cite, { name: "notes.txt", text: "Kiwi" });
       await said("un");
-      const b = await chat.open(id, {
-        message: {
-          ...messageOf(cite),
-          parts: [
-            { type: "text", text: cite },
-            { type: "file", url: uri, mediaType: "text/plain", filename: "notes.txt" },
-          ],
-        },
-      });
+      const b = await chat.open(id, { message });
       expect(platformTextOf(requests.at(-1)!)).toContain("Rhyme.");
       await edit(b.id, "sans rien");
       expect(JSON.stringify(requests.at(-1)!.messages)).not.toContain("notes.txt");
@@ -280,21 +245,9 @@ describe("a conversation that goes back", () => {
 
   describe("may say the same again", () => {
     it("with the message's own words and files, stored once more", async () => {
-      const { scope } = await assistantOf(ctx);
-      const uri = await seedUpload(
-        { ...ctx, defaultSpaceId: scope.spaceId },
-        { name: "notes.txt", text: "Kiwi" },
-      );
+      const { message } = await fileMessage(ctx, "lis", { name: "notes.txt", text: "Kiwi" });
       await said("un");
-      const b = await chat.open(id, {
-        message: {
-          ...messageOf("lis"),
-          parts: [
-            { type: "text", text: "lis" },
-            { type: "file", url: uri, mediaType: "text/plain", filename: "notes.txt" },
-          ],
-        },
-      });
+      const b = await chat.open(id, { message });
       const first = threadOf(requests.at(-1)!);
       const again = await chat.open(id, { replaces_turn_id: b.id, head_turn_id: b.id });
       expect(threadOf(requests.at(-1)!)).toEqual(first);
@@ -325,7 +278,7 @@ describe("a conversation that goes back", () => {
     });
 
     it("or answer a question otherwise: on its card, again the same, or in a message", async () => {
-      script((request) =>
+      ({ requests } = script((request) =>
         wordsOf(request.messages.at(-1)!) === "facture"
           ? {
               name: "ask_user",
@@ -336,7 +289,7 @@ describe("a conversation that goes back", () => {
               },
             }
           : "Bien.",
-      );
+      ));
       const q = await said("facture");
       const call = (await chat.transcript(id)).flatMap((entry) =>
         entry.kind === "message" && entry.role === "assistant"
@@ -355,13 +308,8 @@ describe("a conversation that goes back", () => {
       await said("ensuite");
 
       const replaced = async (turnId: string, body: Record<string, unknown>) =>
-        (
-          await chat.open(id, {
-            ...body,
-            replaces_turn_id: turnId,
-            head_turn_id: await headOf(),
-          })
-        ).id;
+        (await chat.open(id, { ...body, replaces_turn_id: turnId, head_turn_id: await headOf() }))
+          .id;
       const a2 = await replaced(a, { answer: answer("Canada") });
       expect(result()).toContain("Chosen: Canada");
       expect(JSON.stringify(requests.at(-1)!.messages)).not.toContain("ensuite");
@@ -398,23 +346,14 @@ describe("a conversation that goes back", () => {
     it("another version from a head that is no longer the last, or while a message runs", async () => {
       const [a, left] = [await said("un"), await said("deux")];
       const b = await edit(left, "deux ter");
-      const from = (head: string, turnId = b) =>
-        chat.post(id, {
-          message: messageOf("bis"),
-          replaces_turn_id: turnId,
-          head_turn_id: head,
-        });
+      const from = (head: string) => chat.post(id, replacing(b, head));
       expect(await refusal(await from(a))).toEqual({ status: 409, code: "chat_head_moved" });
       const missing = await chat.post(id, { message: messageOf("bis"), replaces_turn_id: b });
       expect(missing.status).toBe(400);
 
-      const entered = Promise.withResolvers<void>();
-      script(async (_request, signal) => {
-        entered.resolve();
-        return hang(signal);
-      });
+      const { entered } = script.held();
       const c = await chat.accepted(id, "trois");
-      await entered.promise;
+      await entered;
       expect(await refusal(await from(c))).toEqual({ status: 409, code: "chat_turn_in_flight" });
       expect(await refusal(await show(left, c))).toEqual({
         status: 409,
@@ -438,11 +377,7 @@ describe("a conversation that goes back", () => {
       const b2 = await edit(b, "deux bis");
       const elsewhere = await seedMessage(ctx, null, await seedConversation(ctx));
       for (const turnId of [woken.id, b, elsewhere.id, "run_unknown"]) {
-        const response = await chat.post(id, {
-          message: messageOf("bis"),
-          replaces_turn_id: turnId,
-          head_turn_id: b2,
-        });
+        const response = await chat.post(id, replacing(turnId, b2));
         expect({ turnId, ...(await refusal(response)) }).toEqual({
           turnId,
           status: 400,
@@ -554,17 +489,8 @@ describe("a conversation that goes back", () => {
       const a = await said("un");
       const b = await said("deux");
       const b2 = await edit(b, "deux bis");
-      const gate = Promise.withResolvers<void>();
-      script(async (_request, signal) => {
-        await Promise.race([gate.promise, hang(signal)]);
-        return "Bien.";
-      });
-      const version = (turnId: string, text: string) =>
-        chat.post(id, {
-          message: messageOf(text),
-          replaces_turn_id: turnId,
-          head_turn_id: b2,
-        });
+      const { open } = script.held();
+      const version = (turnId: string, text: string) => chat.post(id, replacing(turnId, b2, text));
       const responses = await Promise.all([
         version(b2, "x"),
         version(b2, "y"),
@@ -584,7 +510,7 @@ describe("a conversation that goes back", () => {
           ((await response.json()) as { code: string }).code,
         );
       }
-      gate.resolve();
+      open();
       await runEnded(await headOf());
     });
 
@@ -657,11 +583,11 @@ describe("a conversation that goes back", () => {
     });
 
     it("while the path left waits for an answer, with that answer", async () => {
-      script((request) =>
+      ({ requests } = script((request) =>
         wordsOf(request.messages.at(-1)!) === "facture"
           ? { name: "ask_user", arguments: { questions: [{ question: "Quel pays ?" }] } }
           : "Bien.",
-      );
+      ));
       const q = await said("facture");
       const run = await launchedBy(q);
       await edit(q, "autre chose");
@@ -699,10 +625,7 @@ describe("a conversation that goes back", () => {
         previousRunId = (
           await seedMessage(ctx, null, id, {
             previousRunId,
-            entries: [
-              { kind: "step", type: "reprompt", level: "info", data },
-              { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
-            ],
+            entries: [{ kind: "step", type: "reprompt", level: "info", data }, END],
           })
         ).id;
       }

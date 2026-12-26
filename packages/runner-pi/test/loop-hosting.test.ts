@@ -5,11 +5,12 @@
 import { describe, expect, it } from "bun:test";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { LoopEnding, PiRunnerOptions } from "../src/pi-runner.ts";
-import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
 import type { SummarizedConversation } from "../src/transcript/given-back.ts";
 import {
   createCaptureSink,
+  echo,
   entriesOf,
+  PIXEL,
   runAgainstStub,
   stepsOf,
   stubGatewayModel,
@@ -162,9 +163,6 @@ describe("how a loop ends", () => {
   });
 });
 
-const PIXEL =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-
 const withImages = (origin: string) => ({
   ...stubGatewayModel("openai-completions")(origin),
   input: ["text" as const, "image" as const],
@@ -224,22 +222,6 @@ describe("what is given with a loop's task", () => {
     expect(messages[0]!.content).toBe("Answer briefly.");
   });
 });
-
-const echo: ExtensionFactory = (pi) => {
-  pi.registerTool({
-    name: "echo",
-    label: "echo",
-    description: "Echoes.",
-    parameters: unsafeSchema<{ size: number }>({
-      type: "object",
-      properties: { size: { type: "number" } },
-    }),
-    execute: async (_id, { size }) => ({
-      content: [{ type: "text", text: "e".repeat(size) }],
-      details: undefined,
-    }),
-  });
-};
 
 describe("what a host gives back beside a summary", () => {
   const smallWindow = (origin: string) => ({

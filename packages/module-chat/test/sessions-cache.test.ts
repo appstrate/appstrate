@@ -19,20 +19,9 @@ import {
 } from "../src/ui/sessions.ts";
 import { NO_MODEL_CHOICE } from "../src/ui/model-choice.ts";
 import { requestAnswering, transportOver } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
-const row = (id: string): SessionSummary => ({
-  id,
-  title: null,
-  generating: false,
-  active_runs: 0,
-  model_id: null,
-  generation: null,
-  unread: false,
-  updatedAt: "2026-09-02T10:00:00.000Z",
-  spaceId: "spc_a",
-  restricted: false,
-  space_ids: ["spc_a"],
-});
+const row = (id: string) => sessionRow({ id, unread: false, spaceId: "spc_a" });
 
 const twoPages = (): SessionsCache => ({
   pages: [
@@ -124,8 +113,6 @@ describe("a turn starting, in the open filter's list", () => {
     expect(next!.pages[0]!.data[0]).toMatchObject({
       generating: true,
       active_runs: 0,
-      model_id: null,
-      generation: null,
       updatedAt: NOW,
       spaceId: "spc_a",
     });

@@ -12,6 +12,7 @@ import { createNotifyTriggers } from "@appstrate/db/notify";
 import { notifications, runReads, runs } from "@appstrate/db/schema";
 import type { AppstrateModule, RunStatusChangeParams } from "@appstrate/core/module";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
+import { buildModuleInitContext } from "../../../src/lib/modules/registry.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
 import { initRunLimits, _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
@@ -93,14 +94,20 @@ describe("the run lists", () => {
     ["the organization's", `/api/orgs/${ctx.orgId}/runs`],
     ["the agent's", `/api/agents/${AGENT}/runs`],
   ];
+  /** Each run listed, with the conversation it is a message of. */
   const listed = async (path: string, headers: Record<string, string>) => {
-    const { data, total } = await json<{ data: { id: string }[]; total: number }>(path, headers);
+    type Listed = { data: { id: string; message_session_id: string | null }[]; total: number };
+    const { data, total } = await json<Listed>(path, headers);
     expect(total).toBe(data.length);
-    return data.map((run) => run.id);
+    return data.map((run) => [run.id, run.message_session_id]);
   };
 
   it("leave messages out, and hold the author's own when asked for them", async () => {
-    const { run, message } = await runAndMessage();
+    const ids = await runAndMessage();
+    const [run, message] = [
+      [ids.run, null],
+      [ids.message, chatSessionId],
+    ];
     for (const [name, path] of lists()) {
       const inSpace = authHeaders(author);
       expect(await listed(path, inSpace), name).toEqual([run]);
@@ -114,7 +121,7 @@ describe("the run lists", () => {
   });
 
   it("hold no one else's, asked for or not", async () => {
-    const { run } = await runAndMessage();
+    const run = [(await runAndMessage()).run, null];
     const key = await seedApiKey({
       ...scope(),
       createdBy: author.user.id,
@@ -139,18 +146,6 @@ describe("the run lists", () => {
     expect(await count("", author)).toBe(1);
     expect(await count("?include_messages=true", author)).toBe(2);
     expect(await count("?include_messages=true", ctx)).toBe(1);
-  });
-
-  it("tell a message by its conversation", async () => {
-    const { run, message } = await runAndMessage();
-    const { data } = await json<{ data: { id: string; message_session_id: string | null }[] }>(
-      "/api/runs?include_messages=true",
-      authHeaders(author),
-    );
-    expect(data.map((row) => [row.id, row.message_session_id])).toEqual([
-      [message, chatSessionId],
-      [run, null],
-    ]);
   });
 });
 
@@ -189,16 +184,7 @@ describe("a message that ends", () => {
       async init() {},
       events: { onRunStatusChange: (params) => void events.push(params) },
     };
-    await loadModulesFromInstances([spy], {
-      redisUrl: null,
-      appUrl: "http://localhost:3000",
-      getSendMail: async () => async () => {},
-      getOrgOwnerEmails: async () => [],
-      getOrgMembers: async () => [],
-      getOrgName: async () => null,
-      getAccountLocale: async () => "fr",
-      services: {} as never,
-    });
+    await loadModulesFromInstances([spy], buildModuleInitContext());
   });
   afterAll(restoreDiscoveredModules);
 

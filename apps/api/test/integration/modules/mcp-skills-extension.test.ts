@@ -49,8 +49,6 @@ import {
   SYSTEM_STORAGE_NAMESPACE,
   packageItemKey,
 } from "../../../src/services/package-items/config.ts";
-// By path, as `mcp-read-skill.test.ts` does: the minting secret is process-local
-// to the module instance whose auth strategy the app registered.
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 

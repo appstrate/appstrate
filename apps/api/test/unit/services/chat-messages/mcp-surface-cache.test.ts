@@ -14,34 +14,23 @@ import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { describe, expect, it } from "bun:test";
-import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
+import { createTranscriptDriver } from "@appstrate/runner-pi";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
   RESOURCE_TEXT_MAX_BYTES,
 } from "@appstrate/mcp-transport";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { platformMcpSurfaceKey } from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
 import { toolOutputOf } from "@appstrate/ui/transcript/tool-result";
 import { reachableSpace } from "./reachable-space.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { MESSAGE, requestOf, messageLargeResults } from "./turn-fixture.ts";
+import { platformToolsOf } from "./pi-turn.ts";
+import { requestOf } from "./turn-fixture.ts";
 
 const ORIGIN = "http://127.0.0.1:1";
 const MCP_URL = `${ORIGIN}/api/mcp/o/org_1?renders_cards=true`;
-
-interface RegisteredTool {
-  name: string;
-  description: string;
-  parameters: unknown;
-  execute: (
-    toolCallId: string,
-    params: unknown,
-    signal?: AbortSignal,
-  ) => Promise<{ content: Array<{ type: "text"; text: string }> }>;
-}
 
 /** What the chat transcript records of a finished tool call: its `tool_call_response` part. */
 function recordedResponse(
@@ -65,15 +54,6 @@ function recordedResponse(
   const part = entry.parts[0]!;
   if (part.type !== "tool_call_response") throw new Error("no tool_call_response part");
   return part;
-}
-
-function register(factories: Array<(pi: ExtensionAPI) => void>): RegisteredTool[] {
-  const tools: RegisteredTool[] = [];
-  const pi = {
-    registerTool: (tool: RegisteredTool) => tools.push(tool),
-  } as unknown as ExtensionAPI;
-  for (const factory of factories) factory(pi);
-  return tools;
 }
 
 /**
@@ -235,14 +215,12 @@ function buildTurn(
   pdfInput?: ReturnType<typeof createTurnPdfInput>,
   fileDelivery: FileDelivery = { image: true, pdf: true },
 ) {
-  return buildPlatformMcpTools({
-    largeResults: messageLargeResults(),
+  return platformToolsOf({
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-surface": surface },
     // Every file named here is the conversation's own: it names no space.
     organization: inertTurnSpaces([{ id: "spc_1", name: "One", role: "owner", permissions: [] }]),
     signal,
-    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, runId: MESSAGE },
     fetch: stub.fetch,
     ...(surfaceKey !== undefined ? { surfaceKey } : {}),
     fileDelivery,
@@ -267,7 +245,7 @@ async function wedgedHit(signal?: AbortSignal) {
   let release!: () => void;
   stub.state.connectGate = new Promise((resolve) => (release = resolve));
   const turn = await buildTurn(stub, "alpha", key, signal);
-  const [search] = register(turn.extensionFactories);
+  const [search] = turn.tools;
   const call = search!.execute("call_1", {});
   await until(() => stub.count("server/discover") === 1);
   return { stub, key, turn, search: search!, call, release };
@@ -294,11 +272,7 @@ describe("platform MCP surface cache", () => {
       expect(second.instructions).toBe(first.instructions!);
       const declared = (turn: typeof first) =>
         JSON.stringify(
-          register(turn.extensionFactories).map(({ name, description, parameters }) => [
-            name,
-            description,
-            parameters,
-          ]),
+          turn.tools.map(({ name, description, parameters }) => [name, description, parameters]),
         );
       expect(declared(second)).toBe(declared(first));
     } finally {
@@ -316,7 +290,7 @@ describe("platform MCP surface cache", () => {
     stub.reset();
     const turn = await buildTurn(stub, "alpha", key);
     try {
-      const [search] = register(turn.extensionFactories);
+      const [search] = turn.tools;
       expect(stub.methods).toEqual([]);
 
       const [a, b] = await Promise.all([
@@ -349,10 +323,7 @@ describe("platform MCP surface cache", () => {
       expect(b.surfaceCached).toBe(false);
       expect(stub.count("server/discover")).toBe(1);
       expect(stub.count("tools/list")).toBe(1);
-      expect(register(b.extensionFactories).map((t) => t.name)).toEqual([
-        "search_beta",
-        "read_resource",
-      ]);
+      expect(b.tools.map((t) => t.name)).toEqual(["search_beta", "read_resource"]);
       expect(b.instructions).toStartWith("Instructions for beta.");
     } finally {
       await b.close();
@@ -414,7 +385,7 @@ describe("platform MCP surface cache", () => {
     stub.reset();
     const turn = await buildTurn(stub, "alpha", key);
     try {
-      const [search] = register(turn.extensionFactories);
+      const [search] = turn.tools;
       await expect(search!.execute("call_1", {})).rejects.toThrow();
       // Not memoized: the next call tries again.
       await expect(search!.execute("call_2", {})).rejects.toThrow();
@@ -518,9 +489,7 @@ describe("inline images from remote integration tools", () => {
     ]);
     const turn = await buildTurn(stub, "file-reader", undefined);
     try {
-      const call = register(turn.extensionFactories).find(
-        (t) => t.name === "call_integration_tool",
-      )!;
+      const call = turn.tool("call_integration_tool");
       const result = await call.execute("photo", { tool: "typed" });
       expect<unknown[]>(result.content.slice(0, 2)).toEqual([caption, image]);
       const recorded = JSON.stringify(recordedResponse(call.name, "photo", result, false).response);
@@ -550,9 +519,7 @@ describe("inline images from remote integration tools", () => {
     );
     const turn = await buildTurn(stub, "file-reader", undefined);
     try {
-      const call = register(turn.extensionFactories).find(
-        (t) => t.name === "call_integration_tool",
-      )!;
+      const call = turn.tool("call_integration_tool");
       const result = await call.execute("diagnostic", { tool: "typed" });
       expect(result).toMatchObject({ isError: true });
       expect(JSON.stringify(result)).not.toContain("private mirror");
@@ -587,9 +554,7 @@ describe("inline images from remote integration tools", () => {
     const stub = mcpStub([image, mimic], true);
     const turn = await buildTurn(stub, "file-reader", undefined);
     try {
-      const call = register(turn.extensionFactories).find(
-        (t) => t.name === "call_integration_tool",
-      )!;
+      const call = turn.tool("call_integration_tool");
       const result = await call.execute("mimic", { tool: "typed" });
       const { response } = recordedResponse(call.name, "mimic", result, true);
       const errorText = JSON.stringify(toolOutputOf(response));
@@ -620,9 +585,7 @@ describe("inline images from remote integration tools", () => {
         pdf: seesImages,
       });
       try {
-        const call = register(turn.extensionFactories).find(
-          (t) => t.name === "call_integration_tool",
-        )!;
+        const call = turn.tool("call_integration_tool");
         const result = await call.execute("photo", { tool: "typed" });
         expect(result.content[0]?.type).toBe("text");
         expect(result.content[0]?.text).toMatch(reason);
@@ -651,9 +614,7 @@ describe("temporary connector files", () => {
       },
     });
     try {
-      const call = register(turn.extensionFactories).find(
-        (t) => t.name === "call_integration_tool",
-      )!;
+      const call = turn.tool("call_integration_tool");
       const args = { arguments: { read_as_file: true } };
       const result = await call.execute("download-id", { ...args, tool: "crm__api_call" });
       expect(added).toEqual(["download-id"]);
@@ -681,7 +642,7 @@ describe("read_resource", () => {
     const stub = mcpStub();
     const turn = await buildTurn(stub, "alpha", undefined);
     try {
-      const read = register(turn.extensionFactories).find((t) => t.name === "read_resource")!;
+      const read = turn.tool("read_resource");
       const md = await read.execute("call_1", { uri: SKILL });
       expect(md.content[0]).toEqual({ type: "text", text: "---\nname: tone\n---\n" });
       const bin = await read.execute("call_2", { uri: SKILL.replace("SKILL.md", "data.bin") });
@@ -700,7 +661,7 @@ describe("read_resource", () => {
   it("records the text of a file as the model read it, and a pointer in place of an image", async () => {
     const turn = await buildTurn(mcpStub(), "alpha", undefined);
     try {
-      const read = register(turn.extensionFactories).find((tool) => tool.name === "read_resource")!;
+      const read = turn.tool("read_resource");
       const text = await read.execute("text-id", { uri: "appfile://private-file" });
       expect(text.content[0]).toEqual({ type: "text", text: "the customer contract" });
       expect(recordedResponse(read.name, "text-id", text, false).response).toEqual({
@@ -726,7 +687,7 @@ describe("read_resource", () => {
     const stub = mcpStub();
     const turn = await buildTurn(stub, "alpha", undefined);
     try {
-      const read = register(turn.extensionFactories).find((t) => t.name === "read_resource")!;
+      const read = turn.tool("read_resource");
       const at = (path: string) => SKILL.replace("SKILL.md", path);
       const text = async (path: string) =>
         (await read.execute("call", { uri: at(path) })).content[0]!.text as string;
@@ -760,7 +721,7 @@ describe("read_resource", () => {
     const stub = mcpStub();
     const turn = await buildTurn(stub, "alpha", undefined);
     try {
-      const read = register(turn.extensionFactories).find((t) => t.name === "read_resource")!;
+      const read = turn.tool("read_resource");
       const refused = await read
         .execute("call_1", { uri: "skill://spc_1/acme/tone/tone/missing.txt" })
         .then(

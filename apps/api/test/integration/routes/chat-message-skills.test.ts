@@ -3,14 +3,13 @@
 /** The skills of a conversation: pinned, cited or discovered, what each message made of them. */
 
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { unzipArtifact } from "@appstrate/core/zip";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf, writeSkill } from "../../helpers/assistant.ts";
+import { writeSkill } from "../../helpers/assistant.ts";
 import {
   authHeaders,
-  createTestContext,
   memberHolding,
   orgOnlyHeaders,
   type TestContext,
@@ -19,14 +18,13 @@ import {
   chatOf,
   lastUserText,
   platformTextOf,
-  scriptChat,
+  seedChat,
   systemTextOf,
   textOf,
+  useChatScript,
   type ModelRequest,
 } from "../../helpers/chat.ts";
-import { truncateAll } from "../../helpers/db.ts";
 import { mcpRpc } from "../../helpers/mcp.ts";
-import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { seedPublishedVersion } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -45,12 +43,8 @@ describe("the skills of a conversation", () => {
   let chat: ReturnType<typeof chatOf>;
   let id: string;
   let requests: ModelRequest[];
-  let restore: () => void;
+  const script = useChatScript();
 
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    ({ requests, restore } = scriptChat(...args));
-  }
   async function sent(text: string, extra: Record<string, unknown> = {}, from = chat) {
     expect((await from.say(id, text, extra)).status).toBe("success");
     return requests.at(-1)!;
@@ -75,16 +69,9 @@ describe("the skills of a conversation", () => {
   };
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
-    ctx = await createTestContext();
-    await assistantOf(ctx);
-    await seedScriptedModel(ctx.orgId);
-    chat = chatOf(ctx);
-    id = chat.newId();
-    script(() => "Entendu.");
+    ({ ctx, chat, id } = await seedChat());
+    ({ requests } = script(() => "Entendu."));
   });
-  afterEach(() => restore());
 
   it("are set by the message that creates it, and by its settings alone afterwards", async () => {
     const tone = await writeSkill(ctx, "tone", "Rhyme.");
@@ -130,18 +117,13 @@ describe("the skills of a conversation", () => {
   it("changed while a message is answered, are the next one's", async () => {
     const one = await writeSkill(ctx, "one", "Rhyme.");
     const two = await writeSkill(ctx, "two", "Whisper.");
-    const gate = Promise.withResolvers<void>();
-    const entered = Promise.withResolvers<void>();
-    script(async () => {
-      entered.resolve();
-      await gate.promise;
-      return "Entendu.";
-    });
+    const held = script.held();
+    ({ requests } = held);
     await chat.accepted(id, "un", { pins: [one] });
-    await entered.promise;
+    await held.entered;
     const patched = await chat.request(`/sessions/${id}/skills`, "PATCH", { pins: [two] });
     expect(patched.status).toBe(200);
-    gate.resolve();
+    held.open();
     await chat.ended(id);
     expect(systemTextOf(requests[0]!)).toContain("Rhyme.");
     // What that message made of a pin it no longer has says nothing of the ones it has now.
@@ -175,11 +157,11 @@ describe("the skills of a conversation", () => {
   it("read by the model are read, not pinned", async () => {
     await writeSkill(ctx, "tone", "Rhyme.");
     const uri = `skill://${ctx.defaultSpaceId}/${ctx.org.slug}/tone@draft/tone/SKILL.md`;
-    script(({ messages }) =>
+    ({ requests } = script(({ messages }) =>
       messages.at(-1)!.role === "user" && messages.length < 3
         ? { name: "read_resource", arguments: { uri } }
         : "Entendu.",
-    );
+    ));
     const request = await sent("un");
     expect(textOf(request.messages.at(-1))).toContain("Rhyme.");
     expect(systemTextOf(request)).not.toContain("Rhyme.");
@@ -210,14 +192,14 @@ describe("the skills of a conversation", () => {
       before: () => Promise<void> = async () => {},
     ) {
       let queue: string[] | undefined;
-      script(async (request) => {
+      ({ requests } = script(async (request) => {
         if (!queue) {
           queue = uris(shownUri(systemTextOf(request), pin)!);
           await before();
         }
         const uri = queue.shift();
         return uri ? { name: "read_resource", arguments: { uri } } : "Entendu.";
-      });
+      }));
       const last = await sent("lis", { pins: [pin], skill_discovery: false }, from);
       const results = last.messages.filter(({ role }) => role === "tool").map(textOf);
       return { system: systemTextOf(last), results };

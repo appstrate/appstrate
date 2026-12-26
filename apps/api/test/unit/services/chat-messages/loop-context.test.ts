@@ -17,8 +17,7 @@ import type { ReadAttachment } from "@appstrate/runner-pi/attachment-inputs";
 import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
-import { inertTurnSpaces } from "./turn-spaces.ts";
-import { stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
+import { messageLoopInput, stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
 
 const PLATFORM_MCP = stubPlatformMcp([]);
 
@@ -162,41 +161,32 @@ async function turn(
     stored.push({ ...entry, id: String(position) } as TranscriptEntry);
     return position;
   };
-  const outcome = await runMessageLoop({
-    modelBinding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
-    presetId: "preset_context",
-    modelLabel: "Context preset",
-    orgId: "org_context",
-    userId: "user_context",
-    chatSessionId,
-    runId: "run_context",
-    modelName: "context-model",
-    history,
-    prompt: promptEntry,
-    sink: {
-      append: async (entry) => store(entry),
-      end: async (ending) => {
-        store(ending.step);
+  const outcome = await runMessageLoop(
+    messageLoopInput({
+      modelBinding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
+      chatSessionId,
+      history,
+      prompt: promptEntry,
+      sink: {
+        append: async (entry) => store(entry),
+        end: async (ending) => {
+          store(ending.step);
+        },
       },
-    },
-    system: "You are a helpful assistant.",
-    shownSkills: new Set(),
-    readsSkills: true,
-    generation: {},
-    platformMcp: { ...PLATFORM_MCP, headers: {}, organization: inertTurnSpaces() },
-    abortSignal: new AbortController().signal,
-    readAttachment: readAttachment ?? (async () => null),
-    createSession: async (options) => {
-      onSession?.(options!.sessionManager as ReturnType<SessionManagerOf["inMemory"]>);
-      return {
-        session: replaySession(
-          usages,
-          options!.sessionManager as unknown as { getBranch(): Array<{ id: string }> },
-          replay,
-        ),
-      };
-    },
-  });
+      platformMcp: PLATFORM_MCP,
+      readAttachment: readAttachment ?? (async () => null),
+      createSession: async (options) => {
+        onSession?.(options!.sessionManager as ReturnType<SessionManagerOf["inMemory"]>);
+        return {
+          session: replaySession(
+            usages,
+            options!.sessionManager as unknown as { getBranch(): Array<{ id: string }> },
+            replay,
+          ),
+        };
+      },
+    }),
+  );
   return { outcome, entries, stored };
 }
 

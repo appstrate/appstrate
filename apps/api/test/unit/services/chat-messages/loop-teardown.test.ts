@@ -19,19 +19,15 @@ import { describe, it, expect } from "bun:test";
 import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
-import {
-  runMessageLoop,
-  type MessageLoopInput,
-} from "../../../../src/services/chat-messages/loop.ts";
-import { inertTurnSpaces } from "./turn-spaces.ts";
-import { stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
-
-type OrgModel = Parameters<typeof createPiProxyModelBinding>[0]["model"];
-
-const ORGANIZATION = inertTurnSpaces();
+import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
+import { messageLoopInput, orgModel, stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
 
 /** Nothing listens here — every hop must go through the injected transport. */
-const ORIGIN = "http://127.0.0.1:1";
+const BINDING = createPiProxyModelBinding({
+  model: orgModel(),
+  origin: "http://127.0.0.1:1",
+  dispatch: fetch,
+})!;
 
 /**
  * The engine's own bound on a session wind-down (`SESSION_ABORT_GRACE_MS`),
@@ -66,20 +62,6 @@ function mcpTransport() {
     }) as typeof fetch,
     /** The client's transport was opened AND closed. */
     closed: () => signals.length > 0 && signals.every((s) => s.aborted),
-  };
-}
-
-function orgModel(): OrgModel {
-  return {
-    id: "preset_teardown",
-    modelId: "upstream-model-never-called",
-    apiShape: "openai-completions",
-    pi_provider: "openai",
-    pi_dialect: null,
-    input: ["text"],
-    contextWindow: 128_000,
-    maxTokens: 4_096,
-    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
   };
 }
 
@@ -145,60 +127,27 @@ function stubSession(abortSettles: boolean): StubSession {
 async function runStubbedTurn(abortSettles: boolean) {
   const transport = mcpTransport();
   const stub = stubSession(abortSettles);
-  const binding = createPiProxyModelBinding({
-    model: orgModel(),
-    origin: ORIGIN,
-    dispatch: fetch,
-  })!;
-
   const entries: TranscriptEntryBody[] = [];
   const stop = new AbortController();
 
-  const createSession: NonNullable<MessageLoopInput["createSession"]> = async () => {
-    return { session: stub.session };
-  };
-
-  const turn = runMessageLoop({
-    readAttachment: async () => null,
-    modelBinding: binding,
-    presetId: "preset_teardown",
-    modelLabel: "Teardown preset",
-    orgId: "org_teardown",
-    userId: "user_teardown",
-    chatSessionId: "chs_teardown",
-    runId: "run_teardown",
-    modelName: "teardown-model",
-    history: [],
-    prompt: {
-      id: "1",
-      turn_id: "trn_1",
-      kind: "message",
-      role: "user",
-      parts: [{ type: "text", content: "dis bonjour" }],
-    },
-    sink: {
-      append: async (entry) => {
-        entries.push(entry);
-        return entries.length + 1;
+  const turn = runMessageLoop(
+    messageLoopInput({
+      modelBinding: BINDING,
+      sink: {
+        append: async (entry) => {
+          entries.push(entry);
+          return entries.length + 1;
+        },
+        end: async (ending) => {
+          entries.push(ending.step);
+        },
       },
-      end: async (ending) => {
-        entries.push(ending.step);
-      },
-    },
-    system: "You are a helpful assistant.",
-    shownSkills: new Set(),
-    readsSkills: true,
-    generation: {},
-    platformMcp: {
-      url: transport.url,
-      headers: {},
-      organization: ORGANIZATION,
-      fetch: transport.fetch,
-    },
-    abortSignal: stop.signal,
-    createSession,
-    windDownGraceMs: WIND_DOWN_GRACE_MS,
-  });
+      platformMcp: transport,
+      abortSignal: stop.signal,
+      createSession: async () => ({ session: stub.session }),
+      windDownGraceMs: WIND_DOWN_GRACE_MS,
+    }),
+  );
 
   // Press stop only once the session exists and its prompt is in flight —
   // otherwise the abort lands during construction and never reaches the branch
@@ -302,56 +251,28 @@ describe("message loop teardown", () => {
         abort: () => Promise.resolve(),
       } satisfies StubPiSession;
 
-      const turn = runMessageLoop({
-        readAttachment: async () => null,
-        modelBinding: createPiProxyModelBinding({
-          model: orgModel(),
-          origin: ORIGIN,
-          dispatch: fetch,
-        })!,
-        presetId: "preset_teardown",
-        modelLabel: "Teardown preset",
-        orgId: "org_teardown",
-        userId: "user_teardown",
-        chatSessionId: "chs_teardown",
-        runId: "run_teardown",
-        modelName: "teardown-model",
-        history: [],
-        prompt: {
-          id: "1",
-          turn_id: "trn_1",
-          kind: "message",
-          role: "user",
-          parts: [{ type: "text", content: "dis bonjour" }],
-        },
-        sink: {
-          append: async (entry) => store(entry),
-          end: async (ending) => {
-            await store(ending.step);
-          },
-          live: {
-            delta: () => {},
-            endMessage: () => "live_1",
-            settled: () => {},
-            close: async () => {
-              order.push("close");
+      const turn = runMessageLoop(
+        messageLoopInput({
+          modelBinding: BINDING,
+          sink: {
+            append: async (entry) => store(entry),
+            end: async (ending) => {
+              await store(ending.step);
+            },
+            live: {
+              delta: () => {},
+              endMessage: () => "live_1",
+              settled: () => {},
+              close: async () => {
+                order.push("close");
+              },
             },
           },
-        },
-        system: "You are a helpful assistant.",
-        shownSkills: new Set(),
-        readsSkills: true,
-        generation: {},
-        platformMcp: {
-          url: transport.url,
-          headers: {},
-          organization: ORGANIZATION,
-          fetch: transport.fetch,
-        },
-        abortSignal: new AbortController().signal,
-        createSession: async () => ({ session }),
-        windDownGraceMs: WIND_DOWN_GRACE_MS,
-      });
+          platformMcp: transport,
+          createSession: async () => ({ session }),
+          windDownGraceMs: WIND_DOWN_GRACE_MS,
+        }),
+      );
 
       // The turn still closes on its failure, after what it handed over.
       expect((await turn).finishReason).toBe("error");

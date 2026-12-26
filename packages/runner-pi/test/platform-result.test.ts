@@ -14,9 +14,8 @@ import { largeResultStep } from "../src/read-resource-tool.ts";
 import { localWorkspacePort } from "../src/workspace-port.ts";
 import { finishPlatformResult, type PlatformResultOptions } from "../src/platform-result.ts";
 import type { ToolSourceFinishContext } from "../src/tool-source.ts";
+import { PIXEL } from "./helpers.ts";
 
-const PIXEL =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const CONNECT_URL = "https://app.example.com/connect/start?token=SECRET";
 const LINK = "appstrate://tool-output/run/1";
 

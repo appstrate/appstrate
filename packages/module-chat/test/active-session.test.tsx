@@ -18,20 +18,15 @@ import {
   type SessionSummary,
 } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
-const row: SessionSummary = {
-  id: "chs_1",
-  title: "T",
+const row = sessionRow({
   generating: false,
-  active_runs: 0,
-  model_id: null,
-  generation: null,
   unread: true,
   updatedAt: "2026-11-16T10:00:00.000Z",
   spaceId: "spc_b",
-  restricted: false,
   space_ids: ["spc_b"],
-};
+});
 const detail: SessionHistory = {
   ...row,
   skills: { skillDiscovery: true, pins: [] },

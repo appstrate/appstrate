@@ -2,11 +2,43 @@
 
 /** Agents that hold Appstrate's own tools, and the scripted model that plays their runs. */
 
+import { beforeEach } from "bun:test";
 import { APPSTRATE_TOOL_NAMES, PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { CompletionAnswer } from "../../../../e2e/helpers/completion-stream.ts";
+import { setDefaultModel } from "../../src/services/org-models.ts";
 import { activatePackage } from "../../src/services/space-packages.ts";
-import { scriptModel } from "./scripted-model.ts";
+import { createTestContext, memberContext, type TestContext } from "./auth.ts";
+import { truncateAll } from "./db.ts";
+import type { mcpRpc } from "./mcp.ts";
+import { ensurePersonalSpaceFor } from "./personal-space.ts";
+import { installRuntimeBoundSystemPackages } from "./runtime-bound-system-packages.ts";
+import { scriptedRuns, scriptModel, seedScriptedModel } from "./scripted-model.ts";
 import { seedAgent, seedPublishedVersion } from "./seed.ts";
+
+interface ActingSuite {
+  owner: TestContext;
+  /** An administrator of the organization, whose personal space holds the agents. */
+  person: TestContext;
+  personal: string;
+  team: string;
+}
+
+/** Registers the hooks of a suite; what it returns is made anew before each test. */
+export function actingSuite(): ActingSuite {
+  const suite = {} as ActingSuite;
+  let restoreSystemPackages: () => void;
+  scriptedRuns(() => restoreSystemPackages());
+  beforeEach(async () => {
+    await truncateAll();
+    restoreSystemPackages = await installRuntimeBoundSystemPackages();
+    const owner = await createTestContext({ orgSlug: "acting" });
+    await setDefaultModel(owner.orgId, await seedScriptedModel(owner.orgId));
+    const person = await memberContext(owner, "admin");
+    const { id: personal } = await ensurePersonalSpaceFor(owner.orgId, person.user.id);
+    Object.assign(suite, { owner, person, personal, team: owner.defaultSpaceId });
+  });
+  return suite;
+}
 
 export interface Turn {
   body: string;
@@ -76,4 +108,24 @@ export async function seedActingAgent(agent: {
   await seedPublishedVersion(id, "1.0.0");
   await activatePackage({ orgId: agent.orgId, spaceId: agent.homeSpaceId }, id);
   return id;
+}
+
+/** Launches `agentId` by `start_run` on the MCP endpoint, without waiting; returns the run's id. */
+export async function launchByMcp(
+  rpc: ReturnType<typeof mcpRpc>,
+  headers: Record<string, string>,
+  agentId: string,
+  spaceId: string,
+): Promise<string> {
+  const [scope, name] = agentId.split("/");
+  const { envelope } = await rpc(headers, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: {
+      name: "start_run",
+      arguments: { kind: "agent", scope, name, wait: 0, space_id: spaceId },
+    },
+  });
+  return (envelope.result!.structuredContent as { id: string }).id;
 }

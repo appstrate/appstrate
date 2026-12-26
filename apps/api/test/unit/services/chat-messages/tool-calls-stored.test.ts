@@ -7,16 +7,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { createTranscriptDriver, type ExtensionAPI } from "@appstrate/runner-pi";
+import { createTranscriptDriver } from "@appstrate/runner-pi";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { buildConversationHistory } from "./conversation-history.ts";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
-import { stubPlatformMcp } from "./pi-turn.ts";
-import { inertTurnSpaces } from "./turn-spaces.ts";
-import { MESSAGE, messageLargeResults } from "./turn-fixture.ts";
+import { platformToolsOf, stubPlatformMcp } from "./pi-turn.ts";
 
 const GMAIL = { kind: "integration", id: "@appstrate/gmail", display_name: "Gmail" } as const;
 const GITHUB = { kind: "integration", id: "@acme/github", display_name: "GitHub" } as const;
@@ -311,29 +308,15 @@ describe("a call_integration_tool call's outcome", () => {
       [{ name: "call_integration_tool", inputSchema: { type: "object" } }],
       (params) => OUTCOMES[String(params.arguments?.tool)]!.answer,
     );
-    const built = await buildPlatformMcpTools({
-      largeResults: messageLargeResults(),
-      ...mcp,
-      headers: {},
-      organization: inertTurnSpaces(),
-      fileDelivery: { image: false, pdf: false },
-      signal: new AbortController().signal,
-      turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, runId: MESSAGE },
-    });
-    type Executed = { name: string; execute: (id: string, params: unknown) => Promise<unknown> };
-    const registered: Executed[] = [];
-    const pi = {
-      registerTool: (tool: Executed) => registered.push(tool),
-    } as unknown as ExtensionAPI;
-    for (const factory of built.extensionFactories) factory(pi);
-    const tool = registered.find((candidate) => candidate.name === "call_integration_tool")!;
+    const built = await platformToolsOf<Record<string, unknown>>(mcp);
+    const tool = built.tool("call_integration_tool");
 
     // Each call executed by the chat's own tool, then reported as Pi reports it.
     const planned: PlannedCall[] = [];
     try {
       for (const [name, outcome] of Object.entries(OUTCOMES)) {
         const args = { tool: name, arguments: { requests: [{}, {}] } };
-        const result = (await tool.execute(name, args)) as Record<string, unknown>;
+        const result = await tool.execute(name, args);
         expect(result).toMatchObject(outcome.result);
         if (outcome.text) {
           expect((result.content as unknown[])[0]).toEqual({ type: "text", text: outcome.text });

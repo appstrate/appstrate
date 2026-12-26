@@ -18,39 +18,19 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
 import { toolResultFailed, unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
-import { MESSAGE, requestOf, messageLargeResults } from "./turn-fixture.ts";
+import { platformToolsOf } from "./pi-turn.ts";
+import { requestOf } from "./turn-fixture.ts";
 
 /** Nothing listens here — see the file header. */
 const ORIGIN = "http://127.0.0.1:1";
 const MCP_URL = `${ORIGIN}/api/mcp/o/org_1`;
 const RUN_ID = "run_seam_1";
-
-interface RegisteredTool {
-  name: string;
-  parameters: { properties?: Record<string, unknown> };
-  execute: (
-    toolCallId: string,
-    params: unknown,
-    signal?: AbortSignal,
-  ) => Promise<{ content: Array<{ type: "text"; text: string }> }>;
-}
-
-/** Capture what an extension factory registers, without a real Pi session. */
-function capturePi() {
-  const tools: RegisteredTool[] = [];
-  const pi = {
-    registerTool: (tool: RegisteredTool) => tools.push(tool),
-  } as unknown as ExtensionAPI;
-  return { pi, tools };
-}
 
 /**
  * One transport playing both servers the tool layer talks to: the platform MCP
@@ -133,12 +113,11 @@ function seamFetch(forwarded: string[] = []) {
 }
 
 /** One turn's tool layer over `transport`. */
-function buildTurn(
+const buildTurn = (
   transport: ReturnType<typeof seamFetch>,
-  extra?: Pick<Parameters<typeof buildPlatformMcpTools>[0], "inlineRunModel">,
-) {
-  return buildPlatformMcpTools({
-    largeResults: messageLargeResults(),
+  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel">,
+) =>
+  platformToolsOf({
     ...extra,
     url: MCP_URL,
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
@@ -150,12 +129,8 @@ function buildTurn(
         permissions: ["mcp:read", "mcp:invoke", "agents:run", "agents:write", "runs:read"],
       },
     ]),
-    fileDelivery: { image: false, pdf: false },
-    signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, runId: MESSAGE },
     fetch: transport.fetch,
   });
-}
 
 describe("buildPlatformMcpTools fetch seam", () => {
   it("routes the start_run launch AND poll through the injected fetch", async () => {
@@ -163,12 +138,10 @@ describe("buildPlatformMcpTools fetch seam", () => {
     const built = await buildTurn(transport);
 
     try {
-      const { pi, tools } = capturePi();
-      for (const factory of built.extensionFactories) factory(pi);
-      const startRun = tools.find((t) => t.name === "start_run");
+      const startRun = built.tool("start_run");
       expect(startRun).toBeDefined();
 
-      const result = await startRun!.execute("call_1", {
+      const result = await startRun.execute("call_1", {
         kind: "agent",
         scope: "@acme",
         name: "demo",
@@ -199,9 +172,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
     const built = await buildTurn(transport);
 
     try {
-      const { pi, tools } = capturePi();
-      for (const factory of built.extensionFactories) factory(pi);
-      const startRun = tools.find((t) => t.name === "start_run")!;
+      const startRun = built.tool("start_run");
       expect(Object.keys(startRun.parameters.properties ?? {})).toEqual([
         "kind",
         "wait",
@@ -235,9 +206,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
     const built = await buildTurn(seamFetch());
 
     try {
-      const { pi, tools } = capturePi();
-      for (const factory of built.extensionFactories) factory(pi);
-      const startRun = tools.find((t) => t.name === "start_run")!;
+      const startRun = built.tool("start_run");
       for (const refused of [{ kind: "agent" }, { kind: "agent", wait: -1 }]) {
         const result = await startRun.execute("call_1", {
           ...refused,
@@ -259,9 +228,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
     });
 
     try {
-      const { pi, tools } = capturePi();
-      for (const factory of built.extensionFactories) factory(pi);
-      const startRun = tools.find((t) => t.name === "start_run")!;
+      const startRun = built.tool("start_run");
 
       await startRun.execute("call_1", {
         kind: "inline",
@@ -293,9 +260,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
     const built = await buildTurn(transport);
 
     try {
-      const { pi, tools } = capturePi();
-      for (const factory of built.extensionFactories) factory(pi);
-      const invoke = tools.find((t) => t.name === "invoke_operation")!;
+      const invoke = built.tool("invoke_operation");
       await invoke.execute("call_1", { operation_id: "listAgents" });
 
       expect(transport.rpc).toEqual(["server/discover", "tools/list", "tools/call"]);
@@ -313,9 +278,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
     const built = await buildTurn(transport);
 
     try {
-      const { pi, tools } = capturePi();
-      for (const factory of built.extensionFactories) factory(pi);
-      const held = tools.find((t) => t.name === "held")!;
+      const held = built.tool("held");
       const stop = new AbortController();
       const call = held.execute("call_1", {}, stop.signal);
       while (transport.toolCalls.length === 0) await new Promise((r) => setTimeout(r, 1));

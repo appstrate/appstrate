@@ -2,15 +2,21 @@
 
 /** The composer's `/` menu, and the agent a message launches from it. */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { packages, runs } from "@appstrate/db/schema";
 import { chatCommandsSchema } from "@appstrate/shared-types/chat/commands";
-import { assistantOf, writeSkill } from "../../helpers/assistant.ts";
-import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
-import { chatOf, lastUserText, scriptChat, textOf, type ModelRequest } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { writeSkill } from "../../helpers/assistant.ts";
+import { memberContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  chatOf,
+  lastUserText,
+  seedChat,
+  textOf,
+  useChatScript,
+  type ModelRequest,
+} from "../../helpers/chat.ts";
+import { db } from "../../helpers/db.ts";
 import {
   seedPackage,
   seedPublishedVersion,
@@ -30,7 +36,7 @@ describe("the composer's commands", () => {
   let chat: ReturnType<typeof chatOf>;
   let beta: string;
   let requests: ModelRequest[];
-  let restore: () => void;
+  const script = useChatScript();
 
   async function agent(name: string, title: string, spaceId: string) {
     const id = `@acme/${name}`;
@@ -50,19 +56,16 @@ describe("the composer's commands", () => {
     expect(response.status).toBe(200);
     return chatCommandsSchema.parse(await response.json());
   };
+  const summarizer = async () =>
+    (await menu()).agents.find(({ packageId }) => packageId === "@acme/summarizer")!;
 
   beforeEach(async () => {
-    await truncateAll();
-    ctx = await createTestContext();
-    await assistantOf(ctx);
-    await seedScriptedModel(ctx.orgId);
+    ({ ctx, chat } = await seedChat());
     beta = (await seedSpace({ orgId: ctx.orgId, name: "Beta" })).id;
     await agent("summarizer", "Summarizer", ctx.defaultSpaceId);
     await agent("digest", "Digest", beta);
-    chat = chatOf(ctx);
-    ({ requests, restore } = scriptChat(() => "Lancé."));
+    ({ requests } = script(() => "Lancé."));
   });
-  afterEach(() => restore());
 
   it("are the skills and agents of every space the person acts in, or of one", async () => {
     const tone = await writeSkill(ctx, "tone", "Rhyme.");
@@ -99,8 +102,7 @@ describe("the composer's commands", () => {
   });
 
   it("launch an agent on the words typed with it, which the model reads as its instructions", async () => {
-    const { agents } = await menu();
-    const { name, title } = agents.find(({ packageId }) => packageId === "@acme/summarizer")!;
+    const { name, title } = await summarizer();
     const id = chat.newId();
     const typed = `:agent[${title}]{name=${name}} résume en suivant :skill[tone]{name=@acme/tone}`;
     await chat.say(id, "", message([text(typed), launch(name, title)]));
@@ -126,21 +128,18 @@ describe("the composer's commands", () => {
   });
 
   it("launch an agent alone, whose name is the conversation's until one is written", async () => {
-    restore();
-    ({ requests, restore } = scriptChat(
+    script(
       () => "Lancé.",
       () => new Response("down", { status: 500 }),
-    ));
-    const { agents } = await menu();
-    const { name, title } = agents.find(({ packageId }) => packageId === "@acme/summarizer")!;
+    );
+    const { name, title } = await summarizer();
     const id = chat.newId();
     await chat.say(id, "", message([launch(name, title)]));
     expect(await chat.session(id)).toMatchObject({ title: "Summarizer" });
   });
 
   it("refuse an agent that is not served, or a part they did not write, and store nothing", async () => {
-    const { agents } = await menu();
-    const { name, title } = agents.find(({ packageId }) => packageId === "@acme/summarizer")!;
+    const { name, title } = await summarizer();
     const refused: [unknown[], string][] = [
       [[text("go"), launch("run-ghost", "Ghost")], "is not an agent this conversation can launch"],
       [[text("x".repeat(70_000)), launch(name, title)], "a shorter one may fit"],

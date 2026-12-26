@@ -14,9 +14,6 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext } from "../../helpers/auth.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
-// By path, as `view-as.test.ts` does: the minting secret is process-local to
-// that file, and this is the module instance the chat module registered its
-// auth strategy from.
 import { turnPermissions } from "@appstrate/shared-types/chat/turn-permissions";
 import { messageHeaders } from "../../helpers/message-headers.ts";
 

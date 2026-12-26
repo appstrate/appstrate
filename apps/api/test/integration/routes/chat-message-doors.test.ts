@@ -465,6 +465,14 @@ describe("a message named by a door", () => {
     }),
   );
 
+  const authorIs = (presetRole: "runner" | "viewer") =>
+    db
+      .update(spaceMembers)
+      .set({ presetRole })
+      .where(
+        and(eq(spaceMembers.spaceId, ctx.defaultSpaceId), eq(spaceMembers.userId, author.user.id)),
+      );
+
   it("opens its stream to its author alone, with its snapshot", async () => {
     const message = await subjectOf(chatSessionId, "running");
     const open = (headers: Headers) =>
@@ -492,12 +500,7 @@ describe("a message named by a door", () => {
 
   it("serves its author what they wrote, to a role that does not read agents", async () => {
     const message = await subjectOf(chatSessionId);
-    await db
-      .update(spaceMembers)
-      .set({ presetRole: "runner" })
-      .where(
-        and(eq(spaceMembers.spaceId, ctx.defaultSpaceId), eq(spaceMembers.userId, author.user.id)),
-      );
+    await authorIs("runner");
     const res = await get(`/api/runs/${message.runId}/transcript`, authHeaders(author));
     const text = await res.text();
     expect(res.status, text).toBe(200);
@@ -512,12 +515,7 @@ describe("a message named by a door", () => {
     const read = async () =>
       (await get(`/api/runs/${message.runId}/transcript`, authHeaders(author))).text();
     expect(await read()).toContain("Be brief.");
-    await db
-      .update(spaceMembers)
-      .set({ presetRole: "runner" })
-      .where(
-        and(eq(spaceMembers.spaceId, ctx.defaultSpaceId), eq(spaceMembers.userId, author.user.id)),
-      );
+    await authorIs("runner");
     expect(await read()).not.toContain("Be brief.");
   });
 
@@ -531,12 +529,7 @@ describe("a message named by a door", () => {
     const agents = () => get("/api/agents", { ...headers, "X-Space-Id": spaceId });
     expect((await agents()).status).toBe(200);
     // Which reads the space's agents, and holds no conversation.
-    await db
-      .update(spaceMembers)
-      .set({ presetRole: "viewer" })
-      .where(
-        and(eq(spaceMembers.spaceId, ctx.defaultSpaceId), eq(spaceMembers.userId, author.user.id)),
-      );
+    await authorIs("viewer");
     expect((await get("/api/agents", authHeaders(author))).status).toBe(200);
     expect((await agents()).status).not.toBe(200);
   });

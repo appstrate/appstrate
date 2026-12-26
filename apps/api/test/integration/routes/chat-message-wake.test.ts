@@ -7,15 +7,13 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { chatSessions, organizationMembers, orgModels, runs, spaces } from "@appstrate/db/schema";
+import { organizationMembers, orgModels, runs, spaces } from "@appstrate/db/schema";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { CHAT_MAX_STEPS } from "@appstrate/core/chat-turn-metadata";
 import type { AppstrateModule } from "@appstrate/core/module";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { toPublicTranscriptEntry, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
-import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
-import { buildModuleInitContext } from "../../../src/lib/modules/registry.ts";
 import { stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import {
   _resetShutdownGateForTesting,
@@ -39,22 +37,30 @@ import {
 } from "../../../src/services/orchestrator/agent-runtime-readiness.ts";
 import { listServedEntries, NOTHING_WITHHELD } from "../../../src/services/state/transcript.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
   lastUserText,
+  noticesOf,
   platformTextOf,
-  scriptChat,
+  seedChat,
   textOf,
+  useChatScript,
   type ModelRequest,
 } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { db } from "../../helpers/db.ts";
+import {
+  END,
+  said,
+  seedConversation,
+  seedLaunchedRun,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { seedRun, seedSpace } from "../../helpers/seed.ts";
-import { getDiscoveredModules, restoreDiscoveredModules } from "../../helpers/test-modules.ts";
+import { seedSpace } from "../../helpers/seed.ts";
+import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
 type RunRow = typeof runs.$inferSelect;
 type ToldRun = { id: string };
@@ -68,13 +74,6 @@ const toldByMessages = (entries: readonly PublicTranscriptEntry[]) =>
   wakes(entries)
     .flatMap((entry) => ((entry.data.runs ?? []) as ToldRun[]).map((run) => run.id))
     .toSorted();
-
-const notices = (entries: readonly PublicTranscriptEntry[]) =>
-  entries.flatMap((entry) =>
-    entry.kind === "step" && entry.data.run_notice
-      ? [entry.data.run_notice as { runId: string; reason?: string }]
-      : [],
-  );
 
 /** The request of a message the platform opened. */
 const isWoken = (request: ModelRequest) =>
@@ -91,32 +90,18 @@ describe("the messages the platform opens", () => {
   let chat: ReturnType<typeof chatOf>;
   let id: string;
   let modelId: string;
-  let restore: () => void;
   let uninstall: () => void;
-
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    const scripted = scriptChat(...args);
-    restore = scripted.restore;
-    return scripted;
-  }
+  const script = useChatScript();
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
+    ({ ctx, chat, modelId } = await seedChat());
     // An inline agent is given Appstrate's tools.
     uninstall = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext();
-    chat = chatOf(ctx);
-    modelId = await seedScriptedModel(ctx.orgId);
     await defaultModel.setDefault(ctx.orgId, modelId);
     id = await answered();
     script(() => "D'accord.");
   });
-  afterEach(() => {
-    restore();
-    uninstall();
-  });
+  afterEach(() => uninstall());
 
   /**
    * A conversation whose one message is answered. Stored, not sent: the end of a sent one tells the
@@ -133,23 +118,14 @@ describe("the messages the platform opens", () => {
   const ref = (sessionId = id) => ({ orgId: ctx.orgId, sessionId });
 
   /** A run the conversation launched, still going. */
-  const launched = (overrides: Partial<Parameters<typeof seedRun>[0]> = {}) =>
-    seedRun({
-      packageId: null,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      status: "running",
-      originChatSessionId: id,
-      chatEndOwed: true,
-      ...overrides,
-    });
+  const launched = (overrides?: Parameters<typeof seedLaunchedRun>[2]) =>
+    seedLaunchedRun(ctx, id, overrides);
   const end = (runId: string, set: Partial<RunRow> = {}) =>
     db
       .update(runs)
       .set({ status: "success", completedAt: new Date(), ...set })
       .where(eq(runs.id, runId));
-  const ended = async (overrides: Partial<Parameters<typeof seedRun>[0]> = {}): Promise<string> =>
+  const ended = async (overrides: Parameters<typeof launched>[0] = {}): Promise<string> =>
     (await launched({ status: "success", completedAt: new Date(), ...overrides })).id;
 
   /** Whether the conversation is owed the end of a run: a message's end tells it, or posts its notice. */
@@ -265,7 +241,7 @@ describe("the messages the platform opens", () => {
       expect(requests).toHaveLength(1);
       const entries = await chat.transcript(id);
       expect(toldByMessages(entries)).toEqual(told.toSorted());
-      expect(notices(entries)).toEqual([]);
+      expect(noticesOf(entries)).toEqual([]);
     });
 
     it("are none in a conversation deleted since", async () => {
@@ -401,25 +377,9 @@ describe("the messages the platform opens", () => {
   });
 
   describe("around a message going on", () => {
-    /** A model that holds the first request that is not `woken`, until `open()`. */
-    function heldModel(woken = false) {
-      const gate = Promise.withResolvers<void>();
-      const entered = Promise.withResolvers<void>();
-      let held = false;
-      const scripted = script(async (request, signal) => {
-        if (!held && isWoken(request) === woken) {
-          held = true;
-          entered.resolve();
-          await Promise.race([gate.promise, hang(signal)]);
-        }
-        return "Fait.";
-      });
-      return { ...scripted, entered: entered.promise, open: () => gate.resolve() };
-    }
-
     it("wait for its end, and are then one for all the ends", async () => {
       const [a, b] = [await launched(), await launched()];
-      const { requests, entered, open } = heldModel();
+      const { requests, entered, open } = script.held();
       await chat.accepted(id, "et ensuite ?");
       await entered;
       await end(a.id);
@@ -437,15 +397,15 @@ describe("the messages the platform opens", () => {
 
     it("are not opened once a person stopped it: the notices alone", async () => {
       const run = await launched();
-      const { requests, entered } = heldModel();
+      const { requests, entered } = script.held();
       await chat.accepted(id, "et ensuite ?");
       await entered;
       await end(run.id);
       expect((await chat.request(`/sessions/${id}/stop`, "POST")).status).toBeLessThan(300);
       await settled();
       expect(requests).toHaveLength(1);
-      await waitUntil("the notice", async () => notices(await chat.transcript(id)).length === 1);
-      expect(notices(await chat.transcript(id))).toEqual([
+      await waitUntil("the notice", async () => noticesOf(await chat.transcript(id)).length === 1);
+      expect(noticesOf(await chat.transcript(id))).toEqual([
         expect.objectContaining({ runId: run.id }),
       ]);
       expect(wakes(await chat.transcript(id))).toEqual([]);
@@ -453,7 +413,7 @@ describe("the messages the platform opens", () => {
 
     it("refuse a message sent while they are answered, and stop like any other", async () => {
       await ended();
-      const { requests, entered } = heldModel(true);
+      const { requests, entered } = script.held("Fait.", isWoken);
       await wakeConversation(ref());
       await entered;
       const refused = await chat.send(id, "attends");
@@ -482,7 +442,7 @@ describe("the messages the platform opens", () => {
       expect(await sent()).toHaveLength(1);
       const entries = await chat.transcript(id);
       expect(toldByMessages(entries)).toEqual([runId]);
-      expect(notices(entries)).toEqual([]);
+      expect(noticesOf(entries)).toEqual([]);
       expect(requests).toHaveLength(2);
     });
   });
@@ -598,7 +558,7 @@ describe("the messages the platform opens", () => {
     expect(requests).toHaveLength(1);
     const entries = await chat.transcript(id);
     expect(toldByMessages(entries)).toEqual([runId]);
-    expect(notices(entries)).toEqual([]);
+    expect(noticesOf(entries)).toEqual([]);
   });
 
   it(`are ${MAX_OPENED_IN_A_ROW} in a row at most, until a person writes`, async () => {
@@ -619,7 +579,9 @@ describe("the messages the platform opens", () => {
     const last = await ended();
     await wake();
     expect(requests).toHaveLength(1);
-    expect(notices(await chat.transcript(id))).toMatchObject([{ runId: last, reason: "too_many" }]);
+    expect(noticesOf(await chat.transcript(id))).toMatchObject([
+      { runId: last, reason: "too_many" },
+    ]);
 
     await chat.say(id, "continue");
     const told = await ended();
@@ -656,7 +618,7 @@ describe("the messages the platform opens", () => {
         { limit: 50 },
         NOTHING_WITHHELD,
       );
-      const [notice, ...others] = notices(entries.map(toPublicTranscriptEntry));
+      const [notice, ...others] = noticesOf(entries.map(toPublicTranscriptEntry));
       expect(others).toEqual([]);
       expect(notice!.runId).toBe(runId);
       return notice!.reason;
@@ -691,13 +653,9 @@ describe("the messages the platform opens", () => {
             beforeUsage: async () => ({ code: "usage_limit", message: "no credit left", status }),
           },
         };
-        resetModules();
-        await loadModulesFromInstances([gate, ...getDiscoveredModules()], buildModuleInitContext());
-        try {
-          expect(await reasonAfter(session, runId)).toBe("usage_refused");
-        } finally {
-          await restoreDiscoveredModules();
-        }
+        await withModules([gate, ...getDiscoveredModules()], async () =>
+          expect(await reasonAfter(session, runId)).toBe("usage_refused"),
+        );
       });
     }
   });
@@ -747,7 +705,7 @@ describe("the messages the platform opens", () => {
       await ended();
       await wake();
       expect(requests).toEqual([]);
-      expect(notices(await chat.transcript(id))).toMatchObject([{ reason: "chat_not_allowed" }]);
+      expect(noticesOf(await chat.transcript(id))).toMatchObject([{ reason: "chat_not_allowed" }]);
     });
   });
 
@@ -779,7 +737,7 @@ describe("the messages the platform opens", () => {
         const runId = await ended();
         if (!refusing) fill();
         expect(await wakeConversation(ref(), refusing)).toBeDefined();
-        expect(notices(await chat.transcript(id))).toEqual([]);
+        expect(noticesOf(await chat.transcript(id))).toEqual([]);
         free();
         await sweepOwedConversations(later());
         await settled();
@@ -794,7 +752,7 @@ describe("the messages the platform opens", () => {
       const recent = await ended();
       fill();
       await wakeConversation(ref());
-      const [notice, ...others] = notices(await chat.transcript(id));
+      const [notice, ...others] = noticesOf(await chat.transcript(id));
       expect(others).toEqual([]);
       expect(notice!.runId).toBe(old);
       expect(notice!).not.toHaveProperty("reason");
@@ -802,7 +760,7 @@ describe("the messages the platform opens", () => {
       await wake();
       expect(requests).toHaveLength(1);
       const entries = await chat.transcript(id);
-      expect(notices(entries)).toHaveLength(1);
+      expect(noticesOf(entries)).toHaveLength(1);
       expect(toldByMessages(entries)).toEqual([recent]);
     });
 
@@ -826,7 +784,7 @@ describe("the messages the platform opens", () => {
       });
       expect(tried).toBe(1);
       const told = await Promise.all(
-        sessions.map(async (session) => notices(await chat.transcript(session)).length),
+        sessions.map(async (session) => noticesOf(await chat.transcript(session)).length),
       );
       expect(told).toEqual([1, 1, 0]);
     });
@@ -836,17 +794,13 @@ describe("the messages the platform opens", () => {
       const other = await answered();
       await ended();
       await ended({ originChatSessionId: other });
-      const gate = Promise.withResolvers<void>();
-      const { requests } = script(async (request) => {
-        if (isWoken(request)) await gate.promise;
-        return "Vu.";
-      });
+      const { requests, open } = script.held("Vu.", isWoken);
       await sweepOwedConversations(later());
       await waitUntil("the opened message", async () => requests.length === 1);
       const person = chat.newId();
       expect((await chat.say(person, "bonjour")).status).toBe("success");
       expect(requests.filter(isWoken)).toHaveLength(1);
-      gate.resolve();
+      open();
       await Promise.all([settled(), settled(other)]);
       await sweepOwedConversations(later());
       await Promise.all([settled(), settled(other)]);
@@ -1018,13 +972,8 @@ describe("the messages the platform opens", () => {
       const owner = await answered();
       const runId = await ended({ originChatSessionId: owner });
       expect(await reading(invoke("getRun", runId))).toEqual([]);
-      const [run] = await db
-        .select()
-        .from(runs)
-        .where(inArray(runs.id, [runId]));
+      const [run] = await db.select().from(runs).where(eq(runs.id, runId));
       expect(run!.chatEndOwed).toBe(true);
-      const [session] = await db.select().from(chatSessions).where(eq(chatSessions.id, owner));
-      expect(session).toBeDefined();
     });
   });
 });

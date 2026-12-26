@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The `ChatHost` and `ConversationScope` seams, faked for a render. */
+/** The `ChatHost` and `ConversationScope` seams, faked for a render, and a row of the list. */
 
 import type { ConversationScope } from "../src/ui/conversation-scope.ts";
 import type { ChatHost } from "../src/ui/runtime-context.ts";
+import type { SessionSummary } from "../src/ui/sessions.ts";
 
 /** A host granting everything, acting nowhere, keys echoed: `overrides` set what a test reads. */
 export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
@@ -51,6 +52,24 @@ export function conversationScope(overrides: Partial<ConversationScope> = {}): C
     pending: false,
     limitTo: () => {},
     lift: () => {},
+    ...overrides,
+  };
+}
+
+/** An idle, read conversation of `spc_a`, untitled: `overrides` set what a test reads. */
+export function sessionRow(overrides: Partial<SessionSummary> = {}): SessionSummary {
+  return {
+    id: "chs_1",
+    title: null,
+    generating: false,
+    active_runs: 0,
+    model_id: null,
+    generation: null,
+    unread: false,
+    updatedAt: "",
+    spaceId: "spc_a",
+    restricted: false,
+    space_ids: ["spc_a"],
     ...overrides,
   };
 }

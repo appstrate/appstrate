@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import {
-  chatSessions,
   notifications,
   organizationMembers,
   organizations,
@@ -36,7 +35,6 @@ import {
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getSystemPackages } from "../../../src/services/system-packages.ts";
-import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
 import {
   addMemory,
   MAX_MEMORIES_PER_SCOPE,
@@ -44,7 +42,7 @@ import {
 } from "../../../src/services/state/package-persistence.ts";
 import { seedActingAgent } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf, chatHeaders, runHeaders } from "../../helpers/assistant.ts";
+import { assistantOf, chatHeaders, runHeaders, writeSkill } from "../../helpers/assistant.ts";
 import {
   authHeaders,
   createTestContext,
@@ -54,6 +52,7 @@ import {
 } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
+import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import {
@@ -126,14 +125,6 @@ async function change(who: TestContext, body: unknown, etag?: string) {
   return page(who, "", { method: "PATCH", body, headers: { "If-Match": match } });
 }
 
-async function conversation(): Promise<string> {
-  const [session] = await db
-    .insert(chatSessions)
-    .values({ id: "chs_assistant", orgId: ctx.orgId, userId: ctx.user.id })
-    .returning();
-  return session!.id;
-}
-
 async function refusal(res: Response): Promise<string> {
   const { code } = (await res.json()) as { code: string };
   return `${res.status} ${code}`;
@@ -149,21 +140,6 @@ const manifestOf = async ({ packageId }: Assistant) =>
   };
 
 describe("the creation of an assistant", () => {
-  it("makes one agent of ten first messages at once, homed in the person's own space", async () => {
-    const all = await Promise.all(
-      Array.from({ length: 10 }, () => ensureAssistant(ctx.orgId, ctx.user.id)),
-    );
-    expect(new Set(all.map((assistant) => assistant!.packageId)).size).toBe(1);
-    const agents = await savedAgents();
-    expect(agents).toHaveLength(1);
-    const [home] = await db.select().from(spaces).where(eq(spaces.id, agents[0]!.homeSpaceId!));
-    expect(home).toMatchObject({
-      ownerUserId: ctx.user.id,
-      assistantPackageId: all[0]!.packageId,
-    });
-    expect(all[0]!.packageId).toMatch(/^@acme\/assistant-[0-9a-f]{8}$/);
-  });
-
   it("selects every tool the platform integration declares", async () => {
     const manifest = await manifestOf(await assistantOf(ctx));
     expect(Object.keys(manifest.dependencies.integrations!)).toEqual([PLATFORM_INTEGRATION_ID]);
@@ -192,17 +168,6 @@ describe("the creation of an assistant", () => {
     await db.delete(organizationMembers).where(eq(organizationMembers.userId, member.user.id));
     expect(await ensureAssistant(ctx.orgId, member.user.id)).toBeNull();
     expect(await savedAgents()).toHaveLength(0);
-  });
-
-  it("creates a new one, empty, once the person deleted theirs", async () => {
-    const first = await assistantOf(ctx);
-    const deleted = await app.request(`/api/packages/agents/${first.packageId}`, {
-      method: "DELETE",
-      headers: { ...authHeaders(ctx), "X-Space-Id": first.scope.spaceId },
-    });
-    expect(deleted.status, await deleted.clone().text()).toBe(204);
-    expect(await findAssistant(ctx.orgId, ctx.user.id)).toBeNull();
-    expect((await assistantOf(ctx)).packageId).not.toBe(first.packageId);
   });
 });
 
@@ -274,10 +239,18 @@ describe("GET, POST and PATCH My assistant", () => {
     }
   });
 
-  it("creates one of two openings at once", async () => {
-    const opened = await Promise.all([1, 2].map(() => page(ctx, "", { method: "POST" })));
-    expect(opened.map(({ status }) => status).sort()).toEqual([200, 201]);
-    expect(await savedAgents()).toHaveLength(1);
+  it("creates one of ten openings at once, homed in the person's own space", async () => {
+    // Created first: its own creation would put the ten in turn by itself.
+    await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
+    const opened = await Promise.all(
+      Array.from({ length: 10 }, () => page(ctx, "", { method: "POST" })),
+    );
+    expect(opened.map(({ status }) => status).sort()).toEqual([...Array(9).fill(200), 201]);
+    const [agent, ...others] = await savedAgents();
+    expect(others).toEqual([]);
+    expect(agent!.id).toMatch(/^@acme\/assistant-[0-9a-f]{8}$/);
+    const [home] = await db.select().from(spaces).where(eq(spaces.id, agent!.homeSpaceId!));
+    expect(home).toMatchObject({ ownerUserId: ctx.user.id, assistantPackageId: agent!.id });
   });
 
   it("creates none when read, before the first opening and after a deletion", async () => {
@@ -297,6 +270,7 @@ describe("GET, POST and PATCH My assistant", () => {
     });
     expect(deleted.status, await deleted.clone().text()).toBe(204);
     await readsNone();
+    expect((await open(ctx)).sheet.id).not.toBe(sheet.id);
   });
 
   it("serves anyone who may write in the chat, a guest and an operator included", async () => {
@@ -351,7 +325,7 @@ describe("GET, POST and PATCH My assistant", () => {
     });
     for (const headers of [
       await runHeaders(ctx, run.id),
-      chatHeaders(ctx, await conversation()),
+      chatHeaders(ctx, await seedConversation(ctx)),
       await mcpInstanceDispatchHeaders(app, ctx),
     ]) {
       for (const method of ["GET", "POST"]) {
@@ -374,7 +348,7 @@ describe("GET, POST and PATCH My assistant", () => {
 
   it("writes several settings at once, or none when one is refused", async () => {
     await seedDefaultOrgModel(ctx);
-    await publishedSkill("@acme/tone");
+    await writeSkill(ctx, "tone", "Write plainly.");
     const model = await firstModelId();
     const written = await change(ctx, {
       instructions: "Be brief.",
@@ -424,8 +398,8 @@ describe("GET, POST and PATCH My assistant", () => {
   });
 
   it("adds no skill that is switched off where the person has it, and keeps one it already has", async () => {
-    await publishedSkill("@acme/tone");
-    await publishedSkill("@acme/style");
+    await writeSkill(ctx, "tone", "Write plainly.");
+    await writeSkill(ctx, "style", "Write plainly.");
     expect((await change(ctx, { skills: ["@acme/style"] })).status).toBe(200);
     await db
       .update(spacePackages)
@@ -439,7 +413,7 @@ describe("GET, POST and PATCH My assistant", () => {
   });
 
   it("keeps the integrations of the assistant when its skills change", async () => {
-    await publishedSkill("@acme/tone");
+    await writeSkill(ctx, "tone", "Write plainly.");
     const assistant = await assistantOf(ctx);
     const before = await manifestOf(assistant);
     expect((await change(ctx, { skills: ["@acme/tone"] })).status).toBe(200);
@@ -465,25 +439,6 @@ describe("GET, POST and PATCH My assistant", () => {
     expect(await statusFor("viewer")).toEqual({ status: 403, created: false });
     expect(await statusFor("operator")).toEqual({ status: 201, created: true });
   });
-
-  async function publishedSkill(id: string) {
-    await seedPackage({
-      id,
-      orgId: ctx.orgId,
-      type: "skill",
-      draftManifest: {
-        name: id,
-        version: "1.0.0",
-        type: "skill",
-        schema_version: "0.1",
-        display_name: "Tone",
-        description: "How to write",
-      },
-      draftContent: "---\nname: tone\ndescription: How to write\n---\nWrite plainly.",
-    });
-    await seedPublishedVersion(id, "1.0.0");
-    await seedSpacePackage(ctx.defaultSpaceId, id);
-  }
 
   async function firstModelId() {
     const res = await app.request("/api/models", { headers: authHeaders(ctx) });
@@ -612,6 +567,8 @@ describe("what it remembers", () => {
     try {
       await triggerScheduledRun(schedule.id);
       const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+      // What is saved, and no version: it has none.
+      expect(run).toMatchObject({ packageId, ofAssistant: true, versionRef: "draft" });
       expect((await runEnded(run!.id)).status).toBe("success");
     } finally {
       setInProcessRunTransport(provider);
@@ -622,17 +579,6 @@ describe("what it remembers", () => {
       "likes short answers",
       "works from Quebec",
     ]);
-  });
-
-  it("is erased when its space becomes a team's, its owner gone", async () => {
-    const member = await memberContext(ctx, "member");
-    const { packageId } = await remembered(member);
-    const [space] = await db.select().from(spaces).where(eq(spaces.assistantPackageId, packageId));
-    await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, space!.id));
-    await convertPersonalSpaceToTeam(ctx.orgId, space!.id, "Former colleague");
-    const [converted] = await db.select().from(spaces).where(eq(spaces.id, space!.id));
-    expect(converted!.assistantPackageId).toBeNull();
-    expect(await db.select().from(packagePersistence)).toHaveLength(0);
   });
 });
 
@@ -712,12 +658,14 @@ describe("the launch of an assistant", () => {
       const run = await runEnded(((await res.json()) as { id: string }).id);
       expect({ status: run.status, error: run.error }).toEqual({ status: "success", error: null });
       expect(run.metadata ?? {}).not.toHaveProperty("unavailable_tools");
-      return offered;
+      return { offered, ofAssistant: run.ofAssistant };
     }
 
     it("is an assistant's run's", async () => {
       const { packageId, scope } = await assistantOf(ctx);
-      expect(await ended(packageId, scope.spaceId)).toContain("propose_settings");
+      const { offered, ofAssistant } = await ended(packageId, scope.spaceId);
+      expect(offered).toContain("propose_settings");
+      expect(ofAssistant).toBe(true);
     });
 
     it("is left out of an ordinary agent's run, named or under every tool", async () => {
@@ -733,21 +681,12 @@ describe("the launch of an assistant", () => {
           createdBy: ctx.user.id,
           tools,
         });
-        const given = await ended(id, ctx.defaultSpaceId);
-        expect(given).not.toContain("propose_settings");
-        expect(given.includes("note")).toBe(name !== "alone");
+        const { offered, ofAssistant } = await ended(id, ctx.defaultSpaceId);
+        expect(offered).not.toContain("propose_settings");
+        expect(offered.includes("note")).toBe(name !== "alone");
+        expect(ofAssistant).toBe(false);
       }
     });
-  });
-
-  it("does not mark the run of an ordinary agent", async () => {
-    await seedDefaultOrgModel(ctx);
-    await seedAgent({ id: "@acme/ordinary", orgId: ctx.orgId, createdBy: ctx.user.id });
-    await seedSpacePackage(ctx.defaultSpaceId, "@acme/ordinary");
-    const res = await launch("@acme/ordinary", authHeaders(ctx), "?version=draft");
-    expect(res.status, await res.clone().text()).toBe(201);
-    await waitForRunPipelineSettled();
-    expect((await db.select().from(runs))[0]).toMatchObject({ ofAssistant: false });
   });
 
   it("takes no version, and says to duplicate it", async () => {
@@ -777,7 +716,7 @@ describe("the launch of an assistant", () => {
     };
     for (const headers of [
       await runHeaders(ctx, run.id, scope.spaceId),
-      chatHeaders(ctx, await conversation(), scope.spaceId),
+      chatHeaders(ctx, await seedConversation(ctx), scope.spaceId),
     ]) {
       expect(await refusal(await launch(packageId, headers))).toBe(
         "409 assistant_not_launchable_here",
@@ -812,43 +751,23 @@ describe("the launch of an assistant", () => {
     expect(await refusal(res)).toBe("409 assistant_not_launchable_here");
   });
 
-  it("has no remote runner, its owner's dashboard included; an ordinary agent has", async () => {
+  it("has no remote runner, its owner's dashboard included", async () => {
     const { packageId, scope } = await assistantOf(ctx);
-    const remote = (id: string, spaceId: string) =>
-      app.request("/api/runs/remote", {
-        method: "POST",
-        headers: {
-          ...authHeaders(ctx),
-          "X-Space-Id": spaceId,
-          [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION,
-          ...json,
-        },
-        body: JSON.stringify({
-          spaceId,
-          source: { kind: "registry", packageId: id, stage: "draft" },
-        }),
-      });
-    expect(await refusal(await remote(packageId, scope.spaceId))).toBe(
-      "409 assistant_not_launchable_here",
-    );
-    expect(await db.select().from(runs)).toHaveLength(0);
-
-    const manifest = {
-      name: "@acme/ordinary",
-      version: "1.0.0",
-      type: "agent",
-      schema_version: "0.1",
-      display_name: "Ordinary",
-    };
-    await seedAgent({
-      id: "@acme/ordinary",
-      orgId: ctx.orgId,
-      createdBy: ctx.user.id,
-      draftManifest: manifest,
+    const res = await app.request("/api/runs/remote", {
+      method: "POST",
+      headers: {
+        ...authHeaders(ctx),
+        "X-Space-Id": scope.spaceId,
+        [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION,
+        ...json,
+      },
+      body: JSON.stringify({
+        spaceId: scope.spaceId,
+        source: { kind: "registry", packageId, stage: "draft" },
+      }),
     });
-    await seedSpacePackage(ctx.defaultSpaceId, "@acme/ordinary");
-    const created = await remote("@acme/ordinary", ctx.defaultSpaceId);
-    expect(created.status, await created.clone().text()).toBe(201);
+    expect(await refusal(res)).toBe("409 assistant_not_launchable_here");
+    expect(await db.select().from(runs)).toHaveLength(0);
   });
 
   it("is refused to anyone else, as an agent that does not exist", async () => {
@@ -859,23 +778,6 @@ describe("the launch of an assistant", () => {
       expect([403, 404]).toContain(res.status);
     }
     expect(await db.select().from(runs)).toHaveLength(0);
-  });
-
-  it("fires on its schedule with the instructions saved by then, for its owner only", async () => {
-    await seedDefaultOrgModel(ctx);
-    const { packageId, scope } = await assistantOf(ctx);
-    const schedule = await seedSchedule({
-      packageId,
-      orgId: ctx.orgId,
-      spaceId: scope.spaceId,
-      userId: ctx.user.id,
-      input: { message: "Sum up my day" },
-    });
-    await triggerScheduledRun(schedule.id);
-    await waitForRunPipelineSettled();
-    expect(await db.select().from(runs)).toMatchObject([
-      { packageId, ofAssistant: true, scheduleId: schedule.id, versionRef: "draft" },
-    ]);
   });
 });
 

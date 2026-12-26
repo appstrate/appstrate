@@ -28,6 +28,11 @@ interface Classification {
   readonly module?: string;
 }
 
+const OWN_ASSISTANT: Classification = {
+  category: "user-only",
+  reason: "requireDashboardSession; the assistant is found from the session, never named",
+};
+
 const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
   // public — pre-auth or protocol endpoints: no Appstrate bearer is consulted;
   // the credential is the token/code/cookie the request itself carries.
@@ -167,46 +172,16 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "user-only",
     reason: "Better Auth session only, scoped to session.user.id",
   },
-  getAssistant: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  openAssistant: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  updateAssistant: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  listAssistantMemories: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  updateAssistantMemory: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  deleteAssistantMemory: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  clearAssistantMemories: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  getAssistantProposal: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  acceptAssistantProposal: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
-  refuseAssistantProposal: {
-    category: "user-only",
-    reason: "requireDashboardSession; the assistant is found from the session, never named",
-  },
+  getAssistant: OWN_ASSISTANT,
+  openAssistant: OWN_ASSISTANT,
+  updateAssistant: OWN_ASSISTANT,
+  listAssistantMemories: OWN_ASSISTANT,
+  updateAssistantMemory: OWN_ASSISTANT,
+  deleteAssistantMemory: OWN_ASSISTANT,
+  clearAssistantMemories: OWN_ASSISTANT,
+  getAssistantProposal: OWN_ASSISTANT,
+  acceptAssistantProposal: OWN_ASSISTANT,
+  refuseAssistantProposal: OWN_ASSISTANT,
   createOrganization: { category: "user-only", reason: "isUserPrincipal" },
   deviceActivateApprove: {
     category: "user-only",

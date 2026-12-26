@@ -14,7 +14,6 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import type { ExtensionAPI } from "@appstrate/runner-pi";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { db } from "@appstrate/db/client";
 import { spaces } from "@appstrate/db/schema";
@@ -25,7 +24,6 @@ import {
   connectPlatformMcp,
   platformMcpAccess,
 } from "../../../../src/services/chat-messages/platform-connection.ts";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { reachOf, turnSpacesOf } from "../../../../src/services/chat-messages/reach.ts";
 import { buildRunTools } from "../../../../src/services/run-tools-mcp.ts";
 import { createTestContext, memberContext, type TestContext } from "../../../helpers/auth.ts";
@@ -33,7 +31,8 @@ import { truncateAll } from "../../../helpers/db.ts";
 import { ensurePersonalSpaceFor } from "../../../helpers/personal-space.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { seedSpace } from "../../../helpers/seed.ts";
-import { MESSAGE, messageLargeResults } from "../../../unit/services/chat-messages/turn-fixture.ts";
+import { platformToolsOf } from "../../../unit/services/chat-messages/pi-turn.ts";
+import { MESSAGE } from "../../../unit/services/chat-messages/turn-fixture.ts";
 
 await registerTestPlatformApp();
 
@@ -83,9 +82,8 @@ async function connectionOf({ ctx, viewAs, spaceId, without, injectedSkills }: C
 /** One message's handshake against the real server, uncached: key and what it learned. */
 async function handshake(caller: Caller) {
   const { reach, access } = await connectionOf(caller);
-  const built = await buildPlatformMcpTools({
+  const built = await platformToolsOf({
     ...access,
-    largeResults: messageLargeResults(),
     organization: turnSpacesOf(
       {
         orgId: caller.ctx.orgId,
@@ -95,21 +93,14 @@ async function handshake(caller: Caller) {
       },
       reach,
     ),
-    fileDelivery: { image: false, pdf: false },
-    signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, runId: MESSAGE },
   });
   try {
-    const tools: unknown[] = [];
-    const pi = {
-      registerTool: (tool: { name: string; description: string; parameters: unknown }) =>
-        tools.push([tool.name, tool.description, tool.parameters]),
-    } as unknown as ExtensionAPI;
-    for (const factory of built.extensionFactories) factory(pi);
     return {
       key: platformMcpSurfaceKey(access.url, reach.permissions, reach.spaces),
       instructions: built.instructions ?? "",
-      tools: JSON.stringify(tools),
+      tools: JSON.stringify(
+        built.tools.map(({ name, description, parameters }) => [name, description, parameters]),
+      ),
     };
   } finally {
     await built.close();

@@ -12,7 +12,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { zipSync } from "fflate";
 import { eq } from "drizzle-orm";
-import { chatSessions, packages, runs } from "@appstrate/db/schema";
+import { packages, runs } from "@appstrate/db/schema";
 import {
   buildBundleFromCatalog,
   extractRootFromAfps,
@@ -22,7 +22,13 @@ import { getPlatformOperations } from "../../../src/lib/platform-app.ts";
 import { internalDispatchHeader } from "../../../src/lib/internal-dispatch.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf, chatHeaders, runHeaders, storedAgent } from "../../helpers/assistant.ts";
+import {
+  assistantOf,
+  chatHeaders,
+  runHeaders,
+  storedAgent,
+  writeSkill,
+} from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   bearerApiKeyAuth,
@@ -32,6 +38,7 @@ import {
 import { db, truncateAll } from "../../helpers/db.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
+import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { seedApiKey, seedRun, seedSchedule, seedSpacePackage } from "../../helpers/seed.ts";
 import {
@@ -81,17 +88,7 @@ async function seedScene(): Promise<Scene> {
   );
 
   // Written by the person, in their own space, and loaded by their assistant.
-  const created = await app.request("/api/packages/skills", {
-    method: "POST",
-    headers: {
-      Cookie: ctx.cookie,
-      "X-Org-Id": ctx.orgId,
-      "X-Space-Id": spaceId,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ manifest: skillManifest(), content: SKILL_TEXT }),
-  });
-  if (created.status !== 201) throw new Error(await created.text());
+  await writeSkill(ctx, "tone", "Write plainly.", spaceId);
 
   const [agent] = await db.select().from(packages).where(eq(packages.id, packageId));
   const manifest = agent!.draftManifest as {
@@ -149,6 +146,8 @@ interface Write {
   query?: string;
   /** What the owner's dashboard gets: the lock lets it through, the ordinary rules answer. */
   owner: number;
+  /** The words of that refusal, where they are the assistant's own. */
+  code?: string;
   /** The headers a write takes beside its credential. */
   headers?: Record<string, string>;
 }
@@ -174,10 +173,22 @@ const AGENT_WRITES: Record<string, Write> = {
   createAgentVersion: { body: () => ({}), owner: 409 },
   restoreAgentVersion: { params: () => ({ version: "9.9.9" }), owner: 404, headers: ANY_VERSION },
   deleteAgentVersion: { params: () => ({ version: "9.9.9" }), owner: 404 },
-  movePackageHome: { body: ({ ctx }) => ({ home_space_id: ctx.defaultSpaceId }), owner: 409 },
-  sharePackage: { body: ({ ctx }) => ({ spaceId: ctx.defaultSpaceId }), owner: 409 },
+  movePackageHome: {
+    body: ({ ctx }) => ({ home_space_id: ctx.defaultSpaceId }),
+    owner: 409,
+    code: "assistant_not_shareable",
+  },
+  sharePackage: {
+    body: ({ ctx }) => ({ spaceId: ctx.defaultSpaceId }),
+    owner: 409,
+    code: "assistant_not_shareable",
+  },
   revokePackageShare: { params: ({ ctx }) => ({ spaceId: ctx.defaultSpaceId }), owner: 404 },
-  setPackageAccess: { body: () => ({ all_team_spaces: true, space_ids: [] }), owner: 409 },
+  setPackageAccess: {
+    body: () => ({ all_team_spaces: true, space_ids: [] }),
+    owner: 409,
+    code: "assistant_not_shareable",
+  },
   importPackage: {
     file: async (s) => ({ field: "file", name: "agent.afps", bytes: await archiveOf(s) }),
     query: "?force=true",
@@ -371,11 +382,7 @@ const dashboard = (s: Scene, ctx = s.ctx) => ({
 /** The credentials that act for the owner without them at the screen: all told the same thing. */
 const ACTING_FOR_THEM: Record<string, (s: Scene) => Promise<Record<string, string>>> = {
   "a message of the chat": async (s) => {
-    const [session] = await db
-      .insert(chatSessions)
-      .values({ id: "chs_lock", orgId: s.ctx.orgId, userId: s.ctx.user.id })
-      .returning();
-    return chatHeaders(s.ctx, session!.id, s.assistant.scope.spaceId);
+    return chatHeaders(s.ctx, await seedConversation(s.ctx), s.assistant.scope.spaceId);
   },
   "a run holding Appstrate's tools": async (s) => {
     const [run] = await db.select().from(runs).where(eq(runs.packageId, s.assistant.packageId));
@@ -453,59 +460,49 @@ describe("a person's assistant", () => {
     scene = await seedScene();
   });
 
+  /** Tries every one of `writes` as `credential`: what each is told, `target` left as it was. */
+  async function refusedTo(
+    credential: (s: Scene) => Promise<Record<string, string>>,
+    writes: Record<string, Write>,
+    target: string,
+  ): Promise<string[]> {
+    const headers = await credential(scene);
+    const before = await storedAgent(target);
+    const answers = await answersTo(writes, target, headers);
+    expect(await storedAgent(target)).toEqual(before);
+    return answers.filter((answer) => !answer.endsWith("403 assistant_dashboard_only"));
+  }
+
   for (const [door, credential] of Object.entries(ACTING_FOR_THEM)) {
     it(`is changed by no operation from ${door}`, async () => {
-      const headers = await credential(scene);
-      const { packageId } = scene.assistant;
-      const before = await storedAgent(packageId);
-      const answers = await answersTo(AGENT_WRITES, packageId, headers);
-      expect(answers.filter((answer) => !answer.endsWith("403 assistant_dashboard_only"))).toEqual(
+      expect(await refusedTo(credential, AGENT_WRITES, scene.assistant.packageId)).toEqual(
         REFUSED_EARLIER[door] ?? [],
       );
-      expect(await storedAgent(packageId)).toEqual(before);
     });
 
     it(`has no skill of theirs rewritten from ${door}`, async () => {
-      const headers = await credential(scene);
-      const before = await storedAgent(SKILL);
-      const answers = await answersTo(SKILL_WRITES, SKILL, headers);
-      expect(answers.filter((answer) => !answer.endsWith("403 assistant_dashboard_only"))).toEqual(
-        [],
-      );
-      expect(await storedAgent(SKILL)).toEqual(before);
+      expect(await refusedTo(credential, SKILL_WRITES, SKILL)).toEqual([]);
     });
   }
 
   for (const [door, credential] of Object.entries(OUTSIDE)) {
     it(`is changed by no operation from ${door}`, async () => {
-      const headers = await credential(scene);
-      const { packageId } = scene.assistant;
-      const before = await storedAgent(packageId);
-      const answers = await answersTo(AGENT_WRITES, packageId, headers);
+      const answers = await refusedTo(credential, AGENT_WRITES, scene.assistant.packageId);
       expect(answers.filter((answer) => !/ 4\d\d /.test(answer))).toEqual([]);
-      expect(await storedAgent(packageId)).toEqual(before);
     });
   }
 
   for (const [operationId, write] of Object.entries(AGENT_WRITES)) {
     it(`answers ${write.owner} to ${operationId} from its owner's dashboard`, async () => {
       const { packageId } = scene.assistant;
-      const answer = await perform(operationId, write, scene, packageId, dashboard(scene));
-      expect(answer).toMatchObject({ status: write.owner });
-      expect(answer.code).not.toBe("assistant_dashboard_only");
-    });
-  }
-
-  for (const operationId of ["movePackageHome", "sharePackage", "setPackageAccess"]) {
-    it(`goes in no other hands by ${operationId}, its owner told to duplicate it`, async () => {
-      const { packageId } = scene.assistant;
       const before = await storedAgent(packageId);
-      const write = AGENT_WRITES[operationId]!;
-      expect(await perform(operationId, write, scene, packageId, dashboard(scene))).toMatchObject({
-        status: 409,
-        code: "assistant_not_shareable",
+      const answer = await perform(operationId, write, scene, packageId, dashboard(scene));
+      expect(answer).toMatchObject({
+        status: write.owner,
+        ...(write.code && { code: write.code }),
       });
-      expect(await storedAgent(packageId)).toEqual(before);
+      expect(answer.code).not.toBe("assistant_dashboard_only");
+      if (write.owner >= 400) expect(await storedAgent(packageId)).toEqual(before);
     });
   }
 

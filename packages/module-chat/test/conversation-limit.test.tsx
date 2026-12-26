@@ -38,7 +38,7 @@ import {
 import { useSessions, useSessionDetail } from "../src/ui/use-sessions.ts";
 import { transportOf, transportOver } from "./fake-request.ts";
 import { DEFAULT_STORED_SKILLS } from "../src/ui/chat-skills.ts";
-import { conversationScope, testHost } from "./test-host.ts";
+import { conversationScope, sessionRow, testHost } from "./test-host.ts";
 
 /** The assistant-ui runtime the attach button reads. */
 function Runtime({ children }: { children: ReactNode }) {
@@ -106,19 +106,7 @@ describe("when the limit is on offer", () => {
 describe("changing the limit of an existing conversation", () => {
   function conversation(spaceId: string | null, touched: string[], restricted = false) {
     const qc = new QueryClient();
-    const row: SessionSummary = {
-      id: "chs_1",
-      title: "Title",
-      generating: false,
-      active_runs: 0,
-      model_id: null,
-      generation: null,
-      unread: false,
-      updatedAt: "",
-      spaceId,
-      restricted,
-      space_ids: touched,
-    };
+    const row = sessionRow({ title: "Title", spaceId, restricted, space_ids: touched });
     const detailKey = sessionQueryKey("org_1", row.id);
     const listKey = sessionsQueryKey("org_1", "spc_a");
     function seed(changes: Partial<SessionSummary>) {

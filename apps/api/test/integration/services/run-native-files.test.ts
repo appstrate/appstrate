@@ -5,27 +5,22 @@
  * the route, its loop in this process, each request read as the provider gets it.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { orgModels, transcriptEntries } from "@appstrate/db/schema";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
-import { runEnded, scriptModel } from "../../helpers/scripted-model.ts";
 import {
-  seedAgent,
-  seedOrgModel,
-  seedOrgModelProviderKey,
-  seedPublishedVersion,
-  seedUpload,
-} from "../../helpers/seed.ts";
+  PDF,
+  PNG,
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  setNativeModel,
+} from "../../helpers/scripted-model.ts";
+import { seedAgent, seedPublishedVersion, seedUpload } from "../../helpers/seed.ts";
 import {
   sentMessages,
   wireResponse,
@@ -33,12 +28,6 @@ import {
 } from "../../../../../packages/runner-pi/test/wire-answers.ts";
 
 const app = getTestApp();
-
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 
 /** The same file, told from another by what follows its end. */
 const marked = (file: Buffer, mark: string) => Buffer.concat([file, Buffer.from(mark)]);
@@ -76,13 +65,11 @@ describe("the images and PDFs of a run's input", () => {
   let ctx: TestContext;
   let agentId: string;
   let format: WireFormat;
-  let transport: ReturnType<typeof inProcessRunTransport>;
   let bodies: string[];
 
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "nativefiles" });
-    transport = inProcessRunTransport();
     agentId = `@${ctx.org.slug}/reader`;
     await seedAgent({
       id: agentId,
@@ -115,10 +102,7 @@ describe("the images and PDFs of a run's input", () => {
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
   });
 
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-  });
+  scriptedRuns();
 
   /** Runs on `used`, each request answered by `refuse` or else with a text. */
   async function serve(
@@ -133,17 +117,7 @@ describe("the images and PDFs of a run's input", () => {
   ) {
     format = used.format;
     bodies = [];
-    const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: used.provider });
-    const row = await seedOrgModel({
-      orgId: ctx.orgId,
-      configId: key.configId!,
-      modelId: used.model,
-      contextWindow: 200_000,
-      maxTokens: 8_000,
-      enabled: true,
-      input,
-    });
-    await setDefaultModel(ctx.orgId, row.id);
+    await setNativeModel(ctx.orgId, { providerId: used.provider, modelId: used.model, input });
     scriptModel(async (body) => {
       bodies.push(body);
       return refuse?.(body)

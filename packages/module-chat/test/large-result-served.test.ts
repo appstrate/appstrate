@@ -17,7 +17,11 @@ import {
 } from "../../../apps/api/test/helpers/auth.ts";
 import { chatOf } from "../../../apps/api/test/helpers/chat.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
-import { seedConversation, seedMessage } from "../../../apps/api/test/helpers/message-fixtures.ts";
+import {
+  said,
+  seedConversation,
+  seedMessage,
+} from "../../../apps/api/test/helpers/message-fixtures.ts";
 import {
   scriptProvider,
   seedScriptedModel,
@@ -52,12 +56,6 @@ const presentation: ToolPresentation = {
   subject: { kind: "integration", id: "@acme/crm", display_name: "CRM" },
 };
 
-const userText = (content: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "user",
-  parts: [{ type: "text", content }],
-});
-
 const assistantText = (content: string): TranscriptEntryBody => ({
   kind: "message",
   role: "assistant",
@@ -66,7 +64,7 @@ const assistantText = (content: string): TranscriptEntryBody => ({
 });
 
 const turn: TranscriptEntryBody[] = [
-  userText("lis le rapport"),
+  said("user", "lis le rapport"),
   {
     kind: "message",
     role: "assistant",
@@ -139,7 +137,7 @@ describe("a conversation holding a 300 KiB tool result", () => {
   it("leaves the texts around it whole, the model's and the person's", async () => {
     const asked = "q".repeat(200 * 1024);
     const answered = "a".repeat(200 * 1024);
-    const entries = [userText(asked), assistantText(answered)];
+    const entries = [said("user", asked), assistantText(answered)];
     await seedMessage(ctx, null, session, { entries: entries });
     for (const [user, assistant] of await served(entries.length)) {
       expect(user).toMatchObject({ parts: [{ type: "text", content: asked }] });

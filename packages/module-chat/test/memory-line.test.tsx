@@ -8,7 +8,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { platformToolName } from "@appstrate/core/integration";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { installPlainDocument } from "../../ui/test/plain-document.ts";
+import { elementsOf, installPlainDocument, propsOf } from "../../ui/test/plain-document.ts";
 import { CallBreakout } from "../src/ui/call-breakouts.tsx";
 import { memoryWriteOf } from "../src/ui/memory-write.ts";
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
@@ -68,12 +68,6 @@ describe("memoryWriteOf", () => {
   });
 });
 
-type Drawn = HTMLElement & Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
-const elementsOf = (at: HTMLElement): Drawn[] =>
-  [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
-    node.nodeType === 1 ? [node, ...elementsOf(node)] : [],
-  );
-
 /** Mounts `item` in the first of two replies when `last` is false, in the only one otherwise. */
 function mount(item: ToolCallItem, over: Partial<ChatHost> = {}, last = true, times = 1) {
   const at = container();
@@ -98,11 +92,7 @@ function mount(item: ToolCallItem, over: Partial<ChatHost> = {}, last = true, ti
     button: () => byTestId("memory-delete"),
     buttons: () => elementsOf(at).filter(({ tagName }) => tagName === "BUTTON").length,
     status: () => elementsOf(at).find((node) => node.attributes.get("tabindex") === "-1")!,
-    press: () => {
-      const button = byTestId("memory-delete")!;
-      const key = Object.keys(button).find((name) => name.startsWith("__reactProps$"))!;
-      return act(async () => (button[key] as { onClick: () => void }).onClick());
-    },
+    press: () => act(async () => propsOf(byTestId("memory-delete")!).onClick()),
   };
 }
 

@@ -33,6 +33,7 @@ import type { CatalogueSkill } from "../../../../src/services/chat-messages/skil
 import { MAX_DETAIL_SPACES } from "../../../../src/services/chat-messages/space-details.ts";
 import { readSurroundings } from "../../../../src/services/chat-messages/surroundings.ts";
 import { fullAgent, meBody } from "./me-context-body.ts";
+import { FACTS } from "./platform-facts.ts";
 import { reachableSpace } from "./reachable-space.ts";
 
 type ChatCallerClient = Awaited<ReturnType<OpenCaller>>;
@@ -52,17 +53,8 @@ function shownText(
   });
   const own = system.indexOf("\n\n## Your skills");
   const sections = platformSections({
-    author: {
-      user: { id: "u_1", name: "Ada", email: "" },
-      org: { id: "org_1", name: "Acme", slug: "acme" },
-      orgRole: "member",
-    },
-    conversation: { id: "chs_1", url: "https://app.example.com/chat/chs_1" },
-    restricted: false,
+    ...FACTS,
     permissions: [],
-    locale: "fr",
-    contextWindow: 200_000,
-    notes: [],
     skills,
     ...facts,
   });

@@ -8,12 +8,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import {
-  assistantProposals,
-  chatSessions,
-  packagePersistence,
-  spacePackages,
-} from "@appstrate/db/schema";
+import { assistantProposals, packagePersistence, spacePackages } from "@appstrate/db/schema";
 import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
 import { actorInsert, type Actor } from "../../../src/lib/actor.ts";
 import { MEMORY_TOOL_NAMES, withoutMemoryTools } from "../../../src/services/agent-memory.ts";
@@ -25,6 +20,7 @@ import {
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
+import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { seedAgent, seedRun, seedSpacePackage } from "../../helpers/seed.ts";
 
 const AGENT = "@acme/helper";
@@ -255,10 +251,7 @@ describe("`propose_settings`", () => {
   });
 
   it("stores a card for a message of a conversation, and changes nothing", async () => {
-    await db
-      .insert(chatSessions)
-      .values({ id: "chs_tools", orgId: ctx.orgId, userId: ctx.user.id });
-    const run = await assistantRun("chs_tools");
+    const run = await assistantRun(await seedConversation(ctx));
     const answer = await call(run, "propose_settings", change);
     expect(answer.failed, answer.text).toBe(false);
     const [stored] = await db.select().from(assistantProposals);
@@ -279,10 +272,7 @@ describe("`propose_settings`", () => {
   });
 
   it("gives the model the refusal of a change, in words it can act on", async () => {
-    await db
-      .insert(chatSessions)
-      .values({ id: "chs_tools", orgId: ctx.orgId, userId: ctx.user.id });
-    const answer = await call(await assistantRun("chs_tools"), "propose_settings", {
+    const answer = await call(await assistantRun(await seedConversation(ctx)), "propose_settings", {
       changes: [{ kind: "skill", action: "add", id: "@acme/none" }],
       reason: "They asked for it",
     });

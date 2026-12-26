@@ -36,7 +36,7 @@ import {
 } from "../../../src/services/assistant/proposals.ts";
 import { convertPersonalSpaceToTeam } from "../../../src/services/spaces.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf } from "../../helpers/assistant.ts";
+import { assistantOf, writeSkill } from "../../helpers/assistant.ts";
 import {
   createTestContext,
   memberContext,
@@ -54,16 +54,11 @@ import {
   apiIntegrationManifest,
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
-import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
+import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { seedDefaultOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import {
-  seedPackage,
-  seedPublishedVersion,
-  seedSchedule,
-  seedSpacePackage,
-} from "../../helpers/seed.ts";
+import { seedSchedule, seedSpacePackage } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { insertToolApprovals, snapshotTools, tool } from "../../helpers/tool-policy.ts";
 
@@ -106,22 +101,7 @@ beforeEach(async () => {
     { token: "t" },
     "sales@acme.test",
   );
-  await seedPackage({
-    id: SKILL,
-    orgId: ctx.orgId,
-    type: "skill",
-    draftManifest: {
-      name: SKILL,
-      version: "1.0.0",
-      type: "skill",
-      schema_version: "0.1",
-      display_name: "Tone",
-      description: "How to write",
-    },
-    draftContent: "---\nname: tone\ndescription: How to write\n---\nWrite plainly.",
-  });
-  await seedPublishedVersion(SKILL, "1.0.0");
-  await seedSpacePackage(spaceId, SKILL);
+  await writeSkill(ctx, "tone", "Write plainly.", spaceId);
   await seedDefaultOrgModel(ctx);
 });
 
@@ -138,6 +118,12 @@ const propose = (
     // As the tool reads the model's call.
     proposeSettingsSchema.parse({ changes, reason: "They asked for it" }),
   );
+
+/** No card is made of `changes`, for a reason that `words` tell. */
+async function expectRefused(changes: ChangeRequest[], words: RegExp, of = assistant) {
+  await expect(propose(changes, of)).rejects.toThrow(words);
+  expect(await db.select().from(assistantProposals)).toHaveLength(0);
+}
 
 function decide(id: string, answer: "accept" | "refuse" | "", who = ctx) {
   return app.request(`/api/orgs/${who.orgId}/assistant/proposals/${id}${answer && `/${answer}`}`, {
@@ -191,7 +177,7 @@ describe("the card", () => {
     expect(card.changes).toEqual([
       { kind: "instructions", before: before!, after: "Be brief." },
       { kind: "memory", before: true, after: false },
-      { kind: "skill", action: "add", id: SKILL, display_name: "Tone" },
+      { kind: "skill", action: "add", id: SKILL, display_name: "tone" },
     ]);
     // Nothing is written before the click.
     expect((await saved()).draftContent).toBe(before);
@@ -279,21 +265,16 @@ describe("the card", () => {
     ],
   };
   for (const [what, [changes, words]] of Object.entries(REFUSED)) {
-    it(`is not made for ${what}, and says why`, async () => {
-      const error = await propose(changes).catch((err: Error) => err);
-      expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toMatch(words);
-      expect(await db.select().from(assistantProposals)).toHaveLength(0);
-    });
+    it(`is not made for ${what}, and says why`, () => expectRefused(changes, words));
   }
 
   it("is not made of a writing tool under a read-only change", async () => {
     await seedHelpdesk();
     const asked = { kind: "integration", action: "set", id: HELPDESK } as const;
-    const error = await propose([{ ...asked, tools: ["list_tickets", "send_reply"] }]).catch(
-      (err: Error) => err,
+    await expectRefused(
+      [{ ...asked, tools: ["list_tickets", "send_reply"] }],
+      /can change something: send_reply/,
     );
-    expect((error as Error).message).toMatch(/can change something: send_reply/);
     const card = await propose([
       { ...asked, tools: ["list_tickets", "send_reply"], access: "write" },
     ]);
@@ -311,11 +292,11 @@ describe("the card", () => {
     const operator = await memberContext(ctx, "member");
     await personalRole("operator");
     const theirs = await assistantOf(operator);
-    const error = await propose([{ kind: "integration", action: "remove", id: CRM }], theirs).catch(
-      (err: Error) => err,
+    await expectRefused(
+      [{ kind: "integration", action: "remove", id: CRM }],
+      /role does not let them.*agents:write/,
+      theirs,
     );
-    expect((error as Error).message).toMatch(/role does not let them.*agents:write/);
-    expect(await db.select().from(assistantProposals)).toHaveLength(0);
   });
 });
 
@@ -546,10 +527,9 @@ describe("the click", () => {
 
   it("is closed to someone who left the organization", async () => {
     const card = await propose([{ kind: "memory", enabled: false }]);
-    const other = await memberContext(ctx, "owner");
-    expect(other.user.id).not.toBe(ctx.user.id);
+    await memberContext(ctx, "owner");
     await db.delete(organizationMembers).where(eq(organizationMembers.userId, ctx.user.id));
-    expect((await decide(card.id, "accept")).status).toBeGreaterThanOrEqual(403);
+    expect((await decide(card.id, "accept")).status).toBe(403);
     expect((await settings()).memoryEnabled).toBe(true);
   });
 });
@@ -613,12 +593,10 @@ describeRequiresPostgres("a click while the space is converted", () => {
         .where(eq(spacePackages.packageId, assistant.packageId))
         .for("share"),
     );
-    const clicking = decided(card.id, "accept");
-    clicking.catch(() => {});
+    const clicking = quiet(decided(card.id, "accept"));
     await waitsOn(placement.pid);
     await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, spaceId));
-    const converting = convertPersonalSpaceToTeam(ctx.orgId, spaceId, "Converted");
-    converting.catch(() => {});
+    const converting = quiet(convertPersonalSpaceToTeam(ctx.orgId, spaceId, "Converted"));
     await Bun.sleep(300);
     await placement.release();
     expect(await clicking).toMatchObject({ status: "applied" });

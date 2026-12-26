@@ -46,6 +46,7 @@ import { logger } from "../../../../src/lib/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { orgModel, type OrgModel } from "./pi-turn.ts";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import {
   parseMcpPost,
@@ -71,8 +72,6 @@ const LIVE_ORGANIZATION = inertTurnSpaces([
 ]);
 /** Distinct from the preset id, so a label defaulted to the id is caught. */
 const LIVE_MODEL_LABEL = "Live Preset (display)";
-
-type OrgModel = Parameters<typeof createPiProxyModelBinding>[0]["model"];
 
 interface Capture {
   /** Authorization header seen on each provider request. */
@@ -494,20 +493,6 @@ async function recordingWarnAndError<T>(act: () => Promise<T>) {
     warn.mockRestore();
     error.mockRestore();
   }
-}
-
-function orgModel(): OrgModel {
-  return {
-    id: "preset_live",
-    modelId: "upstream-model-must-stay-behind-proxy",
-    apiShape: "openai-completions",
-    pi_provider: "openai",
-    pi_dialect: null,
-    input: ["text"],
-    contextWindow: 128_000,
-    maxTokens: 4_096,
-    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
-  };
 }
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;

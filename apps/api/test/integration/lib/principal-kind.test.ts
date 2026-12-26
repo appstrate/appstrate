@@ -25,8 +25,6 @@ import {
 } from "../../helpers/auth.ts";
 import { seedApiKey, seedPackage, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
-// The minting secret is process-local to that file: importing it by path gets
-// the instance whose strategy the running app verifies against.
 import { messageHeaders } from "../../helpers/message-headers.ts";
 
 /** Org-level, and absent from a `member`'s role set — see `lib/permissions.ts`. */

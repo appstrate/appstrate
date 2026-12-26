@@ -6,7 +6,7 @@
  * message those ends open is `chat-message-wake.test.ts`.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files, packages, runs, transcriptEntries } from "@appstrate/db/schema";
@@ -18,12 +18,16 @@ import {
   untoldEnds,
 } from "../../../../src/services/chat-messages/owed-runs.ts";
 import { projectStartRunPayload } from "@appstrate/core/start-run-client";
-import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { appendTranscriptEntries } from "../../../../src/services/state/transcript.ts";
 import { createTestContext, type TestContext } from "../../../helpers/auth.ts";
-import { chatOf } from "../../../helpers/chat.ts";
+import { chatOf, noticesOf } from "../../../helpers/chat.ts";
 import { truncateAll } from "../../../helpers/db.ts";
-import { seedMessage } from "../../../helpers/message-fixtures.ts";
+import {
+  seedConversation,
+  seedLaunchedRun,
+  seedMessage,
+} from "../../../helpers/message-fixtures.ts";
+import { heldTransactions, quiet, waitsOn } from "../../../helpers/pg-locks.ts";
 import { seedPackage, seedRun } from "../../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../../helpers/tier.ts";
 
@@ -40,25 +44,15 @@ describe("runs owed to a conversation", () => {
     packageId = pkg.id;
   });
 
-  async function createSession() {
-    const id = `chs_${crypto.randomUUID().replace(/-/g, "")}`;
-    await db
-      .insert(chatSessions)
-      .values({ id, orgId: ctx.orgId, userId: ctx.user.id, title: null });
-    return id;
-  }
+  const createSession = () => seedConversation(ctx);
 
   const post = (sessionId: string, orgId = ctx.orgId) => postOwedNotices({ orgId, sessionId });
 
   async function createRun(chatSessionId: string | null, overrides: Partial<RunRow> = {}) {
-    const run = await seedRun({
+    const run = await seedLaunchedRun(ctx, chatSessionId, {
       packageId,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
       status: "success",
       completedAt: new Date(),
-      originChatSessionId: chatSessionId,
       chatEndOwed: chatSessionId !== null,
       ...overrides,
     });
@@ -87,19 +81,14 @@ describe("runs owed to a conversation", () => {
   }
 
   /** The notices the conversation holds, as the thread reads them. */
-  async function notices(sessionId: string): Promise<RunNotice[]> {
-    return (await chatOf(ctx).transcript(sessionId)).flatMap((entry) =>
-      entry.kind === "step" && entry.type === "turn_end" && entry.data.run_notice
-        ? [entry.data.run_notice as RunNotice]
-        : [],
-    );
-  }
+  const notices = async (sessionId: string) => noticesOf(await chatOf(ctx).transcript(sessionId));
 
   async function sessionRow(sessionId: string) {
     const [row] = await db
       .select({
         updatedAt: chatSessions.updatedAt,
         lastAnswerEntryId: chatSessions.lastAnswerEntryId,
+        lastReadEntryId: chatSessions.lastReadEntryId,
       })
       .from(chatSessions)
       .where(eq(chatSessions.id, sessionId))
@@ -118,9 +107,11 @@ describe("runs owed to a conversation", () => {
 
   it("says why no message could be opened, when there is a reason", async () => {
     const sessionId = await createSession();
-    const runId = await createRun(sessionId);
+    const runId = await createRun(sessionId, { status: "failed" });
     await postOwedNotices({ orgId: ctx.orgId, sessionId }, { reason: "no_model" });
-    expect(await notices(sessionId)).toMatchObject([{ runId, reason: "no_model" }]);
+    expect(await notices(sessionId)).toMatchObject([
+      { runId, reason: "no_model", status: "failed", files: [] },
+    ]);
   });
 
   it("detaches the relationship when its conversation is deleted", async () => {
@@ -159,34 +150,16 @@ describe("runs owed to a conversation", () => {
       .where(eq(transcriptEntries.chatSessionId, sessionId));
     expect(stored!.turnId).toBe(`run_notice_${runId}`);
 
-    // The conversation is now flagged unread, so the sidebar surfaces the delivery.
-    const [session] = await db
-      .select({
-        lastAnswerEntryId: chatSessions.lastAnswerEntryId,
-        lastReadEntryId: chatSessions.lastReadEntryId,
-      })
-      .from(chatSessions)
-      .where(eq(chatSessions.id, sessionId))
-      .limit(1);
-    expect(session!.lastAnswerEntryId).not.toBeNull();
-    expect(session!.lastReadEntryId).toBeNull();
-  });
-
-  it("does not double-post on a replayed terminal event", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(sessionId);
-    await publishFile(runId, "report.html");
-
-    expect(await post(sessionId)).toBe(1);
+    // Unread, so the sidebar surfaces the delivery.
     const before = await sessionRow(sessionId);
-    expect(await post(sessionId)).toBe(0);
-    expect(await post(sessionId)).toBe(0);
+    expect(before.lastAnswerEntryId).not.toBeNull();
+    expect(before.lastReadEntryId).toBeNull();
 
+    expect(await post(sessionId)).toBe(0);
+    expect(await post(sessionId)).toBe(0);
     expect(await notices(sessionId)).toHaveLength(1);
-    // …and the replay must not have touched the session either: `chat_sessions` is listed
-    // `desc(updatedAt)`, so a replay would lift the conversation to the top with nothing new.
-    const after = await sessionRow(sessionId);
-    expect(after.updatedAt).toEqual(before.updatedAt);
+    // The list sorts on `updatedAt`: touched, it would come first with nothing new.
+    expect((await sessionRow(sessionId)).updatedAt).toEqual(before.updatedAt);
   });
 
   it("holds a run for told once a call returned it ended, unless it is still owed", async () => {
@@ -217,14 +190,6 @@ describe("runs owed to a conversation", () => {
     ]);
     const untold = await untoldEnds(conversation, message.id);
     expect(untold.map(({ id }) => id).toSorted()).toEqual([listed, silent].toSorted());
-  });
-
-  it("tells a run that produced no file", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(sessionId, { status: "failed" });
-
-    expect(await post(sessionId)).toBe(1);
-    expect(await notices(sessionId)).toMatchObject([{ runId, status: "failed", files: [] }]);
   });
 
   it("owes nothing of a run still going, or that no conversation launched", async () => {
@@ -434,75 +399,39 @@ describe("runs owed to a conversation", () => {
   });
 
   describeRequiresPostgres("a notice against a message starting in the gap", () => {
-    /**
-     * The interleaving itself, driven from a second connection.
-     *
-     * The test transaction takes the session row's lock — standing in for the
-     * message that is about to claim it — and only THEN posts the notice, which waits for that
-     * lock. The message then starts inside that window and commits: the notice reads the head
-     * again once it holds the lock, and is refused.
-     */
-    it("cannot interleave a notice with a message that starts mid-write", async () => {
-      const sessionId = await createSession();
-      const runId = await createRun(sessionId);
-      await publishFile(runId, "report.html");
-      const message = await seedRun({
-        packageId: null,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        status: "running",
-        messageSessionId: sessionId,
+    const { holding, releaseAll } = heldTransactions();
+    afterEach(releaseAll);
+
+    // The message's transaction holds the conversation when the notice comes to it: the notice
+    // reads the head again once it has the lock.
+    for (const [outcome, starts] of [
+      ["is refused when the message starts", true],
+      ["is posted when none does", false],
+    ] as const) {
+      it(outcome, async () => {
+        const sessionId = await createSession();
+        await createRun(sessionId);
+        const { id: headRunId } = await seedRun({
+          packageId: null,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          status: "running",
+          messageSessionId: sessionId,
+        });
+        const conversation = eq(chatSessions.id, sessionId);
+        const message = await holding(
+          (tx) => tx.select().from(chatSessions).where(conversation).for("update"),
+          async (tx) => {
+            if (starts) await tx.update(chatSessions).set({ headRunId }).where(conversation);
+          },
+        );
+        const posting = quiet(post(sessionId));
+        await waitsOn(message.pid);
+        await message.release();
+        expect(await posting).toBe(starts ? 0 : 1);
+        expect(await notices(sessionId)).toHaveLength(starts ? 0 : 1);
       });
-
-      let pending: Promise<number> | undefined;
-      await db.transaction(async (tx) => {
-        await tx
-          .select({ id: chatSessions.id })
-          .from(chatSessions)
-          .where(eq(chatSessions.id, sessionId))
-          .limit(1)
-          .for("update");
-
-        pending = post(sessionId);
-        // Swallow here so a rejection during the window is not an unhandled
-        // rejection; the assertion below still sees it.
-        void pending.catch(() => {});
-        // Let it reach the lock.
-        await Bun.sleep(250);
-
-        // The message starts IN THE GAP — this is the whole point of the test.
-        await tx
-          .update(chatSessions)
-          .set({ headRunId: message.id })
-          .where(eq(chatSessions.id, sessionId));
-      });
-
-      expect(await pending).toBe(0);
-      expect(await notices(sessionId)).toHaveLength(0);
-    });
-
-    it("posts when no message claims the conversation in the window", async () => {
-      // Control for the same harness: identical interleaving, minus the message.
-      const sessionId = await createSession();
-      const runId = await createRun(sessionId);
-      await publishFile(runId, "report.html");
-
-      let pending: Promise<number> | undefined;
-      await db.transaction(async (tx) => {
-        await tx
-          .select({ id: chatSessions.id })
-          .from(chatSessions)
-          .where(eq(chatSessions.id, sessionId))
-          .limit(1)
-          .for("update");
-        pending = post(sessionId);
-        void pending.catch(() => {});
-        await Bun.sleep(250);
-      });
-
-      expect(await pending).toBe(1);
-      expect(await notices(sessionId)).toHaveLength(1);
-    });
+    }
   });
 });

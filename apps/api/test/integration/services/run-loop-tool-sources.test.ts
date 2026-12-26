@@ -80,6 +80,7 @@ import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
   startBreakingEventStreamRelay,
   startFakeMcpServer,
+  textOnly,
   UNREADABLE_TOOL_ANSWERS,
   type FakeMcpServer,
   type FakeMcpServerOptions,
@@ -203,15 +204,6 @@ const remoteSpec = (overrides: Partial<IntegrationSpawnSpec> = {}): IntegrationS
   hiddenTools: ["delete"],
   blockedTools: ["create"],
   ...overrides,
-});
-
-/** The texts of a result, whatever tool answered it. */
-const textOnly: OpenRunToolSourcesInput["finishResult"] = async (result) => ({
-  content: result.content.map((c) => ({
-    type: "text" as const,
-    text: (c as { text?: string }).text ?? "",
-  })),
-  details: undefined,
 });
 
 /** Opens the sources and registers their tools; returns them with what the caller was told. */

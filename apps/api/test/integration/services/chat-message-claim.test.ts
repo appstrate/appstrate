@@ -2,12 +2,11 @@
 
 /** One message at a time in a conversation: what taking its turn writes, and what a refusal leaves. */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { isEmbeddedDb } from "@appstrate/db/client";
 import { chatSessions, organizations, packages, runs } from "@appstrate/db/schema";
 import { ApiError } from "@appstrate/core/api-errors";
-import { prefixedId } from "@appstrate/db/ids";
 import {
   claimMessage,
   releaseMessage,
@@ -22,8 +21,8 @@ import { appendTranscriptEntries } from "../../../src/services/state/transcript.
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { seedConversation } from "../../helpers/message-fixtures.ts";
-import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
+import { messageClaim, seedConversation } from "../../helpers/message-fixtures.ts";
+import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 
 describe("taking a conversation's turn", () => {
@@ -38,28 +37,17 @@ describe("taking a conversation's turn", () => {
     chatSessionId = await seedConversation(ctx);
   });
 
+  const { holding, releaseAll } = heldTransactions();
+  afterEach(releaseAll);
+
   /** The conversation as a launch read it, answered up to `headRunId`. */
   const readAt = (headRunId: string | null) => ({
     spaceId: ctx.defaultSpaceId,
     restricted: false,
     headRunId,
   });
-  const message = ({ read = readAt(null), ...over }: Partial<MessageClaim> = {}): MessageClaim => ({
-    runId: prefixedId("run"),
-    scope: assistant.scope,
-    userId: ctx.user.id,
-    chatSessionId,
-    read,
-    previousRunId: read.headRunId,
-    entries: [],
-    packageId: assistant.packageId,
-    agentScope: null,
-    agentName: "My assistant",
-    model: { modelLabel: "Test", modelSource: "org", modelId: "m1", inferenceRoute: "proxy" },
-    ceiling: { permissions: null, spaceIds: null, chatSessionId },
-    choices: {},
-    ...over,
-  });
+  const message = ({ read = readAt(null), ...over }: Partial<MessageClaim> = {}) =>
+    messageClaim(assistant, { chatSessionId, read, ...over });
   const conversation = async () =>
     (await db.select().from(chatSessions).where(eq(chatSessions.id, chatSessionId)))[0]!;
   const messages = () => db.select().from(runs).where(eq(runs.messageSessionId, chatSessionId));
@@ -336,31 +324,29 @@ describe("taking a conversation's turn", () => {
   });
 
   it.skipIf(isEmbeddedDb)("waits for the message being claimed, then sees it", async () => {
-    let second!: Promise<Awaited<ReturnType<typeof claimMessage>>>;
     const winner = message();
-    await db.transaction(async (tx) => {
-      const pid = await backendPid(tx);
-      await tx
-        .select({ id: chatSessions.id })
-        .from(chatSessions)
-        .where(eq(chatSessions.id, chatSessionId))
-        .for("update");
-      second = claimMessage(message());
-      await waitsOn(pid);
-      await tx.insert(runs).values({
-        id: winner.runId,
-        orgId: ctx.orgId,
-        spaceId: assistant.scope.spaceId,
-        userId: ctx.user.id,
-        packageId: assistant.packageId,
-        status: "running",
-        messageSessionId: chatSessionId,
-      });
-      await tx
-        .update(chatSessions)
-        .set({ headRunId: winner.runId })
-        .where(eq(chatSessions.id, chatSessionId));
-    });
+    const claiming = await holding(
+      (tx) =>
+        tx.select().from(chatSessions).where(eq(chatSessions.id, chatSessionId)).for("update"),
+      async (tx) => {
+        await tx.insert(runs).values({
+          id: winner.runId,
+          orgId: ctx.orgId,
+          spaceId: assistant.scope.spaceId,
+          userId: ctx.user.id,
+          packageId: assistant.packageId,
+          status: "running",
+          messageSessionId: chatSessionId,
+        });
+        await tx
+          .update(chatSessions)
+          .set({ headRunId: winner.runId })
+          .where(eq(chatSessions.id, chatSessionId));
+      },
+    );
+    const second = quiet(claimMessage(message()));
+    await waitsOn(claiming.pid);
+    await claiming.release();
     expect(await second).toEqual({ claimed: false, reason: "in_flight" });
     expect(await messages()).toHaveLength(1);
   });

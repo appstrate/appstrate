@@ -11,8 +11,6 @@ import { describe, expect, it } from "bun:test";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { markRelayedResult } from "@appstrate/mcp-transport";
-import type { ExtensionAPI } from "@appstrate/runner-pi";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import { REDACTED_CONNECT_LINK } from "@appstrate/core/connect-offer";
 import {
   extractErrorMessage,
@@ -20,20 +18,15 @@ import {
   outcomePayloadOf,
   toolResultFailed,
 } from "@appstrate/ui/transcript/tool-result";
-import { stubPlatformMcp } from "./pi-turn.ts";
+import { platformToolsOf, stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { largeResultStore, MESSAGE, messageLargeResults } from "./turn-fixture.ts";
+import { largeResultStore, messageLargeResults } from "./turn-fixture.ts";
 
 interface ToolResult {
   content: Array<{ type: string; text?: string }>;
   isError?: boolean;
   connectOffers?: Array<{ connect_url: string }>;
   details?: unknown;
-}
-
-interface RegisteredTool {
-  name: string;
-  execute: (toolCallId: string, params: unknown, signal?: AbortSignal) => Promise<ToolResult>;
 }
 
 const ALICE = { orgId: "org_a", userId: "user_alice" };
@@ -76,25 +69,11 @@ async function turnTools(
     })),
     ({ name, arguments: args }) => answer(name, args),
   );
-  const built = await buildPlatformMcpTools({
-    url: stub.url,
-    fetch: stub.fetch,
-    headers: {},
+  return platformToolsOf<ToolResult>({
+    ...stub,
     organization: inertTurnSpaces([{ id: "spc_a", name: "A", role: "admin", permissions: [] }]),
-    fileDelivery: { image: false, pdf: false },
-    signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0, runId: MESSAGE },
     largeResults,
   });
-  const registered: RegisteredTool[] = [];
-  const pi = {
-    registerTool: (tool: RegisteredTool) => registered.push(tool),
-  } as unknown as ExtensionAPI;
-  for (const factory of built.extensionFactories) factory(pi);
-  return {
-    tool: (name: string) => registered.find((tool) => tool.name === name)!,
-    close: built.close,
-  };
 }
 
 /** One turn of `caller` whose `search` answers {@link LARGE}, its link already made. */

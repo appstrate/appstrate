@@ -5,29 +5,26 @@
  * under the conversation's own limits, and what it touches is recorded on the conversation.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, chatSessionSpaces, runs } from "@appstrate/db/schema";
 import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 import * as platformApp from "../../../src/lib/platform-app.ts";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
 import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
-import { seedActingAgent, serveScripts } from "../../helpers/acting-agent.ts";
+  actingSuite,
+  launchByMcp,
+  seedActingAgent,
+  serveScripts,
+} from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import type { TestContext } from "../../helpers/auth.ts";
 import { mcpRpc } from "../../helpers/mcp.ts";
-import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
-import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { seedSpace } from "../../helpers/seed.ts";
-import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { runEnded } from "../../helpers/scripted-model.ts";
 import { messageHeaders } from "../../helpers/message-headers.ts";
 
 const rpc = mcpRpc(getTestApp());
@@ -36,31 +33,17 @@ await registerTestPlatformApp();
 const ACTING = [...APPSTRATE_TOOL_NAMES].sort();
 
 describe("Appstrate's tools in a run its conversation launched", () => {
+  const acting = actingSuite();
   let owner: TestContext;
   let person: TestContext;
   let personal: string;
   let team: string;
-  let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
 
   beforeEach(async () => {
-    await truncateAll();
-    restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    owner = await createTestContext({ orgSlug: "acting" });
-    await setDefaultModel(owner.orgId, await seedScriptedModel(owner.orgId));
-    person = await memberContext(owner, "admin");
-    personal = (await ensurePersonalSpaceFor(owner.orgId, person.user.id)).id;
-    team = owner.defaultSpaceId;
-    transport = inProcessRunTransport();
+    ({ owner, person, personal, team } = acting);
     await db
       .insert(chatSessions)
       .values({ id: "chs_1", orgId: owner.orgId, userId: person.user.id, spaceId: personal });
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   const agent = (name: string, home = personal) =>
@@ -80,22 +63,7 @@ describe("Appstrate's tools in a run its conversation launched", () => {
       chatSessionId: "chs_1",
       ...turn,
     });
-    const { envelope } = await rpc(turnHeaders, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "start_run",
-        arguments: {
-          kind: "agent",
-          scope: "@acting",
-          name: "alice",
-          wait: 0,
-          space_id: personal,
-        },
-      },
-    });
-    const { id } = envelope.result!.structuredContent as { id: string };
+    const id = await launchByMcp(rpc, turnHeaders, "@acting/alice", personal);
     expect((await runEnded(id)).status).toBe("success");
     return (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
   }

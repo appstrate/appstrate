@@ -7,69 +7,45 @@
  * is scripted.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { asc, eq, getTableColumns, min } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
-import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
+import { beforeEach, describe, expect, it } from "bun:test";
+import type { chatSessions } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { runConversationsToRuns } from "../migration/0078-chat-conversations-to-runs.ts";
 import { defaultModel } from "../../apps/api/src/services/org-models.ts";
 import { wakeConversation } from "../../apps/api/src/services/chat-messages/wake.ts";
-import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
+import type { TestContext } from "../../apps/api/test/helpers/auth.ts";
 import {
   chatOf,
   platformTextOf,
-  scriptChat,
   textOf,
+  useChatScript,
   type ModelRequest,
 } from "../../apps/api/test/helpers/chat.ts";
-import { truncateAll } from "../../apps/api/test/helpers/db.ts";
-import { ensurePersonalSpaceFor } from "../../apps/api/test/helpers/personal-space.ts";
 import { waitUntil } from "../../apps/api/test/helpers/run-connection-fixtures.ts";
 import { seedScriptedModel } from "../../apps/api/test/helpers/scripted-model.ts";
-import { seedPackage, seedRun } from "../../apps/api/test/helpers/seed.ts";
-
-const AGENT = "@acme/triage";
-const MODEL = "scripted";
+import { seedRun } from "../../apps/api/test/helpers/seed.ts";
+import {
+  AGENT,
+  answered,
+  called,
+  messagesOf,
+  MODEL,
+  onlyAcme,
+  returned,
+  runOf,
+  said,
+  step,
+  storeConversation,
+  storeTurn,
+  user,
+} from "./former-conversations.ts";
 
 type Turn = { id?: string; entries: TranscriptEntryBody[] };
-
-const user = (...parts: Extract<TranscriptEntryBody, { role: "user" }>["parts"]) =>
-  ({ kind: "message", role: "user", parts }) satisfies TranscriptEntryBody;
-const said = (content: string) => user({ type: "text", content });
-const answered = (content: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "assistant",
-  parts: [{ type: "text", content }],
-  finish_reason: "stop",
-  model: MODEL,
-});
-const called = (id: string, name: string, args: Record<string, unknown>): TranscriptEntryBody => ({
-  kind: "message",
-  role: "assistant",
-  parts: [{ type: "tool_call", id, name, arguments: args }],
-  finish_reason: "tool_call",
-  model: MODEL,
-});
-const returned = (id: string, text: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "tool",
-  parts: [
-    {
-      type: "tool_call_response",
-      id,
-      response: { content: [{ type: "text", text }] },
-      is_error: false,
-    },
-  ],
-});
-const step = (type: string, data: Record<string, unknown>): TranscriptEntryBody =>
-  ({ kind: "step", type, level: "info", data }) as TranscriptEntryBody;
 
 let ctx: TestContext;
 let chat: ReturnType<typeof chatOf>;
 let modelId: string;
-let restore: () => void;
+const script = useChatScript();
 
 const ended = (finish_reason: string) =>
   step("turn_end", { finish_reason, model_id: modelId, model_label: MODEL });
@@ -79,47 +55,17 @@ async function former(
   turns: (ids: number[]) => Turn[],
   over: Partial<typeof chatSessions.$inferInsert> = {},
 ): Promise<string> {
-  const id = chat.newId();
-  await db.insert(chatSessions).values({
-    id,
-    orgId: ctx.orgId,
-    userId: ctx.user.id,
-    spaceId: ctx.defaultSpaceId,
-    title: "Factures",
-    turnChoices: { modelId, locale: "fr" },
-    ...over,
-  });
+  const choices = { modelId, locale: "fr" };
+  const id = await storeConversation(ctx, { title: "Factures", turnChoices: choices, ...over });
   const stored: number[] = [];
   for (let at = 0; at < turns(stored).length; at += 1) {
     // Built again for each turn: a later one names the entries of those before it.
-    const turn = turns(stored)[at]!;
-    const rows = await db
-      .insert(transcriptEntries)
-      .values(
-        turn.entries.map((entry) => ({
-          orgId: ctx.orgId,
-          chatSessionId: id,
-          turnId: turn.id ?? `trn_${Bun.hash(`${id} ${at}`).toString(16).padStart(32, "0")}`,
-          kind: entry.kind,
-          entry,
-        })),
-      )
-      .returning({ id: transcriptEntries.id });
-    stored.push(...rows.map((row) => row.id));
+    const { entries, id: turnId } = turns(stored)[at]!;
+    const after = Date.UTC(2026, 11, 1, 8, 0, stored.length);
+    stored.push(...(await storeTurn(ctx, id, entries, after, turnId)).ids);
   }
   return id;
 }
-
-/** In the order of their entries: two of them can start within one millisecond. */
-const messagesOf = (id: string) =>
-  db
-    .select(getTableColumns(runs))
-    .from(runs)
-    .innerJoin(transcriptEntries, eq(transcriptEntries.runId, runs.id))
-    .where(eq(runs.messageSessionId, id))
-    .groupBy(runs.id)
-    .orderBy(asc(min(transcriptEntries.id)));
-const runOf = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
 
 const convert = () => runConversationsToRuns({ apply: true, out: () => {} });
 
@@ -142,8 +88,7 @@ const sentTo = (request: ModelRequest | undefined) =>
 
 /** The history `id`'s next message starts from, then its own words after the platform's. */
 async function nextMessage(id: string, text: string) {
-  const { requests, restore: stop } = scriptChat(() => "Entendu.");
-  restore = stop;
+  const { requests } = script(() => "Entendu.");
   const run = await chat.say(id, text);
   expect(run).toMatchObject({ status: "success", messageSessionId: id, ofAssistant: true });
   expect(requests).toHaveLength(1);
@@ -153,21 +98,15 @@ async function nextMessage(id: string, text: string) {
   // A converted message holds nothing the platform told: the first one after it tells it all.
   expect(platformTextOf(requests[0]!)).toContain("Current date and time");
   expect(own.text.split("</appstrate_context>")[1]!.trim()).toBe(text);
-  stop();
   return { history: sent, run };
 }
 
 beforeEach(async () => {
-  restore = () => {};
-  await truncateAll();
-  ctx = await createTestContext({ orgSlug: "acme" });
-  await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
-  await seedPackage({ id: AGENT, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+  ctx = await onlyAcme();
   chat = chatOf(ctx);
   modelId = await seedScriptedModel(ctx.orgId, MODEL);
   await defaultModel.setDefault(ctx.orgId, modelId);
 });
-afterEach(() => restore());
 
 describe("a message sent in a converted conversation starts from what it held", () => {
   it("calls, an old result, a file, mentions, a launch, a stopped turn", async () => {
@@ -417,8 +356,7 @@ describe("a converted conversation is told the runs it was owed", () => {
     const [launching, last] = await messagesOf(id);
     expect((await runOf(owed.id)).originRunId).toBe(launching!.id);
 
-    const { requests, restore: stop } = scriptChat(() => "42 factures sont triées.");
-    restore = stop;
+    const { requests } = script(() => "42 factures sont triées.");
     expect(await wakeConversation({ orgId: ctx.orgId, sessionId: id })).toBeUndefined();
     const woken = await chat.ended(id);
     expect(woken).toMatchObject({

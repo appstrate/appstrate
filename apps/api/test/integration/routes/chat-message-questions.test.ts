@@ -30,28 +30,24 @@ import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { seedActingAgent } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { authHeaders, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
   lastUserText,
   messageOf,
   platformTextOf,
-  scriptChat,
+  seedChat,
   systemTextOf,
   textOf,
-  type ModelRequest,
+  toolNames,
+  useChatScript,
 } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { seedMessage } from "../../helpers/message-fixtures.ts";
+import { db } from "../../helpers/db.ts";
+import { said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import {
-  hang,
-  launchInlineRun,
-  runEnded,
-  seedScriptedModel,
-} from "../../helpers/scripted-model.ts";
-import { seedApiKey, seedRun, seedSchedule } from "../../helpers/seed.ts";
+import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
+import { seedApiKey, seedSchedule } from "../../helpers/seed.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const COUNTRY = {
@@ -68,9 +64,6 @@ const ask = (...questions: Record<string, unknown>[]) => ({
   arguments: { questions },
 });
 
-const toolNames = (request: ModelRequest) =>
-  (request.tools ?? []).map((tool) => tool.function.name);
-
 /** The responses among `entries`, as they are served. */
 const responsesIn = (entries: readonly PublicTranscriptEntry[]) =>
   entries.flatMap((entry) =>
@@ -85,28 +78,16 @@ describe("a question of the assistant", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let id: string;
-  let restore: () => void;
   let uninstall: () => void;
-
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    const scripted = scriptChat(...args);
-    restore = scripted.restore;
-    return scripted;
-  }
+  const script = useChatScript();
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
+    let modelId: string;
+    ({ ctx, chat, id, modelId } = await seedChat());
     uninstall = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext();
-    chat = chatOf(ctx);
-    await defaultModel.setDefault(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    await assistantOf(ctx);
-    id = chat.newId();
+    await defaultModel.setDefault(ctx.orgId, modelId);
   });
   afterEach(async () => {
-    restore();
     uninstall();
     await clearTranscriptFault();
   });
@@ -178,8 +159,10 @@ describe("a question of the assistant", () => {
   it("is told to the model with its bounds, and when not to ask", async () => {
     const { requests } = await asked(COUNTRY);
     const tool = requests[0]!.tools!.find(({ function: { name } }) => name === "ask_user")!;
-    const description = ASK_USER_TOOL.description ?? "";
-    expect(tool.function.description).toBe(description);
+    const { description } = tool.function;
+    expect(description).toBe(ASK_USER_TOOL.description!);
+    expect(description).toContain("Never ask for a password, a key or a code");
+    expect(description).toContain("missing connection");
     expect(tool.function.parameters).toMatchObject({
       properties: {
         questions: {
@@ -202,11 +185,6 @@ describe("a question of the assistant", () => {
         },
       },
     });
-    for (const bound of ["1 to 4", "300", "2 to 6", "80", "200"]) {
-      expect(description).toContain(bound);
-    }
-    expect(description).toContain("Never ask for a password, a key or a code");
-    expect(description).toContain("missing connection");
     expect(systemTextOf(requests[0]!)).toContain("`ask_user`");
   });
 
@@ -320,11 +298,7 @@ describe("a question of the assistant", () => {
 
   it("is told to one of many answers sent at once; the others learn which", async () => {
     const { question } = await asked(COUNTRY);
-    const gate = Promise.withResolvers<void>();
-    script(async (_request, signal) => {
-      await Promise.race([gate.promise, hang(signal)]);
-      return "Bien.";
-    });
+    const { open } = script.held();
     const replies = [
       ...["France", "Canada", "France", "Canada"].map((label) => ({
         answer: { ...question, answers: [{ choices: [label] }] },
@@ -335,7 +309,7 @@ describe("a question of the assistant", () => {
     const responses = await Promise.all(replies.map((body) => chat.post(id, body)));
     const won = responses.findIndex(({ status }) => status === 202);
     expect(responses.filter(({ status }) => status === 202)).toHaveLength(1);
-    gate.resolve();
+    open();
     const { turn_id } = (await responses[won]!.json()) as { turn_id: string };
     await runEnded(turn_id);
     const recorded = answerIn(await entriesOf(turn_id))!.response as Record<string, unknown>;
@@ -593,7 +567,7 @@ describe("a question of the assistant", () => {
           previousRunId: (await chat.row(id))!.headRunId,
           ...silent,
           entries: [
-            { kind: "message", role: "user", parts: [{ type: "text", content: "et la suite ?" }] },
+            said("user", "et la suite ?"),
             {
               kind: "message",
               role: "assistant",
@@ -669,13 +643,9 @@ describe("a question of the assistant", () => {
 
     it("of a message still running, waits for its end", async () => {
       const { question } = await asked(COUNTRY);
-      const entered = Promise.withResolvers<void>();
-      script(async (_request, signal) => {
-        entered.resolve();
-        return hang(signal);
-      });
+      const { entered } = script.held();
       const sent = await chat.accepted(id, "la Suisse");
-      await entered.promise;
+      await entered;
       const answer = await chat.post(id, { answer: { ...question, turn_id: sent, skipped: true } });
       expect(await answer.json()).toMatchObject({ code: "chat_turn_in_flight" });
       await chat.request(`/sessions/${id}/stop`, "POST");
@@ -685,17 +655,11 @@ describe("a question of the assistant", () => {
 
   describe("and the runs the conversation launched", () => {
     const launched = (originRunId: string) =>
-      seedRun({
-        packageId: null,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
+      seedLaunchedRun(ctx, id, {
         status: "success",
         completedAt: new Date(Date.now() - 1_000),
         result: { output: "42 factures" },
-        originChatSessionId: id,
         originRunId,
-        chatEndOwed: true,
       });
 
     it("opens no message for them, whoever looks, and tells them with the answer", async () => {

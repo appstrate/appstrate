@@ -15,8 +15,6 @@ import {
   runs,
   transcriptEntries,
 } from "@appstrate/db/schema";
-import { prefixedId } from "@appstrate/db/ids";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { authorNow } from "../../../src/services/chat-messages/author.ts";
@@ -35,12 +33,17 @@ import { getInFlightCount } from "../../../src/services/run-tracker.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { createTestContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
-import { chatOf, lastUserText, scriptChat, textOf } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
+import { orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
+import { chatOf, lastUserText, seedChat, textOf, useChatScript } from "../../helpers/chat.ts";
+import { db } from "../../helpers/db.ts";
+import {
+  messageClaim,
+  said,
+  seedLaunchedRun,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
-import { seedRun } from "../../helpers/seed.ts";
+import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const watchdog = () =>
@@ -50,28 +53,12 @@ describe("messages that race, stop or lose their process", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let id: string;
-  let restore: () => void;
-
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    const scripted = scriptChat(...args);
-    restore = scripted.restore;
-    return scripted;
-  }
+  const script = useChatScript();
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
-    ctx = await createTestContext();
-    chat = chatOf(ctx);
-    await seedScriptedModel(ctx.orgId);
-    await assistantOf(ctx);
-    id = chat.newId();
+    ({ ctx, chat, id } = await seedChat());
   });
-  afterEach(async () => {
-    restore();
-    await clearTranscriptFault();
-  });
+  afterEach(clearTranscriptFault);
 
   const messages = () => db.select().from(runs).where(eq(runs.messageSessionId, id));
   const kinds = async () =>
@@ -84,22 +71,30 @@ describe("messages that race, stop or lose their process", () => {
       .where(eq(runs.id, runId));
   const stop = () => chat.request(`/sessions/${id}/stop`, "POST");
 
-  /** A model that holds its first answer until `open()`. */
-  function heldModel() {
-    const gate = Promise.withResolvers<void>();
-    const entered = Promise.withResolvers<void>();
-    const scripted = script(async (_request, signal) => {
-      entered.resolve();
-      await Promise.race([gate.promise, hang(signal)]);
-      return "Fait.";
+  /** Launches a message of the platform, whose opening `prepare` comes before. */
+  async function launching(prepare: () => Promise<unknown>) {
+    const author = (await authorNow(ctx.orgId, ctx.user.id, undefined))!;
+    const reachable = author.reachable.map((space) => space.id);
+    return launchMessage({
+      author,
+      chatSessionId: id,
+      conversation: openSession(id, ctx.orgId, ctx.user.id, reachable),
+      choices: {},
+      model: {},
+      opening: async () => {
+        await prepare();
+        return {
+          entry: { kind: "step", type: "reprompt", level: "info", data: { text: "Suite." } },
+          toldRunIds: [],
+        };
+      },
     });
-    return { ...scripted, entered: entered.promise, open: () => gate.resolve() };
   }
 
   it("answers one of the messages sent at once, the others refused whole", async () => {
     for (const round of ["la première", "la suite"]) {
       const before = (await chat.row(id)) ? (await chat.transcript(id)).length : 0;
-      const { requests, open } = heldModel();
+      const { requests, open } = script.held();
       const responses = await Promise.all(
         Array.from({ length: 5 }, (_, i) => chat.send(id, `${round} ${i}`)),
       );
@@ -155,34 +150,17 @@ describe("messages that race, stop or lose their process", () => {
     it("reaches a message that has not stored its first entry", async () => {
       const { requests } = script(() => "Trop tard.");
       await chat.say(id, "bonjour");
-      const author = (await authorNow(ctx.orgId, ctx.user.id, undefined))!;
       const opening = Promise.withResolvers<void>();
       const holding = Promise.withResolvers<void>();
-      const launching = launchMessage({
-        author,
-        chatSessionId: id,
-        conversation: openSession(
-          id,
-          ctx.orgId,
-          ctx.user.id,
-          author.reachable.map((space) => space.id),
-        ),
-        choices: {},
-        model: {},
-        opening: async () => {
-          holding.resolve();
-          await opening.promise;
-          return {
-            entry: { kind: "step", type: "reprompt", level: "info", data: { text: "Suite." } },
-            toldRunIds: [],
-          };
-        },
+      const launch = launching(() => {
+        holding.resolve();
+        return opening.promise;
       });
       await holding.promise;
       expect(await chat.session(id)).toMatchObject({ generating: true });
       await stop();
       opening.resolve();
-      const launched = await launching;
+      const launched = await launch;
       if (!("started" in launched)) throw new Error("refused");
       await launched.started.ended;
       expect(await runEnded(launched.started.runId)).toMatchObject({ status: "cancelled" });
@@ -191,19 +169,12 @@ describe("messages that race, stop or lose their process", () => {
     });
 
     it("leaves going the agent the message launched", async () => {
-      const { entered } = heldModel();
+      const { entered } = script.held();
       await chat.accepted(id, "lance");
       await entered;
-      const agent = await seedRun({
-        packageId: null,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        status: "running",
+      const agent = await seedLaunchedRun(ctx, id, {
         lastHeartbeatAt: new Date(),
-        originChatSessionId: id,
         originRunId: (await chat.row(id))!.headRunId,
-        chatEndOwed: true,
       });
       await stop();
       expect(await chat.ended(id)).toMatchObject({ status: "cancelled" });
@@ -223,26 +194,12 @@ describe("messages that race, stop or lose their process", () => {
   describe("a process that dies", () => {
     /** A message whose process died as soon as it had claimed the conversation. */
     async function claimed(headRunId: string): Promise<string> {
-      const assistant = await assistantOf(ctx);
-      const runId = prefixedId("run");
-      expect(
-        await claimMessage({
-          runId,
-          scope: assistant.scope,
-          userId: ctx.user.id,
-          chatSessionId: id,
-          read: { spaceId: null, restricted: false, headRunId },
-          previousRunId: headRunId,
-          entries: [],
-          packageId: assistant.packageId,
-          agentScope: null,
-          agentName: null,
-          model: { modelSource: "org", modelLabel: "scripted" },
-          ceiling: { permissions: null, spaceIds: null, chatSessionId: id },
-          choices: {},
-        }),
-      ).toMatchObject({ claimed: true });
-      return runId;
+      const claim = messageClaim(await assistantOf(ctx), {
+        chatSessionId: id,
+        read: { spaceId: null, restricted: false, headRunId },
+      });
+      expect(await claimMessage(claim)).toEqual({ claimed: true });
+      return claim.runId;
     }
 
     it("before the first entry leaves a conversation the watchdog frees, with nothing in it", async () => {
@@ -267,35 +224,15 @@ describe("messages that race, stop or lose their process", () => {
     it("mid-message keeps what is stored, closes it once, and the conversation goes on", async () => {
       const { requests } = script(() => "Reprenons.");
       const first = await chat.say(id, "bonjour");
-      const dead = await seedRun({
-        packageId: null,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
+      const dead = await seedMessage(ctx, null, id, {
         status: "running",
-        messageSessionId: id,
         previousRunId: first.id,
-        messageChoices: {},
+        entries: [said("user", "compte"), said("assistant", "Un, deux")],
       });
-      const at = { orgId: ctx.orgId, runId: dead.id, chatSessionId: id, turnId: dead.id };
-      const stored: TranscriptEntryBody[] = [
-        { kind: "message", role: "user", parts: [{ type: "text", content: "compte" }] },
-        { kind: "message", role: "assistant", parts: [{ type: "text", content: "Un, deux" }] },
-      ];
-      await db
-        .insert(transcriptEntries)
-        .values(stored.map((entry) => ({ ...at, kind: entry.kind, entry })));
-      await db.update(chatSessions).set({ headRunId: dead.id }).where(eq(chatSessions.id, id));
       // The end of a run that message was opened on is owed until a message has told it.
-      const told = await seedRun({
-        packageId: null,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
+      const told = await seedLaunchedRun(ctx, id, {
         status: "success",
         completedAt: new Date(Date.now() - 60_000),
-        originChatSessionId: id,
-        chatEndOwed: true,
       });
       await sweepOwedConversations();
       expect(requests).toHaveLength(1);
@@ -334,14 +271,14 @@ describe("messages that race, stop or lose their process", () => {
         expect((await kinds()).slice(3)).toEqual(["turn_end"]);
         expect((await chat.transcript(id)).at(-1)).toMatchObject({
           turn_id: runId,
-          data: { finish_reason: "error", model_label: "scripted" },
+          data: { finish_reason: "error", model_label: "Test" },
         });
       });
     }
 
     it("is what the drain of the process waits for, as for any run it hosts", async () => {
       const before = getInFlightCount();
-      const { entered, open } = heldModel();
+      const { entered, open } = script.held();
       await chat.accepted(id, "bonjour");
       await entered;
       expect(getInFlightCount()).toBe(before + 1);
@@ -400,7 +337,7 @@ describe("messages that race, stop or lose their process", () => {
   });
 
   it("writes nothing more once its run was closed elsewhere", async () => {
-    const { entered, open } = heldModel();
+    const { entered, open } = script.held();
     const runId = await chat.accepted(id, "bonjour");
     await entered;
     await synthesiseFinalize(runId, { status: "failed", error: { message: "Lost" } });
@@ -413,7 +350,7 @@ describe("messages that race, stop or lose their process", () => {
   });
 
   it("deleted with its conversation, leaves no row, no seat and no answer", async () => {
-    const { requests, entered } = heldModel();
+    const { requests, entered } = script.held();
     const runId = await chat.accepted(id, "bonjour");
     await entered;
     expect((await chat.request(`/sessions/${id}`, "DELETE")).status).toBe(204);
@@ -427,31 +364,16 @@ describe("messages that race, stop or lose their process", () => {
   it("deleted with its conversation before its first entry, is refused as one sent too late", async () => {
     const { requests } = script(() => "Trop tard.");
     await chat.say(id, "bonjour");
-    const author = (await authorNow(ctx.orgId, ctx.user.id, undefined))!;
-    const reachable = author.reachable.map((space) => space.id);
-    const launching = launchMessage({
-      author,
-      chatSessionId: id,
-      conversation: openSession(id, ctx.orgId, ctx.user.id, reachable),
-      choices: {},
-      model: {},
-      opening: async () => {
-        await deleteConversation(ctx.orgId, id);
-        return {
-          entry: { kind: "step", type: "reprompt", level: "info", data: { text: "Suite." } },
-          toldRunIds: [],
-        };
-      },
-    });
+    const launch = launching(() => deleteConversation(ctx.orgId, id));
     // As one deleted before the turn was taken.
-    await expect(launching).rejects.toMatchObject({ status: 409, code: "chat_turn_scope_changed" });
+    await expect(launch).rejects.toMatchObject({ status: 409, code: "chat_turn_scope_changed" });
     expect(requests).toHaveLength(1);
     expect(await messages()).toEqual([]);
     expect(piChatConcurrencyStats().active).toBe(0);
   });
 
   it("ends without an error when its run is already gone", async () => {
-    const { entered, open } = heldModel();
+    const { entered, open } = script.held();
     const runId = await chat.accepted(id, "bonjour");
     await entered;
     // Another process deleted it: this one is not told to stop.

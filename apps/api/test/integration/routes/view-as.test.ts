@@ -43,11 +43,6 @@ import { initRealtime } from "../../../src/services/realtime.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { collectModulePermissions } from "../../../src/lib/modules/module-loader.ts";
 import { getDiscoveredModules } from "../../helpers/test-modules.ts";
-// Reaching into the chat module's source on purpose: this is the one carrier
-// whose whole claim is that the persona survives a hop with no header, and the
-// minting secret is process-local to that file. Importing it by path gets the
-// SAME module instance the discovered chat module registered its strategy from,
-// so the token this test mints is one the running app actually verifies.
 import { messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();

@@ -2,8 +2,7 @@
 
 /** What each write to the reader's assistant sends, and what a refusal of it does. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { act } from "react";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -14,8 +13,7 @@ const { toast } = await import("sonner");
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const { mountNode } = await import("../../test/mount-node.tsx");
+const { inAcme } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const {
   assistantKey,
@@ -43,13 +41,9 @@ let refusal: Error | null;
 let exists: boolean;
 let version: number;
 let reads: number;
-let unmount = () => {};
-const spies: { mockRestore: () => void }[] = [];
+const { mount, unmount, spies } = inAcme(container);
 let said: ReturnType<typeof spyOn>;
 
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
 beforeEach(() => {
   sent = [];
   refusal = null;
@@ -75,11 +69,6 @@ beforeEach(() => {
     ),
   );
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  for (const spy of spies.splice(0)) spy.mockRestore();
-});
 
 async function use<T>(hook: () => T) {
   let current!: T;
@@ -89,15 +78,8 @@ async function use<T>(hook: () => T) {
     return null;
   }
   const mine = testSpace("spc_me", ["chat:write", "chat:read", "mcp:read"]);
-  const drawn = await mountNode(
-    container(),
-    <Probe />,
-    [{ ...mine, personal: true }],
-    "/o/acme/s/all/assistant",
-  );
-  unmount = drawn.unmount;
-  await act(() => Bun.sleep(5));
-  return { ...drawn, settle: () => act(() => Bun.sleep(5)), current: () => current };
+  const spaces = [{ ...mine, personal: true }];
+  return { ...(await mount(<Probe />, spaces, "/o/acme/s/all/assistant")), current: () => current };
 }
 
 describe("who has no assistant yet", () => {

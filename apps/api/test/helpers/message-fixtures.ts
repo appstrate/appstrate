@@ -3,8 +3,11 @@
 /** The messages of a chat conversation: runs of its author, seeded as their launches leave them. */
 
 import { and, eq } from "drizzle-orm";
+import { prefixedId } from "@appstrate/db/ids";
 import { chatSessions, chatSessionSpaces } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { MessageClaim } from "../../src/services/chat-messages/claim.ts";
+import type { Assistant } from "../../src/services/assistant/assistant.ts";
 import { appendTranscriptEntries } from "../../src/services/state/transcript.ts";
 import type { TestContext } from "./auth.ts";
 import { db } from "./db.ts";
@@ -43,6 +46,23 @@ export const END: TranscriptEntryBody = {
 
 type RunOverrides = Partial<Parameters<typeof seedRun>[0]>;
 
+/** A run `chatSessionId` launched, still going, whose end the conversation is owed. */
+export const seedLaunchedRun = (
+  ctx: TestContext,
+  chatSessionId: string | null,
+  overrides: RunOverrides = {},
+) =>
+  seedRun({
+    packageId: null,
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    userId: ctx.user.id,
+    status: "running",
+    originChatSessionId: chatSessionId,
+    chatEndOwed: true,
+    ...overrides,
+  });
+
 /**
  * A message of `chatSessionId` answered by `packageId`, the conversation's last one. It runs in the
  * context's space so that a test tells the rule of messages from the reach of a personal space.
@@ -78,3 +98,28 @@ export async function seedMessage(
     .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, ctx.orgId)));
   return run;
 }
+
+/** What the launch of a message `assistant` answers claims, on the conversation as it read it. */
+export const messageClaim = (
+  { packageId, scope, userId }: Assistant,
+  {
+    chatSessionId,
+    read,
+    ...over
+  }: Pick<MessageClaim, "chatSessionId" | "read"> & Partial<MessageClaim>,
+): MessageClaim => ({
+  runId: prefixedId("run"),
+  scope,
+  userId,
+  chatSessionId,
+  read,
+  previousRunId: read.headRunId,
+  entries: [],
+  packageId,
+  agentScope: null,
+  agentName: "My assistant",
+  model: { modelLabel: "Test", modelSource: "org", modelId: "m1", inferenceRoute: "proxy" },
+  ceiling: { permissions: null, spaceIds: null, chatSessionId },
+  choices: {},
+  ...over,
+});

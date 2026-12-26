@@ -15,21 +15,12 @@ import { ChatConversationList } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache, type SessionSummary } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
-const base = {
-  unread: false,
-  generating: false,
-  active_runs: 0,
-  model_id: null,
-  generation: null,
-  updatedAt: "",
-  spaceId: null,
-  restricted: false,
-};
-const sessions: SessionSummary[] = [
-  { ...base, id: "chs_1", title: "In a space", space_ids: ["spc_a"] },
-  { ...base, id: "chs_2", title: "Across", space_ids: ["spc_a", "spc_b"] },
-  { ...base, id: "chs_3", title: "Fresh", space_ids: [] },
+const sessions = [
+  sessionRow({ id: "chs_1", spaceId: null, space_ids: ["spc_a"] }),
+  sessionRow({ id: "chs_2", spaceId: null, space_ids: ["spc_a", "spc_b"] }),
+  sessionRow({ id: "chs_3", spaceId: null, space_ids: [] }),
 ];
 
 /** The list under `filter` (`null`: « Tous les espaces »), seeded with `rows`, for a writer or a reader. */
@@ -82,13 +73,8 @@ describe("a conversation row's status", () => {
   it("counts the agents that go once no turn does, beside an unread reply", () => {
     expect(status({})).toEqual([]);
     expect(status({ active_runs: 3 })).toEqual(["3"]);
-    expect(status({ active_runs: 3, model_id: null, generation: null, unread: true })).toEqual([
-      "unread",
-      "3",
-    ]);
-    expect(status({ active_runs: 3, model_id: null, generation: null, generating: true })).toEqual([
-      "generating",
-    ]);
+    expect(status({ active_runs: 3, unread: true })).toEqual(["unread", "3"]);
+    expect(status({ active_runs: 3, generating: true })).toEqual(["generating"]);
   });
 });
 

@@ -85,11 +85,7 @@ describe("llm-proxy route table", () => {
   });
 
   it("normalises a trailing slash on the origin", () => {
-    // The doc says "no trailing slash" but the function did not enforce it, and
-    // only one of the two callers trimmed: the CLI did, the chat
-    // passed an operator-set value straight through. A
-    // precondition documented in three places and honoured in two is a bug
-    // waiting on whoever sets the variable with a slash.
+    // The function trims it: an operator may set the variable with a slash.
     for (const shape of SHAPES) {
       expect(targetOf(shape, `${ORIGIN}/`)).toEqual(targetOf(shape));
     }

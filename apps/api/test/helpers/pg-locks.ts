@@ -16,6 +16,12 @@ export async function backendPid(tx: Pick<typeof db, "execute">): Promise<number
   return toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid;
 }
 
+/** `write`, for the test to read once the lock is released: refused before that, it is no crash. */
+export function quiet<T>(write: Promise<T>): Promise<T> {
+  write.catch(() => {});
+  return write;
+}
+
 /** Resolves once `waiters` other backends wait on `blockerPid` for a lock; throws after 5 s. */
 export async function waitsOn(blockerPid: number, waiters = 1): Promise<void> {
   const deadline = Date.now() + 5000;

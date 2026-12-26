@@ -5,62 +5,36 @@
  * transcript keeps them: the loop runs in this process, each request read as the provider gets it.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { createFileFromStream } from "../../../src/services/files.ts";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
-import { seedActingAgent } from "../../helpers/acting-agent.ts";
+import { actingSuite, seedActingAgent } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
+import { authHeaders, type TestContext } from "../../helpers/auth.ts";
+import { db } from "../../helpers/db.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { runEnded, scriptModel } from "../../helpers/scripted-model.ts";
-import { seedOrgModel, seedOrgModelProviderKey } from "../../helpers/seed.ts";
+import { PDF, PNG, runEnded, scriptModel, setNativeModel } from "../../helpers/scripted-model.ts";
 import { wireResponse } from "../../../../../packages/runner-pi/test/wire-answers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
 
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
-
 describe("the files a run reads in Appstrate", () => {
+  const acting = actingSuite();
   let ctx: TestContext;
   let personal: string;
   let agentId: string;
-  let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
   let bodies: string[];
 
   beforeEach(async () => {
-    await truncateAll();
-    restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext({ orgSlug: "acting" });
-    personal = (await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id)).id;
-    transport = inProcessRunTransport();
+    ({ person: ctx, personal } = acting);
     agentId = await seedActingAgent({
       id: "@acting/alice",
       orgId: ctx.orgId,
       homeSpaceId: personal,
       createdBy: ctx.user.id,
     });
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   /** A file another run of the person published in their team's space. */
@@ -80,17 +54,8 @@ describe("the files a run reads in Appstrate", () => {
   /** The run's first turn reads `uris`, each in a call of its own; every other one is a text. */
   async function serve(uris: string[], input: ("text" | "image")[] = ["text", "image"]) {
     bodies = [];
-    const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "anthropic" });
-    const model = await seedOrgModel({
-      orgId: ctx.orgId,
-      configId: key.configId!,
-      modelId: "claude-sonnet-5-5",
-      contextWindow: 200_000,
-      maxTokens: 8_000,
-      enabled: true,
-      input,
-    });
-    await setDefaultModel(ctx.orgId, model.id);
+    const model = { providerId: "anthropic", modelId: "claude-sonnet-5-5", input };
+    await setNativeModel(ctx.orgId, model);
     scriptModel(async (body) => {
       bodies.push(body);
       const { tools } = JSON.parse(body) as { tools: { name: string }[] };

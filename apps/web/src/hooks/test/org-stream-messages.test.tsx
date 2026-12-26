@@ -2,7 +2,7 @@
 
 /** The organization stream mounted for real: what a conversation's frame reads again. */
 
-import { afterAll, beforeAll, expect, it, spyOn } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
@@ -11,14 +11,11 @@ const container = installPlainDocument();
 installSpaStorage({ __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] } });
 
 const { paginatedRunsKeys } = await import("../../lib/query-keys.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const { mountNode } = await import("../../test/mount-node.tsx");
+const { inAcme, mountNode } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { useGlobalRunSync } = await import("../use-global-run-sync.ts");
 
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
+inAcme(container);
 
 function Sync() {
   useGlobalRunSync();

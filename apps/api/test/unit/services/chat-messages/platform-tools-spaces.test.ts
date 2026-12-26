@@ -15,7 +15,6 @@ import {
   createTranscriptDriver,
   loadPiCodingAgentSdk,
   type Api,
-  type ExtensionAPI,
   type HistoryModel,
 } from "@appstrate/runner-pi";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
@@ -25,14 +24,13 @@ import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/co
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { platformMcpUrl } from "../../../../src/services/chat-messages/platform-connection.ts";
-import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { buildConversationHistory } from "./conversation-history.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
-import { MESSAGE, requestOf, messageLargeResults } from "./turn-fixture.ts";
+import { platformToolsOf } from "./pi-turn.ts";
+import { requestOf } from "./turn-fixture.ts";
 
-/** Nothing listens here: a hop that escapes the injected fetch throws. */
 const RUN_ID = "run_org_1";
 const SPACES = [
   {
@@ -61,21 +59,6 @@ const SPACES = [
  */
 const REFUSED = /appfile:\/\/file_\w*(private|nowhere)/;
 const PLATFORM_REFUSAL = { code: "not_found", error: "File not found" };
-
-interface RegisteredTool {
-  name: string;
-  description?: string;
-  parameters?: unknown;
-  execute: (
-    toolCallId: string,
-    params: unknown,
-    signal?: AbortSignal,
-  ) => Promise<{
-    content: Array<{ type: "text"; text: string }>;
-    actedSpaceIds?: readonly string[];
-    terminate?: boolean;
-  }>;
-}
 
 /** Everything the transport saw, in order, with the touches interleaved. */
 function transcript(searchKinds?: string[]) {
@@ -254,27 +237,18 @@ async function tools(
   scope: Partial<Pick<TurnSpaces, "originSpaceId" | "spaces">> = {},
   skillDrafts?: boolean,
 ) {
-  const built = await buildPlatformMcpTools({
-    largeResults: messageLargeResults(),
+  const built = await platformToolsOf<{
+    content: Array<{ type: "text"; text: string }>;
+    actedSpaceIds?: readonly string[];
+    terminate?: boolean;
+  }>({
     url: platformMcpUrl("org_1"),
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
     organization: { ...organizationOf(transport, failingTouch), ...scope },
-    fileDelivery: { image: false, pdf: false },
-    signal: new AbortController().signal,
-    turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, runId: MESSAGE },
     fetch: transport.fetch,
     ...(skillDrafts !== undefined ? { skillDrafts } : {}),
   });
-  const registered: RegisteredTool[] = [];
-  const pi = {
-    registerTool: (tool: RegisteredTool) => registered.push(tool),
-  } as unknown as ExtensionAPI;
-  for (const factory of built.extensionFactories) factory(pi);
-  return {
-    built,
-    names: registered.map((tool) => tool.name),
-    tool: (name: string) => registered.find((tool) => tool.name === name)!,
-  };
+  return { built, names: built.tools.map((tool) => tool.name), tool: built.tool };
 }
 
 const text = (result: { content: Array<{ text: string }> }) => result.content[0]!.text;

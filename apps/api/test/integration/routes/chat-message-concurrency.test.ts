@@ -14,47 +14,28 @@ import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { piChatConcurrencyStats } from "../../../src/services/chat-messages/seats.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { createTestContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
-import { chatOf, messageOf, scriptChat, textOf, type ModelRequest } from "../../helpers/chat.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
+import { chatOf, messageOf, seedChat, useChatScript, wordsOf } from "../../helpers/chat.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { runEnded } from "../../helpers/scripted-model.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
-
-const wordsOf = (message: ModelRequest["messages"][number]) =>
-  textOf(message).replace(/^[\s\S]*<\/appstrate_context>\s*/, "");
 
 describeRequiresPostgres("a message and another change at once", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let id: string;
-  let restore: () => void;
-
-  function script(...args: Parameters<typeof scriptChat>) {
-    restore();
-    const scripted = scriptChat(...args);
-    restore = scripted.restore;
-    return scripted;
-  }
+  const script = useChatScript();
 
   beforeEach(async () => {
-    restore = () => {};
-    await truncateAll();
-    ctx = await createTestContext();
-    chat = chatOf(ctx);
-    await seedScriptedModel(ctx.orgId);
-    await assistantOf(ctx);
+    ({ ctx, chat } = await seedChat());
     id = await seedConversation(ctx);
   });
 
   const { holding, releaseAll } = heldTransactions();
-  afterEach(async () => {
-    await releaseAll();
-    restore();
-  });
+  afterEach(releaseAll);
 
   /** An ended message of the conversation, which becomes its head. */
   const message = async (text: string, previousRunId: string | null, at = id) => {
@@ -186,11 +167,7 @@ describeRequiresPostgres("a message and another change at once", () => {
       for (let i = 0; i < ROUNDS; i++) {
         // The person's messages of a minute are counted.
         await flushRedis();
-        const gate = Promise.withResolvers<void>();
-        script(async (_request, signal) => {
-          await Promise.race([gate.promise, hang(signal)]);
-          return "Bien.";
-        });
+        const { open } = script.held();
         const at = await seedConversation(ctx);
         const base = await message("base", null, at);
         const other = await message("autre", base, at);
@@ -219,7 +196,7 @@ describeRequiresPostgres("a message and another change at once", () => {
             return { status: response.status, ...(code ? { code } : {}) };
           }),
         );
-        gate.resolve();
+        open();
         await chat.ended(at);
         await check(round, codes);
         await expectWhole(at);
@@ -245,34 +222,23 @@ describeRequiresPostgres("a message and another change at once", () => {
     }
     const messagesOf = (at: string) => db.select().from(runs).where(eq(runs.messageSessionId, at));
 
+    /** One of the two opened a message, and the other was told which, or to wait. */
+    async function oneOpened({ at, asking }: Round, codes: { status: number; code?: string }[]) {
+      expect(codes.filter(({ status }) => status === 202)).toHaveLength(1);
+      const loser = codes.find(({ status }) => status !== 202)!;
+      if (loser.status !== 200) {
+        expect(loser).toEqual({ status: 409, code: "chat_turn_in_flight" });
+      }
+      const messages = await messagesOf(at);
+      expect(messages.filter((run) => run.previousRunId === asking)).toHaveLength(1);
+    }
+
     it("and another: one opens a message, the other is told which or to wait", async () => {
-      await rounds(
-        ({ answer }) => answer("Canada"),
-        async ({ at, asking }, codes) => {
-          expect(codes.filter(({ status }) => status === 202)).toHaveLength(1);
-          const loser = codes.find(({ status }) => status !== 202)!;
-          if (loser.status !== 200) {
-            expect(loser).toEqual({ status: 409, code: "chat_turn_in_flight" });
-          }
-          const messages = await messagesOf(at);
-          expect(messages.filter((run) => run.previousRunId === asking)).toHaveLength(1);
-        },
-      );
+      await rounds(({ answer }) => answer("Canada"), oneOpened);
     }, 30_000);
 
     it("and a typed message: one of them answers it", async () => {
-      await rounds(
-        ({ at }) => chat.send(at, "la Suisse"),
-        async ({ at, asking }, codes) => {
-          expect(codes.filter(({ status }) => status === 202)).toHaveLength(1);
-          const loser = codes.find(({ status }) => status !== 202)!;
-          if (loser.status !== 200) {
-            expect(loser).toEqual({ status: 409, code: "chat_turn_in_flight" });
-          }
-          const messages = await messagesOf(at);
-          expect(messages.filter((run) => run.previousRunId === asking)).toHaveLength(1);
-        },
-      );
+      await rounds(({ at }) => chat.send(at, "la Suisse"), oneOpened);
     }, 30_000);
 
     it("and a stop: its message is stopped, or was not there yet", async () => {
@@ -339,21 +305,15 @@ describeRequiresPostgres("a message and another change at once", () => {
         method: "DELETE",
         headers: orgOnlyHeaders(ctx),
       });
-    const entered = Promise.withResolvers<void>();
-    const gate = Promise.withResolvers<void>();
-    script(async (_request, signal) => {
-      entered.resolve();
-      await Promise.race([gate.promise, hang(signal)]);
-      return "Bien.";
-    });
+    const { entered, open } = script.held();
     const runId = await chat.accepted(id, "bonjour");
-    await entered.promise;
+    await entered;
     const refused = await deletion();
     expect({ status: refused.status, body: await refused.json() }).toMatchObject({
       status: 400,
       body: { detail: expect.stringContaining("runs are in progress") },
     });
-    gate.resolve();
+    open();
     expect(await runEnded(runId)).toMatchObject({ status: "success" });
     await waitUntil("its seat", async () => piChatConcurrencyStats().active === 0);
     expect((await deletion()).status).toBe(204);

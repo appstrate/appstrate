@@ -2,8 +2,7 @@
 
 /** The card of a change the assistant proposed, in every state, over a fake API. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { act } from "react";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import type { AssistantProposal } from "../../hooks/use-assistant.ts";
@@ -15,9 +14,8 @@ const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { changedItems, changedLines } = await import("../../lib/assistant-proposal.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { viewAsStore } = await import("../../stores/view-as-store.ts");
-const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { inAcme } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { ProposalCard } = await import("./proposal-card.tsx");
 
@@ -85,9 +83,8 @@ const PROPOSAL = "/api/orgs/{orgId}/assistant/proposals/{id}";
 let stored: AssistantProposal | Error;
 /** What an answer gets. */
 let answer: AssistantProposal | Error;
-let unmount = () => {};
 const reads: string[] = [];
-const spies: { mockRestore: () => void }[] = [];
+const { mount, unmount, spies } = inAcme(container);
 let post: ReturnType<typeof spyOn>;
 const give = (value: AssistantProposal | Error) => {
   if (value instanceof Error) throw value;
@@ -95,9 +92,6 @@ const give = (value: AssistantProposal | Error) => {
 };
 const refused = (status: number, code: string) => new ApiError(code, code, status);
 
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
 beforeEach(() => {
   stored = proposal();
   reads.length = 0;
@@ -110,35 +104,24 @@ beforeEach(() => {
     }) as never),
   );
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  for (const spy of spies.splice(0)) spy.mockRestore();
-});
 
 const CHAT = ["chat:write", "chat:read", "mcp:read"];
 const OWNER = [...CHAT, "agents:write", "integrations:connect", "schedules:write"];
-async function mount(permissions = OWNER) {
+async function open(permissions = OWNER) {
   const mine = { ...testSpace("spc_me", permissions, "Mon espace"), personal: true };
-  const drawn = await mountNode(container(), <ProposalCard proposalId="prp_1" />, [mine]);
-  unmount = drawn.unmount;
-  await act(() => Bun.sleep(5));
-  const press = async (label: string) => {
-    await drawn.press(label);
-    await act(() => Bun.sleep(5));
-  };
+  const drawn = await mount(<ProposalCard proposalId="prp_1" />, [mine]);
   const status = () =>
     drawn
       .elements()
       .find((node) => node.attributes.has("data-status"))
       ?.attributes.get("data-status");
-  return { ...drawn, press, status, names: () => drawn.buttons().map(nameOf) };
+  return { ...drawn, status };
 }
 
 describe("the card of a proposed change", () => {
   it("shows the reason and every kind of change, as the platform stored them", async () => {
     stored = proposal({ changes: EVERY_CHANGE });
-    const card = await mount();
+    const card = await open();
     const text = card.text();
     for (const said of [
       "Pour vos matins",
@@ -172,7 +155,7 @@ describe("the card of a proposed change", () => {
       }) as Changes[number];
 
     stored = proposal({ changes: [integration, runGets(GMAIL, AGENDA)] });
-    const once = (await mount()).text();
+    const once = (await open()).text();
     expect(once).toContain("Il n’aura pas accès à Appstrate");
     expect(count(once, "Gmail")).toBe(2);
     expect(count(once, "send (peut modifier)")).toBe(1);
@@ -182,7 +165,7 @@ describe("the card of a proposed change", () => {
 
     const reading = { ...GMAIL, tools: GMAIL.tools.slice(0, 1) };
     stored = proposal({ changes: [integration, runGets(reading)] });
-    expect(count((await mount()).text(), "pro@example.test")).toBe(2);
+    expect(count((await open()).text(), "pro@example.test")).toBe(2);
   });
 
   it("writes a temperature as the reader's language does", async () => {
@@ -190,14 +173,14 @@ describe("the card of a proposed change", () => {
     stored = proposal({
       changes: [{ kind: "model", before: side(0.2), after: side(0.75) }] as Changes,
     });
-    const text = (await mount()).text();
+    const text = (await open()).text();
     expect(text).toContain("0,20,75");
     expect(text).not.toContain("0.2");
   });
 
   it("is applied by its button, then offers nothing more", async () => {
     answer = proposal({ status: "applied" });
-    const card = await mount();
+    const card = await open();
     const page = ["get", "/api/orgs/{orgId}/assistant", { params: { path: { orgId: "org_1" } } }];
     card.queryClient.setQueryData(page, {});
     await card.press("Appliquer");
@@ -213,7 +196,7 @@ describe("the card of a proposed change", () => {
 
   it("is refused by its button", async () => {
     answer = proposal({ status: "refused" });
-    const card = await mount();
+    const card = await open();
     await card.press("Refuser");
     expect(post.mock.calls.map(([path]: unknown[]) => path)).toEqual([`${PROPOSAL}/refuse`]);
     expect(card.text()).toContain("Refusée");
@@ -222,7 +205,7 @@ describe("the card of a proposed change", () => {
 
   it("says that nothing was applied when a setting changed meanwhile", async () => {
     answer = proposal({ status: "out_of_date" });
-    const card = await mount();
+    const card = await open();
     await card.press("Appliquer");
     expect(card.text()).toContain("Périmée");
     expect(card.text()).toContain("rien n’a été appliqué");
@@ -231,7 +214,7 @@ describe("the card of a proposed change", () => {
 
   it("says that another tab answered first, and shows that answer", async () => {
     answer = proposal({ status: "refused" });
-    const card = await mount();
+    const card = await open();
     await card.press("Appliquer");
     expect(card.text()).toContain("Refusée");
     expect(card.text()).toContain("Vous aviez déjà répondu dans un autre onglet.");
@@ -239,7 +222,7 @@ describe("the card of a proposed change", () => {
 
   it("stays open and answerable when the answer fails", async () => {
     answer = refused(403, "forbidden");
-    const card = await mount();
+    const card = await open();
     await card.press("Appliquer");
     expect(card.status()).toBe("open");
     expect(card.names()).toEqual(["Appliquer", "Refuser"]);
@@ -247,20 +230,20 @@ describe("the card of a proposed change", () => {
 
   it("folds the changes of one answered before", async () => {
     stored = proposal({ status: "applied" });
-    const card = await mount();
+    const card = await open();
     expect(card.names()).toEqual(["Voir les détailsMasquer les détails"]);
     expect(card.text()).not.toContain("Désactiver la mémoire");
   });
 
   it("lets a role that may not apply it refuse it, and says why", async () => {
     stored = proposal({ required_permissions: ["agents:write", "schedules:write"] });
-    const card = await mount([...CHAT, "agents:write"]);
+    const card = await open([...CHAT, "agents:write"]);
     expect(card.names()).toEqual(["Refuser"]);
     expect(card.text()).toMatch(/Votre rôle|Indisponible/);
   });
 
   it("reads nothing for a role that only rereads its conversations, and says so", async () => {
-    const card = await mount(["chat:read", "mcp:read"]);
+    const card = await open(["chat:read", "mcp:read"]);
     expect(card.text()).toMatch(/Votre rôle|Indisponible/);
     expect(card.names()).toEqual([]);
     expect(reads).not.toContain(PROPOSAL);
@@ -269,27 +252,25 @@ describe("the card of a proposed change", () => {
   it("reads nothing during a role preview, and says so", async () => {
     viewAsStore.setState({ persona: { orgId: "org_1", orgRole: "member", space: null } });
     try {
-      const card = await mount();
+      const card = await open();
       expect(card.text()).toContain("masquée pendant l’aperçu d’un rôle");
       expect(reads).not.toContain(PROPOSAL);
     } finally {
       unmount();
-      unmount = () => {};
       viewAsStore.setState({ persona: null });
     }
   });
 
   it("offers to read it again after an error, not once it is gone", async () => {
     stored = refused(500, "internal_error");
-    const card = await mount();
+    const card = await open();
     expect(card.names()).toEqual(["Réessayer"]);
     stored = proposal();
     await card.press("Réessayer");
     expect(card.status()).toBe("open");
-    await act(() => Bun.sleep(5));
     unmount();
     stored = refused(404, "not_found");
-    expect((await mount()).text()).toBe("Cette proposition n’existe plus.");
+    expect((await open()).text()).toBe("Cette proposition n’existe plus.");
   });
 });
 

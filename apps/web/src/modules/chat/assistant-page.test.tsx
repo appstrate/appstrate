@@ -2,7 +2,7 @@
 
 /** My assistant in every state, over a fake API: what each asks, shows and sends. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
@@ -17,10 +17,9 @@ installSpaStorage({
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { viewAsStore } = await import("../../stores/view-as-store.ts");
-const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { PageActionsMenu } = await import("../../components/page-actions-menu.tsx");
 const { ForkPackageModal } = await import("../../components/fork-package-modal.tsx");
@@ -70,16 +69,12 @@ let full: boolean;
 let writes: [method: string, path: string, body?: unknown][];
 let refusal: Error | null;
 let reads: string[];
-let unmount = () => {};
-const spies: { mockRestore: () => void }[] = [];
+const { mount, unmount, spies } = inAcme(container);
 const ok = (data: unknown) => ({
   data,
   response: new Response(null, { headers: { ETag: '"1"' } }),
 });
 
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
 beforeEach(() => {
   assistant = assistantOf();
   memories = [memoryOf(1)];
@@ -116,38 +111,15 @@ beforeEach(() => {
     ),
   );
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  viewAsStore.setState({ persona: null });
-  for (const spy of spies.splice(0)) spy.mockRestore();
-});
+afterEach(() => viewAsStore.setState({ persona: null }));
 
-async function open(permissions = OWNER, inTeam = permissions) {
+function open(permissions = OWNER, inTeam = permissions) {
   const mine = { ...testSpace("spc_me", permissions, "Mon espace"), personal: true };
   const team = {
     ...testSpace("spc_team", inTeam, "Équipe Nord"),
     role: { preset_role: "viewer" },
   };
-  const drawn = await mountNode(
-    container(),
-    <AssistantPage />,
-    [mine, team],
-    "/o/acme/s/spc_team/assistant",
-  );
-  unmount = drawn.unmount;
-  const settle = async () => {
-    for (let turn = 0, idle = 0; idle < 5 && turn < 60; turn += 1) {
-      await act(() => Bun.sleep(1));
-      idle = drawn.queryClient.isFetching() ? 0 : idle + 1;
-    }
-  };
-  await settle();
-  const press = async (label: string) => {
-    await drawn.press(label);
-    await settle();
-  };
-  return { ...drawn, press, settle, names: () => drawn.buttons().map(nameOf) };
+  return mount(<AssistantPage />, [mine, team], "/o/acme/s/spc_team/assistant");
 }
 
 describe("My assistant, opened", () => {

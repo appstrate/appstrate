@@ -29,10 +29,8 @@ import { toolResultFailed } from "@appstrate/ui/transcript/tool-result";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { assistantEntry, toolCallPart, toolEntry, toolResponsePart } from "./thread-fixture.tsx";
-import {
-  MESSAGE,
-  blockText,
-} from "../../../apps/api/test/unit/services/chat-messages/turn-fixture.ts";
+import { MESSAGE } from "../../../apps/api/test/unit/services/chat-messages/turn-fixture.ts";
+import { blockText } from "../../runner-pi/test/helpers.ts";
 
 const NOW = 1_800_000_000_000;
 

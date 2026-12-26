@@ -5,7 +5,7 @@
  * and only the model provider is scripted.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   chatSessions,
@@ -16,20 +16,19 @@ import {
   transcriptEntries,
 } from "@appstrate/db/schema";
 import type { AppstrateModule, BeforeUsageParams, UsageRejection } from "@appstrate/core/module";
-import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
-import { buildModuleInitContext } from "../../../src/lib/modules/registry.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { acquirePiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
+  fileMessage,
   lastUserText,
   platformTextOf,
-  scriptChat,
   systemTextOf,
   textOf,
+  useChatScript,
 } from "../../helpers/chat.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createOrgModel, waitUntil } from "../../helpers/run-connection-fixtures.ts";
@@ -39,10 +38,9 @@ import {
   seedOrgModelProviderOAuth,
   seedSpace,
   seedSpaceMember,
-  seedUpload,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
-import { getDiscoveredModules, restoreDiscoveredModules } from "../../helpers/test-modules.ts";
+import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
 /** The model asking for an operation of the API, in `spaceId`. */
 const calls = (operationId: string, spaceId: string, args: Record<string, unknown> = {}) => ({
@@ -54,23 +52,14 @@ describe("a message of the chat", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let modelId: string;
-  let restore: () => void;
-
-  /** Scripts the model for the test. */
-  function script(...args: Parameters<typeof scriptChat>) {
-    const scripted = scriptChat(...args);
-    restore = scripted.restore;
-    return scripted;
-  }
+  const script = useChatScript();
 
   beforeEach(async () => {
-    restore = () => {};
     await truncateAll();
     ctx = await createTestContext();
     chat = chatOf(ctx);
     modelId = await seedScriptedModel(ctx.orgId);
   });
-  afterEach(() => restore());
 
   /** What a refused send leaves: the conversation's row at most, with nothing in it. */
   async function expectNothingWritten() {
@@ -89,14 +78,8 @@ describe("a message of the chat", () => {
       async init() {},
       hooks: { beforeUsage: async (params) => judge(params) },
     };
-    resetModules();
     // First: the first module that judges a use is the one asked.
-    await loadModulesFromInstances([gate, ...getDiscoveredModules()], buildModuleInitContext());
-    try {
-      await test();
-    } finally {
-      await restoreDiscoveredModules();
-    }
+    await withModules([gate, ...getDiscoveredModules()], test);
   }
 
   const problemOf = async (response: Response) => ({
@@ -166,21 +149,9 @@ describe("a message of the chat", () => {
 
   it("gives back what each upload became, and shows the model the file, that message and later", async () => {
     const { requests } = script(() => "Lu.");
-    const { scope } = await assistantOf(ctx);
-    const staged = { ...ctx, defaultSpaceId: scope.spaceId };
-    const uri = await seedUpload(staged, { name: "notes.txt", text: "Kiwi" });
+    const { uri, message } = await fileMessage(ctx, "Lis ça", { name: "notes.txt", text: "Kiwi" });
     const id = chat.newId();
-    const response = await chat.request("", "POST", {
-      id,
-      message: {
-        id: "msg_1",
-        role: "user",
-        parts: [
-          { type: "text", text: "Lis ça" },
-          { type: "file", url: uri, mediaType: "text/plain", filename: "notes.txt" },
-        ],
-      },
-    });
+    const response = await chat.post(id, { message });
     expect(response.status).toBe(202);
     const { uploads } = (await response.json()) as {
       uploads: { uri: string; file: { id: string; spaceId: string } }[];
@@ -303,13 +274,6 @@ describe("a message of the chat", () => {
         ownerUserId: ctx.user.id,
         createdBy: ctx.user.id,
       });
-      // Its owner withdrew the consent: only the renewal finds out.
-      const real = globalThis.fetch;
-      restore = () => {
-        globalThis.fetch = real;
-      };
-      globalThis.fetch = (async () =>
-        Response.json({ error: "invalid_grant" }, { status: 400 })) as unknown as typeof fetch;
       const configId = await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID);
       const dead = await createOrgModel(
         ctx.orgId,
@@ -323,6 +287,9 @@ describe("a message of the chat", () => {
         asked.push(params);
         return verdict;
       };
+      // Its owner withdrew the consent: only the renewal finds out.
+      const provider = spyOn(globalThis, "fetch").mockImplementation((async () =>
+        Response.json({ error: "invalid_grant" }, { status: 400 })) as unknown as typeof fetch);
       await withGate(judge, async () => {
         expect(
           await problemOf(await chat.send(chat.newId(), "un", { modelId: dead })),
@@ -330,7 +297,7 @@ describe("a message of the chat", () => {
           status: verdict?.status ?? 409,
           code: verdict?.code ?? "needs_reconnection",
         });
-      });
+      }).finally(() => provider.mockRestore());
       expect(asked).toMatchObject([{ context: "chat", credentialSource: "user" }]);
       await expectNothingWritten();
     });
@@ -498,24 +465,14 @@ describe("a message of the chat", () => {
         "base64",
       );
       const { scope } = await assistantOf(ctx);
-      const uri = await seedUpload(
-        { ...ctx, defaultSpaceId: scope.spaceId },
-        { name: "photo.png", mime: "image/png", text: image },
-      );
+      const { message } = await fileMessage(ctx, "Regarde", {
+        name: "photo.png",
+        mime: "image/png",
+        text: image,
+      });
       const { requests } = script(() => "Vu.");
       const id = chat.newId();
-      await chat.say(id, "", {
-        spaceId: beta,
-        restricted: true,
-        message: {
-          id: "msg_1",
-          role: "user",
-          parts: [
-            { type: "text", text: "Regarde" },
-            { type: "file", url: uri, mediaType: "image/png", filename: "photo.png" },
-          ],
-        },
-      });
+      await chat.open(id, { message, spaceId: beta, restricted: true });
       await chat.say(id, "encore");
       const [file] = await db.select().from(files).where(eq(files.chatSessionId, id));
       expect(file).toMatchObject({ spaceId: scope.spaceId });

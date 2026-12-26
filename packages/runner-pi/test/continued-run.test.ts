@@ -7,10 +7,10 @@ import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/trans
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { PiRunnerOptions } from "../src/pi-runner.ts";
-import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
 import { sentMessages, wireResponse } from "./wire-answers.ts";
 import {
   createCaptureSink,
+  echo,
   entriesOf,
   holdTimers,
   runAgainstStub,
@@ -21,23 +21,6 @@ import {
 
 const PROMPT = "Follow the house rules.";
 const TASK = ["## User Input\n\n- **topic**: rain", `---\n\n${PROMPT}`];
-
-/** `size` characters by its argument: what makes a tool result long. */
-const echo: ExtensionFactory = (pi) => {
-  pi.registerTool({
-    name: "echo",
-    label: "echo",
-    description: "Echoes.",
-    parameters: unsafeSchema<{ size: number }>({
-      type: "object",
-      properties: { size: { type: "number" } },
-    }),
-    execute: async (_id, { size }) => ({
-      content: [{ type: "text", text: "e".repeat(size) }],
-      details: undefined,
-    }),
-  });
-};
 
 interface Answer {
   text?: string;

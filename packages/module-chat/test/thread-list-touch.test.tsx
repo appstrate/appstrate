@@ -16,6 +16,7 @@ import { ChatConversationList } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
+import { sessionRow } from "./test-host.ts";
 
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
 
@@ -27,32 +28,8 @@ function render(granted: string[]): string {
     pages: [
       {
         data: [
-          {
-            id: "chs_1",
-            title: "Budget",
-            unread: true,
-            generating: false,
-            active_runs: 0,
-            model_id: null,
-            generation: null,
-            updatedAt: "",
-            spaceId: "spc_a",
-            restricted: false,
-            space_ids: ["spc_a"],
-          },
-          {
-            id: "chs_2",
-            title: null,
-            unread: false,
-            generating: true,
-            active_runs: 0,
-            model_id: null,
-            generation: null,
-            updatedAt: "",
-            spaceId: "spc_a",
-            restricted: false,
-            space_ids: ["spc_a"],
-          },
+          sessionRow({ title: "Budget", unread: true }),
+          sessionRow({ id: "chs_2", generating: true }),
         ],
         hasMore: false,
       },

@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db, toRows } from "@appstrate/db/client";
-import { prefixedId } from "@appstrate/db/ids";
 import { chatSessions, files, organizations, packages, runs } from "@appstrate/db/schema";
 import { lockOrganizationRow } from "../../../src/lib/db-helpers.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
@@ -25,8 +24,8 @@ import { appendTranscriptEntries } from "../../../src/services/state/transcript.
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
-import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
+import { messageClaim, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 
@@ -55,21 +54,13 @@ describeRequiresPostgres("a message's writers and others at once", () => {
 
   /** A message sent on the head `headRunId`, that goes on from `previousRunId`. */
   const claimOn = (headRunId: string, previousRunId: string | null) =>
-    claimMessage({
-      runId: prefixedId("run"),
-      scope: assistant.scope,
-      userId: ctx.user.id,
-      chatSessionId,
-      read: { spaceId: ctx.defaultSpaceId, restricted: false, headRunId },
-      previousRunId,
-      entries: [],
-      packageId: assistant.packageId,
-      agentScope: null,
-      agentName: null,
-      model: { modelLabel: "Test", modelSource: "org", modelId: "m1", inferenceRoute: "proxy" },
-      ceiling: { permissions: null, spaceIds: null, chatSessionId },
-      choices: {},
-    });
+    claimMessage(
+      messageClaim(assistant, {
+        chatSessionId,
+        read: { spaceId: ctx.defaultSpaceId, restricted: false, headRunId },
+        previousRunId,
+      }),
+    );
 
   it("a file published as its message ends: both are stored", async () => {
     // The end holds the message's row, then stores its closing entry.
@@ -83,14 +74,15 @@ describeRequiresPostgres("a message's writers and others at once", () => {
           tx,
         ),
     );
-    const publishing = createFileFromStream(
-      assistant.scope,
-      messageId,
-      { userId: ctx.user.id, endUserId: null },
-      null,
-      { name: "report.txt", mime: "text/plain", body: new Blob(["done"]).stream() },
+    const publishing = quiet(
+      createFileFromStream(
+        assistant.scope,
+        messageId,
+        { userId: ctx.user.id, endUserId: null },
+        null,
+        { name: "report.txt", mime: "text/plain", body: new Blob(["done"]).stream() },
+      ),
     );
-    publishing.catch(() => {});
     await waitsOn(ending.pid);
     await ending.release();
     await publishing;
@@ -117,20 +109,20 @@ describeRequiresPostgres("a message's writers and others at once", () => {
     const conversation = await holding((tx) =>
       tx.select().from(chatSessions).where(eq(chatSessions.id, chatSessionId)).for("key share"),
     );
-    const deleting = deleteConversation(ctx.orgId, chatSessionId);
-    deleting.catch(() => {});
+    const deleting = quiet(deleteConversation(ctx.orgId, chatSessionId));
     await waitsOn(conversation.pid);
-    const launching = createRun(assistant.scope, {
-      id: "run_launched",
-      packageId: agent,
-      actor: { type: "user", id: ctx.user.id },
-      input: null,
-      modelId: null,
-      inferenceRoute: null,
-      consumedFileIds: ["file_input"],
-      launchOrigin: { runId: messageId, toolCallId: null },
-    });
-    launching.catch(() => {});
+    const launching = quiet(
+      createRun(assistant.scope, {
+        id: "run_launched",
+        packageId: agent,
+        actor: { type: "user", id: ctx.user.id },
+        input: null,
+        modelId: null,
+        inferenceRoute: null,
+        consumedFileIds: ["file_input"],
+        launchOrigin: { runId: messageId, toolCallId: null },
+      }),
+    );
     await Bun.sleep(300);
     await conversation.release();
     await deleting;
@@ -150,8 +142,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
         { runId: messageId, chatSessionId },
         { reason: "You asked", changes: [{ kind: "memory", enabled: false }] },
       );
-    const proposing = propose();
-    proposing.catch(() => {});
+    const proposing = quiet(propose());
     await waitsOn(deleting.pid);
     await deleting.release();
     expect(await proposing).toMatchObject({ status: "open", runId: messageId });
@@ -169,8 +160,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
       (tx) => tx.select().from(packages).where(eq(packages.id, agent)).for("share"),
       (tx) => lockOrganizationRow(tx, ctx.orgId, "share"),
     );
-    const deleting = deletePackageRuns(assistant.scope, agent);
-    deleting.catch(() => {});
+    const deleting = quiet(deletePackageRuns(assistant.scope, agent));
     await waitsOn(placing.pid);
     await placing.release();
     expect(await deleting).toEqual({ deleted: 1, messagesKept: 0 });
@@ -187,8 +177,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
       tx.select({ id: table.id }).from(table).where(eq(table.id, id));
     for (const [at, held] of order.entries()) {
       const holder = await holding((tx) => lock(tx, held).for("update"));
-      const sending = claimOn(messageId, null);
-      sending.catch(() => {});
+      const sending = quiet(claimOn(messageId, null));
       await waitsOn(holder.pid);
       for (const later of order.slice(at + 1)) {
         expect(await lock(db, later).for("update", { skipLocked: true })).toHaveLength(1);
@@ -206,8 +195,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
     const leaving = await holding((tx) =>
       tx.delete(packages).where(eq(packages.id, assistant.packageId)),
     );
-    const sending = claimOn(messageId, messageId);
-    sending.catch(() => {});
+    const sending = quiet(claimOn(messageId, messageId));
     await waitsOn(leaving.pid);
     await leaving.release();
     expect(await sending).toEqual({ claimed: false, reason: "moved" });
@@ -225,8 +213,9 @@ describeRequiresPostgres("a message's writers and others at once", () => {
           FROM pg_sequences WHERE sequencename = 'transcript_entries_id_seq'`),
       )[0]!.last;
     const taken = await lastPosition();
-    const second = appendTranscriptEntries(scope, { runId: messageId }, [entry]);
-    second.catch(() => {});
+    // Under the conversation's own name: one turn for all its entries.
+    const beside = { chatSessionId, turnId: "trn_beside" };
+    const second = quiet(appendTranscriptEntries(scope, beside, [entry]));
     await waitsOn(first.pid);
     expect(await lastPosition()).toBe(taken);
     await first.release();
@@ -249,8 +238,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
           .where(eq(runs.id, headRunId > previousRunId ? headRunId : previousRunId))
           .for("update"),
       );
-      const sending = claimOn(headRunId, previousRunId);
-      sending.catch(() => {});
+      const sending = quiet(claimOn(headRunId, previousRunId));
       await waitsOn(last.pid);
       const free = await db
         .select({ id: chatSessions.id })
@@ -277,8 +265,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
         .where(eq(chatSessions.id, chatSessionId)),
     );
     // Another version of the opening message: it holds the head alone, which is another one since.
-    const sending = claimOn(messageId, null);
-    sending.catch(() => {});
+    const sending = quiet(claimOn(messageId, null));
     await waitsOn(takingBack.pid);
     // As the deletion: the messages, then the conversation. The head taken back shares its run.
     const deletion = holding(
@@ -327,8 +314,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
         const first = await holding((tx) =>
           tx.select().from(runs).where(eq(runs.id, "run_a")).for("update"),
         );
-        const writing = write();
-        writing.catch(() => {});
+        const writing = quiet<unknown>(write());
         await waitsOn(first.pid);
         expect(await lockable("run_c")).toHaveLength(1);
         await first.release();

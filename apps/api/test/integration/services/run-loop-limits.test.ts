@@ -2,12 +2,8 @@
 
 /** The limits a launch inside the platform puts on a saved agent's loop (`loopLimits`). */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import type { RunPipelineParams } from "../../../src/services/run-pipeline.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { getPackage } from "../../../src/services/package-catalog.ts";
 import { launchRun, savedAgentDefinition } from "../../../src/services/run-launch.ts";
@@ -15,19 +11,21 @@ import { activatePackage } from "../../../src/services/space-packages.ts";
 import { completionFrame } from "../../../../../e2e/helpers/completion-stream.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
-import { runEnded, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import {
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
 import { seedAgent, seedPublishedVersion } from "../../helpers/seed.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
 
 describe("a launch's loop limits", () => {
   let ctx: TestContext;
   let agentId: string;
-  let transport: ReturnType<typeof inProcessRunTransport>;
 
   beforeEach(async () => {
     await truncateAll();
-    transport = inProcessRunTransport();
     ctx = await createTestContext({ orgSlug: "looplimits" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     agentId = `@${ctx.org.slug}/worker`;
@@ -42,10 +40,7 @@ describe("a launch's loop limits", () => {
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
   });
 
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-  });
+  scriptedRuns();
 
   async function launch(loopLimits?: RunPipelineParams["loopLimits"]) {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };

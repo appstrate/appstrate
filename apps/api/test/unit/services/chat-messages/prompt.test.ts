@@ -26,24 +26,21 @@ import {
   START_RUN_CHAT_RESUME,
   START_RUN_RESUME_INSTRUCTION,
 } from "@appstrate/core/start-run-client";
-
-const NO_SKILLS = {
-  always: new Set<string>(),
-  shown: [],
-  shownNotices: [],
-  cited: new Map(),
-  injected: [],
-  pins: {},
-};
+import { FACTS } from "./platform-facts.ts";
 
 /** The turn's capabilities, from a permission set a role can actually hold. */
 function caps(permissions: readonly string[]) {
   return turnCapabilities((permission) => permissions.includes(permission), []);
 }
 
-/** Build a persona from a permission set, so every one below is reachable. */
-function promptFor(permissions: readonly string[]): string {
-  return assistantRules(caps(permissions), { memory: true, asks: true });
+/**
+ * Build a persona from a permission set, so every one below is reachable; with `proxy`, in a space
+ * that leaves the integration tools open.
+ */
+function promptFor(permissions: readonly string[], { proxy = false } = {}): string {
+  const spaces = proxy ? [{ permissions: [...permissions], credentialProxyOpen: true }] : [];
+  const capabilities = turnCapabilities((permission) => permissions.includes(permission), spaces);
+  return assistantRules(capabilities, { memory: true, asks: true });
 }
 
 /** The transport floor plus the dispatching tool — nothing acts without both. */
@@ -57,25 +54,6 @@ const FULL = promptFor(BUILDER);
 const REDUCED = promptFor(BUILDER.filter((permission) => permission !== "agents:write"));
 /** May author an agent, may not launch one. */
 const NO_RUNS_AUTHOR = promptFor([...MCP, "agents:write", "skills:read"]);
-
-/** What a builder's message tells: no space, no skill, no note. */
-const FACTS: PlatformFacts = {
-  author: {
-    user: { id: "u_1", name: "Ada", email: "" },
-    org: { id: "org_1", name: "Acme", slug: "acme" },
-    orgRole: "member",
-  },
-  conversation: { id: "chs_1", url: "https://app.example.com/o/org_1/s/spc_1/chat/chs_1" },
-  restricted: false,
-  spaces: [],
-  permissions: ["agents:read", "mcp:invoke"],
-  locale: "fr",
-  details: "",
-  contextWindow: 200_000,
-  catalogue: [],
-  skills: NO_SKILLS,
-  notes: [],
-};
 
 /** Everything a first message told what `over` says is told. */
 const contextText = (over: Partial<PlatformFacts> = {}) =>
@@ -470,10 +448,7 @@ describe("the integration tools", () => {
     permissions,
     credentialProxyOpen,
   });
-  const withTools = assistantRules(
-    turnCapabilities((p) => PROXY.includes(p), [space(PROXY, true)]),
-    { memory: true, asks: true },
-  );
+  const withTools = promptFor(PROXY, { proxy: true });
 
   it("explains temporary file reads and requires a reproducible source to retain an exact revision", () => {
     expect(withTools).toContain("read_as_file: true");
@@ -803,18 +778,10 @@ describe("the chat layer holds no common-layer rule", () => {
     "no runs": MCP,
     discovery: ["mcp:read", "chat:write"],
   };
-  const withProxy = (permissions: readonly string[]) =>
-    assistantRules(
-      turnCapabilities(
-        (permission) => permissions.includes(permission),
-        [{ permissions: [...permissions], credentialProxyOpen: true }],
-      ),
-      { memory: true, asks: true },
-    );
 
   for (const [mix, permissions] of Object.entries(MIXES)) {
     it(`states none of them: ${mix}`, () => {
-      const persona = withProxy(permissions);
+      const persona = promptFor(permissions, { proxy: true });
       const block = contextText({
         origin: { id: "spc_b", name: "Beta" },
         restricted: true,
@@ -829,18 +796,11 @@ describe("the chat layer holds no common-layer rule", () => {
 
 describe("connecting an integration", () => {
   const PROXY = [...BUILDER, "credential-proxy:call-own"];
-  const persona = (permissions: string[]) =>
-    assistantRules(
-      turnCapabilities(
-        (p) => permissions.includes(p),
-        [{ permissions, credentialProxyOpen: true }],
-      ),
-      { memory: true, asks: true },
-    );
 
   it("names the connect kickoff only to a turn that holds `integrations:connect`", () => {
-    expect(persona([...PROXY, "integrations:connect"])).toContain("initiateIntegrationConnect");
-    const without = persona(PROXY);
+    const connects = promptFor([...PROXY, "integrations:connect"], { proxy: true });
+    expect(connects).toContain("initiateIntegrationConnect");
+    const without = promptFor(PROXY, { proxy: true });
     expect(without).not.toContain("initiateIntegrationConnect");
     // The control: the sentence it ends is still there.
     expect(without).toContain("one to reconnect comes back with a connect card).");
@@ -860,7 +820,7 @@ describe("the system prompt", () => {
     memory: true,
     asks: true,
     instructions: "",
-    skills: NO_SKILLS,
+    skills: FACTS.skills,
   };
 
   it("puts Appstrate's rules first, then what the person wrote, then the skills shown whole", () => {

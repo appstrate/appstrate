@@ -4,8 +4,6 @@
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures/browser.fixture.ts";
-import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
-import { stubConversation } from "../../helpers/chat-path.ts";
 import {
   assistantText,
   toolCallEntry,
@@ -25,16 +23,13 @@ const composer = (page: Page) =>
 
 test("a message is edited in place from the keyboard, and its versions keep their place", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
+  const chat = await openChat(
     [userEntry(1, "Bonjour"), assistantText(2, long("ligne")), turnEnd(3)],
     [userEntry(4, "Résume en trois points"), assistantText(5, long("ancien")), turnEnd(6)],
-  ]);
+  );
   chat.replies(assistantText(0, long("nouveau")));
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
   await editButton(page, 1).focus();
   await page.keyboard.press("Enter");
   await expect(editor(page)).toBeFocused();
@@ -80,17 +75,9 @@ test("a message is edited in place from the keyboard, and its versions keep thei
   expect(chat.sends[1]!.head_turn_id).toBe("trn_2");
 });
 
-test("a cancelled edit takes its refusal away", async ({
-  authedPage: page,
-  orgOnlyClient,
-  browserCtx,
-}) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
-    [userEntry(1, "Bonjour"), assistantText(2, "Bonjour !"), turnEnd(3)],
-  ]);
+test("a cancelled edit takes its refusal away", async ({ authedPage: page, openChat }) => {
+  const chat = await openChat([userEntry(1, "Bonjour"), assistantText(2, "Bonjour !"), turnEnd(3)]);
   chat.refusals.push([429, "chat_capacity"]);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
   await editButton(page, 0).click();
   await editor(page).fill("Bonsoir");
   await page.keyboard.press("Enter");
@@ -106,11 +93,9 @@ test("a cancelled edit takes its refusal away", async ({
 
 test("what was done is said before trying again, and only then", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
+  const chat = await openChat(
     [
       userEntry(1, "Envoie le rapport"),
       toolCallEntry(2, { id: "call_1", name: "send_report", arguments: {} }),
@@ -119,8 +104,7 @@ test("what was done is said before trying again, and only then", async ({
       turnEnd(5),
     ],
     [userEntry(6, "Merci"), assistantText(7, "Avec plaisir."), turnEnd(8)],
-  ]);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+  );
   const again = page.getByRole("button", { name: "Relancer", exact: true });
   await again.first().click();
   await expect(page.getByText(DONE)).toBeVisible();
@@ -151,10 +135,8 @@ test("what was done is said before trying again, and only then", async ({
 
 test("a refused edit keeps what was typed, and a message gone in another tab hands it over", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
   const file = {
     type: "file",
     uri: "appfile://file_1",
@@ -163,12 +145,11 @@ test("a refused edit keeps what was typed, and a message gone in another tab han
   };
   const withFile = userEntry(4, "Lis-le");
   withFile.parts!.push(file);
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
+  const chat = await openChat(
     [userEntry(1, "Bonjour"), assistantText(2, "Bonjour !"), turnEnd(3)],
     [withFile, assistantText(5, "Lu."), turnEnd(6)],
-  ]);
+  );
   chat.refusals.push(null, null);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
   await editButton(page, 1).click();
   await editor(page).fill("Lis-le vite");
   await page.keyboard.press("Enter");
@@ -202,22 +183,17 @@ test("a refused edit keeps what was typed, and a message gone in another tab han
 for (const colorScheme of ["light", "dark"] as const) {
   test(`edits and switches on a 375 px phone, ${colorScheme}`, async ({
     authedPage: page,
-    orgOnlyClient,
-    browserCtx,
+    openChat,
   }, testInfo) => {
-    const org = browserCtx.org;
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width: 375, height: 812 });
-    const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
-      [
-        userEntry(1, "Envoie le rapport"),
-        toolCallEntry(2, { id: "call_1", name: "send_report", arguments: {} }),
-        toolResultEntry(3, "call_1", { content: [{ type: "text", text: "ok" }] }),
-        assistantText(4, "Envoyé."),
-        turnEnd(5),
-      ],
+    await openChat([
+      userEntry(1, "Envoie le rapport"),
+      toolCallEntry(2, { id: "call_1", name: "send_report", arguments: {} }),
+      toolResultEntry(3, "call_1", { content: [{ type: "text", text: "ok" }] }),
+      assistantText(4, "Envoyé."),
+      turnEnd(5),
     ]);
-    await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
     await page.getByRole("button", { name: "Relancer", exact: true }).click();
     await expect(page.getByText(DONE)).toBeVisible();

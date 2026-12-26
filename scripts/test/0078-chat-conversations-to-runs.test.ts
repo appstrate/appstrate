@@ -38,79 +38,47 @@ import {
   listServedEntries,
   NOTHING_WITHHELD,
 } from "../../apps/api/src/services/state/transcript.ts";
-import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import {
   addOrgMember,
-  createTestContext,
   createTestUser,
   type TestContext,
 } from "../../apps/api/test/helpers/auth.ts";
 import { ensurePersonalSpaceFor } from "../../apps/api/test/helpers/personal-space.ts";
-import { seedPackage, seedRun } from "../../apps/api/test/helpers/seed.ts";
+import { seedRun } from "../../apps/api/test/helpers/seed.ts";
+import {
+  AGENT,
+  answered,
+  called,
+  messagesOf,
+  onlyAcme,
+  returned,
+  runOf,
+  said,
+  step,
+  storeConversation,
+  storeTurn,
+} from "./former-conversations.ts";
 
 const SCRIPT = "scripts/migration/0078-chat-conversations-to-runs.ts";
 const ENTRY = PENDING_DATA_SCRIPTS.find((entry) => entry.script === SCRIPT)!;
-const AGENT = "@acme/triage";
 const START = Date.UTC(2026, 11, 1, 8);
 
-const hex = () => crypto.randomUUID().replaceAll("-", "");
-
-const text = (role: "user" | "assistant", content: string): TranscriptEntryBody =>
-  role === "user"
-    ? { kind: "message", role, parts: [{ type: "text", content }] }
-    : { kind: "message", role, parts: [{ type: "text", content }], model: "claude" };
-const call = (id: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "assistant",
-  // The order the model wrote the arguments in, which `jsonb` would not keep.
-  parts: [{ type: "tool_call", id, name: "start_run", arguments: { scope: "@acme", agent: 1 } }],
-  finish_reason: "tool_call",
-});
-const response = (id: string): TranscriptEntryBody => ({
-  kind: "message",
-  role: "tool",
-  parts: [{ type: "tool_call_response", id, response: { content: [] }, is_error: false }],
-});
-const step = (type: string, data: Record<string, unknown> = {}): TranscriptEntryBody =>
-  ({ kind: "step", type, level: "info", data }) as TranscriptEntryBody;
+// The order the model wrote the arguments in, which `jsonb` would not keep.
+const call = (id: string) => called(id, "start_run", { scope: "@acme", agent: 1 });
 const end = (finish_reason: string, data: Record<string, unknown> = {}) =>
   step("turn_end", { finish_reason, model_id: "preset", model_label: "Sonnet", ...data });
 
 let ctx: TestContext;
 let clock: number;
 
-async function conversation(over: Partial<typeof chatSessions.$inferInsert> = {}): Promise<string> {
-  const id = `chs_${hex()}`;
-  await db.insert(chatSessions).values({
-    id,
-    orgId: ctx.orgId,
-    userId: ctx.user.id,
-    spaceId: ctx.defaultSpaceId,
-    ...over,
-  });
-  return id;
-}
+const conversation = (over?: Partial<typeof chatSessions.$inferInsert>) =>
+  storeConversation(ctx, over);
 
-/** Store `entries` one second apart, as a turn of `chatSessionId` with no run. */
-async function turn(
-  chatSessionId: string,
-  entries: readonly TranscriptEntryBody[],
-  turnId = `trn_${hex()}`,
-): Promise<{ turnId: string; ids: number[] }> {
-  const rows = await db
-    .insert(transcriptEntries)
-    .values(
-      entries.map((entry) => ({
-        orgId: ctx.orgId,
-        chatSessionId,
-        turnId,
-        kind: entry.kind,
-        entry,
-        createdAt: new Date((clock += 1000)),
-      })),
-    )
-    .returning({ id: transcriptEntries.id });
-  return { turnId, ids: rows.map((row) => row.id) };
+/** The next turn of the conversation `id`, its entries one second apart. */
+function turn(id: string, entries: readonly TranscriptEntryBody[], turnId?: string) {
+  const after = clock;
+  clock += entries.length * 1000;
+  return storeTurn(ctx, id, entries, after, turnId);
 }
 
 async function spend(chatSessionId: string, costUsd: number): Promise<void> {
@@ -130,15 +98,8 @@ const stored = (chatSessionId: string) =>
     .from(transcriptEntries)
     .where(eq(transcriptEntries.chatSessionId, chatSessionId))
     .orderBy(asc(transcriptEntries.id));
-const messagesOf = (chatSessionId: string) =>
-  db
-    .select()
-    .from(runs)
-    .where(eq(runs.messageSessionId, chatSessionId))
-    .orderBy(asc(runs.startedAt), asc(runs.id));
 const sessionOf = async (id: string) =>
   (await db.select().from(chatSessions).where(eq(chatSessions.id, id)))[0]!;
-const runOf = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
 
 /** Every entry of every conversation, the exact bytes of its content included. */
 const everyEntry = async () =>
@@ -202,10 +163,7 @@ async function leave(userId: string, { orphaned }: { orphaned: boolean }): Promi
 }
 
 beforeEach(async () => {
-  await truncateAll();
-  ctx = await createTestContext({ orgSlug: "acme" });
-  await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
-  await seedPackage({ id: AGENT, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+  ctx = await onlyAcme();
   clock = START;
 });
 
@@ -213,30 +171,30 @@ describe("0078 — each turn becomes a run of its author's assistant", () => {
   it("records what the turn was: its order, its dates, its end and its model", async () => {
     const id = await conversation();
     const ends: [TranscriptEntryBody[], string, string | null][] = [
-      [[text("user", "a"), text("assistant", "b"), end("stop")], "success", null],
-      [[text("user", "a"), text("assistant", "b"), end("cancelled")], "cancelled", null],
+      [[said("a"), answered("b"), end("stop")], "success", null],
+      [[said("a"), answered("b"), end("cancelled")], "cancelled", null],
       [
         [
-          text("user", "a"),
+          said("a"),
           step("error", { error_category: "rate_limited" }),
           end("error", { error_category: "rate_limited" }),
         ],
         "failed",
         "The model failed to answer this message.",
       ],
-      [[text("user", "a"), step("deadline"), end("deadline")], "success", null],
+      [[said("a"), step("deadline"), end("deadline")], "success", null],
       [
-        [text("user", "a"), end("deadline", { error_category: "unknown" })],
+        [said("a"), end("deadline", { error_category: "unknown" })],
         "failed",
         "The model failed to answer this message.",
       ],
       // One `0074` made of several former messages: the last one tells.
-      [[text("user", "a"), end("error"), text("assistant", "b"), end("stop")], "success", null],
+      [[said("a"), end("error"), answered("b"), end("stop")], "success", null],
       // `0074` found no metadata to close it with, but the answer is whole.
-      [[text("user", "a"), text("assistant", "b")], "success", null],
+      [[said("a"), answered("b", {})], "success", null],
       // No answer; an answer cut on its call.
-      [[text("user", "a")], "failed", "The platform stopped before this message ended."],
-      [[text("user", "a"), call("c")], "failed", "The platform stopped before this message ended."],
+      [[said("a")], "failed", "The platform stopped before this message ended."],
+      [[said("a"), call("c")], "failed", "The platform stopped before this message ended."],
     ];
     const turns: Awaited<ReturnType<typeof turn>>[] = [];
     for (const [entries] of ends) turns.push(await turn(id, entries));
@@ -283,7 +241,7 @@ describe("0078 — each turn becomes a run of its author's assistant", () => {
 
   it("fails the turn that was in flight, even one that reads as whole", async () => {
     const id = await conversation();
-    const { turnId } = await turn(id, [text("user", "a"), text("assistant", "Let me look")]);
+    const { turnId } = await turn(id, [said("a"), answered("Let me look")]);
     await db.update(chatSessions).set({ activeStreamId: turnId }).where(eq(chatSessions.id, id));
 
     const { printed } = await convert();
@@ -305,12 +263,12 @@ describe("0078 — each turn becomes a run of its author's assistant", () => {
         originToolCallId: callId,
         ...over,
       });
-    const first = await turn(id, [text("user", "a"), call("same"), response("same"), end("stop")]);
+    const first = await turn(id, [said("a"), call("same"), returned("same"), end("stop")]);
     const second = await turn(id, [
-      text("user", "b"),
+      said("b"),
       call("same"),
       call("two"),
-      response("same"),
+      returned("same"),
       end("stop"),
     ]);
     // Several of one turn, one still running, and a model that used a call's id again.
@@ -347,7 +305,7 @@ describe("0078 — each turn becomes a run of its author's assistant", () => {
 
   it("gives a turn longer than a run's duration can tell the longest there is, and says so", async () => {
     const id = await conversation();
-    const { turnId } = await turn(id, [text("user", "a")]);
+    const { turnId } = await turn(id, [said("a")]);
     clock += 30 * 24 * 3600 * 1000;
     await turn(id, [end("stop")], turnId);
     const dry = await convert({ apply: false });
@@ -372,14 +330,14 @@ describe("0078 — each turn becomes a run of its author's assistant", () => {
         viewAs: "member" as never,
       },
     });
-    await turn(chosen, [text("user", "a"), end("stop")]);
-    await turn(chosen, [text("user", "b"), end("stop")]);
+    await turn(chosen, [said("a"), end("stop")]);
+    await turn(chosen, [said("b"), end("stop")]);
     await turn(chosen, [step("reprompt", { reason: "runs_ended" }), end("stop")]);
     // beta.77 kept no choice: what the picker opened on was the last model used.
     const silent = await conversation();
-    await turn(silent, [text("user", "a"), end("stop", { model_id: "older" })]);
-    await turn(silent, [text("user", "b"), end("stop", { model_id: "newer" })]);
-    await turn(silent, [text("user", "c")]);
+    await turn(silent, [said("a"), end("stop", { model_id: "older" })]);
+    await turn(silent, [said("b"), end("stop", { model_id: "newer" })]);
+    await turn(silent, [said("c")]);
 
     expect((await convert()).error).toBe("");
 
@@ -414,36 +372,26 @@ async function everyShape(): Promise<string[]> {
     noticeAlone: await conversation(),
     empty: await conversation(),
   };
-  await turn(ids.plain, [
-    text("user", "a"),
-    call("c"),
-    response("c"),
-    text("assistant", "b"),
-    end("stop"),
-  ]);
-  await turn(ids.plain, [text("user", "never answered")]);
+  await turn(ids.plain, [said("a"), call("c"), returned("c"), answered("b"), end("stop")]);
+  await turn(ids.plain, [said("never answered")]);
 
-  const old = await turn(ids.summarized, [
-    text("user", "old"),
-    text("assistant", "older"),
-    end("stop"),
-  ]);
+  const old = await turn(ids.summarized, [said("old"), answered("older"), end("stop")]);
   await turn(ids.summarized, [
-    text("user", "next"),
+    said("next"),
     step("compaction", {
       summary: "They said old things",
       kept_from_entry_id: String(old.ids[1]!),
       tokens_before: 100,
       tokens_after: 10,
     }),
-    text("assistant", "done"),
+    answered("done"),
     end("stop"),
   ]);
 
-  await turn(ids.woken, [text("user", "launch"), call("w"), response("w"), end("stop")]);
+  await turn(ids.woken, [said("launch"), call("w"), returned("w"), end("stop")]);
   await turn(
     ids.woken,
-    [text("assistant", "Run done"), step("turn_end", { finish_reason: "stop" })],
+    [answered("Run done"), step("turn_end", { finish_reason: "stop" })],
     "run_notice_run_a",
   );
   await turn(
@@ -453,17 +401,13 @@ async function everyShape(): Promise<string[]> {
   );
   await turn(ids.woken, [
     step("reprompt", { reason: "runs_ended", text: "Both ended" }),
-    text("assistant", "ok"),
+    answered("ok"),
     end("stop"),
   ]);
 
-  await turn(ids.restricted, [text("user", "here"), end("cancelled")]);
+  await turn(ids.restricted, [said("here"), end("cancelled")]);
   // What `0074` made of a message whose parts were all unreadable, then a step type kept from then.
-  await turn(ids.wordless, [
-    text("assistant", "alone"),
-    step("warning", { message: "x" }),
-    end("length"),
-  ]);
+  await turn(ids.wordless, [answered("alone"), step("warning", { message: "x" }), end("length")]);
   await turn(
     ids.noticeAlone,
     [step("turn_end", { run_notice: { run_id: "run_c" } })],
@@ -520,6 +464,22 @@ describe("0078 — the conversation goes on as if nothing had happened", () => {
   });
 });
 
+/** The conversion while the database runs `body` before each `event`. */
+async function convertWithTrigger(event: string, body: string) {
+  await db.execute(
+    sql.raw(`CREATE FUNCTION test_0078() RETURNS trigger AS $$ BEGIN
+      ${body} END $$ LANGUAGE plpgsql`),
+  );
+  try {
+    await db.execute(
+      sql.raw(`CREATE TRIGGER test_0078 BEFORE ${event} EXECUTE FUNCTION test_0078()`),
+    );
+    return await convert();
+  } finally {
+    await db.execute(sql`DROP FUNCTION test_0078 CASCADE`);
+  }
+}
+
 describe("0078 — run twice, cut, refused", () => {
   it("writes nothing on a dry run, which says what --apply then does", async () => {
     await everyShape();
@@ -538,22 +498,11 @@ describe("0078 — run twice, cut, refused", () => {
   it("cut between two conversations, goes on with the rest and leaves the first as it was", async () => {
     const ids = (await everyShape()).toSorted();
     // The database refuses one conversation, as a full disk or a lost connection would.
-    await db.execute(
-      sql.raw(`CREATE FUNCTION refuse_0078() RETURNS trigger AS $$ BEGIN
-      RAISE EXCEPTION 'no space left'; END $$ LANGUAGE plpgsql`),
+    const cut = await convertWithTrigger(
+      `UPDATE ON chat_sessions
+      FOR EACH ROW WHEN (NEW.head_run_id IS NOT NULL AND NEW.id > '${ids[2]!}')`,
+      "RAISE EXCEPTION 'no space left';",
     );
-    await db.execute(
-      sql.raw(`CREATE TRIGGER refuse_0078 BEFORE UPDATE ON chat_sessions
-      FOR EACH ROW WHEN (NEW.head_run_id IS NOT NULL AND NEW.id > '${ids[2]!}')
-      EXECUTE FUNCTION refuse_0078()`),
-    );
-    let cut;
-    try {
-      cut = await convert();
-    } finally {
-      await db.execute(sql`DROP TRIGGER refuse_0078 ON chat_sessions`);
-      await db.execute(sql`DROP FUNCTION refuse_0078`);
-    }
     expect(cut.error).toMatch(
       /^conversation chs_\w+ could not be converted: no space left\. It is as it was/,
     );
@@ -585,7 +534,7 @@ describe("0078 — run twice, cut, refused", () => {
 
   it("continues the converted messages with the turns stored since by the former release", async () => {
     const id = await conversation();
-    await turn(id, [text("user", "a"), call("c"), response("c"), end("stop")]);
+    await turn(id, [said("a"), call("c"), returned("c"), end("stop")]);
     const launched = await seedRun({
       packageId: AGENT,
       orgId: ctx.orgId,
@@ -596,7 +545,7 @@ describe("0078 — run twice, cut, refused", () => {
     });
     await convert();
     const [first] = await messagesOf(id);
-    await turn(id, [text("user", "b"), end("stop")]);
+    await turn(id, [said("b"), end("stop")]);
     expect(await pending()).toBe(1);
     const { error, printed } = await convert();
     expect(error).toBe("");
@@ -609,34 +558,24 @@ describe("0078 — run twice, cut, refused", () => {
 
   it("fails, naming the conversation, when its next message would not read all of it", async () => {
     const id = await conversation();
-    await turn(id, [text("user", "a"), end("stop")]);
-    await turn(id, [text("user", "b"), end("stop")]);
-    await db.execute(
-      sql.raw(`CREATE FUNCTION unlink_0078() RETURNS trigger AS $$ BEGIN
-      NEW.previous_run_id := NULL; RETURN NEW; END $$ LANGUAGE plpgsql`),
+    await turn(id, [said("a"), end("stop")]);
+    await turn(id, [said("b"), end("stop")]);
+    const { error, printed } = await convertWithTrigger(
+      "INSERT ON runs FOR EACH ROW",
+      "NEW.previous_run_id := NULL; RETURN NEW;",
     );
-    await db.execute(
-      sql.raw(`CREATE TRIGGER unlink_0078 BEFORE INSERT ON runs
-      FOR EACH ROW EXECUTE FUNCTION unlink_0078()`),
-    );
-    try {
-      const { error, printed } = await convert();
-      expect(error).toContain("the 1 listed above would not start from their whole history");
-      expect(printed).toContain(`${id}: its next message would not read 2 of its 4 entries`);
-    } finally {
-      await db.execute(sql`DROP TRIGGER unlink_0078 ON runs`);
-      await db.execute(sql`DROP FUNCTION unlink_0078`);
-    }
+    expect(error).toContain("the 1 listed above would not start from their whole history");
+    expect(printed).toContain(`${id}: its next message would not read 2 of its 4 entries`);
   });
 
   it("refuses to start, dry run included, on what no release wrote", async () => {
     const id = await conversation();
-    await turn(id, [text("user", "a"), end("stop")]);
-    await turn(id, [text("user", "a")], "turn_1");
-    await turn(id, [text("user", "a")], "trn_short");
+    await turn(id, [said("a"), end("stop")]);
+    await turn(id, [said("a")], "turn_1");
+    await turn(id, [said("a")], "trn_short");
     const kind = await turn(id, [step("invented")]);
-    const reason = await turn(id, [text("user", "a"), end("invented")]);
-    const model = await turn(id, [text("user", "a"), end("stop", { model_id: 5 })]);
+    const reason = await turn(id, [said("a"), end("invented")]);
+    const model = await turn(id, [said("a"), end("stop", { model_id: 5 })]);
     const entries = await everyEntry();
     for (const apply of [false, true]) {
       const { error, printed } = await convert({ apply });
@@ -662,7 +601,7 @@ describe("0078 — an author who is gone", () => {
       createdAt: new Date(START),
       updatedAt: new Date(START),
     });
-    await turn(id, [text("user", "a"), end("stop")]);
+    await turn(id, [said("a"), end("stop")]);
     await leave(author.id, options);
     return { author, id };
   }
@@ -676,7 +615,7 @@ describe("0078 — an author who is gone", () => {
   });
 
   it("is reported, left unread and never stops a boot, whether they come back or not", async () => {
-    await turn(await conversation(), [text("user", "a"), end("stop")]);
+    await turn(await conversation(), [said("a"), end("stop")]);
     const { author, id } = await theirConversation({ orphaned: false });
     const { error, result, printed } = await convert();
     expect(error).toBe("");
@@ -710,7 +649,7 @@ describe("0078 — an author who is gone", () => {
 
   it("is deleted with their files on --delete-departed, and no one else's", async () => {
     const mine = await conversation();
-    await turn(mine, [text("user", "a"), end("stop")]);
+    await turn(mine, [said("a"), end("stop")]);
     const { author, id } = await theirConversation({ orphaned: false });
     for (const chatSessionId of [mine, id]) {
       await spend(chatSessionId, 1);
@@ -749,7 +688,7 @@ describe("the boot refusal", () => {
     const id = await conversation();
     await turn(id, [step("turn_end", { run_notice: {} })], "run_notice_run_a");
     expect(await boot()).toBeUndefined();
-    await turn(id, [text("user", "a")]);
+    await turn(id, [said("a")]);
     expect(boot()).rejects.toThrow(`${SCRIPT} (after drizzle 0151): 1 pending`);
     await convert();
     expect(await boot()).toBeUndefined();

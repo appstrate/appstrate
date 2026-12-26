@@ -26,12 +26,9 @@ const asking = (...questions: unknown[]) => [
 
 test("one click answers one question, and the answer can be changed", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [asking(FOLDER)]);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+  const chat = await openChat(asking(FOLDER));
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAccessibleName("L’assistant vous pose une question");
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
@@ -86,14 +83,9 @@ test("one click answers one question, and the answer can be changed", async ({
 
 test("the keyboard fills several questions and answers once", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
-    asking(FOLDER, MONTHS, NAME),
-  ]);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+  const chat = await openChat(asking(FOLDER, MONTHS, NAME));
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAccessibleName("L’assistant vous pose 3 questions");
   const folder = card.getByRole("radiogroup", { name: FOLDER.question });
@@ -132,12 +124,9 @@ test("the keyboard fills several questions and answers once", async ({
 
 test("the arrows go through one question's choices without answering it", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [asking(FOLDER)]);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+  const chat = await openChat(asking(FOLDER));
   const card = page.getByTestId("question-card");
   await card.getByRole("radio").first().focus();
   await page.keyboard.press("ArrowDown");
@@ -153,13 +142,10 @@ test("the arrows go through one question's choices without answering it", async 
 
 test("a refused answer stays filled in, and what is typed in the composer answers too", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [asking(NAME)]);
+  const chat = await openChat(asking(NAME));
   chat.refusals.push([429, "chat_capacity"], null);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
   const card = page.getByTestId("question-card");
   const name = card.getByRole("textbox", { name: NAME.question });
   await name.fill("factures.pdf");
@@ -181,14 +167,11 @@ test("a refused answer stays filled in, and what is typed in the composer answer
 
 test("on a phone, an answer does not put the keyboard up", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
   await page.setViewportSize({ width: 375, height: 812 });
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [[userEntry(1, "Bonjour")]]);
+  const chat = await openChat([userEntry(1, "Bonjour")]);
   chat.replies(questionEntry(0, [FOLDER]));
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   await composer.fill("Range mes factures");
   await page.keyboard.press("Enter");
@@ -223,13 +206,14 @@ for (const [width, height] of [
 ] as const) {
   test(`is read from its head at ${width} px, whole when it fits`, async ({
     authedPage: page,
-    orgOnlyClient,
-    browserCtx,
+    openChat,
   }) => {
-    const org = browserCtx.org;
     await page.setViewportSize({ width, height });
-    const turns = (count: number) => [
-      [userEntry(1, "Range"), assistantText(2, LONG), questionEntry(3, several(count)), turnEnd(4)],
+    const asked = (count: number) => [
+      userEntry(1, "Range"),
+      assistantText(2, LONG),
+      questionEntry(3, several(count)),
+      turnEnd(4),
     ];
     const card = page.getByTestId("question-card");
     const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
@@ -241,34 +225,26 @@ for (const [width, height] of [
     };
 
     // On opening.
-    const small = await stubConversation(page, orgOnlyClient, org.orgId, turns(1));
-    await page.goto(addressesOf(org).chat(ALL_SPACES, small.id));
+    await openChat(asked(1));
     const fits = await settled();
     expect(fits.fromBottom).toBeLessThanOrEqual(1);
     expect(fits.top).toBeGreaterThan(8);
-    const tall = await stubConversation(page, orgOnlyClient, org.orgId, turns(4));
-    await page.goto(addressesOf(org).chat(ALL_SPACES, tall.id));
+    await openChat(asked(4));
     const opened = await settled();
     expect(opened.top).toBe(8);
     expect(opened.height).toBeLessThan(1_000);
 
     // Arriving under the eyes of someone at the bottom, then of someone who has scrolled up.
-    const live = await stubConversation(page, orgOnlyClient, org.orgId, [
-      [userEntry(1, "Bonjour"), assistantText(2, LONG), turnEnd(3)],
-    ]);
+    const live = await openChat([userEntry(1, "Bonjour"), assistantText(2, LONG), turnEnd(3)]);
     live.replies(questionEntry(0, several(4)));
-    await page.goto(addressesOf(org).chat(ALL_SPACES, live.id));
     await composer.fill("Range");
     await page.keyboard.press("Enter");
     expect((await settled()).top).toBe(8);
     const title = "L’assistant vous pose 4 questions";
     await expect(page.getByRole("status").getByText(title, { exact: true })).toHaveCount(1);
 
-    const away = await stubConversation(page, orgOnlyClient, org.orgId, [
-      [userEntry(1, "Bonjour"), assistantText(2, LONG), turnEnd(3)],
-    ]);
+    const away = await openChat([userEntry(1, "Bonjour"), assistantText(2, LONG), turnEnd(3)]);
     away.replies(questionEntry(0, several(4)));
-    await page.goto(addressesOf(org).chat(ALL_SPACES, away.id));
     const view = page.locator("[data-thread-viewport]");
     await expect(page.getByText("ligne 39")).toBeInViewport();
     await page.waitForTimeout(400);
@@ -313,12 +289,9 @@ test("a version switch that brings a tall card keeps the message in its place", 
 for (const typed of ["un dossier par mois", ""]) {
   test(`another tab's answer leaves the focus in reach, ${typed ? "and what was typed in the composer" : "on the card"}`, async ({
     authedPage: page,
-    orgOnlyClient,
-    browserCtx,
+    openChat,
   }) => {
-    const org = browserCtx.org;
-    const chat = await stubConversation(page, orgOnlyClient, org.orgId, [asking(FOLDER)]);
-    await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+    const chat = await openChat(asking(FOLDER));
     const card = page.getByTestId("question-card");
     const words = card.getByRole("textbox", { name: "Votre propre réponse" });
     await words.focus();
@@ -337,12 +310,9 @@ for (const typed of ["un dossier par mois", ""]) {
 
 test("a field of the thread that takes the focus moves nothing sideways", async ({
   authedPage: page,
-  orgOnlyClient,
-  browserCtx,
+  openChat,
 }) => {
-  const org = browserCtx.org;
-  const chat = await stubConversation(page, orgOnlyClient, org.orgId, [asking(FOLDER)]);
-  await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+  await openChat(asking(FOLDER));
   const words = page.getByRole("textbox", { name: "Votre propre réponse" });
   const left = (await words.boundingBox())!.x;
   await words.click();
@@ -354,19 +324,11 @@ test("a field of the thread that takes the focus moves nothing sideways", async 
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`fits a 375 px phone, ${colorScheme}`, async ({
-    authedPage: page,
-    orgOnlyClient,
-    browserCtx,
-  }, testInfo) => {
-    const org = browserCtx.org;
+  test(`fits a 375 px phone, ${colorScheme}`, async ({ authedPage: page, openChat }, testInfo) => {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width: 375, height: 812 });
     const long = { label: "Comptabilité générale et analytique de l’exercice en cours" };
-    const chat = await stubConversation(page, orgOnlyClient, org.orgId, [
-      asking({ ...FOLDER, choices: [...FOLDER.choices, long] }, MONTHS),
-    ]);
-    await page.goto(addressesOf(org).chat(ALL_SPACES, chat.id));
+    await openChat(asking({ ...FOLDER, choices: [...FOLDER.choices, long] }, MONTHS));
     const card = page.getByTestId("question-card");
     await expect(card).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("open.png"), fullPage: true });

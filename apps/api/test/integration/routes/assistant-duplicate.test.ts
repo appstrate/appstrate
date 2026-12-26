@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { chatSessions, spacePackages } from "@appstrate/db/schema";
+import { spacePackages } from "@appstrate/db/schema";
 import { isAppstrateToolName, PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
@@ -15,6 +15,7 @@ import { authHeaders, createTestContext, memberContext } from "../../helpers/aut
 import type { TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
+import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -181,14 +182,9 @@ describe("duplicating one's own assistant", () => {
   });
 
   it("answers an MCP client of its owner, and a message where that reaches the assistant", async () => {
-    await db.insert(chatSessions).values({
-      id: "chs_copy",
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-    });
+    const chatSessionId = await seedConversation(ctx);
     const mcp = await mcpInstanceDispatchHeaders(app, ctx);
-    const chat = (spaceId: string) => chatHeaders(ctx, "chs_copy", spaceId);
+    const chat = (spaceId: string) => chatHeaders(ctx, chatSessionId, spaceId);
     const doors = [
       { name: "mcp", headers: { ...mcp, "X-Space-Id": ctx.defaultSpaceId }, status: 201 },
       { name: "chat", headers: chat(assistant.scope.spaceId), status: 201 },

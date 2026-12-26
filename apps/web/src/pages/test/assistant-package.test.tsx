@@ -2,7 +2,7 @@
 
 /** The reader's own assistant: absent from the catalogue, and what its package pages offer and say, against any other agent's. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { Route, Routes } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
@@ -29,8 +29,7 @@ Object.defineProperty(globalThis, "document", {
 });
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
+const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { PackageSheetPage } = await import("../package-sheet.tsx");
 const { AgentDetailPage } = await import("../agent-detail.tsx");
@@ -76,8 +75,7 @@ const SPACES = [
 let open: { id: string; home: string; active: boolean };
 let reads: string[];
 let writes: [method: string, path: string][];
-let unmount = () => {};
-const spies: { mockRestore: () => void }[] = [];
+const { mount, unmount, spies } = inAcme(container);
 
 function library(home: string) {
   const state = open.active ? "active" : "inactive";
@@ -126,9 +124,6 @@ function answer(path: string) {
   return { object: "list", data: [], hasMore: false };
 }
 
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
 beforeEach(() => {
   open = { id: MINE, home: "spc_me", active: true };
   reads = [];
@@ -146,15 +141,9 @@ beforeEach(() => {
     ),
   );
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  for (const spy of spies.splice(0)) spy.mockRestore();
-});
 
 async function visit(path: string) {
-  const page = await mountNode(
-    container(),
+  const page = await mount(
     <TooltipProvider>
       <ShellFrameProvider>
         <HeaderSlotOutlet slot="lead" />
@@ -178,19 +167,10 @@ async function visit(path: string) {
     SPACES,
     path,
   );
-  unmount = page.unmount;
-  const settle = async () => {
-    for (let turn = 0, idle = 0; idle < 5 && turn < 100; turn += 1) {
-      await act(() => Bun.sleep(1));
-      idle = page.queryClient.isFetching() + page.queryClient.isMutating() ? 0 : idle + 1;
-    }
-  };
-  await settle();
   const entries = () =>
     page.propsOf(PackageActionsMenu)[0]!.sections!.flatMap((section) => section.entries);
   return {
     ...page,
-    settle,
     ids: () => entries().map(({ id }) => id),
     links: () => page.elements().flatMap((node) => (node.tagName === "A" ? [nameOf(node)] : [])),
     choose: (id: string) =>
@@ -204,7 +184,7 @@ async function visit(path: string) {
           .find((modal) => modal.open)!
           .onConfirm(),
       );
-      await settle();
+      await page.settle();
     },
   };
 }

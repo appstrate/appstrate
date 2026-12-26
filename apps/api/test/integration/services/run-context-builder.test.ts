@@ -254,6 +254,24 @@ describe("buildRunContext generation settings", () => {
     });
   }
 
+  /** Gives the agent the integration `id` alone, configured so. */
+  async function useIntegration(id: string, configuration: Record<string, unknown>) {
+    const [row] = await db
+      .select({ manifest: packages.draftManifest })
+      .from(packages)
+      .where(eq(packages.id, agentId));
+    await db
+      .update(packages)
+      .set({
+        draftManifest: {
+          ...(row!.manifest as Record<string, unknown>),
+          dependencies: { integrations: { [id]: "^1.0.0" } },
+          integrations_configuration: { [id]: configuration },
+        },
+      })
+      .where(eq(packages.id, agentId));
+  }
+
   it("records the network ceiling for a run whose sandbox runner requests a network only", async () => {
     const modelId = await flashModel(false);
     expect((await build(modelId, {})).plan.sandboxEgress).toBeUndefined();
@@ -264,20 +282,7 @@ describe("buildRunContext generation settings", () => {
     process.env.SANDBOX_EGRESS = "closed";
     _resetCacheForTesting();
     try {
-      const [row] = await db
-        .select({ manifest: packages.draftManifest })
-        .from(packages)
-        .where(eq(packages.id, agentId));
-      await db
-        .update(packages)
-        .set({
-          draftManifest: {
-            ...(row!.manifest as Record<string, unknown>),
-            dependencies: { integrations: { [SANDBOX_ID]: "^1.0.0" } },
-            integrations_configuration: { [SANDBOX_ID]: { required: true, tools: ["bash"] } },
-          },
-        })
-        .where(eq(packages.id, agentId));
+      await useIntegration(SANDBOX_ID, { required: true, tools: ["bash"] });
       const built = await build(
         modelId,
         {},
@@ -322,22 +327,7 @@ describe("buildRunContext generation settings", () => {
   it("serves the tools of a memory while it is on, and no other loss once it is off", async () => {
     const restoreSystem = await installRuntimeBoundSystemPackages();
     try {
-      const [row] = await db
-        .select({ manifest: packages.draftManifest })
-        .from(packages)
-        .where(eq(packages.id, agentId));
-      await db
-        .update(packages)
-        .set({
-          draftManifest: {
-            ...(row!.manifest as Record<string, unknown>),
-            dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "^1.0.0" } },
-            integrations_configuration: {
-              [PLATFORM_INTEGRATION_ID]: { tools: ["note", "pin", "log"] },
-            },
-          },
-        })
-        .where(eq(packages.id, agentId));
+      await useIntegration(PLATFORM_INTEGRATION_ID, { tools: ["note", "pin", "log"] });
       const modelId = await flashModel(false);
       const served = async () =>
         (

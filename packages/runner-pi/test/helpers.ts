@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiRunner, type PiModelConfig, type PiRunnerOptions } from "../src/pi-runner.ts";
 import { buildPiModel } from "../src/pi-model.ts";
+import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
 import { LLM_PROXY_ROUTES } from "../src/llm-proxy-routes.ts";
 import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent, ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -516,3 +517,24 @@ export function blockText(
   if (block?.type !== "text") throw new Error(`expected a text block, got ${block?.type}`);
   return block.text;
 }
+
+/** A PNG of one pixel, in base64. */
+export const PIXEL =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/** `size` characters by its argument: what makes a tool result long. */
+export const echo: ExtensionFactory = (pi) => {
+  pi.registerTool({
+    name: "echo",
+    label: "echo",
+    description: "Echoes.",
+    parameters: unsafeSchema<{ size: number }>({
+      type: "object",
+      properties: { size: { type: "number" } },
+    }),
+    execute: async (_id, { size }) => ({
+      content: [{ type: "text", text: "e".repeat(size) }],
+      details: undefined,
+    }),
+  });
+};

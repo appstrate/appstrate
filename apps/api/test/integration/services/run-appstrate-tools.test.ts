@@ -24,14 +24,15 @@ import {
 } from "@appstrate/db/schema";
 import * as platformApp from "../../../src/lib/platform-app.ts";
 import { openRunBearer, type RunBearer } from "../../../src/lib/run-bearer.ts";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { seedActingAgent, serveScripts, type Turn } from "../../helpers/acting-agent.ts";
+import {
+  actingSuite,
+  launchByMcp,
+  seedActingAgent,
+  serveScripts,
+  type Turn,
+} from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { runHeaders } from "../../helpers/assistant.ts";
 import {
@@ -45,19 +46,13 @@ import {
   seedProxyConnection,
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
+import { db } from "../../helpers/db.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { mcpRpc, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
-import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import {
-  hang,
-  launchInlineRun,
-  runEnded,
-  seedScriptedModel,
-} from "../../helpers/scripted-model.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
 import { seedPackageShare, seedSchedule, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
 import { warningSteps } from "../../helpers/transcript.ts";
 
@@ -67,31 +62,17 @@ await registerTestPlatformApp();
 const MANUAL = "## Tools of the Appstrate platform";
 
 describe("Appstrate's tools in a run", () => {
+  const acting = actingSuite();
   let owner: TestContext;
   /** An administrator of the organization, whose personal space holds the agent. */
   let person: TestContext;
   let personal: string;
   let team: string;
-  let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
   let turns: Record<string, Turn[]>;
 
-  beforeEach(async () => {
-    await truncateAll();
-    restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    owner = await createTestContext({ orgSlug: "acting" });
-    await setDefaultModel(owner.orgId, await seedScriptedModel(owner.orgId));
-    person = await memberContext(owner, "admin");
-    personal = (await ensurePersonalSpaceFor(owner.orgId, person.user.id)).id;
-    team = owner.defaultSpaceId;
-    transport = inProcessRunTransport();
+  beforeEach(() => {
+    ({ owner, person, personal, team } = acting);
     turns = {};
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   function serve(scripts: Parameters<typeof serveScripts>[0]) {
@@ -256,25 +237,8 @@ describe("Appstrate's tools in a run", () => {
       serve({ alice: [() => "Bonjour."] });
       const agent = await seedAssistant("alice");
       const token = await mintMcpInstanceToken(app, person);
-      const { envelope } = await mcpRpc(app)(
-        { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "start_run",
-            arguments: {
-              kind: "agent",
-              scope: "@acting",
-              name: "alice",
-              wait: 0,
-              space_id: personal,
-            },
-          },
-        },
-      );
-      const { id } = envelope.result!.structuredContent as { id: string };
+      const headers = { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
+      const id = await launchByMcp(mcpRpc(app), headers, agent, personal);
       await expectNotGiven(id);
 
       const previewed = await app.request(`/api/agents/${agent}/run`, {
