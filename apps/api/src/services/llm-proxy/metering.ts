@@ -28,6 +28,7 @@ import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { requestCostUsd } from "../token-cost.ts";
 import type { LlmUsageEntry } from "../llm-usage-ledger.ts";
 import type { ModelCost } from "@appstrate/core/module";
+import { relayableStatus } from "@appstrate/afps-runtime/resolvers";
 import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { ModelSwap } from "@appstrate/core/sidecar-types";
 import {
@@ -802,7 +803,7 @@ export async function forwardMeteredResponse(
     }
     logger.warn("llm-proxy: upstream error", logFields);
     return new Response(errorBody, {
-      status: upstream.status,
+      status: relayableStatus(upstream.status),
       headers: cloneResponseHeaders(upstream.headers),
     });
   }
