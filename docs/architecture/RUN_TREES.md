@@ -356,8 +356,13 @@ holds what it declares.
   belong to the space, nor are the integrations that are part of every run (`@appstrate/sandbox`,
   `@appstrate/platform`).
 - **What its manifest leaves out is its launcher's** (`apartScope`, `services/run-tree-launch.ts`):
-  tools, `api_call` limit and connections, written before the judgment. Only something wider that is
-  written is refused. A manifest that names no integration holds none.
+  tools, `api_call` limit and connections, written before the judgment. A manifest that names no
+  integration holds none.
+- **Two things a launcher goes without cannot be written, and refuse the launch where the run would
+  have them**: a tool withheld from a launcher that holds every other, in a space that does not
+  withhold it (`run_tree_tool_not_held`: the manifest lists the tools the run needs), and the
+  account of an integration it uses without one, in a space where the person has one
+  (`run_tree_connection_not_held`).
 - **The launcher's facts are those recorded for it**: its connections and integrations on its row,
   its tools and limits in the memory of the process that hosts its loop (`holdRunTreeScope`, a chat
   message's too). Without them, a run that names an integration is refused

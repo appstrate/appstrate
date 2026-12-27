@@ -473,11 +473,12 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
             : missing === "*"
               ? `The run selects every tool of '${id}', which you do not hold. List in ${key} only tools you hold.` +
                 remedy(parent)
-              : `The run selects the tool '${missing}' of '${id}', which you do not hold: an inline run holds only its launcher's tools. ${
-                  tools instanceof Set
-                    ? `Remove it from ${key}, or leave ${key} out to give the run your tools.`
-                    : `List in ${key} the tools the run needs, without that one.`
-                }` + remedy(parent),
+              : (tools instanceof Set
+                  ? `The run selects the tool '${missing}' of '${id}', which you do not hold: an inline run holds only its launcher's tools. Remove it from ${key}${
+                      held instanceof Set ? `, or leave ${key} out to give the run your tools` : ""
+                    }.`
+                  : `The run holds every tool of '${id}', '${missing}' among them, which is withheld from you and not in its space: an inline run holds only its launcher's tools. List in ${key} the tools the run needs, without that one.`) +
+                remedy(parent),
       });
     }
   }
@@ -521,8 +522,11 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
           "an inline run uses its launcher's connections. Remove it from " +
           `\`connection_overrides["${id}"]\`.` +
           (apart
-            ? " If you did not name it there, its space gives this connection to every " +
-              "run: launch it in another space."
+            ? held.size > 0
+              ? " If you did not name it there, its space gives this connection to every " +
+                "run: launch it in another space."
+              : " If you did not name it there, you use this integration without an account and " +
+                "its space has one for it: launch it in a space that has none."
             : ""),
       });
     }

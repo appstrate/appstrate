@@ -44,6 +44,7 @@ import { everyPermission, messageHeaders } from "../../helpers/message-headers.t
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { insertToolBlocks } from "../../helpers/tool-policy.ts";
 import { seedAgent, seedApiKey, seedPublishedVersion } from "../../helpers/seed.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 
@@ -459,6 +460,39 @@ describe("an inline run launched by a request", () => {
     expect(
       (await launch(byMessage, team, manifestOf({ [DOCS]: { tools: ["search"] } }))).status,
     ).toBe(201);
+  });
+
+  it("says which tool is in the way when the run's space withholds fewer and none is written", async () => {
+    await holds([spec(DOCS, undefined, { blockedTools: ["write"] })]);
+    const refused = await launch(byMessage, team, manifestOf({ [DOCS]: {} }));
+    expect(refused).toMatchObject({ status: 403, code: "run_tree_tool_not_held" });
+    expect(refused.detail).toContain(`every tool of '${DOCS}', 'write' among them`);
+    expect(refused.detail).toContain("the tools the run needs, without that one");
+    expect(refused.detail).not.toContain("selects");
+    await insertToolBlocks({ orgId: ctx.orgId, spaceId: team, packageId: DOCS }, ["write"]);
+    expect((await launch(byMessage, team, manifestOf({ [DOCS]: {} }))).status).toBe(201);
+  });
+
+  it("says that its launcher goes without an account when the run's space has one", async () => {
+    const optional = remoteIntegrationManifest({
+      name: "@acme/open",
+      url: server.url,
+      auths: { primary: bearerApiKeyAuth([`${new URL(server.url).origin}/**`]) },
+      allowUndeclaredTools: true,
+    });
+    await place({
+      ...optional,
+      _meta: {
+        ...(optional as { _meta?: Record<string, unknown> })._meta,
+        "dev.appstrate/connection": { requirement: "optional" },
+      },
+    } as IntegrationManifest);
+    await account(optional.name, "team", team);
+    await holds([spec(optional.name, ["search"])], {});
+    const refused = await launch(byMessage, team, manifestOf({ [optional.name]: {} }));
+    expect(refused).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
+    expect(refused.detail).toContain("you use this integration without an account");
+    expect(refused.detail).not.toContain("to every run");
   });
 
   it("takes the `api_call` of any of its launcher's accounts, whatever their order", async () => {
