@@ -139,11 +139,13 @@ test("who comes to answer sees the start of a card taller than the view, from a 
     await expect.poll(async () => (await card()).offset).toBe(0);
     expect((await card()).over).toBeGreaterThan(0);
 
-    // Reading above it, there is a way back to it.
+    // Reading above it, there is a way back to it once it is out of view.
     const back = page.getByRole("button", { name: "Aller au plus récent" });
-    await expect(back).toHaveCount(0);
     await form(page).hover();
     await page.mouse.wheel(0, -2000);
+    await expect.poll(async () => (await card()).offset).toBeGreaterThan(0);
+    await expect(back).toHaveCount(0);
+    await page.getByRole("button", { name: "Instructions système" }).click();
     await back.click();
     await expect.poll(async () => (await card()).offset).toBe(0);
     await expect(back).toHaveCount(0);

@@ -46,7 +46,6 @@ const partOf = (id: string) =>
           () => id in heights,
         ),
         id,
-        contains: (el: { id?: string } | null) => el?.id === id,
         focus: ({ preventScroll }: FocusOptions) => {
           focused = preventScroll ? id : `scrolled to ${id}`;
         },
@@ -308,17 +307,25 @@ describe("a thread opened on a question", () => {
     expect(scroll.isFollowing()).toBe(false);
   });
 
-  it("is left by who reads above it, not within it, and gone back to", () => {
+  it("is left by who no longer sees it, not by who reads within it, and gone back to", () => {
     const scroll = attached({ a: 1000, b: 300, "?b": 900 });
     scroll.open("b", null, "question");
     expect(scroll.isAway()).toBe(false);
-    scrollTo(1500);
-    expect(scroll.isAway()).toBe(false);
+    // Within it, then above, its head still in view.
+    for (const at of [1500, 900]) {
+      scrollTo(at);
+      expect(scroll.isAway()).toBe(false);
+    }
     const told: boolean[] = [];
     scroll.subscribe(() => told.push(scroll.isAway()));
     scrollTo(100);
     scroll.toQuestion("b");
     expect(told).toEqual([true, false]);
+    // What unfolds above pushes it out of view.
+    scrollTo(900);
+    heights.b = 700;
+    resized();
+    expect(scroll.isAway()).toBe(true);
   });
 
   it("shows whole a card that fits", () => {

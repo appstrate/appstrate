@@ -39,23 +39,27 @@ export function createThreadScroll() {
   let reach = 0;
   /** The reader has had a hand on the thread since it was given its place. */
   let touched = false;
-  /** The reader left where the run goes: its end, or the question it waits on. */
-  let away = false;
+  /** What the listeners were last told. */
+  let told = { following: true, away: false };
   const listeners = new Set<() => void>();
 
   const top = (el: Element) =>
     el.getBoundingClientRect().top - scroller!.getBoundingClientRect().top;
+  /** The reader left the end, and the question the run waits on is not in view either. */
   const isAway = () => {
-    if (stand === "end" || stand.or === "end") return false;
+    if (!scroller || stand === "end" || stand.or === "end") return false;
     const question = opened?.start === "question" && byId(threadQuestionId(opened.runId))();
-    return !question || !question.contains(stand.find());
+    return !question || top(question) >= scroller.clientHeight;
+  };
+  const tell = () => {
+    const now = { following: stand === "end", away: isAway() };
+    if (now.following === told.following && now.away === told.away) return;
+    told = now;
+    for (const listener of listeners) listener();
   };
   const take = (next: Stand) => {
-    const before = { stand, away };
     stand = next;
-    away = isAway();
-    if ((before.stand === "end") === (next === "end") && before.away === away) return;
-    for (const listener of listeners) listener();
+    tell();
   };
   /** {@link take}, until the reader has a hand on the thread again. */
   const place = (next: Stand) => {
@@ -89,6 +93,7 @@ export function createThreadScroll() {
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
     reach = scroller.scrollHeight - scroller.clientHeight;
+    tell();
   };
 
   /** On `el`, where it is now. */
@@ -151,7 +156,6 @@ export function createThreadScroll() {
           place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
         }
       } else if (another ? !version : stops) place(standOf(start, runId));
-      else take(stand);
       settle();
       if (version) focusVersionStep(version.in(), version.step);
       // The link that led here went away with the focus.
@@ -184,8 +188,8 @@ export function createThreadScroll() {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    isFollowing: () => stand === "end",
-    isAway: () => away,
+    isFollowing: () => told.following,
+    isAway: () => told.away,
   };
 }
 
