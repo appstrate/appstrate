@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { act } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
@@ -881,7 +882,13 @@ describe("going on from the Journal", () => {
     const [part] = page.parts();
     const field = page.area();
     await page.type("Question 3", field);
-    await page.submit();
+    // What the launch tells the page it was sent from is drawn before the next page comes.
+    notifyManager.setScheduler((notify) => notify());
+    try {
+      await page.submit();
+    } finally {
+      notifyManager.setScheduler(defaultScheduler);
+    }
     expect(await page.settle()).toBe(0);
     expect(sent).toMatchObject([
       [

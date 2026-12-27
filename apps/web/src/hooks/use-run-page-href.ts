@@ -9,6 +9,12 @@ import { useChatPath, useStudioPath } from "./use-scope";
 
 type RunPageTarget = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
+/** What a navigation to a run's page tells it of the run before it is read. */
+export interface RunPageState {
+  /** The `conversationKey` of its exchange. */
+  exchange: string;
+}
+
 /**
  * A run's page, entering its space when it is not the working one: none when the run has no
  * agent left to live under or its page does not open for the reader.

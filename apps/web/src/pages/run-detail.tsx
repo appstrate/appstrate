@@ -11,7 +11,7 @@ import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
-import { useRunPageLink } from "../hooks/use-run-page-href";
+import { useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
 import type { MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
@@ -90,14 +90,14 @@ function RunRead({ runId }: { runId: string }) {
   const [last, setLast] = useState<EnrichedRun | null>(null);
   if (data && !isPlaceholderData && data !== last) setLast(data);
   const inFlight = isQueryInFlight(query);
+  const { exchange } = (useLocation().state ?? {}) as Partial<RunPageState>;
+  const isOfExchange = (key: string) =>
+    exchange === key ||
+    !!qc
+      .getQueryData<MessageRun[]>(runConversationKeys.of(orgId, key))
+      ?.some(({ id }) => id === runId);
   const held =
-    last &&
-    (inFlight || isPlaceholderData) &&
-    qc
-      .getQueryData<MessageRun[]>(runConversationKeys.of(orgId, conversationKey(last)))
-      ?.some(({ id }) => id === runId)
-      ? last
-      : null;
+    last && (inFlight || isPlaceholderData) && isOfExchange(conversationKey(last)) ? last : null;
   if (inFlight && !held) return <RunDetailSkeleton />;
   const run = held ?? data;
   // A run on screen outlives a read that failed for another reason: what is being written stays.
