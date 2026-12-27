@@ -956,11 +956,14 @@ describe("the messages the platform opens", () => {
       });
     }
 
-    it("but are for one a list named, or whose cancel was refused", async () => {
+    it("but are for one a list named", async () => {
       const listed = await ended();
       expect(await reading(invoke("listRuns"))).toEqual([listed]);
+    });
+
+    it("but are for one whose cancel was refused", async () => {
       const refused = await ended({ status: "cancelled" });
-      expect(await reading(invoke("cancelRun", refused))).toEqual([listed, refused].toSorted());
+      expect(await reading(invoke("cancelRun", refused))).toEqual([refused]);
     });
 
     it("and leave it owed to the conversation that launched it when another reads it", async () => {
