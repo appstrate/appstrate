@@ -18,7 +18,8 @@ import { joinSpace, registerUser } from "../../helpers/seed.ts";
 const journal = (agent: string, run: string) => `${runRest(agent, run)}#journal`;
 const form = (page: Page) => page.getByTestId("run-question");
 const parts = (page: Page) => page.getByRole("main").getByRole("article");
-const following = (page: Page) => page.getByRole("link", { name: /^Suite dans le run #/ });
+const following = (page: Page) =>
+  page.getByRole("button", { name: /^Afficher les? .*runs? suivants?$/ });
 const answer = (page: Page) => page.getByRole("button", { name: "Répondre", exact: true });
 
 test("from the notification to the answer, then to the next run and the next message", async ({
@@ -94,14 +95,13 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(page.getByText("Je continue.", { exact: true })).toBeInViewport();
     await expect(box).toHaveValue("");
 
-    // The page of the run that asked keeps the question, and leads to its answer.
+    // The page of the run that asked keeps the question, and shows its answer under it.
     await page.goto(at.studio(journal(agent, asking)));
     await expect(parts(page)).toHaveCount(1);
     await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
     await following(page).click();
-    await expect(page).toHaveURL(/#journal$/);
-    await expect(parts(page)).toHaveCount(2);
-    // The link followed is gone: a keyboard goes on from the run it led to.
+    await expect(parts(page)).toHaveCount(3);
+    // The button pressed is gone: a keyboard goes on from the run it brought.
     await expect(parts(page).nth(1)).toBeFocused();
     await expect(parts(page).nth(1).getByText("Rangé dans Clients.")).toBeInViewport();
   });
@@ -148,7 +148,7 @@ test("who comes to answer sees the start of a card taller than the view", async 
   });
 });
 
-test("answered elsewhere while it is being filled in, it leads to that answer", async ({
+test("answered elsewhere while it is being filled in, its page shows that answer", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -170,7 +170,7 @@ test("answered elsewhere while it is being filled in, it leads to that answer", 
   });
 });
 
-test("answered elsewhere as this page answers, the click says so and leads to that answer", async ({
+test("answered elsewhere as this page answers, the click says so and that answer is shown", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -201,7 +201,7 @@ test("answered elsewhere as this page answers, the click says so and leads to th
   });
 });
 
-test("an answer the server took is led to, though nothing came back of it", async ({
+test("an answer the server took is shown, though nothing came back of it", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },

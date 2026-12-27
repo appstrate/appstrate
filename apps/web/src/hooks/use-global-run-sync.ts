@@ -359,6 +359,10 @@ export function handleSSEMessage(
   const evt = parsed.data;
   const { status, scheduleId, spaceId } = evt;
   publishRunUpdate(evt);
+  const ended = TERMINAL_RUN_STATUSES.has(status);
+  // Before the patch, which settles the run held: `useRun` may read it no more, and a frame says little
+  // of what it came to.
+  if (ended) refreshEndedRun(qc, orgId, spaceId);
   // Frame dropped as stale — nothing below may move on it either.
   if (!patchRunDetail(qc, orgId, spaceId, evt)) return;
 
@@ -381,9 +385,7 @@ export function handleSSEMessage(
     qc.invalidateQueries({ queryKey: scheduleKeys.list(orgId, ACROSS_SPACES) });
   }
 
-  if (!TERMINAL_RUN_STATUSES.has(status)) return;
-  refreshEndedRun(qc, orgId, spaceId);
-  if (evt.conversationId) {
+  if (ended && evt.conversationId) {
     // It has read the messages before it, which any schedule of the space may have launched.
     for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
     broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));

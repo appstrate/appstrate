@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import {
   createThreadScroll,
+  threadLineId,
   threadPartId,
   threadQuestionId,
   threadVersionsId,
@@ -98,7 +99,7 @@ beforeAll(() => {
       get activeElement() {
         return focused || "body";
       },
-      // The card of the question `b` asks is a part of its own here, at its end; a switch, its part.
+      // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
       getElementById: (elementId: string) =>
         partOf(
           Object.keys(heights).find((id) =>
@@ -106,6 +107,7 @@ beforeAll(() => {
               threadPartId(id),
               threadVersionsId(id),
               id.replace(/^\?(.*)/, (_, run) => threadQuestionId(run)),
+              id.replace(/^-(.*)/, (_, run) => threadLineId(run)),
             ].includes(elementId),
           ) ?? "",
         ),
@@ -270,6 +272,22 @@ describe("a thread opened on a run", () => {
     heights.c = 400;
     scroll.open("c", null, "end");
     expect(scrollTop).toBe(1900);
+  });
+});
+
+describe("runs drawn on a side of those that were", () => {
+  it("have the line between the two in the middle, held there, and the focus under it", () => {
+    const scroll = attached({ b: 1000 });
+    scroll.open("b", null, "top");
+    heights = { a: 300, "-b": 20, b: 1000 };
+    scroll.reveal("b");
+    expect([scrollTop, focused]).toEqual([60, "b"]);
+    grow("a", 1000);
+    expect(scrollTop).toBe(760);
+
+    heights = { a: 1000, "-b": 20, b: 1000, "-c": 20, c: 900 };
+    scroll.reveal("c");
+    expect([scrollTop, focused]).toEqual([1780, "c"]);
   });
 });
 

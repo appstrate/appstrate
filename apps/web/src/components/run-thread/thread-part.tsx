@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useRef, type ReactNode } from "react";
+import { useContext, useRef, type ComponentProps, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { askedQuestions } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { Badge } from "@appstrate/ui/components/badge";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
 import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
@@ -32,22 +34,19 @@ import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import { shownRunNumber } from "../../lib/run-title";
 import { transcriptOutput } from "../../lib/run-transcript-facts";
 import { shownRunStatus } from "../../lib/shown-run-status";
-import { threadPartId, threadVersionsId } from "../../lib/thread-scroll";
+import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-scroll";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
 import { RunDuration } from "../run-duration";
 import { RunLine } from "../run-line";
-import { RunTotalCost } from "../run-total-cost";
 import { RunsReadError } from "../runs-read-error";
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
 import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
-
-type Turn = ConversationTurn<MessageRun>;
 
 /** What the page's own run adds to its part. */
 export interface CurrentPart {
@@ -66,15 +65,19 @@ export type ChooseVersion = (from: string, to: string, step: VersionStep) => voi
  */
 export function ThreadPart({
   turn,
-  above,
+  answers,
+  first,
   alone,
   current,
   following,
   onChoose,
 }: {
-  turn: Turn;
-  above: Turn | undefined;
-  /** It is the whole thread: the page says of its run what its line would. */
+  turn: ConversationTurn<MessageRun>;
+  /** The run it continues, drawn or not, asked a question. */
+  answers: boolean;
+  /** It is the first one drawn. */
+  first: boolean;
+  /** It is the only one drawn: the page says of its run what its line would. */
   alone: boolean;
   /** Set on the page's own run. */
   current: CurrentPart | undefined;
@@ -118,11 +121,10 @@ export function ThreadPart({
   );
 
   // A message is in the run's detail, an answer opens its transcript: drawn once it is known which.
-  const answers = !gap && above?.message.status === "input_required";
   const given = answers && reading === "loading" && entries.length === 0 ? undefined : read;
   const gaveSome = answers || row.message_field !== null || row.package_ephemeral;
   // Just launched under the one it continues, it has nothing to hold a place for.
-  const holdsPlace = !above || work.ended;
+  const holdsPlace = first || work.ended;
 
   const externalTool = useExternalToolFacts(run, {
     turns: following ?? [],
@@ -159,21 +161,22 @@ export function ThreadPart({
       ref={ref}
       id={threadPartId(row.id)}
       tabIndex={-1}
+      aria-current={current && "true"}
       className="flex flex-col gap-1 outline-none"
     >
       {gap && (
-        <p className="text-muted-foreground before:bg-border after:bg-border mb-3 flex items-center gap-3 text-xs before:h-px before:flex-1 after:h-px after:flex-1">
+        <ThreadRule className="mb-3">
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
-        </p>
+        </ThreadRule>
       )}
-      {!alone && <PartRunLine run={row} linked={!current} />}
+      {!alone && <PartRunLine run={run} current={!!current} />}
       <UserTurn className="empty:hidden">
         {given ? (
           <PersonSide
             run={given}
             answer={openingAnswer(work.items)}
             files={files}
-            saysRefusal={!above}
+            saysRefusal={first}
           />
         ) : !read && query.error ? (
           <RunsReadError
@@ -248,14 +251,37 @@ export function ThreadPart({
   );
 }
 
-function PartRunLine({ run, linked }: { run: MessageRun; linked: boolean }) {
+/** A rule across the thread, with what it says in its middle. */
+function ThreadRule({ className, children, ...props }: ComponentProps<"div">) {
+  return (
+    <div
+      {...props}
+      className={cn(
+        "text-muted-foreground before:bg-border after:bg-border flex items-center gap-3 text-xs before:h-px before:min-w-4 before:flex-1 after:h-px after:min-w-4 after:flex-1",
+        className,
+      )}
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Where a run starts in the thread, and which: `current` is the page's own. */
+function PartRunLine({ run, current }: { run: MessageRun; current: boolean }) {
   const { t } = useTranslation(["agents", "chat"]);
   const thread = useRunThreadLink();
-  const href = linked ? thread(run) : undefined;
+  const href = current ? undefined : thread(run);
   const number = shownRunNumber(run);
   return (
-    <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 text-xs tabular-nums">
-      <RunStatusBadge status={shownRunStatus(run)} />
+    <ThreadRule
+      id={threadLineId(run.id)}
+      className={cn(
+        "mb-2 tabular-nums",
+        current && "before:bg-primary after:bg-primary before:h-0.5 after:h-0.5",
+      )}
+    >
       {href ? (
         <RunLine
           href={href}
@@ -266,12 +292,10 @@ function PartRunLine({ run, linked }: { run: MessageRun; linked: boolean }) {
       ) : (
         number !== null && <span>{t("run.breadcrumb", { number })}</span>
       )}
+      {current && <Badge className="px-1.5 py-0">{t("run.thread.current")}</Badge>}
+      <RunStatusBadge status={shownRunStatus(run)} />
       <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
-      {!!run.tool_call_count && (
-        <span>{t("chat:transcript.run.tools", { count: run.tool_call_count })}</span>
-      )}
-      {isTerminalRunStatus(run.status) && <RunTotalCost run={run} />}
-    </div>
+    </ThreadRule>
   );
 }
 

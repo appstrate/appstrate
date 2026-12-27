@@ -149,10 +149,11 @@ its conversation, so a later one always carries `conversation_id`. The condition
 ### A conversation in the Journal
 
 The web app draws a conversation from the reads above, in the Journal of each of its runs
-(`apps/web/src/components/run-thread/`): the runs that one continues, then it, then a link to those that
-continue it. The page of its latest run is therefore the whole of its branch.
+(`apps/web/src/components/run-thread/`): that run alone as it opens, then, each side at a click, the runs
+it continues and those that continue it. What was drawn stays while the reader moves along the
+conversation (`RunThread`).
 
-- **One list read gives the order, the statuses and the figures** (`conversation_id=<key>`). It is made
+- **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
   again whenever a run of the organization moves, so it never asks for an input or a result. What was
   asked and the transcript are read run by run, one screen ahead of the reader.
 - **A transcript is read once for as long as the reader moves along the conversation**
@@ -160,20 +161,22 @@ continue it. The page of its latest run is therefore the whole of its branch.
   Journal share it, and going to the next run, to another branch or to any run by its link reads what
   is new alone. The page holds the run it shows until the other one is read (`RunRead`,
   `apps/web/src/pages/run-detail.tsx`).
-- **The run of a part above is read once it is settled, and never again** (`onceSettled` of `useRun`):
-  the end of a run re-reads every run on screen, and those before it did not move.
+- **A run drawn beside the page's own is read once it is settled, and never again** (`onceSettled` of
+  `useRun`): the end of a run re-reads every run on screen, and the settled ones did not move. A frame
+  that says one ended has it read again before it is patched (`handleSSEMessage`).
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
 - **The answer to a question is drawn by the run it opens**, as what the person gave it: off that run's
   own transcript, under the questions, which the run that asked holds and the thread reads once. The
-  run that asked reads nothing of its answer: it links to the run that holds it.
+  run that asked reads nothing of its answer.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.
 - **A message of the chat has its run alone there**, and a link to the chat, which is where its
   conversation is read.
-- **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`). The parent
-  of a message is the run it continues, when the reader may read it; else the message just before it in
-  the order of the lists, with a gap between the two. Messages that continue the same unreadable run
+- **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
+  the page's run is on, by the newest side at each fork under it. The parent of a message is the run it
+  continues, when the reader may read it; else the message just before it in the order of the lists,
+  with a gap between the two. Messages that continue the same unreadable run
   still compete for one place, since `previous_response_id` names it.
 - **Known limit: a deletion takes the edge with it.** `previous_run_id` is nulled, so two messages that
   continued the same deleted run no longer say so: they follow each other, each under its own gap,

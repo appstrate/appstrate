@@ -347,24 +347,19 @@ export function ThreadAnswerSkeleton() {
   return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
 }
 
-/** The runs of an exchange, on their way. */
+/** A run that continues others, while they are being read: the way to them, then it alone. */
 export function ThreadSkeleton() {
   return (
     <Waiting className="flex flex-col gap-8">
-      {["w-2/5", "w-1/3"].map((width) => (
-        <div key={width} className="flex flex-col gap-1">
-          <div className="flex items-center gap-3 pt-2">
-            <SkeletonBadge className="w-16" />
-            <SkeletonLine className="w-40 text-xs" />
-          </div>
-          <UserTurn>
-            <UserTurnSkeleton width={width} />
-          </UserTurn>
-          <AgentTurn>
-            <ThreadAnswerSkeleton />
-          </AgentTurn>
-        </div>
-      ))}
+      <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
+      <div className="flex flex-col gap-1">
+        <UserTurn>
+          <UserTurnSkeleton width="w-2/5" />
+        </UserTurn>
+        <AgentTurn>
+          <ThreadAnswerSkeleton />
+        </AgentTurn>
+      </div>
     </Waiting>
   );
 }

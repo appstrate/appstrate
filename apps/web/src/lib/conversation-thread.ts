@@ -54,29 +54,22 @@ function place<T extends MessageRow>(messages: readonly T[]) {
 }
 
 /**
- * What led to the message `target`, oldest first, and it. `messages`: all those of its conversation
- * the reader may read, newest first, as the run lists order them.
+ * The branch the message `target` is on, oldest first: what led to it, it, and what follows it, by
+ * the newest side at each fork. `messages`: all those of its conversation the reader may read, newest
+ * first, as the run lists order them.
  */
 export function conversationThread<T extends MessageRow>(
   messages: readonly T[],
   target: string,
 ): ConversationTurn<T>[] {
   const { placed, roots } = place(messages);
+  let at = placed.get(target) ?? null;
+  while (at?.children.length) at = at.children[at.children.length - 1]!;
   const thread: ConversationTurn<T>[] = [];
-  for (let at = placed.get(target) ?? null; at; at = at.parent) {
+  for (; at; at = at.parent) {
     const { message, gap, parent } = at;
     const choices = (parent?.children ?? roots).map((sibling) => sibling.message);
     thread.unshift({ message, gap, choices });
   }
   return thread;
-}
-
-/** The newest message of the branch `messageId` opens. */
-export function newestOfBranch<T extends MessageRow>(
-  messages: readonly T[],
-  messageId: string,
-): T | undefined {
-  let at = place(messages).placed.get(messageId);
-  while (at?.children.length) at = at.children[at.children.length - 1];
-  return at?.message;
 }

@@ -918,12 +918,14 @@ picks a model uses this component.
     nothing is recorded; a sub-run unfolded under its parent leaves it blank.
   - `RunLine` is the one line that ties a run to another page.
 - **A run's Journal** (`run-detail/run-execution-view.tsx`) is the thread of its exchange
-  (`run-thread/run-thread.tsx`): the runs it continues, then it, then « Suite dans le run #66 » for
-  each run that continues it. It is drawn as the chat's exchange and never as a second one: the
-  thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart. A run alone is one part.
-  - A part opens on its run's line, muted, breaking between two figures: status, « Run #42 » (the one
-    link to that run, absent on the page's own), duration, tools, cost with its sub-runs'. A run alone
-    has none.
+  (`run-thread/run-thread.tsx`): it alone as it opens, then « Afficher les 2 runs précédents » at the
+  top and « Afficher le run suivant » at the bottom draw one side each, for good: what was drawn stays
+  while the reader moves along the exchange. It is drawn as the chat's exchange and never as a second
+  one: the thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart.
+  - A part opens on its run's line, a rule across the column (`ThreadRule`) with its words in the
+    middle, breaking between two of them: « Run #42 » (the one link to that run), status, duration. The
+    page's own run is not linked: it is marked « Ce run », its rule thicker and `primary`. A run alone
+    has no line, the page's header says it.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
@@ -943,16 +945,17 @@ picks a model uses this component.
     « Répondre » in the header opens the Journal from another tab, « Aller au plus récent » leads back
     to the card from higher in the thread; the questions of the reader's assistant are answered in the
     chat, by that same « Répondre ».
-  - A gap is a rule across the column with its words in the middle, above the part that follows it.
+  - A gap is said on the same rule, above the line of the run that follows it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the
-    person's side, a message or an answer. It replaces the address, so Back leaves the page; the
-    switch stays where it was on screen, with the focus.
+    person's side, a message or an answer, and opens the version chosen itself. It replaces the
+    address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread stands at the entry its address names, else on the card of the question its run waits
     on (its title at the top when it is taller than the view), else at its end when its run goes on,
-    else at the head of its run; the reader's own scroll takes over (`createThreadScroll`, the one
-    controller of its scroll). The focus of a link that goes away once followed lands on the run opened,
-    on its question first. Until a part comes near the screen its run's line is drawn over the
-    skeletons of its two sides.
+    else at the head of its run, or at the top when that run is the first drawn; the reader's own
+    scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
+    come with the line between them and the others in the middle of the view. The focus of a link that
+    goes away once followed lands on the run opened, on its question first. Until a part comes near the
+    screen its run's line is drawn over the skeletons of its two sides.
   - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
     the thread, which stays under them, in the same `ThreadScroller`: followed, and opened on an entry,
     alike.

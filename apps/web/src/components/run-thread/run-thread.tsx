@@ -1,34 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { ArrowDownRight } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { Button } from "@appstrate/ui/components/button";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { Exchange, MessageRun } from "../../hooks/use-run-conversation";
+import type { Exchange } from "../../hooks/use-run-conversation";
 import { useRunThreadLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
-import { conversationThread, newestOfBranch } from "../../lib/conversation-thread";
-import { shownRunNumber } from "../../lib/run-title";
+import { conversationThread } from "../../lib/conversation-thread";
 import type { ThreadScroll } from "../../lib/thread-scroll";
 import { ThreadSkeleton } from "../loading-skeletons";
-import { RunLine } from "../run-line";
 import { RunsReadError } from "../runs-read-error";
 import { ThreadPart, type ChooseVersion, type CurrentPart } from "./thread-part";
 import { ThreadScroller } from "./thread-scroller";
 
 /**
- * The exchange `run` is in, up to it: the runs it continues, then it, then the way to those that
- * continue it. Its transcripts are drawn as far as they are near the screen, and `scroll` alone
- * moves it.
+ * The exchange `run` is in: it alone as the thread opens, then the runs it continues above it and
+ * those that continue it under it, as they are asked for. Its transcripts are drawn as far as they are
+ * near the screen, and `scroll` alone moves it.
  */
 export function RunThread({
   run,
   exchange,
-  next,
   current,
   anchorEntryId,
   scroll,
@@ -36,8 +35,6 @@ export function RunThread({
 }: {
   run: EnrichedRun;
   exchange: Exchange;
-  /** The runs that continue `run`, as far as they are known. */
-  next: readonly MessageRun[];
   current: CurrentPart;
   /** The entry the thread is opened on. */
   anchorEntryId: string | null;
@@ -51,16 +48,40 @@ export function RunThread({
   const words = useTranscriptWords("runs");
   const host = useNestedRunHost(run.spaceId, undefined);
 
-  const goes = !isTerminalRunStatus(run.status);
-  const waits = run.status === "input_required" && !run.answered;
-
   const { runs, loading, failure } = exchange;
   // What it continues is missing from a list that was read, never for want of one.
   const turns = exchange.known
     ? conversationThread(runs, run.id)
     : [{ message: run, gap: null, choices: [run] }];
+
+  // The runs the reader was shown here: what stands between two of them is drawn.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set([run.id]));
+  const held = seen.has(run.id) ? seen : new Set([...seen, run.id]);
+  if (held !== seen) setSeen(held);
+  const isHeld = turns.map(({ message }) => held.has(message.id));
+  const first = isHeld.indexOf(true);
+  const end = isHeld.lastIndexOf(true) + 1;
+  const drawn = turns.slice(first, end);
+
+  const more = (side: "previous" | "next") => {
+    const [hidden, under, Icon] =
+      side === "previous"
+        ? [turns.slice(0, first), turns[first], ChevronUp]
+        : [turns.slice(end), turns[end], ChevronDown];
+    if (!under || hidden.length === 0) return null;
+    const show = () => {
+      flushSync(() => setSeen(new Set([...held, ...hidden.map(({ message }) => message.id)])));
+      scroll.reveal(under.message.id);
+    };
+    return (
+      <Button variant="outline" size="sm" className="self-center max-sm:h-10" onClick={show}>
+        <Icon />
+        {t(`run.thread.${side}`, { count: hidden.length })}
+      </Button>
+    );
+  };
   const choose: ChooseVersion = (from, to, step) => {
-    const version = newestOfBranch(runs, to);
+    const version = runs.find(({ id }) => id === to);
     const href = version && threadLink(version);
     if (!href) return;
     scroll.hold(from, to, step);
@@ -73,54 +94,40 @@ export function RunThread({
     content = (
       <>
         {failure && <RunsReadError message={t("run.thread.exchangeError")} {...failure} />}
-        {turns.map((turn, index) => {
+        {more("previous")}
+        {drawn.map((turn, index) => {
           const { id } = turn.message;
-          const isCurrent = id === run.id;
           return (
             <ThreadPart
               key={id}
               turn={turn}
-              above={turns[index - 1]}
-              alone={turns.length === 1 && !turn.gap}
-              current={isCurrent ? current : undefined}
+              answers={!turn.gap && turns[first + index - 1]?.message.status === "input_required"}
+              first={index === 0}
+              alone={drawn.length === 1}
+              current={id === run.id ? current : undefined}
               following={
-                isCurrent && !exchange.known
-                  ? undefined
-                  : runs.filter((each) => each.previous_response_id === id)
+                exchange.known ? runs.filter((each) => each.previous_response_id === id) : undefined
               }
               onChoose={choose}
             />
           );
         })}
-        {next.length > 0 && (
-          <div className="flex flex-col items-start gap-2">
-            {next.map((run) => {
-              const number = shownRunNumber(run);
-              return (
-                <RunLine
-                  key={run.id}
-                  href={threadLink(run)}
-                  runNumber={number}
-                  icon={ArrowDownRight}
-                  label={
-                    number === null ? t("run.thread.nextRun") : t("run.thread.next", { number })
-                  }
-                />
-              );
-            })}
-          </div>
-        )}
+        {more("next")}
       </>
     );
   }
+
+  const waits = run.status === "input_required" && !run.answered;
+  const goes = !isTerminalRunStatus(run.status);
+  const opensThread = drawn[0]!.message.id === run.id;
 
   return (
     <ThreadScroller
       runId={run.id}
       scroll={scroll}
       anchorEntryId={anchorEntryId}
-      start={waits ? "question" : goes ? "end" : "head"}
-      grows={goes || waits}
+      start={waits ? "question" : goes ? "end" : opensThread ? "top" : "head"}
+      grows={waits || !isTerminalRunStatus(drawn[drawn.length - 1]!.message.status)}
       hidden={hidden}
     >
       <TranscriptTextContext value={words}>

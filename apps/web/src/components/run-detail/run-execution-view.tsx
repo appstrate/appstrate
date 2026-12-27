@@ -109,15 +109,15 @@ export function RunExecutionView({
   const { copied, copy } = useCopyToClipboard();
 
   const exchange = useExchange(run);
-  // Oldest first, as they are read.
-  const next = exchange.runs.filter((each) => each.previous_response_id === run.id).reverse();
   const [threadScroll] = useState(createThreadScroll);
   const [linesScroll] = useState(createThreadScroll);
   const scroll = narrowed ? linesScroll : threadScroll;
   const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
   const field = run.message_field;
   // Until those that continue it are known, its own row says whether there are any.
-  const goneOn = exchange.known ? next.length > 0 : (run.conversation?.total ?? 1) > 1;
+  const goneOn = exchange.known
+    ? exchange.runs.some((each) => each.previous_response_id === run.id)
+    : (run.conversation?.total ?? 1) > 1;
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
@@ -216,7 +216,6 @@ export function RunExecutionView({
           <RunThread
             run={run}
             exchange={exchange}
-            next={next}
             current={{ focusEntryId, itemActions }}
             anchorEntryId={anchorEntryId}
             scroll={threadScroll}

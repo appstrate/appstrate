@@ -14,8 +14,9 @@ const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
  */
 type Stand = "end" | { find: () => Element | null; at: number | "center"; or?: "end" };
 
-/** What of the thread a run holds: its part, the switch between its versions, the card of the question it asked. */
+/** What of the thread a run holds: its part, its line, the switch between its versions, the card of the question it asked. */
 export const threadPartId = (runId: string) => `part-${runId}`;
+export const threadLineId = (runId: string) => `line-${runId}`;
 export const threadVersionsId = (runId: string) => `versions-${runId}`;
 export const threadQuestionId = (runId: string) => `question-${runId}`;
 
@@ -170,6 +171,13 @@ export function createThreadScroll() {
     toQuestion(runId: string) {
       place(standOf("question", runId));
       settle();
+    },
+    /** To the line of run `runId`, now that runs are drawn on its other side: the end of one and the start of the other in view. */
+    reveal(runId: string) {
+      place({ find: byId(threadLineId(runId)), at: "center" });
+      settle();
+      // The button pressed went away with the focus.
+      byId(threadPartId(runId))()?.focus({ preventScroll: true });
     },
     /** Before run `to` takes the place of run `from`: its switch will stand where the other's is, the focus on `step`. */
     hold(from: string, to: string, step: VersionStep) {

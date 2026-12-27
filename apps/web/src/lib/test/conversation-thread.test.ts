@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What a run's thread shows of its exchange, with its gaps and its choices; where a branch ends. */
+/** What a run's thread shows of its exchange, with its gaps and its choices. */
 
 import { describe, expect, it } from "bun:test";
-import { conversationThread, newestOfBranch } from "../conversation-thread.ts";
+import { conversationThread } from "../conversation-thread.ts";
 
 /**
  * Messages as text, oldest first: `a` opened the conversation, `b<a` continues `a`, `c<` continues
@@ -37,12 +37,13 @@ const shown = (text: string, target: string) =>
 const CASES: [name: string, messages: string, target: string, shown: string][] = [
   ["nothing for a message it has not", "a b<a", "gone", ""],
   ["one message", "a", "a", "a"],
-  ["a chain, up to the message named", "a b<a c<b", "c", "a b c"],
-  ["nothing of what continues the message named", "a b<a c<b", "a", "a"],
+  ["a chain, whole, whichever of its messages is named", "a b<a c<b", "b", "a b c"],
 
   ["a fork, on the side named", "a b<a c<a d<b", "d", "a b(b c) d"],
   ["the other side of it", "a b<a c<a d<b", "c", "a c(b c)"],
   ["two forks in a row", "a b<a c<a d<c e<c", "e", "a c(b c) e(d e)"],
+  ["the newest side at each fork under the message named", "a b<a c<a d<b e<b", "a", "a c(b c)"],
+  ["the same under a side named", "a b<a c<a d<b e<b", "b", "a b(b c) e(d e)"],
   ["three answers to one message", "a b<a c<a d<a", "c", "a c(b c d)"],
 
   ["the opener deleted", "b< c<b", "c", "-b c"],
@@ -101,9 +102,4 @@ describe("conversationThread", () => {
       }
     }
   });
-});
-
-it("ends a branch on its newest message, the most recent side at each fork", () => {
-  const end = (id: string) => newestOfBranch(rows("a b<a c<a d<b e<b"), id)?.id;
-  expect(["a", "b", "c", "d", "gone"].map(end)).toEqual(["c", "e", "c", "d", undefined]);
 });

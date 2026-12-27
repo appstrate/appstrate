@@ -29,9 +29,6 @@ const MESSAGE_FIELDS = [
   "client_tools",
   "started_at",
   "duration",
-  "cost",
-  "cost_pricing_status",
-  "tool_call_count",
   "sub_runs",
 ] as const satisfies readonly (keyof EnrichedRun)[];
 

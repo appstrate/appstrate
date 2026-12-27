@@ -2,7 +2,8 @@
 
 /**
  * The Journal of a run that continues others: the way there from the runs list, the parts of its
- * exchange, the branch the reader chooses, and where the thread stands, measured in a real browser.
+ * exchange as they are asked for, the version the reader chooses, and where the thread stands, measured
+ * in a real browser.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -71,6 +72,8 @@ const thread = (page: Page) => page.getByRole("log", { name: "Événements du ru
 const shown = (page: Page) => thread(page).getByRole("article");
 const part = (page: Page, id: string) => page.locator(`#part-${id}`);
 
+const more = (page: Page, name: string) => thread(page).getByRole("button", { name, exact: true });
+
 /** Where the thread stands: what is left to scroll, and how far a part is from its top. */
 const standing = (page: Page, id: string) =>
   part(page, id).evaluate((el) => {
@@ -96,7 +99,11 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
     .click();
   await expect(page).toHaveURL(new RegExp(`${studio(journal("dernier"))}$`));
 
-  // The latest of the runs that compete, then what follows it; the deleted one is said.
+  // Its run alone, under the way to those before it; the deleted one is said.
+  await expect(shown(page)).toHaveCount(1);
+  await expect(more(page, "Afficher les 3 runs précédents")).toBeInViewport();
+  await more(page, "Afficher les 3 runs précédents").click();
+  // The latest of the runs that compete, then what follows it.
   await expect(shown(page)).toHaveCount(4);
   await expect(part(page, "dernier").getByText("Run supprimé", { exact: true })).toBeVisible();
   await expect(page.getByText("Run supprimé", { exact: true })).toHaveCount(1);
@@ -117,7 +124,8 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   expect(await top(part(page, "variante").getByRole("link", { name: "Run #53" }))).toBeLessThan(
     await top(part(page, "variante").getByText("Plus formel", { exact: true })),
   );
-  // The page's own run is named, not linked.
+  // The page's own run is named and marked, not linked.
+  await expect(part(page, "dernier").getByText("Ce run", { exact: true })).toHaveCount(1);
   await expect(part(page, "dernier").getByRole("link", { name: "Run #55" })).toHaveCount(0);
 
   // The answer starts where the column does.
@@ -143,8 +151,9 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   // The keyboard goes on from the chooser of the run now shown.
   await expect(failed.getByRole("button", { name: "Version suivante", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
-  // The newest run of the other branch.
-  await expect(page).toHaveURL(new RegExp(`${studio(journal("dernier"))}$`));
+  // The version itself, with what was drawn after it.
+  await expect(page).toHaveURL(new RegExp(`${studio(journal("variante"))}$`));
+  await expect(shown(page)).toHaveCount(4);
   await expect(
     part(page, "variante").getByRole("button", { name: "Version précédente", exact: true }),
   ).toBeFocused();
@@ -153,33 +162,44 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   await expect(page).toHaveURL(new RegExp(`${studio("runs")}$`));
 });
 
-test("a thread stops at its run and stands on it, and leads to the runs that continue it", async ({
+test("a thread opens on its run alone, and each side comes with the line between the two in the middle", async ({
   authedPage: page,
   browserCtx,
 }) => {
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
+  await page.goto(studio(journal("variante")));
+  await expect(part(page, "variante").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
+  await expect(shown(page)).toHaveCount(1);
+  expect((await standing(page, "variante")).scrolled).toBe(0);
 
-  for (const [id, parts] of [
-    ["premier", 1],
-    ["variante", 2],
-    ["quatrieme", 3],
-  ] as const) {
-    await page.goto(studio(journal(id)));
-    await expect(shown(page)).toHaveCount(parts);
-    await expect(part(page, id).getByText("Paragraphe 24 de la réponse.")).toBeAttached();
-    await expect
-      .poll(async () => Math.abs((await standing(page, id)).offset))
-      // The first one stands under the column's own padding.
-      .toBeLessThanOrEqual(id === "premier" ? 16 : 1);
-    expect((await standing(page, id)).left).toBeGreaterThan(100);
-  }
-  await page.goto(studio(journal("premier")));
-  const next = (name: string) => thread(page).getByRole("link", { name, exact: true });
-  await expect(next("Suite dans le run #52")).toHaveCount(1);
-  await next("Suite dans le run #53").click();
-  await expect(page).toHaveURL(new RegExp(`${studio(journal("variante"))}$`));
-  await expect(shown(page)).toHaveCount(2);
+  /** How far the line of a run is from the middle of the thread. */
+  const offMiddle = (id: string) =>
+    page.locator(`#line-${id}`).evaluate((el) => {
+      const middle = (of: Element) => {
+        const { top, height } = of.getBoundingClientRect();
+        return top + height / 2;
+      };
+      return Math.abs(middle(el) - middle(el.closest("[role=log]")!));
+    });
+  await more(page, "Afficher le run précédent").click();
+  await expect(part(page, "premier").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
+  await expect.poll(() => offMiddle("variante")).toBeLessThanOrEqual(1);
+  await expect(part(page, "variante")).toBeFocused();
+
+  await more(page, "Afficher les 2 runs suivants").click();
+  await expect(shown(page)).toHaveCount(4);
+  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
+  await expect.poll(() => offMiddle("quatrieme")).toBeLessThanOrEqual(1);
+  await expect(part(page, "quatrieme")).toBeFocused();
+
+  // A run gone to stands on its head.
+  await part(page, "quatrieme").getByRole("link", { name: "Run #54", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${studio(journal("quatrieme"))}$`));
+  await expect
+    .poll(async () => Math.abs((await standing(page, "quatrieme")).offset))
+    .toBeLessThanOrEqual(1);
+  await expect(shown(page)).toHaveCount(4);
 
   // Its page alone scrolls nothing: the thread does.
   const main = page.getByRole("main");
@@ -193,9 +213,9 @@ test("a search draws the matching lines of the page's run alone, and gives the t
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(journal("variante")));
-  await expect
-    .poll(async () => Math.abs((await standing(page, "variante")).offset))
-    .toBeLessThan(2);
+  await more(page, "Afficher le run précédent").click();
+  await expect(part(page, "premier").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
+  const { offset } = await standing(page, "variante");
   const search = page.getByPlaceholder("Rechercher dans le journal…");
   await search.fill("Paragraphe 24");
   const lines = page.getByTestId("matching-lines");
@@ -207,11 +227,11 @@ test("a search draws the matching lines of the page's run alone, and gives the t
   await search.fill("");
   await expect(lines).toHaveCount(0);
   await expect(part(page, "variante")).toBeVisible();
-  expect(Math.abs((await standing(page, "variante")).offset)).toBeLessThan(2);
+  expect(Math.abs((await standing(page, "variante")).offset - offset)).toBeLessThan(2);
 });
 
 test.describe("on a phone", () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 } });
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 640 } });
 
   test("a thread stays inside its column, and its chooser is wide enough to touch", async ({
     authedPage: page,
@@ -220,6 +240,8 @@ test.describe("on a phone", () => {
     const { studio } = addressesOf(browserCtx.org);
     await stubConversation(page, browserCtx.org.defaultSpaceId);
     await page.goto(studio(journal("quatrieme")));
+    await more(page, "Afficher les 2 runs précédents").tap();
+    await expect(shown(page)).toHaveCount(3);
     await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
 
     // What scrolls or is cut inside its own box is not drawn past it.
