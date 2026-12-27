@@ -10,8 +10,8 @@
  * many values are picked, so an inline bar would have to wrap, shed through breakpoints or
  * measure itself. A disclosure row wraps on purpose and needs no measuring.
  *
- * - **The row opens ITSELF when something is filtered.** A list you did not filter yourself (a
- *   link someone sent you) has to say why it is short; the badge says "3", the row says which.
+ * - **Only the reader opens the row**, whatever is filtered: it costs the list one line or two. So
+ *   what a short list needs stays on the bar: the badge that counts, and the reset.
  * - **A tick adds, an untick removes, and nothing else happens** (`lib/toggle-value.ts`); a
  *   `single` dimension is a radio list instead (see `FilterSpec.single`).
  * - **The reset is the CALLER's.** These filters live in the URL, and several `setSearchParams`
@@ -28,7 +28,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { formatNumber } from "../lib/format-number";
-import { filterRowOpen, narrowingCount, pickedValues, readerFiltered } from "../lib/list-filters";
+import { narrowingCount, pickedValues, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -83,8 +83,8 @@ export interface FilterSpec {
   options: FilterOption[];
   onChange: (values: string[]) => void;
   /**
-   * The value the screen starts on, for a `single` dimension that always holds one. It opens the
-   * row, which explains the list's narrowing, and never counts as a filter the reader set.
+   * The value the screen starts on, for a `single` dimension that always holds one. It never counts
+   * as a filter the reader set.
    */
   defaultValue?: string;
   /** The value that narrows nothing, for a dimension that always holds one: named, never counted. */
@@ -294,13 +294,9 @@ export function ListToolbar({
   actions?: ReactNode;
 }) {
   const { t } = useTranslation("common");
-  // A default counts too: the badge and the open row are what explain a short list.
+  // A default counts too: the badge is what explains a short list.
   const activeCount = narrowingCount(filters);
-
-  const [choice, setChoice] = useState<boolean | null>(null);
-  const open = filterRowOpen(choice, filters);
-  // A row the filters opened is shut by the reader alone, never by the last filter going.
-  if (choice === null && readerFiltered(filters)) setChoice(true);
+  const [open, setOpen] = useState(false);
 
   return (
     <div className="@container/bar mb-3 flex flex-col gap-2">
@@ -320,10 +316,13 @@ export function ListToolbar({
             variant="outline"
             size="sm"
             aria-expanded={open}
-            aria-label={t("toolbar.filters")}
+            // The name replaces the content, badge included.
+            aria-label={
+              activeCount > 0 ? `${t("toolbar.filters")} (${activeCount})` : t("toolbar.filters")
+            }
             title={t("toolbar.filters")}
             className={cn(TOOLBAR_UTILITY, "aria-expanded:bg-accent")}
-            onClick={() => setChoice(!open)}
+            onClick={() => setOpen(!open)}
           >
             <Filter />
             <span className="hidden @xl/bar:inline">{t("toolbar.filters")}</span>
@@ -332,6 +331,19 @@ export function ListToolbar({
                 {activeCount}
               </Badge>
             )}
+          </Button>
+        )}
+        {readerFiltered(filters) && onReset && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("toolbar.reset")}
+            title={t("toolbar.reset")}
+            className="h-8 gap-1.5 px-2.5"
+            onClick={onReset}
+          >
+            <X />
+            <span className="hidden @xl/bar:inline">{t("toolbar.reset")}</span>
           </Button>
         )}
         {columns && <ColumnsMenu columns={columns} />}
@@ -343,12 +355,6 @@ export function ListToolbar({
           {filters.map((filter) => (
             <FacetedFilter key={filter.id} filter={filter} />
           ))}
-          {readerFiltered(filters) && onReset && (
-            <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5" onClick={onReset}>
-              <X />
-              {t("toolbar.reset")}
-            </Button>
-          )}
         </div>
       )}
     </div>

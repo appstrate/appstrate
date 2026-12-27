@@ -5,17 +5,21 @@
 import { describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
 import type { QueryClient } from "@tanstack/react-query";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
+const container = installPlainDocument();
 installSpaStorage({
   __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { AgentRunsTab } = await import("../../components/package-detail/agent-tabs.tsx");
 const { ScopedRunList } = await import("../../components/scoped-run-list.tsx");
 const { libraryItem } = await import("../../test/library-item.ts");
+const { openedFilters } = await import("../../test/mount-node.tsx");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { RunsPage } = await import("../runs-page.tsx");
@@ -38,32 +42,47 @@ type Asked = {
   fold?: string;
 };
 
+/** `spanning`: « Tous les espaces », a personal space among them. `writes`: the reader has the chat. */
+interface Reader {
+  spanning?: boolean;
+  writes?: boolean;
+}
+
+function clientOf({ spanning = false, writes = false }: Reader) {
+  const queryClient = memberSpaceClient([
+    testSpace("spc_a", writes ? [...READS, "chat:write", "chat:read", "mcp:read"] : READS),
+    ...(spanning ? [{ ...testSpace("spc_b", READS), personal: true }] : []),
+  ]);
+  queryClient.setQueryData(["agents", "org_1", "spc_a"], []);
+  queryClient.setQueryData(LIBRARY, {
+    packages: {
+      agent: [
+        libraryItem({ id: "@acme/mine", type: "agent", is_assistant: true }),
+        libraryItem({ id: "@acme/reporter", type: "agent" }),
+      ],
+    },
+  });
+  return queryClient;
+}
+
+/** The filters the list offers, each with the values it names. */
+const filtersOf = (node: ReactElement, search = "", reader: Reader = {}) =>
+  openedFilters(container(), node, {
+    queryClient: clientOf(reader),
+    address: `/o/acme/s/${reader.spanning ? "all" : "spc_a"}/runs${search}`,
+  });
+
 /**
  * `total` answers the read of matching sub-runs (`"failed"`: it does not), once its key is known
- * from a first render. `spanning`: « Tous les espaces », a personal space among them.
+ * from a first render.
  */
 function show(
   node: ReactElement,
   search = "",
   total?: number | "failed",
-  { spanning = false, writes = false }: { spanning?: boolean; writes?: boolean } = {},
+  { spanning = false, writes = false }: Reader = {},
 ) {
-  const client = () => {
-    const queryClient = memberSpaceClient([
-      testSpace("spc_a", writes ? [...READS, "chat:write", "chat:read", "mcp:read"] : READS),
-      ...(spanning ? [{ ...testSpace("spc_b", READS), personal: true }] : []),
-    ]);
-    queryClient.setQueryData(["agents", "org_1", "spc_a"], []);
-    queryClient.setQueryData(LIBRARY, {
-      packages: {
-        agent: [
-          libraryItem({ id: "@acme/mine", type: "agent", is_assistant: true }),
-          libraryItem({ id: "@acme/reporter", type: "agent" }),
-        ],
-      },
-    });
-    return queryClient;
-  };
+  const client = () => clientOf({ spanning, writes });
   const draw = (queryClient: QueryClient) =>
     renderInSpace(node, { spanning, readSpace: false, queryClient, rest: "runs", search });
   const lists = (queryClient: QueryClient) =>
@@ -106,18 +125,19 @@ function show(
 }
 
 describe("the runs page", () => {
-  it("lists the roots, and says so without calling it a filter of the reader", () => {
+  it("lists the roots, and says so without calling it a filter of the reader", async () => {
     const { html, asked } = show(<RunsPage />);
     expect(asked).toMatchObject([{ level: "root", limit: 25 }]);
-    expect(html).toContain("Racines");
     expect(html).not.toContain("Réinitialiser");
+    expect(await filtersOf(<RunsPage />)).toContain("NiveauRacines");
   });
 
-  it("lists every level when the address says so", () => {
-    const { html, asked } = show(<RunsPage />, "?level=all&status=failed");
+  it("lists every level when the address says so", async () => {
+    const search = "?level=all&status=failed";
+    const { asked } = show(<RunsPage />, search);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.level).toBeUndefined();
-    expect(html).toContain("Tous");
+    expect(await filtersOf(<RunsPage />, search)).toContain("NiveauTous");
   });
 
   it("asks how many sub-runs a filter also matches, with the filters it does not ask for", () => {
@@ -165,15 +185,16 @@ describe("the runs page", () => {
     }
   });
 
-  it("leaves the mode out of the request on « Tout », and apart from the kind of agent", () => {
-    const { asked, html } = show(<RunsPage />);
+  it("leaves the mode out of the request on « Tout », and apart from the kind of agent", async () => {
+    const { asked } = show(<RunsPage />);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.inConversation).toBeUndefined();
-    expect(html).toContain(">Mode");
-    expect(html).toContain(">Type");
+    const filters = await filtersOf(<RunsPage />);
+    expect(filters).toContain("ModeTout");
+    expect(filters).toContain("Type");
   });
 
-  it("lists the runs of every space in « Tous les espaces », the team's alone on demand", () => {
+  it("lists the runs of every space in « Tous les espaces », the team's alone on demand", async () => {
     const across = (search: string) => show(<RunsPage />, search, undefined, { spanning: true });
     const { html, asked } = across("");
     expect(asked).toHaveLength(1);
@@ -182,8 +203,10 @@ describe("the runs page", () => {
 
     const team = across("?space=team");
     expect(team.asked[0]).toMatchObject({ level: "root", limit: 25, spaceKind: "team" });
-    expect(team.html).toContain("Espaces d'équipe");
     expect(team.html).toContain("Réinitialiser");
+    expect(await filtersOf(<RunsPage />, "?space=team", { spanning: true })).toContain(
+      "EspacesEspaces d'équipe",
+    );
   });
 
   it("says nothing when none matches", () => {
@@ -192,30 +215,31 @@ describe("the runs page", () => {
 });
 
 describe("the messages of the chat", () => {
-  it("are listed on demand, for who writes in the chat", () => {
-    const shown = show(<RunsPage />, "?messages=shown", undefined, { writes: true });
+  const offered = async (...list: Parameters<typeof filtersOf>) =>
+    (await filtersOf(...list)).some((filter) => filter.startsWith("Messages du chat"));
+
+  it("are listed on demand, for who writes in the chat", async () => {
+    const search = "?messages=shown";
+    const shown = show(<RunsPage />, search, undefined, { writes: true });
     expect(shown.asked[0]!.messages).toBe(true);
-    expect(shown.html).toContain("Messages du chat");
+    expect(await offered(<RunsPage />, search, { writes: true })).toBe(true);
     expect(show(<RunsPage />, "", undefined, { writes: true }).asked[0]!.messages).toBeUndefined();
 
-    const reader = show(<RunsPage />, "?messages=shown");
-    expect(reader.asked[0]!.messages).toBeUndefined();
-    expect(reader.html).not.toContain("Messages du chat");
+    expect(show(<RunsPage />, search).asked[0]!.messages).toBeUndefined();
+    expect(await offered(<RunsPage />, search)).toBe(false);
   });
 
-  it("are offered in the tab of the reader's assistant, and of no other agent", () => {
+  it("are offered in the tab of the reader's assistant, and of no other agent", async () => {
     const tab = (packageId: string) =>
-      show(<AgentRunsTab packageId={packageId} />, "?agentRunMessages=shown", undefined, {
-        writes: true,
-      }).html;
-    expect(tab("@acme/mine")).toContain("Messages du chat");
-    expect(tab("@acme/reporter")).not.toContain("Messages du chat");
+      offered(<AgentRunsTab packageId={packageId} />, "?agentRunMessages=shown", { writes: true });
+    expect(await tab("@acme/mine")).toBe(true);
+    expect(await tab("@acme/reporter")).toBe(false);
   });
 });
 
 /** The figure on « Filtres », none when nothing narrows the list. */
 const filterCount = (html: string) =>
-  html.match(/aria-label="Filtres"[\s\S]*?<\/button>/)![0].match(/>(\d+)</)?.[1];
+  html.match(/aria-label="Filtres[\s\S]*?<\/button>/)![0].match(/>(\d+)</)?.[1];
 
 describe("« Niveau » on the « Filtres » button", () => {
   it("counts when it narrows the list, a default included, and never on « Tous »", () => {
@@ -228,12 +252,12 @@ describe("« Niveau » on the « Filtres » button", () => {
 });
 
 describe("an agent's tab", () => {
-  it("lists every level at first, and the roots on demand", () => {
+  it("lists every level at first, and the roots on demand", async () => {
     const tab = <AgentRunsTab packageId="@acme/reporter" />;
-    const { html, asked } = show(tab);
+    const { asked } = show(tab);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.level).toBeUndefined();
-    expect(html).toContain("Niveau");
+    expect(await filtersOf(tab)).toContain("NiveauTous");
     expect(show(tab, "?agentRunLevel=root").asked).toMatchObject([{ level: "root" }]);
   });
 });
@@ -249,14 +273,12 @@ describe("the mode of an agent's tab", () => {
 });
 
 describe("a schedule's history", () => {
-  it("has no level, its runs being roots, nor a mode, and folds its conversations", () => {
-    const { html, asked } = show(
-      <ScopedRunList scope={{ scheduleId: "sch_1" }} emptyState={null} />,
-    );
+  it("has no level, its runs being roots, nor a mode, and folds its conversations", async () => {
+    const history = <ScopedRunList scope={{ scheduleId: "sch_1" }} emptyState={null} />;
+    const { asked } = show(history);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.level).toBeUndefined();
     expect(asked[0]!.fold).toBe("conversation");
-    expect(html).not.toContain("Niveau");
-    expect(html).not.toContain(">Mode");
+    expect(await filtersOf(history)).toEqual(["Statut"]);
   });
 });

@@ -5,6 +5,7 @@ import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { cn } from "@appstrate/ui/cn";
 import { RunStatusIcon } from "@appstrate/ui/components/run-status";
 import { Badge } from "@appstrate/ui/components/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 
 /**
  * The outline counterpart to {@link RunStatusBadge}: it qualifies WHAT a row is
@@ -43,10 +44,33 @@ export function MetaBadge({
   );
 }
 
+/**
+ * A run's status as its icon alone, at every width: its word on hover, and for screen readers.
+ * For a list read down, where the same word on every line would only repeat itself. `unread` marks
+ * what the reader has not opened yet.
+ */
+export function RunStatusMark({ status, unread }: { status: string; unread?: boolean }) {
+  const { t } = useTranslation();
+  const word = t(`status.${status}`, status);
+  return (
+    <Tooltip>
+      {/* Not focusable: a stop per line, and a click on it would no longer open the line (`handOver`). */}
+      <TooltipTrigger render={<span className="relative flex shrink-0" />}>
+        <RunStatusIcon status={status} className="size-4" />
+        <span className="sr-only">{word}</span>
+        {/* Cut out of the icon by the row's ground: a failed run's is the dot's own red. */}
+        {unread && (
+          <span className="bg-destructive absolute -top-1 -right-1 size-2 rounded-full ring-2 ring-(--tile-ring)" />
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{word}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function RunStatusBadge({
   status,
   compact,
-  unread,
 }: {
   /** A run's as its badge says it (`shownRunStatus`). */
   status: string;
@@ -56,14 +80,10 @@ export function RunStatusBadge({
    * container around it, it stays the icon.
    */
   compact?: boolean;
-  unread?: boolean;
 }) {
   const { t } = useTranslation();
   const variant: RunStatus = runStatusValues.find((known) => known === status) ?? "pending";
   const icon = <RunStatusIcon status={status} className="h-3 w-3" />;
-  const dot = unread && (
-    <span className="bg-destructive absolute -top-1 -right-1 size-2 rounded-full" />
-  );
 
   if (!compact) {
     return (
@@ -72,7 +92,6 @@ export function RunStatusBadge({
           {icon}
           {t(`status.${status}`, status)}
         </Badge>
-        {dot}
       </span>
     );
   }
@@ -89,7 +108,6 @@ export function RunStatusBadge({
         {icon}
         {t(`status.${status}`, status)}
       </Badge>
-      {dot}
     </span>
   );
 }

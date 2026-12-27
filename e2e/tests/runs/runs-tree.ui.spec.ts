@@ -67,6 +67,7 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
   await expect(run("Fiche fournisseur, sous-run de niveau 2")).toBeVisible();
   expect(treeReads).toEqual(["veille"]);
 
+  await page.getByRole("button", { name: /^Filtres/ }).click();
   await page.getByRole("button", { name: /^Statut/ }).click();
   await page.getByRole("option", { name: "échoué", exact: true }).click();
   await page.keyboard.press("Escape");
@@ -101,6 +102,7 @@ test("the filter on what waits for the reader is read whole, in both languages",
   ] as const) {
     expect((await apiClient.patch("/profile", { language })).ok()).toBe(true);
     await page.goto(addressesOf(browserCtx.org).studio("runs"));
+    await page.getByRole("button", { name: /^(Filtres|Filters)/ }).click();
     await page.getByRole("button", { name: new RegExp(`^${filter}`) }).click();
     const label = page.getByRole("option", { name: option, exact: true }).getByText(option);
     await expect(label).toBeVisible();
@@ -151,6 +153,7 @@ test("a conversation held with runs is one line, which leads to its last run and
   await expect(line.getByText("3 runs", { exact: true })).toBeHidden();
   await page.setViewportSize({ width: 1280, height: 844 });
 
+  await page.getByRole("button", { name: /^Filtres/ }).click();
   await page.getByRole("button", { name: /^Mode/ }).click();
   await page.getByRole("option", { name: "Tâches", exact: true }).click();
   await expect(line).toHaveCount(0);

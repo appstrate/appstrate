@@ -6,14 +6,15 @@
  * calls `settle`, or mounts through `inAcme`, which does.
  */
 
-import { afterAll, afterEach, beforeAll } from "bun:test";
+import { afterAll, afterEach, beforeAll, spyOn } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { elementsOf, propsOf, type Drawn } from "../../../../packages/ui/test/plain-document.ts";
+import { client } from "../api/client.ts";
 import i18n from "../i18n.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { memberSpaceClient } from "./space-context.ts";
@@ -110,6 +111,40 @@ export async function mountNode(
       );
     },
   };
+}
+
+/**
+ * The filter row of the list `node` draws, once its reader presses « Filtres »: each filter's button,
+ * its label then the values it names (`NiveauRacines`). `queryClient` holds the answers: a read it
+ * lacks stays awaited.
+ */
+export async function openedFilters(
+  at: HTMLElement,
+  node: ReactNode,
+  { queryClient, address }: { queryClient: QueryClient; address: string },
+) {
+  const slugs = orgSlugStore.getState();
+  orgSlugStore.setState({ ids: { acme: "org_1" } });
+  const get = spyOn(client, "GET").mockReturnValue(new Promise(() => {}));
+  queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+  const list = await mountNode(
+    at,
+    <QueryClientProvider client={queryClient}>{node}</QueryClientProvider>,
+    [],
+    address,
+  );
+  try {
+    const shut = new Set(list.buttons());
+    await list.press("Filtres");
+    return list
+      .buttons()
+      .filter((button) => !shut.has(button))
+      .map(({ textContent }) => textContent ?? "");
+  } finally {
+    list.unmount();
+    get.mockRestore();
+    orgSlugStore.setState(slugs, true);
+  }
 }
 
 /**

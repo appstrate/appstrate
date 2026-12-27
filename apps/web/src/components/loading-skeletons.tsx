@@ -239,7 +239,6 @@ function ListTabBlocks({
   footerLine = false,
   sectionHeader = false,
   twoLine = false,
-  openFilters,
   identity,
 }: {
   /** Rows of two lines (an integration's connections: account over its method, owner and scopes). */
@@ -248,7 +247,6 @@ function ListTabBlocks({
   footerLine?: boolean;
   /** The list's own header, title and add action (an integration's connections). */
   sectionHeader?: boolean;
-  openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;
 }) {
@@ -260,7 +258,7 @@ function ListTabBlocks({
           <Skeleton className="h-8 w-40" />
         </div>
       )}
-      <ToolbarBlocks columns openFilters={openFilters} />
+      <ToolbarBlocks columns />
       <TableBlocks framed twoLine={twoLine} identity={identity} />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
     </>
@@ -481,7 +479,6 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
             footerLine={type === "integration" && tab === "connections" && !spanning}
             sectionHeader={type === "integration" && tab === "connections"}
             twoLine={type === "integration" && tab === "connections"}
-            openFilters={type === "agent" ? ONE_AGENT_RUN_FILTERS : undefined}
             identity={type === "agent" ? ONE_AGENT_RUN_ROW : undefined}
           />
         ) : type === "integration" && tab === "usage" ? (
@@ -642,7 +639,7 @@ export function ListPageSkeleton({
   deeds?: 0 | 1 | 2;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
-  /** The runs page: its filter row open, its rows a run's. */
+  /** The runs page: its rows are a run's. */
   runs?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
@@ -652,11 +649,7 @@ export function ListPageSkeleton({
       {list ? (
         <ViewedCollectionBlocks list={list} views={views} />
       ) : (
-        <CollectionBlocks
-          columns
-          openFilters={runs ? RUN_FILTERS : undefined}
-          identity={runs ? RUN_ROW : undefined}
-        />
+        <CollectionBlocks columns identity={runs ? RUN_ROW : undefined} />
       )}
     </Waiting>
   );
@@ -670,11 +663,9 @@ interface IdentityRow {
   run?: boolean;
 }
 
-/** The runs table's rows, and how many filters its toolbar shows open (an agent's tab: no agent, no kind). */
+/** The runs table's rows, and an agent's tab's. */
 const RUN_ROW: IdentityRow = { media: RUN_ROW_MEDIA };
 const ONE_AGENT_RUN_ROW: IdentityRow = {};
-const RUN_FILTERS = 8;
-const ONE_AGENT_RUN_FILTERS = 6;
 
 /** The screens a collection page shows as cards or a table, and the identity row of their table. */
 const IDENTITY_ROWS = {
@@ -714,7 +705,6 @@ function ToolbarBlocks({
   columns = false,
   views = false,
   action = false,
-  openFilters = 0,
 }: {
   /** The search bar: absent on a list its endpoint does not search. */
   search?: boolean;
@@ -726,26 +716,15 @@ function ToolbarBlocks({
   views?: boolean;
   /** What is at the bar's end (`ListToolbar`'s `actions`); `true`: one button of `TOOLBAR_ACTION` size. */
   action?: ReactNode;
-  /** How many filters the row under the bar holds, on a list that opens with one on its default. */
-  openFilters?: number;
 }) {
   return (
-    <div className="mb-3 flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
-        {lead}
-        {filters && <Skeleton className="h-8 w-[5.5rem]" />}
-        {columns && <Skeleton className="h-8 w-[6.5rem]" />}
-        {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
-        {action === true ? <Skeleton className="ml-auto h-8 w-24" /> : action}
-      </div>
-      {openFilters > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {Array.from({ length: openFilters }, (_, i) => (
-            <Skeleton key={i} className="h-8 w-24" />
-          ))}
-        </div>
-      )}
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
+      {lead}
+      {filters && <Skeleton className="h-8 w-[5.5rem]" />}
+      {columns && <Skeleton className="h-8 w-[6.5rem]" />}
+      {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
+      {action === true ? <Skeleton className="ml-auto h-8 w-24" /> : action}
     </div>
   );
 }
@@ -817,7 +796,6 @@ function CollectionBlocks({
   views = false,
   columns = false,
   frameless = false,
-  openFilters,
   identity,
 }: {
   /** Inside a surface that is already framed, the table draws no card of its own. */
@@ -834,17 +812,12 @@ function CollectionBlocks({
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;
-  openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;
 }) {
   return (
     <>
-      <ToolbarBlocks
-        views={views}
-        columns={!cards && (columns || views)}
-        openFilters={openFilters}
-      />
+      <ToolbarBlocks views={views} columns={!cards && (columns || views)} />
       {cards ? (
         files ? (
           <CardGridSkeleton min="12rem" placeholder={<FileTileSkeleton />} />
@@ -1235,16 +1208,13 @@ function RowSpaceNameSkeleton() {
   );
 }
 
-/** `RunRow`: its identity, its space when `spanning`, its status: a glyph in a narrow row. */
+/** `RunRow`: its identity, its space when `spanning`, its status's icon. */
 function RunRowSkeleton({ spanning = false }: { spanning?: boolean }) {
   return (
     <div className="@container flex min-h-16 items-center gap-3 px-4 py-3">
       <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />
       {spanning && <RowSpaceNameSkeleton />}
-      {/* `RunStatusBadge`'s own wrapper: its line box makes the row's badge column taller than the badge. */}
-      <span className="relative shrink-0">
-        <SkeletonBadge className="w-16 @max-lg:w-4" />
-      </span>
+      <Skeleton className="size-4 shrink-0 rounded-full" />
     </div>
   );
 }
