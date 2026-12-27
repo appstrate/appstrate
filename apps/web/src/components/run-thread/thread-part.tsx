@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useRef, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
@@ -93,13 +93,16 @@ export function ThreadPart({
   const read = query.isPlaceholderData ? undefined : query.data;
   const run = read ?? row;
 
+  // Once the page's own, it keeps the lines it had then: the thread goes on without moving.
+  const [whole, setWhole] = useState(!!current);
+  if (current && !whole) setWhole(true);
   const work = useRunWork({
     runId: row.id,
     spaceId: row.spaceId,
     read: near,
     status: run.status,
     goes: !isTerminalRunStatus(run.status),
-    whole: !!current,
+    whole,
   });
   const { entries, status: reading } = work.reading;
 

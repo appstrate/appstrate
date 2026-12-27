@@ -61,6 +61,7 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(page).toHaveURL(/#journal$/);
     await expect(parts(page)).toHaveCount(2);
     expect(await card!.evaluate((el) => el.isConnected)).toBe(true);
+    await expect(page.getByText("Instructions système", { exact: true })).toHaveCount(2);
     await expectOutOfUse(form(page), height);
     await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
     // The answer opens the run it launched: the card says nothing of it.

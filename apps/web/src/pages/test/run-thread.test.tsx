@@ -152,6 +152,18 @@ describe("the parts of a thread", () => {
     expect(page.said()).toContain("## Launch");
   });
 
+  it("keep those lines once the thread has gone on from their run", async () => {
+    const lines = [{ ...said("Tu es un agent."), role: "system" }, said("Fini.", "2")];
+    const transcripts = { run_1: lines, run_2: lines };
+    const page = await view([message(1, null), message(2, 1)], { at: "run_1", transcripts });
+    const count = () => page.said().match(/Instructions système/g)?.length;
+    expect(count()).toBe(1);
+    await page.go(agentPage("run_2"));
+    await page.settle();
+    expect(page.said()).toMatch(/Run #2Ce run/);
+    expect(count()).toBe(2);
+  });
+
   it("open one stream, for the run in progress", async () => {
     const above = [message(1, null), message(2, 1)];
     const going = message(3, 2, { status: "running" });
