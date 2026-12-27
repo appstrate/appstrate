@@ -456,7 +456,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Create a chat session",
       description:
-        "Starts a conversation of the organization and its author. `spaceId` is its origin space — the space selected when it is created, which must be one of the spaces the conversation can act in (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together; else a 400 naming the field) — and it is touched by definition, so the conversation is listed in that space before anything else.\n\n`restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).\n\n`reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. The caller's own conversation already opened on that run, with the same `spaceId` and `restricted`, is given back (200) while it holds no message; after its first one, replying again opens another. The run itself is unchanged.\n\nIgnores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).",
+        "Starts a conversation of the organization and its author. `spaceId` is its origin space — the space selected when it is created, which must be one of the spaces the conversation can act in (the reachable spaces where the caller holds `chat:write`, `chat:read` and `mcp:read` together; else a 400 naming the field) — and it is touched by definition, so the conversation is listed in that space before anything else.\n\n`restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).\n\n`reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.\n\nIgnores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).",
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }],
       requestBody: {
         required: false,
@@ -489,13 +489,6 @@ export const chatPaths = {
         },
       },
       responses: {
-        "200": {
-          description: "The conversation already opened to reply to that run, as it stands",
-          headers: stdHeaders,
-          content: {
-            "application/json": { schema: { $ref: "#/components/schemas/ChatSession" } },
-          },
-        },
         "201": {
           description: "Session created",
           headers: stdHeaders,

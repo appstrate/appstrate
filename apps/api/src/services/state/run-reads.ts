@@ -16,7 +16,7 @@ import type { SpaceGrant } from "../../lib/permissions.ts";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { runsOfConversation } from "../../lib/run-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
-import { expectedAnswerer, type ExpectedAnswerer } from "../run-answer.ts";
+import { askingColumns, type ExpectedAnswerer } from "../run-answer.ts";
 import { notifyRunAsked, notifyRunFinished } from "./notifications.ts";
 
 // --- Run read state ---
@@ -105,7 +105,7 @@ export async function resolveRunRecipients(
       modelErrorStatus: runs.modelErrorStatus,
       modelErrorMessage: runs.modelErrorMessage,
       packageEphemeral: packages.ephemeral,
-      messageSessionId: runs.messageSessionId,
+      awaits: askingColumns.awaits,
       originChatSessionId: runs.originChatSessionId,
       originRunId: runs.originRunId,
       rootRunId: runs.rootRunId,
@@ -136,7 +136,7 @@ export async function resolveRunRecipients(
     ephemeral: row.packageEphemeral === true,
     launchedByChat: row.originChatSessionId !== null,
     childOfRun: row.originRunId !== null && row.rootRunId !== null,
-    awaits: row.status === "input_required" ? expectedAnswerer(row) : null,
+    awaits: row.status === "input_required" ? row.awaits : null,
   };
   if (row.userId) return { run, recipients: [{ type: "user", id: row.userId }] };
   if (row.endUserId) return { run, recipients: [{ type: "end_user", id: row.endUserId }] };
@@ -171,7 +171,7 @@ export async function resolveRunRecipients(
  * there: its close never calls this.
  *
  * A run that ended on a question (`questions`) tells the one person it waits for
- * (`expectedAnswerer`), an ephemeral run's too: nothing goes on without them.
+ * (`awaits`), an ephemeral run's too: nothing goes on without them.
  *
  * The messages before it are read all the same: whoever continued them has seen them, in the chat
  * too. Not for a child, which its parent continued.

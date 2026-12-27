@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One rule says whom a run that asked waits for, and three places tell it: the run itself
- * (`awaitedAnswerer`), the lists (`awaitsAnswerOf`, in SQL) and the notice written as it ends. Every
- * line of the truth table is held to the three, for every reader.
+ * Whom a run that asked waits for, by the way it was launched, in the four places that tell it: the
+ * run itself, its door, the lists and the notice written as it ends. What each door then takes is in
+ * `routes/run-answer-doors.test.ts`.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, sql } from "drizzle-orm";
 import { notifications, runs } from "@appstrate/db/schema";
 import type { RunStatus } from "@appstrate/core/run-status";
-import { actorOwns, type Actor } from "../../../src/lib/actor.ts";
+import type { Actor } from "../../../src/lib/actor.ts";
 import {
   askingColumns,
   awaitedAnswerer,
   awaitsAnswerOf,
+  mayAnswer,
+  type ExpectedAnswerer,
 } from "../../../src/services/run-answer.ts";
 import { readAnsweringRuns } from "../../../src/services/state/related-runs.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
-import { ASKING_LINES, type AskingLine } from "../../helpers/asking-runs.ts";
 import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
@@ -37,8 +38,6 @@ const STATES: { state: string; row?: Overrides; continued?: RunStatus; waits: bo
 
 describe("whom a run waits for", () => {
   let ctx: TestContext;
-  /** Launches, reads every run, and owns none of those below. */
-  let colleague: TestContext;
   let agent: string;
   let elsewhere: string;
   let endUserId: string;
@@ -47,47 +46,94 @@ describe("whom a run waits for", () => {
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "awaiting" });
-    colleague = await memberHolding(ctx, ["agents:run", "runs:read-all"]);
+    // Launches, reads every run, and owns none of those below.
+    const colleague = await memberHolding(ctx, ["agents:run", "runs:read-all"]);
     agent = `@${ctx.org.slug}/asking`;
     await seedAgent({ id: agent, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
     elsewhere = (await seedSpace({ orgId: ctx.orgId })).id;
-    const place = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    endUserId = (await seedEndUser(place)).id;
+    endUserId = (await seedEndUser(scope())).id;
     readers = {
       person: { type: "user", id: ctx.user.id },
       colleague: { type: "user", id: colleague.user.id },
       endUser: { type: "end_user", id: endUserId },
-      otherEndUser: { type: "end_user", id: (await seedEndUser(place)).id },
+      otherEndUser: { type: "end_user", id: (await seedEndUser(scope())).id },
     };
   });
 
-  const seedLine = async ({ run }: AskingLine, row: Overrides = {}, userId = ctx.user.id) => {
-    const place = {
-      packageId: agent,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: run.userId ? userId : null,
-      endUserId: run.endUserId ? endUserId : null,
-    };
-    if (run.messageSessionId) {
-      const asked = { status: "input_required" as const, ...row };
-      return (await seedMessage(ctx, null, await seedConversation(ctx), asked)).id;
-    }
-    const launcher = run.originRunId || run.rootRunId ? await seedRun(place) : null;
-    const asked = await seedRun({
-      ...place,
-      status: "input_required",
-      originRunId: run.originRunId ? launcher!.id : null,
-      rootRunId: run.rootRunId ? launcher!.id : null,
-      originChatSessionId: run.originChatSessionId ? await seedConversation(ctx) : null,
-      ...row,
-    });
-    return asked.id;
-  };
   const scope = () => ({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+  const seed = async (row: Overrides = {}) =>
+    (await seedRun({ packageId: agent, ...scope(), userId: ctx.user.id, ...row })).id;
+  const asking = (row?: Overrides) => seed({ status: "input_required", ...row });
+
+  /** Each way a run is launched, and whom it waits for; `told`: who finds it in a list, or is notified. */
+  const LAUNCHED: {
+    by: string;
+    ask: (row?: Overrides) => Promise<string>;
+    awaits: ExpectedAnswerer | null;
+    told?: string;
+  }[] = [
+    {
+      by: "for a person, by hand, by a schedule or with a key",
+      ask: asking,
+      awaits: "user",
+      told: "person",
+    },
+    {
+      by: "for an end-user",
+      ask: (row) => asking({ userId: null, endUserId, ...row }),
+      awaits: "end_user",
+      told: "endUser",
+    },
+    {
+      by: "by a run outside a tree, through the platform's own tools",
+      ask: async (row) => asking({ originRunId: await seed(), ...row }),
+      awaits: "user",
+      told: "person",
+    },
+    {
+      by: "by a parent run",
+      ask: async (row) => {
+        const parent = await seed();
+        return asking({ originRunId: parent, rootRunId: parent, ...row });
+      },
+      awaits: "run",
+    },
+    {
+      by: "by a parent run that was deleted",
+      ask: async (row) => asking({ rootRunId: await seed(), ...row }),
+      awaits: "user",
+      told: "person",
+    },
+    {
+      by: "by a conversation",
+      ask: async (row) =>
+        asking({
+          originRunId: await seed(),
+          originChatSessionId: await seedConversation(ctx),
+          ...row,
+        }),
+      awaits: "chat",
+    },
+    {
+      by: "as a message of a conversation",
+      ask: async (row) =>
+        (
+          await seedMessage(ctx, null, await seedConversation(ctx), {
+            status: "input_required",
+            ...row,
+          })
+        ).id,
+      awaits: "message",
+    },
+    { by: "for nobody", ask: (row) => asking({ userId: null, ...row }), awaits: null },
+  ];
+
   const rowOf = async (id: string) =>
     (await db.select(askingColumns).from(runs).where(eq(runs.id, id)))[0]!;
-
+  async function awaited(runId: string) {
+    const answered = (await readAnsweringRuns(ctx.orgId, sql`true`, [runId])).has(runId);
+    return awaitedAnswerer(scope(), { ...(await rowOf(runId)), answered });
+  }
   /** Those of the readers whose lists hold `runId` under `awaiting_answer=me`. */
   async function listedTo(runId: string, spaces = [ctx.defaultSpaceId, elsewhere]) {
     const held: string[] = [];
@@ -96,14 +142,6 @@ describe("whom a run waits for", () => {
       if (await db.$count(runs, and(eq(runs.id, runId), waiting))) held.push(name);
     }
     return held;
-  }
-  /** Those of the readers `awaitedAnswerer` names, the only ones it can: whom the run acts for. */
-  async function awaited(runId: string) {
-    const row = await rowOf(runId);
-    const answering = await readAnsweringRuns(ctx.orgId, sql`true`, [runId]);
-    const who = await awaitedAnswerer(scope(), { ...row, answered: answering.has(runId) });
-    if (who !== "user" && who !== "end_user") return [];
-    return Object.keys(readers).filter((name) => actorOwns(readers[name]!, row));
   }
   async function notifiedOf(runId: string) {
     const rows = await db
@@ -118,42 +156,49 @@ describe("whom a run waits for", () => {
     );
   }
 
-  for (const line of Object.values<AskingLine>(ASKING_LINES)) {
-    const reader = { user: "person", end_user: "endUser" }[line.expected as string];
-
-    it(`${line.asking}: the rule, the lists and the notice name ${reader ?? "nobody"}`, async () => {
+  for (const { by, ask, awaits, told } of LAUNCHED) {
+    it(`launched ${by}: ${awaits ?? "nobody"}`, async () => {
       for (const { state, row, continued, waits } of STATES) {
-        const id = await seedLine(line, row);
-        if (continued) {
-          const goesOn = { previousRunId: id, conversationId: id, status: continued };
-          await seedRun({ packageId: agent, ...scope(), ...goesOn });
-        }
-        const expected = waits && reader ? [reader] : [];
-        expect({ state, rule: await awaited(id), lists: await listedTo(id) }).toEqual({
+        const id = await ask(row);
+        if (continued) await seed({ previousRunId: id, conversationId: id, status: continued });
+        expect({ state, run: await awaited(id), lists: await listedTo(id) }).toEqual({
           state,
-          rule: expected,
-          lists: expected,
+          run: waits ? awaits : null,
+          lists: waits && told ? [told] : [],
         });
         // As it ends, before anything continues it: a question asked is told, whatever comes next.
         await recordRunFinished(scope(), id);
         const asked = (row?.status ?? "input_required") === "input_required";
         expect({ state, notified: await notifiedOf(id) }).toEqual({
           state,
-          notified: asked && reader ? [reader] : [],
+          notified: asked && told ? [told] : [],
         });
       }
     });
   }
 
+  it("takes no answer of a run's door, asked by a message or for nobody", async () => {
+    const from = await seedMessage(ctx, null, await seedConversation(ctx));
+    for (const { by, ask, awaits } of LAUNCHED) {
+      if (awaits !== "message" && awaits !== null) continue;
+      const run = await rowOf(await ask());
+      for (const actor of [...Object.values(readers), null]) {
+        for (const runId of [null, run.id, from.id]) {
+          expect(await mayAnswer(db, ctx.orgId, run, { actor, runId }), by).toBe(false);
+        }
+      }
+    }
+  });
+
   it("names nobody once the person may no longer run agents there, though they read the run", async () => {
     const reader = await memberHolding(ctx, ["runs:read"]);
-    const id = await seedLine(ASKING_LINES.person, {}, reader.user.id);
+    const id = await asking({ userId: reader.user.id });
     readers.reader = { type: "user", id: reader.user.id };
-    expect({ rule: await awaited(id), lists: await listedTo(id) }).toEqual({ rule: [], lists: [] });
+    expect({ run: await awaited(id), lists: await listedTo(id) }).toEqual({ run: null, lists: [] });
   });
 
   it("lists the runs of the spaces that are read alone, and none without an actor", async () => {
-    const id = await seedLine(ASKING_LINES.person);
+    const id = await asking();
     expect(await listedTo(id, [elsewhere])).toEqual([]);
     expect(await listedTo(id, [])).toEqual([]);
     const nobody = await awaitsAnswerOf(null, ctx.orgId, [ctx.defaultSpaceId]);

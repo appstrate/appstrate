@@ -11,7 +11,7 @@ import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ConversationTurn, RunContinuation } from "../../../src/services/run-continuation.ts";
 import { loadRunHistory } from "../../../src/services/run-launcher/run-history.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
-import { answerEntry } from "../../../src/services/run-question.ts";
+import { openingResponse } from "../../../src/services/run-question.ts";
 import {
   appendTranscriptEntries,
   appendTranscriptEntry,
@@ -236,7 +236,7 @@ describe("loadRunHistory", () => {
         [{ skipped: true }, "answered"],
       ];
       for (const [outcome, said] of told) {
-        const response = answerEntry(question, outcome);
+        const response = openingResponse(question, outcome);
         const alone = await seedTurn(ctx, agentId, {
           previous: { id: turns[2]!.runId, conversationId: null },
           taskStored: false,

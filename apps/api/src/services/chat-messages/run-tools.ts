@@ -258,7 +258,7 @@ function textInput(
       refusal: {
         code: "agent_has_no_message_input",
         error:
-          "This agent takes no text message: use `start_run` with the arguments in `start_run` and the `input` the agent declares.",
+          "This agent names no input field that takes a message: use `start_run` with the arguments in `start_run` and the `input` the agent declares.",
         ...withStartRun,
       },
     };
@@ -280,11 +280,9 @@ function replyTo(
   ctx: RunToolsContext,
   { answer, message }: { answer: QuestionReply | undefined; message: string | undefined },
 ): QuestionReply | undefined {
-  // The user's own reply first, when the message of this turn is what brings it.
-  if (replied?.turnId === ctx.turnBudget.runId) return replied.reply;
-  if (answer) return answer;
-  // One an earlier message brought, which ended before it was passed on.
-  if (replied) return replied.reply;
+  // The reply on a card, which a message that ended before passing it on may have brought. One this
+  // message brings takes the place of `answer` as the run is launched (`withPersonsReply`).
+  if (answer ?? replied) return answer ?? replied;
   const answers =
     message !== undefined &&
     questions.length === 1 &&
@@ -498,13 +496,14 @@ export const withHowToAnswer = (payload: Payload, note: string): Payload => ({
 
 /**
  * Whether the platform refused a launch for what it is made of: a model, a connection picked, a
- * file. A connection the user is shown a card for is theirs to make, and the same call then goes.
+ * file. A connection the user is shown a card for is theirs to make, and the same call then goes. What
+ * is said of the run it goes on from (`previous_run_…`, `run_already_answered`) is no matter of that.
  */
 function refusedAsComposed({ status, body }: Payload): boolean {
   const { code, errors } = (body ?? {}) as { code?: string; errors?: { connect_url?: string }[] };
   return (
     [400, 404, 409].includes(Number(status)) &&
-    !code?.startsWith("previous_run_") &&
+    !/^(previous_)?run_/.test(code ?? "") &&
     !errors?.some((item) => item.connect_url !== undefined)
   );
 }

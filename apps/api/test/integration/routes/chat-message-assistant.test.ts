@@ -87,11 +87,8 @@ describe("a conversation and its author's assistant", () => {
       }
       return run;
     }
-    const reply = async (runId: string, from = chat, where: Record<string, unknown> = {}) => {
-      const response = await from.request("/sessions", "POST", {
-        reply_to_run_id: runId,
-        ...where,
-      });
+    const reply = async (runId: string, from = chat) => {
+      const response = await from.request("/sessions", "POST", { reply_to_run_id: runId });
       return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     };
     /** What the page of the run offers its author. */
@@ -181,30 +178,6 @@ describe("a conversation and its author's assistant", () => {
       expect(left).toMatchObject({ status: "success", messageSessionId: null });
     });
 
-    it("opens one conversation however often it is asked for, until a message is sent there", async () => {
-      const run = await assistantRun(ctx);
-      const atOnce = await Promise.all(Array.from({ length: 6 }, () => reply(run.id)));
-      const statuses = atOnce.map(({ status }) => status).toSorted();
-      expect(statuses).toEqual([200, 200, 200, 200, 200, 201]);
-      const id = String(atOnce[0]!.body.id);
-      expect(new Set(atOnce.map(({ body }) => body.id))).toEqual(new Set([id]));
-      expect(await reply(run.id)).toMatchObject({ status: 200, body: { id } });
-
-      // Another run, and another place to open it, have their own.
-      const others = [
-        await reply((await assistantRun(ctx)).id),
-        await reply(run.id, chat, { spaceId: ctx.defaultSpaceId, restricted: true }),
-      ];
-      expect(others.map(({ status }) => status)).toEqual([201, 201]);
-      expect(new Set([id, ...others.map(({ body }) => body.id)]).size).toBe(3);
-
-      script(() => "Entendu.");
-      await chat.say(id, "relance-les");
-      const next = await reply(run.id);
-      expect(next.status).toBe(201);
-      expect(next.body.id).not.toBe(id);
-    });
-
     it("reads the runs the run itself went on from, none of another conversation", async () => {
       const first = await assistantRun(ctx, [
         said("user", "Première demande."),
@@ -252,10 +225,9 @@ describe("a conversation and its author's assistant", () => {
       const asking = [...task.slice(0, 2), askedCall("call_ask", PERIOD), END];
       const run = await assistantRun(ctx, asking, { status: "input_required" });
       expect(await canReply(run)).toBe(true);
-      const [first, second] = [
-        await reply(run.id),
-        await reply(run.id, chat, { spaceId: ctx.defaultSpaceId }),
-      ].map(({ body }) => String(body.id));
+      const [first, second] = [await reply(run.id), await reply(run.id)].map(({ body }) =>
+        String(body.id),
+      );
       const { requests } = script(() => "Entendu.");
       const message = await chat.say(first!, "plutôt par trimestre");
       expect(message.previousRunId).toBe(run.id);

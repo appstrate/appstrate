@@ -26,7 +26,6 @@ import { lockOrganizationRow, sendTogether, type Tx } from "../../lib/db-helpers
 import { notFound } from "../../lib/errors.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { settleAskingRun } from "../run-answer.ts";
-import { reopenQuestionNotices } from "../state/notifications.ts";
 import { appendTranscriptEntries } from "../state/transcript.ts";
 import { headOf } from "./path.ts";
 import { deleteMessageRuns } from "./delete.ts";
@@ -84,23 +83,6 @@ export type ClaimOutcome =
        */
       reason: "in_flight" | "head_moved" | "moved";
     };
-
-/**
- * Settle the run of the assistant's own a message goes on from, when it is one that asked. Another
- * version of the message that answered it answers it again; no other conversation does. Of a message,
- * the conversation says it all: only its head is answered.
- */
-async function settleRepliedRun(
-  tx: Tx,
-  { scope, userId, chatSessionId }: MessageClaim,
-  runId: string,
-): Promise<void> {
-  await settleAskingRun(tx, scope, runId, {
-    actor: { type: "user", id: userId },
-    runId: null,
-    again: eq(runs.messageSessionId, chatSessionId),
-  });
-}
 
 interface LockedConversation {
   spaceId: string | null;
@@ -226,7 +208,15 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
     if (conversation.spaceId !== read.spaceId || conversation.restricted !== read.restricted) {
       return { claimed: false, reason: "moved" };
     }
-    if (conversation.answersRun) await settleRepliedRun(tx, claim, previousRunId!);
+    // Another version of the message that answered it answers it again; no other conversation does.
+    // Of a message, the conversation says it all: only its head is answered.
+    if (conversation.answersRun) {
+      await settleAskingRun(tx, claim.scope, previousRunId!, {
+        actor: { type: "user", id: claim.userId },
+        runId: null,
+        again: eq(runs.messageSessionId, claim.chatSessionId),
+      });
+    }
 
     const now = new Date();
     const message = tx.$with("message").as(
@@ -287,6 +277,6 @@ export async function releaseMessage(
       .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId)))
       .returning({ id: chatSessions.id });
     if (taken.length === 0) return;
-    await reopenQuestionNotices(tx, await deleteMessageRuns(tx, scope.orgId, [runId]));
+    await deleteMessageRuns(tx, scope.orgId, [runId]);
   });
 }

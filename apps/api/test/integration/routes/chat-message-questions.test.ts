@@ -6,14 +6,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, isNull } from "drizzle-orm";
-import {
-  assistantProposals,
-  chatSessions,
-  notifications,
-  packages,
-  runs,
-} from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { assistantProposals, chatSessions, packages, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
@@ -30,10 +24,9 @@ import {
 } from "../../../src/services/chat-messages/wake.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { runGateStats } from "../../../src/services/run-loop/run-gate.ts";
-import { answerEntry, ASK_USER_TOOL } from "../../../src/services/run-question.ts";
+import { ASK_USER_TOOL, openingResponse } from "../../../src/services/run-question.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
@@ -434,11 +427,8 @@ describe("a question of the assistant", () => {
     let scope: Awaited<ReturnType<typeof assistantOf>>["scope"];
     let answer: { runId: string; answers: { choices: string[] }[] };
     /** A conversation that replies to it, as its page opens one. */
-    const replying = async (where: Record<string, unknown> = {}) => {
-      const session = await chat.request("/sessions", "POST", {
-        reply_to_run_id: run.id,
-        ...where,
-      });
+    const replying = async () => {
+      const session = await chat.request("/sessions", "POST", { reply_to_run_id: run.id });
       expect(session.status).toBe(201);
       return ((await session.json()) as { id: string }).id;
     };
@@ -459,20 +449,13 @@ describe("a question of the assistant", () => {
       id = await replying();
     });
 
-    it("is open and notified again when the message is refused", async () => {
-      await recordRunFinished(scope, run.id, db, [COUNTRY]);
-      const unread = () =>
-        db.$count(
-          notifications,
-          and(eq(notifications.runId, run.id), isNull(notifications.readAt)),
-        );
+    it("is open again when the message is refused", async () => {
       script(() => "Bien.");
       await failTranscriptInsert("question_answered", "40001");
       expect((await chat.post(id, { answer })).status).toBe(500);
       await clearTranscriptFault();
-      expect([await unread(), (await messages()).length]).toEqual([1, 0]);
-      await chat.open(id, { answer });
-      expect(await unread()).toBe(0);
+      expect(await messages()).toHaveLength(0);
+      expect((await chat.open(id, { answer })).previousRunId).toBe(run.id);
     });
 
     it("is answered once there: a second reply is told the first", async () => {
@@ -499,7 +482,7 @@ describe("a question of the assistant", () => {
       });
       const { answers } = answer;
       await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: next.id }, [
-        answerEntry({ callId: "call_ask", questions: [PERIOD] }, { answers }),
+        openingResponse({ callId: "call_ask", questions: [PERIOD] }, { answers }),
         said("user", "Vas-y."),
         said("assistant", "Fait."),
       ]);
@@ -523,7 +506,7 @@ describe("a question of the assistant", () => {
       });
       expect(response.ok).toBe(true);
       const { requests } = script(() => "Bien.");
-      const later = await replying({ spaceId: ctx.defaultSpaceId });
+      const later = await replying();
       for (const conversation of [id, later]) {
         expect(await refusal(await chat.post(conversation, { answer }))).toMatchObject({
           status: 409,
@@ -537,7 +520,7 @@ describe("a question of the assistant", () => {
     });
 
     it("is answered in one conversation alone, where the answer changes and is said again", async () => {
-      const late = await replying({ spaceId: ctx.defaultSpaceId });
+      const late = await replying();
       script(() => "Bien.");
       const first = await chat.open(id, { answer });
       expect(await refusal(await chat.post(late, { answer }))).toMatchObject({
@@ -765,7 +748,7 @@ describe("a question of the assistant", () => {
           status: "running",
           previousRunId: run.id,
           lastHeartbeatAt: new Date(Date.now() - 120_000),
-          entries: [answerEntry({ callId, questions }, outcome)],
+          entries: [openingResponse({ callId, questions }, outcome)],
         });
         expect(await watchdog()).toBe(1);
         return { replaces_turn_id: dead.id, head_turn_id: dead.id };

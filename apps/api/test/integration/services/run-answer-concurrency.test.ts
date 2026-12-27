@@ -127,6 +127,19 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
     expect(await answersOf(asked)).toBe(1);
   });
 
+  it("the answers of two versions of a conversation: one run", async () => {
+    const chatSessionId = await seedConversation(ctx);
+    const [first, second] = [
+      await seedMessage(ctx, null, chatSessionId),
+      await seedMessage(ctx, null, chatSessionId),
+    ];
+    asked = await ask({ originChatSessionId: chatSessionId, originRunId: first.id });
+    expect(
+      await atOnce(await answering(asked, first.id), await answering(asked, second.id)),
+    ).toEqual(["settled", "run_already_answered"]);
+    expect(await answersOf(asked)).toBe(1);
+  });
+
   it("an answer sent twice again, the run it started having failed: one run", async () => {
     await (
       await answering()

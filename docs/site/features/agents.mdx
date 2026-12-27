@@ -186,14 +186,11 @@ An agent people talk to answers one message per run (Preview). Declare no `outpu
 - Its main button becomes **Discuss** where the agent is active and you can use the chat. An agent without a published version (a beta is not one) has it in its home space only, for the people who can edit it. It [opens the chat with the agent chosen](/using-appstrate/chat-agents#start-from-the-agent). **Run** moves to the **Actions** menu of the agent's page.
 - Its runs open on their **Journal**, where [each message stands above its answer](/features/continuing-runs#read-a-conversation) and, when the message field takes a text, a box sends the next one.
 
-The badge, the filter and the button follow the saved agent, without publishing. An agent that names no message field can be talked to all the same.
+The badge, the filter and the button follow the saved agent, without publishing. An agent that names no message field can be talked to all the same: the assistant fills in its inputs, and an application follows [where the text goes](/api/responses-api#where-the-text-goes).
 
-Two input field names have a meaning by convention (Preview):
+One input field name has a meaning by convention (Preview): **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
 
-- **`message`**, a string: what the user says, for an agent that names no message field. An agent without either can be called too: [where the text goes](/api/responses-api#where-the-text-goes) then depends on its other fields.
-- **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
-
-They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
+It is an ordinary field everywhere else: the launch form shows it, a schedule can fill it, and the agent reads it in its **User Input**. A manifest with it and a message field is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
 
 Select the [`run_context`](/features/tools#run-context) platform tool so that the agent can know who it is talking to and link back to the conversation (Preview). It is not a default tool.
 

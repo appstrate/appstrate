@@ -1,20 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  and,
-  eq,
-  exists,
-  inArray,
-  isNull,
-  count,
-  desc,
-  not,
-  notExists,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, eq, exists, inArray, isNull, count, desc, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { AppearanceColor } from "@appstrate/core/appearance";
@@ -27,14 +13,12 @@ import {
   notifications,
   packages,
   runAlertStatusValues,
-  runs,
   spaces,
   type RunAlertStatus,
   type NotificationPayloads,
   type NotificationType,
 } from "@appstrate/db/schema";
 import { isUuid, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
-import { inIds } from "../../lib/sql-lists.ts";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
 import {
   getPackageDisplayName,
@@ -212,39 +196,6 @@ export async function readQuestionNotice(executor: DbOrTx, runId: string): Promi
         eq(notifications.type, "run_input_required"),
         isNull(notifications.readAt),
       ),
-    );
-}
-
-/**
- * Of `runIds`, whose messages this transaction deleted: the question of each one that waits again,
- * no run continuing it any more, asks again.
- */
-export async function reopenQuestionNotices(
-  executor: DbOrTx,
-  runIds: readonly string[],
-): Promise<void> {
-  if (runIds.length === 0) return;
-  const answering = alias(runs, "answering");
-  const waiting = executor
-    .select({ id: runs.id })
-    .from(runs)
-    .where(
-      and(
-        inIds(runs.id, runIds),
-        eq(runs.status, "input_required"),
-        notExists(
-          executor
-            .select({ id: answering.id })
-            .from(answering)
-            .where(eq(answering.previousRunId, runs.id)),
-        ),
-      ),
-    );
-  await executor
-    .update(notifications)
-    .set({ readAt: null })
-    .where(
-      and(eq(notifications.type, "run_input_required"), inArray(notifications.runId, waiting)),
     );
 }
 

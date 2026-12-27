@@ -496,21 +496,24 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   the run itself (`POST /api/runs/{id}/answer`, `launchAnswer`), launched under what the first one was
   launched with (`answeringLaunch`, `services/asked-run.ts`, for the route and a child). `answered` is
   stored nowhere: a run continues it.
-- **Who answers** is one rule, narrower than who may continue a run (`mayAnswer`,
-  `services/run-answer.ts`): the person or the end-user the run acts for, themselves or in a message
-  of theirs, never through another run; for a child, the exchange of the run that launched it; for a
-  run a conversation launched, that conversation. A launcher that was deleted leaves the run to its
-  own person. Every door that continues a run passes it in `resolveRunContinuation`.
-  What a launch comes from is the origin the server set on the dispatch, never a field of the request.
-- **Once.** The run that asked is locked and judged again in the transaction that settles it
-  (`settleAskingRun`): a launch, a message of the chat, or a cancel (`run-abandon.ts`), which ends it
-  `cancelled` under `QUESTION_ABANDONED`. A replay of the run that answered continues it again, and so
-  does an application whose answer started a run that did not succeed, while nothing continues that one (`AnswerDoor.resends`).
+- **Who answers** is one rule, narrower than who may continue a run. It is written once, in SQL
+  (`askingColumns.awaits`, `services/run-answer.ts`), and read by the doors (`mayAnswer`), the run
+  itself (`question.awaiting`), its notice and `awaiting_answer=me`. In this order: a message of the
+  chat waits for the next message of its conversation; a child, for the exchange of the run that
+  launched it; a run a conversation launched, for a message of that conversation; any other run, for
+  the person or the end-user it acts for, themselves or in a message of theirs, never through another
+  run. A launcher that was deleted leaves the run to its own person. Every door that continues a run
+  passes the rule in `resolveRunContinuation`. What a launch comes from is the origin the server set
+  on the dispatch, never a field of the request.
+- **Once**, whatever the version of the conversation. The run that asked is locked and judged again in
+  the transaction that settles it (`settleAskingRun`): a launch, a message of the chat, or a cancel
+  (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
+  answered continues it again, and so does an application whose answer started a run that did not
+  succeed, while nothing continues that one (`AnswerDoor.resends`).
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
-  it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, and
-  a message taken back, or deleted with its conversation, makes it unread again
-  (`reopenQuestionNotices`).
-  `awaiting_answer=me` lists the same runs: `awaitsAnswerOf` is the rule in SQL, beside the rule.
+  it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
+  good: once the message that answered is taken back, or deleted with its conversation, the run waits
+  again and `awaiting_answer=me` lists it, with no new notice.
 
 ## Waiting
 

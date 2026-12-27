@@ -2,8 +2,8 @@
 
 /**
  * The notification of a run that waits for an answer (`run_input_required`): what it says, what
- * leaves it unread while the run waits, what reads it, and what takes it away. Whom it is for, over
- * the whole truth table: `services/awaiting-answer.test.ts`. Its locks:
+ * leaves it unread while the run waits, what reads it, and what takes it away. Whom it is
+ * for, by the way the run was launched: `services/awaiting-answer.test.ts`. Its locks:
  * `services/run-answer-concurrency.test.ts`.
  */
 
@@ -12,7 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { chatSessions, notifications, runs, spaceMembers } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { AskedQuestion } from "@appstrate/core/question";
-import { claimMessage, releaseMessage } from "../../../src/services/chat-messages/claim.ts";
+import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
@@ -233,58 +233,18 @@ describe("the notification of a run that waits for an answer", () => {
       expect((await noticeOf(id))!.read_at).toBe(read);
     });
 
-    it("by a message of the chat that goes on from the run, until it is taken back or deleted", async () => {
+    it("by a message of the chat that goes on from the run, for good", async () => {
       const assistant = await assistantOf(ctx);
       const asked = await seedAskingTurn(ctx, assistant.packageId, {
         spaceId: assistant.scope.spaceId,
         versionRef: "draft",
       });
       await recordRunFinished(assistant.scope, asked.id, db, [PERIOD]);
-      const readAt = async () =>
+      const read = async () =>
         (await db.select().from(notifications).where(eq(notifications.runId, asked.id))).map(
           (notice) => notice.readAt !== null,
         );
-      expect(await readAt()).toEqual([false]);
-      const chatSessionId = await seedConversation(ctx);
-      await db
-        .update(chatSessions)
-        .set({ headRunId: asked.id })
-        .where(eq(chatSessions.id, chatSessionId));
-      const read = { spaceId: ctx.defaultSpaceId, restricted: false, headRunId: asked.id };
-      const claim = async (headRunId: string) => {
-        const message = messageClaim(assistant, {
-          chatSessionId,
-          read: { ...read, headRunId },
-          previousRunId: asked.id,
-        });
-        expect(await claimMessage(message)).toEqual({ claimed: true });
-        return message;
-      };
-      await releaseMessage(await claim(asked.id), asked.id);
-      expect(await readAt()).toEqual([false]);
-
-      const { runId } = await claim(asked.id);
-      expect(await readAt()).toEqual([true]);
-      // Claimed, and played by no loop.
-      await db.update(runs).set({ status: "success" }).where(eq(runs.id, runId));
-      // Another version of it is taken back: the first is still an answer.
-      await releaseMessage(await claim(runId), runId);
-      expect(await readAt()).toEqual([true]);
-
-      await deleteConversation(ctx.orgId, chatSessionId);
-      expect(await readAt()).toEqual([false]);
-    });
-
-    it("by an abandon, whatever becomes of a conversation that replied to the run", async () => {
-      const assistant = await assistantOf(ctx);
-      const asked = await seedAskingTurn(ctx, assistant.packageId, {
-        spaceId: assistant.scope.spaceId,
-        versionRef: "draft",
-      });
-      await recordRunFinished(assistant.scope, asked.id, db, [PERIOD]);
-      const personal = { ...authHeaders(ctx), "X-Space-Id": assistant.scope.spaceId };
-      const abandoned = await send("POST", `/api/runs/${asked.id}/cancel`, undefined, personal);
-      expect(abandoned.ok, await abandoned.clone().text()).toBe(true);
+      expect(await read()).toEqual([false]);
       const chatSessionId = await seedConversation(ctx);
       await db
         .update(chatSessions)
@@ -296,12 +256,11 @@ describe("the notification of a run that waits for an answer", () => {
         previousRunId: asked.id,
       });
       expect(await claimMessage(message)).toEqual({ claimed: true });
+      expect(await read()).toEqual([true]);
+      // Claimed, and played by no loop.
+      await db.update(runs).set({ status: "success" }).where(eq(runs.id, message.runId));
       await deleteConversation(ctx.orgId, chatSessionId);
-      const [notice] = await db
-        .select()
-        .from(notifications)
-        .where(eq(notifications.runId, asked.id));
-      expect(notice!.readAt).not.toBeNull();
+      expect(await read()).toEqual([true]);
     });
   });
 

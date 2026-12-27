@@ -29,10 +29,10 @@ export interface FileNotSent {
   reason: string;
 }
 
-/** The field a text sent to the agent goes to: the one it names, else `message`; none where that takes no words. */
+/** The field a text sent to the agent goes to: the one it names, if that one takes words. */
 export function textField(input: AgentInput): string | undefined {
-  const field = input.message_field ?? "message";
-  return takesWords(input, input, field) ? field : undefined;
+  const field = input.message_field;
+  return field !== undefined && takesWords(input, input, field) ? field : undefined;
 }
 
 /**

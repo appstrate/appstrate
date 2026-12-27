@@ -26,6 +26,7 @@ import {
   isNull,
   lt,
   min,
+  not,
   or,
   sql,
   type SQL,
@@ -40,6 +41,7 @@ import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import { isContinued } from "../run-answer.ts";
 import { appendNotices, lockIdle, type ConversationRef } from "./conversation.ts";
 import { endsTold } from "./ended-runs.ts";
 import { entryOnPath, headOf, onPath, pathTo } from "./path.ts";
@@ -226,7 +228,7 @@ export interface AgentRun {
   status: string;
   /** What an inline run was composed with; absent, the run is a saved agent's. */
   inline?: InlineComposition;
-  /** Of the last run of an agent: its others whose question waits on this path, oldest first. */
+  /** Of the last run of an agent: its others that wait for an answer, oldest first. */
   waiting?: AgentRun[];
 }
 
@@ -255,16 +257,8 @@ export async function lastAgentRuns(
   const exchange = (run: typeof runs | typeof named) =>
     sql`coalesce(${run.conversationId}, ${run.id})`;
   const key = sql`case when ${packages.ephemeral} then ${exchange(runs)} else ${runs.packageId} end`;
-  // The conversation is read off the row: DISTINCT ON and ORDER BY only match without parameters.
-  const path = pathTo(
-    sql`${runs}.org_id`,
-    sql`(SELECT session.head_run_id FROM ${chatSessions} session
-         WHERE session.id = ${runs}.origin_chat_session_id)`,
-  );
-  const waitingId = sql`case when ${runs.status} = 'input_required' and not exists (
-    SELECT 1 FROM ${runs} answering
-    WHERE answering.previous_run_id = ${runs}.id AND ${onPath(sql`answering.origin_run_id`, path)}
-  ) then ${runs.id} end`;
+  // No parameter: DISTINCT ON and ORDER BY would not match.
+  const waitingId = sql`case when ${runs.status} = 'input_required' and ${not(isContinued())} then ${runs.id} end`;
   const rows = await db
     .selectDistinctOn([key, waitingId], {
       agent: sql<string>`${key}`,

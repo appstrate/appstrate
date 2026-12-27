@@ -255,10 +255,6 @@ describe("runs owed to a conversation", () => {
     expect(await lastAgentRuns(conversation, "writer")).toMatchObject([
       { id: last, waiting: [{ id: first }, { id: second }] },
     ]);
-    // An answer given on a path the conversation left answers nothing here.
-    await db.update(chatSessions).set({ headRunId: null }).where(eq(chatSessions.id, sessionId));
-    const [found] = await lastAgentRuns(conversation, "writer");
-    expect(found?.waiting?.map(({ id }) => id)).toEqual([first, second, answered]);
   });
 
   it("finds one run of each agent sharing a name", async () => {

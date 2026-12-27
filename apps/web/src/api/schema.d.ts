@@ -5042,7 +5042,7 @@ export interface paths {
          *
          *     `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).
          *
-         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. The caller's own conversation already opened on that run, with the same `spaceId` and `restricted`, is given back (200) while it holds no message; after its first one, replying again opens another. The run itself is unchanged.
+         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
          *
          *     Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).
          */
@@ -33405,17 +33405,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The conversation already opened to reply to that run, as it stands */
-            200: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatSession"];
-                };
-            };
             /** @description Session created */
             201: {
                 headers: {
@@ -39564,7 +39553,7 @@ export interface operations {
                     /**
                      * @description What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.
                      *
-                     *     It goes to the field the agent names as its message field, else to its `message` field, as it is. An agent with neither gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).
+                     *     It goes to the field the agent names as its message field. An agent that names none gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).
                      *
                      *     The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.
                      *

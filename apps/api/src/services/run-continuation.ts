@@ -18,7 +18,6 @@ import type { JudgedRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
-import { answerDoor } from "./chat-messages/agent-answer.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 import { askingColumns, assertAwaits, type AnswerDoor } from "./run-answer.ts";
@@ -47,14 +46,10 @@ export interface ConversationTurn {
   fileValues: string[];
 }
 
-export interface RunContinuation {
+export interface RunContinuation extends Pick<AnswerDoor, "again" | "resends"> {
   conversationId: string;
   /** From the run that opened the conversation to the one continued, never empty. */
   turns: readonly [ConversationTurn, ...ConversationTurn[]];
-  /** The run that continued it before, which this launch does again (`rerun_from`). */
-  replays?: string | undefined;
-  /** `AnswerDoor.resends`. */
-  resends?: boolean | undefined;
 }
 
 /** Whether `entry` is what a run outside the chat opens on: its task. */
@@ -108,9 +103,9 @@ export async function resolveRunContinuation(
     mayContinue: MayContinue;
     /** Who launches, for a run that asked: more is required to answer than to continue. */
     by: Pick<AnswerDoor, "actor" | "runId">;
-  } & Pick<RunContinuation, "replays" | "resends">,
+  } & Pick<AnswerDoor, "again" | "resends">,
 ): Promise<RunContinuation> {
-  const { saved, previousRunId, mayContinue, by, replays, resends } = launch;
+  const { saved, previousRunId, mayContinue, by, again, resends } = launch;
   const [previous] = await db
     .select({
       ...askingColumns,
@@ -123,7 +118,7 @@ export async function resolveRunContinuation(
     .limit(1);
   if (!previous || !mayContinue(previous)) throw notFound("Run not found");
   if (previous.status === "input_required") {
-    await assertAwaits(db, scope.orgId, previous, answerDoor(by, launch));
+    await assertAwaits(db, scope.orgId, previous, { ...by, again, resends });
   }
   if (
     saved ? previous.packageId !== saved.agent.id : !isInlineShadowPackageId(previous.packageId)
@@ -153,7 +148,7 @@ export async function resolveRunContinuation(
   const turns = await readTurns(scope, previousRunId, mayContinue);
   // Complete when the walk reaches the run that opened the conversation.
   if (turns?.[0].runId !== conversationId) throw previousContextUnavailable(previousRunId);
-  return { conversationId, turns, replays, resends };
+  return { conversationId, turns, again, resends };
 }
 
 /**

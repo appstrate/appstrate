@@ -17,7 +17,6 @@ import {
   eq,
   exists,
   inArray,
-  isNull,
   not,
   notInArray,
   or,
@@ -32,7 +31,7 @@ import { runNamed, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
-import { isChatMessage, notChatMessage } from "./chat-messages/is-chat-message.ts";
+import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
 /**
@@ -41,60 +40,40 @@ import { readQuestionNotice } from "./state/notifications.ts";
  */
 export type ExpectedAnswerer = "message" | "run" | "chat" | "user" | "end_user";
 
-/** What of a run that asked says whom it waits for. */
-export interface AskingRun {
-  userId: string | null;
-  endUserId: string | null;
-  messageSessionId: string | null;
-  originChatSessionId: string | null;
-  /** The run that launched it; `null` for none, or one that was deleted. */
-  originRunId: string | null;
-  rootRunId: string | null;
-  /** The exchange of `originRunId`. */
-  parentExchange: string | null;
-}
-
-/** Who launches the run that would continue it. */
-export interface Continuer {
-  actor: Actor | null;
-  /** The run the launch comes from, which the server alone establishes; `null` for none. */
-  from: { exchange: string; messageSessionId: string | null } | null;
-}
-
 /** `null`: nobody. A child whose parent was deleted waits for its own person. */
-export function expectedAnswerer(run: Omit<AskingRun, "parentExchange">): ExpectedAnswerer | null {
-  if (isChatMessage(run)) return "message";
-  if (run.originRunId !== null && run.rootRunId !== null) return "run";
-  if (run.originChatSessionId !== null) return "chat";
-  if (run.userId !== null) return "user";
-  return run.endUserId !== null ? "end_user" : null;
-}
+const awaits = sql<ExpectedAnswerer | null>`CASE
+  WHEN ${runs.messageSessionId} IS NOT NULL THEN 'message'
+  WHEN ${runs.originRunId} IS NOT NULL AND ${runs.rootRunId} IS NOT NULL THEN 'run'
+  WHEN ${runs.originChatSessionId} IS NOT NULL THEN 'chat'
+  WHEN ${runs.userId} IS NOT NULL THEN 'user'
+  WHEN ${runs.endUserId} IS NOT NULL THEN 'end_user'
+END`;
 
-/** Whether `by` may answer `run`, once its door found that it may continue that run at all. */
-export function mayAnswer(run: AskingRun, { actor, from }: Continuer): boolean {
-  switch (expectedAnswerer(run)) {
-    // By themselves, or by a message of theirs: no other run answers in their place.
-    case "user":
-    case "end_user":
-      return actorOwns(actor, run) && (from === null || isChatMessage(from));
-    case "chat":
-      return actorOwns(actor, run) && from?.messageSessionId === run.originChatSessionId;
-    case "run":
-      return run.parentExchange !== null && from?.exchange === run.parentExchange;
-    // A message is answered by the next one of its conversation (`chat-messages/claim.ts`).
-    case "message":
-    case null:
-      return false;
-  }
-}
+/** What of a run is read to judge whether it waits, and for whom. */
+export const askingColumns = {
+  id: runs.id,
+  status: runs.status,
+  awaits,
+  userId: runs.userId,
+  endUserId: runs.endUserId,
+  messageSessionId: runs.messageSessionId,
+  originChatSessionId: runs.originChatSessionId,
+  originRunId: runs.originRunId,
+};
+type AskingRow = Pick<typeof runs.$inferSelect, Exclude<keyof typeof askingColumns, "awaits">> & {
+  awaits: ExpectedAnswerer | null;
+};
 
 /** Who continues a run that asked, as its door knows them. */
 export interface AnswerDoor {
   actor: Actor | null;
   /** The run the launch comes from: its dispatch, or the parent in a tree; never a request field. */
   runId: string | null;
-  /** The runs that gave the same answer before and are done again: a replay, another version. */
-  again?: SQL;
+  /**
+   * The runs that gave the same answer before and are done again: the one a rerun replays, another
+   * version of a message that answers its own assistant.
+   */
+  again?: SQL | undefined;
   /**
    * A run that continues it, did not succeed and leads nowhere is no answer: the application sends it
    * again.
@@ -102,24 +81,11 @@ export interface AnswerDoor {
   resends?: boolean | undefined;
 }
 
-/** What of a run is read to judge whether it waits, and for whom. */
-export const askingColumns = {
-  id: runs.id,
-  status: runs.status,
-  userId: runs.userId,
-  endUserId: runs.endUserId,
-  messageSessionId: runs.messageSessionId,
-  originChatSessionId: runs.originChatSessionId,
-  originRunId: runs.originRunId,
-  rootRunId: runs.rootRunId,
-};
-type AskingRow = Pick<typeof runs.$inferSelect, keyof typeof askingColumns>;
-
-/** {@link mayAnswer} on stored runs. */
-export async function mayAnswerRun(
+/** Whether `door` may answer `run`, once it found that it may continue that run at all. */
+export async function mayAnswer(
   executor: DbOrTx,
   orgId: string,
-  run: Omit<AskingRow, "status">,
+  run: AskingRow,
   { actor, runId }: Pick<AnswerDoor, "actor" | "runId">,
 ): Promise<boolean> {
   const ids = [run.originRunId, runId].filter((id) => id !== null);
@@ -135,15 +101,25 @@ export async function mayAnswerRun(
           .where(and(inArray(runs.id, ids), eq(runs.orgId, orgId)))
       : [];
   const launcher = (id: string | null) => launchers.find((row) => row.id === id);
-  return mayAnswer(
-    { ...run, parentExchange: launcher(run.originRunId)?.exchange ?? null },
-    {
-      actor,
-      // Deleted, or of another organization: a run all the same, and no message of a conversation.
-      from:
-        runId === null ? null : (launcher(runId) ?? { exchange: runId, messageSessionId: null }),
-    },
-  );
+  // Deleted, or of another organization: a run all the same, and no message of a conversation.
+  const from =
+    runId === null ? null : (launcher(runId) ?? { exchange: runId, messageSessionId: null });
+  switch (run.awaits) {
+    // By themselves, or by a message of theirs: no other run answers in their place.
+    case "user":
+    case "end_user":
+      return actorOwns(actor, run) && (from === null || isChatMessage(from));
+    case "chat":
+      return actorOwns(actor, run) && from?.messageSessionId === run.originChatSessionId;
+    case "run": {
+      const parent = launcher(run.originRunId);
+      return parent !== undefined && from?.exchange === parent.exchange;
+    }
+    // A message is answered by the next one of its conversation (`chat-messages/claim.ts`).
+    case "message":
+    case null:
+      return false;
+  }
 }
 
 /**
@@ -157,13 +133,13 @@ export async function awaitedAnswerer(
   if (run.status !== "input_required" || run.answered) return null;
   const person = actorFromIds(run.userId, run.endUserId);
   const reached = person && (await actorRunSpaces(person, orgId, [spaceId]));
-  return reached?.has(spaceId) ? expectedAnswerer(run) : null;
+  return reached?.has(spaceId) ? run.awaits : null;
 }
 
 const answering = alias(runs, "answering");
 
 /** A run continues the one at hand, whatever became of it. */
-const isContinued = () =>
+export const isContinued = () =>
   exists(
     db
       .select({ one: sql`1` })
@@ -173,8 +149,7 @@ const isContinued = () =>
 
 /**
  * {@link awaitedAnswerer} as a condition on `runs`: those of `spaceIds` that wait for `actor`, the
- * person or the end-user they act for. `test/integration/services/awaiting-answer.test.ts` holds the
- * two together.
+ * person or the end-user they act for.
  */
 export async function awaitsAnswerOf(
   actor: Actor | null,
@@ -187,9 +162,7 @@ export async function awaitsAnswerOf(
     eq(runs.status, "input_required"),
     inArray(runs.spaceId, [...reached]),
     actorFilter(actor!, runs),
-    notChatMessage(),
-    or(isNull(runs.rootRunId), isNull(runs.originRunId)),
-    isNull(runs.originChatSessionId),
+    inArray(awaits, ["user", "end_user"]),
     not(isContinued()),
   )!;
 }
@@ -231,7 +204,7 @@ export async function answerRefusal(
     .orderBy(desc(sql`coalesce(${again}, false)`), asc(runs.startedAt), asc(runs.id))
     .limit(1);
   if (answered?.again) return undefined;
-  if (!(await mayAnswerRun(executor, orgId, run, door))) {
+  if (!(await mayAnswer(executor, orgId, run, door))) {
     return new ApiError({
       status: 403,
       code: "run_answer_not_yours",
@@ -246,10 +219,9 @@ export async function answerRefusal(
     ? conflict("run_already_answered", `Run '${run.id}' was answered already, in a conversation`)
     : conflict(
         "run_already_answered",
-        `Run '${run.id}' was answered already, by '${answered.id}'`,
-        {
-          answered_by_run_id: answered.id,
-        },
+        `Run '${run.id}' was answered already, by '${answered.id}': continue that one instead, with ` +
+          "its id in `previous_response_id`",
+        { answered_by_run_id: answered.id },
       );
 }
 

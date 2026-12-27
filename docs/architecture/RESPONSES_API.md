@@ -3,7 +3,8 @@
 `/api/responses` serves a saved agent in the wire format of OpenAI's Responses API, so that an
 official OpenAI client reaches it unmodified: `baseURL` is `<platform>/api` and the key an Appstrate
 API key. It is a second wire format over the run: it starts with the same launch, reads the same
-transcript under the same rules and cancels with the same cancel. It stores nothing of its own.
+transcript under the same rules and cancels with the same cancel, except that it leaves open the question a run
+ended on, which `POST /api/runs/{id}/cancel` abandons. It stores nothing of its own.
 
 | Route                             | Is                                                            |
 | --------------------------------- | ------------------------------------------------------------- |
@@ -39,9 +40,9 @@ credential bound to a space, an API key or an end user's token, needs no header;
   The agent's own schema then judges the whole, as at any launch. Earlier messages are refused when it
   declares no `history`.
 
-  The message field is the one the manifest names (`_meta["dev.appstrate/interaction"].message_field`),
-  else `message`. An agent with neither is called all the same (`toAgentInput`). `history` aside, the text
-  goes to its only required field, or to its only field when none is required; without any field, not even
+  The message field is the one the manifest names (`_meta["dev.appstrate/interaction"].message_field`).
+  An agent that names none is called all the same (`toAgentInput`). `history` aside, the text goes to
+  its only required field, or to its only field when none is required; without any field, not even
   `history`, it is passed as `message`, which the prompt shows, and which a schema closed to undeclared
   fields refuses. Otherwise, `history` declared alone included, the text must be a JSON object that fills
   the fields, or the request is refused with their names. The schema alone decides, never a default, a
@@ -157,7 +158,7 @@ declared no tool as well. `openingResults` takes its output apart from the other
 - The question is owed an answer like a call, by its output or by a message. Every call beside it is
   owed its result all the same.
 - With both, the output is the answer, and the message is the task of the run.
-- Who may answer, and once, is the rule of every door (`services/run-answer.ts`), but for one point: a
+- Who may answer, and once, is the rule of every door (`RUN_TREES.md`), but for one point: a
   run that continues the asking one and ended `failed`, `timeout` or `cancelled` does not count as its
   answer here (`AnswerDoor.resends`), while no run continues it in turn. Results cannot be replayed (below), so the
   application sends them again, with the answer.

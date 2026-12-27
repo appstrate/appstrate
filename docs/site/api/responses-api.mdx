@@ -55,7 +55,6 @@ What the agent declares decides where the text goes. The first line that fits ap
 | The agent declares                                          | The text goes                                                                                                                                                                   |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A [message field](/features/agents#an-agent-people-talk-to) | To that field                                                                                                                                                                   |
-| `message`                                                   | To `message`, as it is                                                                                                                                                          |
 | No field, not even `history`                                | To the agent, as it is. A schema with `additionalProperties: false` refuses it                                                                                                  |
 | One required field                                          | To that field                                                                                                                                                                   |
 | One field, optional                                         | To that field                                                                                                                                                                   |
@@ -69,7 +68,7 @@ What the agent declares decides where the text goes. The first line that fits ap
 
 Name a message field, a text, for an agent that applications call:
 
-- **The text always goes to the same field.** Without a message field or a `message`, a new version that makes a field required or optional can change how a text is read. Name in `model` the version your client was written for.
+- **The text always goes to the same field.** Without a message field, a new version that makes a field required or optional can change how a text is read. Name in `model` the version your client was written for.
 - **The text stays a text.** Reading it as JSON is a convention of Appstrate: in the OpenAI format, `input` is a text or a list of messages.
 
 ## First call

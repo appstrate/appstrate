@@ -158,11 +158,12 @@ describe("the Responses API", () => {
     });
 
     it("records no message field for an agent that names none", async () => {
-      await api.client.responses.create({ model: api.agent, input: "Hi" });
+      const model = await seedServedAgent(api.ctx, "unnamed", { _meta: {} });
+      await api.client.responses.create({ model, input: "Hi" });
       expect(await onlyRun()).toMatchObject({ input: { message: "Hi" }, messageField: null });
     });
 
-    it("puts the last user messages in `message` and the ones before in `history`, without the tool calls", async () => {
+    it("puts the last user messages in the message field and the ones before in `history`, without the tool calls", async () => {
       const talker = await seedServedAgent(api.ctx, "talker", {
         ...NOTE_TOOL,
         fields: CONVERSATION_FIELDS,
@@ -208,11 +209,11 @@ describe("the Responses API", () => {
     ];
     const readings: Reading[] = [
       [
-        "`message`, never read as JSON",
-        { properties: { message: TEXT, topic: TEXT }, required: ["message"] },
+        "a field called `message` among several, which is no message field by its name",
+        { properties: { message: TEXT, topic: TEXT } },
         '{"topic":"rain"}',
-        { message: '{"topic":"rain"}' },
-        '**message** (string, required):  — `{"topic":"rain"}`',
+        { topic: "rain" },
+        "**topic** (string, optional):  — `rain`",
       ],
       ["an agent without input", undefined, "Hi", { message: "Hi" }, "**message**: Hi"],
       ["an agent without field", { properties: {} }, "Hi", { message: "Hi" }, "**message**: Hi"],

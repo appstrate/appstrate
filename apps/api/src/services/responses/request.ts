@@ -349,9 +349,8 @@ const declaredFields = (schema: JSONSchemaObject): string[] => [
 ];
 
 /**
- * The input a text makes for an agent that names no message field and declares no `message`. Only
- * what the schema declares counts: a value or a lock stored for a field later must not change how a
- * client's text is read.
+ * The input a text makes for an agent that names no message field. Only what the schema declares
+ * counts: a value or a lock stored for a field later must not change how a client's text is read.
  */
 function readText(agentId: string, schema: JSONSchemaObject, text: string) {
   const declared = declaredFields(schema);
@@ -385,19 +384,13 @@ export function toAgentInput(
       status: 400,
       code: "agent_has_no_history_input",
       title: "Agent Takes No History",
-      detail: `Agent '${agent.id}' takes no earlier message: send the last message alone, continue a response with \`previous_response_id\`, or ${
-        named === "history"
-          ? "name another field than `history` as its message field"
-          : "declare a list named `history`, of objects with `role` and `text`, in its input schema"
-      }`,
+      detail: `Agent '${agent.id}' takes no earlier message: send the last message alone, continue a response with \`previous_response_id\`, or declare a list named \`history\`, of objects with \`role\` and \`text\`, beside its message field`,
       param: "input",
     });
   }
   const said =
     named !== null
       ? { [named]: fieldValue(schema, named, message) }
-      : declared.includes("message")
-        ? { message }
-        : readText(agent.id, schema, message);
+      : readText(agent.id, schema, message);
   return earlier.length > 0 ? { ...said, history: earlier } : said;
 }

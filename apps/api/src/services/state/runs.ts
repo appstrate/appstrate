@@ -107,7 +107,6 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
-import { answerDoor } from "../chat-messages/agent-answer.ts";
 import { awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   continuedRunId,
@@ -958,6 +957,7 @@ async function holdContinuation(
   chatSessionId: string | null,
 ): Promise<void> {
   await assertTurnsStored(tx, scope, continuation);
+  const { again, resends } = continuation;
   const { runId, status } = continuedTurn(continuation);
   if (status !== "input_required") return;
   if (chatSessionId !== null) {
@@ -967,8 +967,8 @@ async function holdContinuation(
       .where(eq(chatSessions.id, chatSessionId))
       .for("key share");
   }
-  const by = { actor, runId: launchOrigin?.runId ?? null };
-  await settleAskingRun(tx, scope, runId, answerDoor(by, continuation));
+  const from = launchOrigin?.runId ?? null;
+  await settleAskingRun(tx, scope, runId, { actor, runId: from, again, resends });
 }
 
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */

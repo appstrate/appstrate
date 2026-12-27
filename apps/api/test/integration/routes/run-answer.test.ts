@@ -39,7 +39,12 @@ import {
   scriptModel,
   seedScriptedModel,
 } from "../../helpers/scripted-model.ts";
-import { seedAgent, seedInlineAgent, seedPublishedVersion } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedInlineAgent,
+  seedPublishedVersion,
+} from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
 const app = getTestApp();
@@ -317,7 +322,7 @@ describe("a question a run asked", () => {
         _meta: { "dev.appstrate/ui": { color: "blue" } },
       });
 
-      const runner = await memberHolding(ctx, ["agents:run", "runs:read"]);
+      const runner = await memberHolding(ctx, ["agents:run", "runs:read", "runs:cancel"]);
       const theirs = await seedAskingTurn(ctx, shadow, { userId: runner.user.id });
       expect(await refusal(await answer(theirs.id, ANSWER, authHeaders(runner)))).toMatchObject({
         status: 403,
@@ -516,6 +521,23 @@ describe("a question a run asked", () => {
       question: { awaiting: null, can_answer: false, can_abandon: false },
     });
     expect((await read(theirs.id)).answered_by_run_id).toBe(id);
+  });
+
+  it("may be answered by who may run agents, and abandoned by who may cancel runs", async () => {
+    const asked = await seedAskingTurn(ctx, agentId);
+    for (const [scope, flags] of [
+      ["agents:run", { can_answer: true, can_abandon: false }],
+      ["runs:cancel", { can_answer: false, can_abandon: true }],
+    ] as const) {
+      const { rawKey } = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["runs:read", scope],
+      });
+      const { question } = await read(asked.id, { Authorization: `Bearer ${rawKey}` });
+      expect(question).toMatchObject({ awaiting: "user", ...flags });
+    }
   });
 
   it("says in every read whether it was answered, by what the reader may not read included", async () => {

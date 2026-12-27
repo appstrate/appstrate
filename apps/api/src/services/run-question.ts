@@ -217,11 +217,12 @@ function outcomeText(questions: readonly AskedQuestion[], outcome: QuestionOutco
   return `Answered.\n${answersText(outcome.answers, (i) => `${questions[i]!.question}\n`)}`;
 }
 
-/** The response to `question`, which the run that continues the one that asked opens on. */
-export function answerEntry(
+/** What the run that continues the one that asked opens on: `answer`, or the message that follows. */
+export function openingResponse(
   { callId, questions }: Question,
-  outcome: QuestionOutcome,
+  answer: QuestionOutcome = { in_message: true },
 ): TranscriptEntryBody {
+  if (!("in_message" in answer)) checkReply(questions, answer);
   return {
     kind: "message",
     role: "tool",
@@ -231,22 +232,13 @@ export function answerEntry(
         id: callId,
         name: ASK_USER_TOOL_NAME,
         response: {
-          content: [{ type: "text", text: outcomeText(questions, outcome) }],
-          ...outcome,
+          content: [{ type: "text", text: outcomeText(questions, answer) }],
+          ...answer,
         },
         is_error: false,
       },
     ],
   };
-}
-
-/** What the run that continues the one that asked `question` opens on: `answer`, or the message that follows. */
-export function openingResponse(
-  question: Question,
-  answer: QuestionOutcome = { in_message: true },
-): TranscriptEntryBody {
-  if (!("in_message" in answer)) checkReply(question.questions, answer);
-  return answerEntry(question, answer);
 }
 
 /** The outcome `entry` records, when it is the response to a question. */

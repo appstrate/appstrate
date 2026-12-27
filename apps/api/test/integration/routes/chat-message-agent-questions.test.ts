@@ -19,6 +19,7 @@ import {
   chatOf,
   fileMessage,
   lastUserText,
+  messageOf,
   seedChat,
   textOf,
   toolNames,
@@ -447,14 +448,10 @@ describe("a question of an agent the assistant launched", () => {
         expect(await answersTo(first)).toMatchObject([{ status: "success" }]);
         expect(await answersTo(last)).toEqual([]);
         expect(readByAgent(agent)).toEndWith("Chosen: Par mois");
-        // Said again, on another path, where nothing answered it yet.
-        const { headRunId } = (await chat.row(id))!;
-        await chat.open(id, { replaces_turn_id: headRunId, head_turn_id: headRunId });
-        expect(await answersTo(first)).toHaveLength(2);
         // The last run of the agent is now the one that answered the other card.
         await chat.open(id, { answer: replyTo(last.id, QUARTER) });
         expect(await answersTo(last)).toMatchObject([{ status: "success" }]);
-        expect(await answersTo(first)).toHaveLength(2);
+        expect(await answersTo(first)).toHaveLength(1);
         expect(readByAgent(agent)).toEndWith("Chosen: Par trimestre");
       });
     }
@@ -512,49 +509,62 @@ describe("a question of an agent the assistant launched", () => {
     }
   });
 
-  describe("on another path of the conversation", () => {
+  describe("in another version of the message that answers it", () => {
+    const replacing = async (turnId: string, body: Record<string, unknown> = {}) => ({
+      ...body,
+      replaces_turn_id: turnId,
+      head_turn_id: (await chat.row(id))!.headRunId,
+    });
     const over = async (turnId: string, body: Record<string, unknown> = {}) =>
-      chat.open(id, {
-        ...body,
-        replaces_turn_id: turnId,
-        head_turn_id: (await chat.row(id))!.headRunId,
-      });
+      chat.open(id, await replacing(turnId, body));
 
-    it("is answered again by a reply said again, and otherwise by one that is changed", async () => {
-      const { agent, turn, run } = await asked([PERIOD], goOn(), goOn(), goOn());
+    it("takes the reply said again, or changed, while the agent was not given it", async () => {
+      const { agent, turn, run } = await asked([PERIOD], "Bien.", "Bien.", goOn());
       const first = await chat.open(id, { answer: replyTo(run.id) });
       const again = await over(first.id);
       expect(again.previousRunId).toBe(turn.id);
-      expect(readByAgent(agent)).toContain("Chosen: Par mois\nWritten: depuis janvier");
-      const changed = await over(again.id, {
+      expect(await launched()).toHaveLength(1);
+      await over(again.id, {
         answer: replyTo(run.id, { answers: [{ choices: ["Par trimestre"] }] }),
       });
       expect(readByAgent(agent)).toEndWith("Chosen: Par trimestre");
-      const all = await launched();
-      expect(all.slice(1).map((one) => [one.previousRunId, one.originRunId, one.status])).toEqual(
-        [first, again, changed].map((message) => [run.id, message.id, "success"]),
-      );
+      expect(await launched()).toHaveLength(2);
     });
 
-    it("is answered once on each", async () => {
-      const { run } = await asked([PERIOD], goOn(), goOn(), start("user"));
+    it("takes none once the agent went on: the person learns in which run", async () => {
+      const { run } = await asked([PERIOD], goOn());
       const first = await chat.open(id, { answer: replyTo(run.id) });
-      await over(first.id);
-      const late = await chat.post(id, { answer: replyTo(run.id, { skipped: true }) });
-      expect(late.status).toBe(200);
-      // Its model cannot either, whatever door it takes.
-      const { assistant } = converse([PERIOD], {
-        name: "start_run",
-        arguments: {
-          kind: "answer",
-          previous_response_id: run.id,
-          answer: "par trimestre",
-          answer_to: "you",
-        },
-      });
-      await chat.say(id, "redemande");
-      expect(textOf(assistant.at(-1)!.messages.at(-1))).toContain("run_already_answered");
-      expect(await launched()).toHaveLength(3);
+      const [, answering] = await launched();
+      for (const body of [{}, { answer: replyTo(run.id, { skipped: true }) }]) {
+        const response = await chat.post(id, await replacing(first.id, body));
+        expect(await refusalOf(response)).toMatchObject({
+          status: 409,
+          code: "run_already_answered",
+          answered_by_run_id: answering!.id,
+        });
+      }
+      expect((await chat.row(id))!.headRunId).toBe(first.id);
+      expect(await launched()).toHaveLength(2);
+    });
+
+    it("typed, tells the model in which run the agent went on, and goes on from there", async () => {
+      const { run } = await asked([PERIOD], goOn());
+      const first = await chat.say(id, "par mois");
+      const [, answering] = await launched();
+      expect(answering!.previousRunId).toBe(run.id);
+
+      const { assistant } = converse([PERIOD], goOn());
+      await over(first.id, { message: messageOf("par trimestre") });
+      const told = textOf(assistant.at(-1)!.messages.at(-1));
+      expect(told).toContain("run_already_answered");
+      expect(told).toContain(`"answered_by_run_id":"${answering!.id}"`);
+      // Not the call that was refused, under another name.
+      expect(told).not.toContain('"start_run":');
+      expect(await launched()).toHaveLength(2);
+
+      converse([PERIOD], start("user", { previous_response_id: answering!.id }));
+      await chat.say(id, "alors ?");
+      expect((await launched()).at(-1)).toMatchObject({ previousRunId: answering!.id });
     });
 
     it("is not one of a version whose question was put again", async () => {

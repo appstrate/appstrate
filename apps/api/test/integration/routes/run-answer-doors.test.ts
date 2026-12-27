@@ -2,7 +2,7 @@
 
 /**
  * Who may continue a run that ended on a question, at every door that continues a run, by whoever
- * reaches it: the truth table of `unit/run-answer.test.ts` over HTTP, MCP, a run tree and the chat.
+ * reaches it, over HTTP, MCP, a run tree and the chat.
  * A refused caller leaves the question open; one who does not read the run is told of none.
  */
 

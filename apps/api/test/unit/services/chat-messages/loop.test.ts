@@ -705,7 +705,7 @@ const agentRun = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
   status: "success",
   ...over,
 });
-/** An agent's input as its detail serves it. */
+/** An agent's input as its detail serves it, `message` its message field when it is among its fields. */
 const agentInputOf = (
   properties: Record<string, unknown>,
   {
@@ -720,6 +720,7 @@ const agentInputOf = (
   values: {},
   locked_fields: locked,
   in_force: { values, sources: {} },
+  ...("message" in properties ? { message_field: "message" } : {}),
 });
 
 /** How a run the platform launches ends; it succeeds on a text when nothing says otherwise. */
@@ -3715,10 +3716,10 @@ describe("the run tools of a turn", () => {
       { runs: [run("run_0"), run("run_1", { status: "running" })] },
     ],
     [
-      "an agent that takes no message",
+      "an agent that names no message field, whatever its fields are called",
       "agent_has_no_message_input",
       {},
-      { agentInput: input({ topic: text }) },
+      { agentInput: { ...input({ message: text }), message_field: undefined } },
       withStartRun,
     ],
     [

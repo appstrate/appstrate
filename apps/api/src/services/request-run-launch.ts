@@ -2,6 +2,7 @@
 
 /** The launch of a run by an HTTP request, whatever the wire format of its route. */
 
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
 import type { ClientTool } from "@appstrate/core/client-tools";
@@ -10,6 +11,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import type { QuestionReply } from "@appstrate/core/question";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
+import { runs } from "@appstrate/db/schema";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
@@ -34,6 +36,7 @@ import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
+import type { AnswerDoor } from "./run-answer.ts";
 import {
   previousContextUnavailable,
   resolveRunContinuation,
@@ -117,7 +120,7 @@ export const continuesAs = (c: Context<AppEnv>) => ({
 export async function requestedContinuation(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
-  how: { saved?: SavedAgentLaunch } & Pick<RunContinuation, "replays" | "resends"> = {},
+  how: { saved?: SavedAgentLaunch } & Pick<AnswerDoor, "again" | "resends"> = {},
 ): Promise<RunContinuation | undefined> {
   if (previousRunId === undefined) return undefined;
   const permissions = callerPermissions(c);
@@ -162,7 +165,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   const continuation = await requestedContinuation(c, previousRunId, {
     saved: { agent, overrideVersionLabel },
-    replays: replayed?.runId,
+    again: replayed && eq(runs.id, replayed.runId),
     resends: application !== undefined,
   });
   const opening = application

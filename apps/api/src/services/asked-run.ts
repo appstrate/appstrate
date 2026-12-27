@@ -24,9 +24,8 @@ import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
-import { answerDoor } from "./chat-messages/agent-answer.ts";
 import { listReachableConnections } from "./integration-connections.ts";
-import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswerRun } from "./run-answer.ts";
+import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
 import { questionOf } from "./run-question.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
@@ -124,7 +123,7 @@ export async function answeringLaunch(
   agent: LoadedPackage | undefined,
   connectionOverrides: ConnectionOverrides | undefined,
 ) {
-  await assertAwaits(db, scope.orgId, asked, answerDoor(by));
+  await assertAwaits(db, scope.orgId, asked, by);
   // A system agent ships its definition: it has no version to name.
   const version = agent?.source === "system" ? undefined : asked.versionRef;
   const manifest = agent
@@ -160,14 +159,13 @@ export async function readRunQuestion(
   const awaiting = stored && (await awaitedAnswerer(scope, { ...stored, answered: run.answered }));
   const settles =
     awaiting !== null &&
-    permissions.has("agents:run") &&
     continuesRun(permissions, by.actor, stored!) &&
-    (await mayAnswerRun(db, scope.orgId, stored!, by));
+    (await mayAnswer(db, scope.orgId, stored!, by));
   const launches = stored?.inline ? permissions.has("agents:write") : !!stored?.packageId;
   return {
     asked: question ? { call_id: question.callId, questions: question.questions } : null,
     awaiting: awaiting === "message" ? "chat" : awaiting,
-    can_answer: settles && launches && question !== undefined,
-    can_abandon: settles,
+    can_answer: settles && permissions.has("agents:run") && launches && question !== undefined,
+    can_abandon: settles && permissions.has("runs:cancel"),
   };
 }
