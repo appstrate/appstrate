@@ -11,7 +11,9 @@ import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { dispatchEnv } from "../../../src/lib/internal-dispatch.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { openingResponse } from "../../../src/services/run-question.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
@@ -20,7 +22,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { PERIOD, seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
@@ -285,7 +287,13 @@ describe("a run that asked", () => {
         const asked = await seedAskingTurn(ctx, door.inline ? shadowId : agentId);
         let previous: Parameters<typeof seedTurn>[2] = { previous: asked };
         for (const status of by) {
-          const next = await seedTurn(ctx, asked.packageId!, { ...previous, status });
+          const first = previous.previous === asked;
+          const input = first ? { message: "Monthly." } : null;
+          const next = await seedTurn(ctx, asked.packageId!, { ...previous, status, input });
+          if (first) {
+            const response = openingResponse({ callId: "call_ask", questions: [PERIOD] });
+            await appendTranscriptEntry(ctx, { runId: next.id }, response);
+          }
           previous = { previous: next };
         }
         const read = await app.request(`/api/runs/${asked.id}`, { headers: authHeaders(ctx) });

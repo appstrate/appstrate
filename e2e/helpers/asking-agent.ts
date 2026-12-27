@@ -71,13 +71,14 @@ export async function createAskingAgent(
   return id;
 }
 
-/** Launches `agent` with `message`, and resolves once its run waits for an answer. */
+/** Launches `agent` with `message` under `options`, and resolves once its run waits for an answer. */
 export async function launchUntilAsked(
   client: Pick<ApiClient, "get" | "post">,
   agent: string,
   message: string,
+  options: { connection_overrides?: Record<string, string[]> } = {},
 ): Promise<string> {
-  const launched = await client.post(`/agents/${agent}/run`, { input: { message } });
+  const launched = await client.post(`/agents/${agent}/run`, { input: { message }, ...options });
   if (!launched.ok()) throw new Error(`Launch failed: ${await launched.text()}`);
   const { id } = (await launched.json()) as { id: string };
   const { status, error } = (await (await client.get(`/runs/${id}?wait=true`)).json()) as {

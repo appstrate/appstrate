@@ -3,10 +3,10 @@
 /**
  * The launches the SPA builds before `useRunAgent` puts them on the wire.
  *
- * The replay of a launch refused with `409 missing_integration_connection` only
- * drops the launch's own connection pick for the integrations the 409 refused:
- * dropping anything else changes the run, or gets it refused (an agent with a
- * required input refuses a replay without it). "Lancer avec options…" sends an
+ * The replay of a launch refused with `409 missing_integration_connection` changes
+ * its connections alone, and only for the integrations the 409 refused: dropping
+ * anything else changes the run, or gets it refused (an agent with a required
+ * input refuses a replay without it). "Lancer avec options…" sends an
  * option only when set, so an untouched modal launches what plain "Lancer" does.
  */
 
@@ -22,6 +22,8 @@ import {
   replayLaunch,
   retryLaunch,
   runAgentRequest,
+  type ConnectionPicks,
+  type RunLaunch,
 } from "../run-launch.ts";
 
 describe("launchFlight", () => {
@@ -156,9 +158,15 @@ describe("readinessRefusal", () => {
 });
 
 describe("retryLaunch", () => {
+  const retry = (
+    launch: RunLaunch,
+    errors: Parameters<typeof retryLaunch>[1],
+    chosen: ConnectionPicks = {},
+  ) => retryLaunch(launch, errors, chosen);
+
   it("replays the input typed in the run modal", () => {
     expect(
-      retryLaunch(
+      retry(
         {
           input: { prompt: "bonjour" },
           version: "draft",
@@ -174,7 +182,7 @@ describe("retryLaunch", () => {
   });
 
   it("replays a rerun_from launch without inventing an input", () => {
-    expect(retryLaunch({ rerun_from: "run_1", version: "1.0.0" }, [])).toEqual({
+    expect(retry({ rerun_from: "run_1", version: "1.0.0" }, [])).toEqual({
       rerun_from: "run_1",
       version: "1.0.0",
     });
@@ -188,7 +196,7 @@ describe("retryLaunch", () => {
       generation: { temperature: 0.2 },
       dependencyOverrides: { "@acme/skill": "draft" },
     };
-    expect(retryLaunch(launch, [])).toEqual(launch);
+    expect(retry(launch, [])).toEqual(launch);
   });
 
   it("drops the launch's own pick of each refused integration, whatever the code", () => {
@@ -204,7 +212,7 @@ describe("retryLaunch", () => {
     const launch = { input: { prompt: "bonjour" }, connectionOverrides: { "@acme/crm": ["c1"] } };
     for (const code of codes) {
       expect(
-        retryLaunch(launch, [
+        retry(launch, [
           { field: "integrations.@acme/crm", code, message: code, connection_id: "c1" },
         ]),
       ).toEqual({ input: { prompt: "bonjour" } });
@@ -213,7 +221,7 @@ describe("retryLaunch", () => {
 
   it("keeps the own pick of an integration the 409 does not name", () => {
     expect(
-      retryLaunch(
+      retry(
         { connectionOverrides: { "@acme/crm": ["conn_expired"], "@acme/mail": ["conn_mail"] } },
         [{ field: "integrations.@acme/crm", code: "needs_reconnection", message: "reconnect" }],
       ),
@@ -223,10 +231,26 @@ describe("retryLaunch", () => {
   it("replays a launch without picks unchanged", () => {
     const launch = { input: { prompt: "bonjour" }, version: "draft" };
     expect(
-      retryLaunch(launch, [
+      retry(launch, [
         { field: "integrations.@acme/crm", code: "not_connected", message: "connect" },
       ]),
     ).toEqual(launch);
+  });
+
+  it("states what was chosen for the refused integrations, beside the picks that hold", () => {
+    const refused = [
+      { field: "integrations.@acme/crm", code: "override_connection_unavailable", message: "gone" },
+      { field: "integrations.@acme/docs", code: "not_connected", message: "connect" },
+    ] as const;
+    const own = { "@acme/crm": ["c_gone"], "@acme/mail": ["c_mail"] };
+    const chosen = { "@acme/crm": ["c_new"], "@acme/docs": [] };
+    expect(retry({ connectionOverrides: own }, refused, chosen)).toEqual({
+      connectionOverrides: { "@acme/mail": ["c_mail"], ...chosen },
+    });
+    expect(retry({ rerun_from: "run_1" }, refused, chosen)).toEqual({
+      rerun_from: "run_1",
+      connectionOverrides: chosen,
+    });
   });
 });
 

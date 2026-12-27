@@ -16,12 +16,11 @@ import {
 } from "../services/state/runs.ts";
 import {
   continuesAs,
-  inlineScope,
+  inlineAsked,
   launchAgentRun,
   launchAnswer,
   launchInlineRun,
   readRunInRequestSpace,
-  requestedContinuation,
 } from "../services/request-run-launch.ts";
 import { cancelRun } from "../services/run-cancel.ts";
 import { readAskedRun, readRunQuestion, type AskedRun } from "../services/asked-run.ts";
@@ -63,7 +62,7 @@ import {
   assertContextFilesFieldAvailable,
   normalizeContextFileUris,
 } from "../services/inline-run.ts";
-import { agentReadIsSummary, assertLaunchDependenciesAccessible } from "../lib/package-access.ts";
+import { agentReadIsSummary, holdsPackageWriteAuthority } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
@@ -328,7 +327,9 @@ async function runDetail(
   const permissions = grants.find((g) => g.spaceId === run.spaceId)?.permissions ?? new Set();
   const [can_reply, question] = await Promise.all([
     canReply(c, run),
-    readRunQuestion(run, continuesAs(c), permissions),
+    readRunQuestion(run, continuesAs(c), permissions, (id) =>
+      holdsPackageWriteAuthority(c, id, run.spaceId),
+    ),
   ]);
   return { ...run, can_reply, question };
 }
@@ -591,20 +592,10 @@ export function createRunsRouter() {
     requirePermission("agents", "write"),
     requirePermission("agents", "run"),
     async (c) => {
-      const orgId = c.get("orgId");
-      const spaceId = c.get("spaceId");
-      const actor = getActor(c);
       const body = await readJsonBody(c, inlineRunBodySchema);
 
-      await requestedContinuation(c, body.previous_response_id);
-      const { agent, warnings } = await runInlinePreflight({
-        orgId,
-        spaceId,
-        actor,
-        body: inlineScope(c, body).body,
-        mode: "accumulate",
-        authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
-      });
+      const { modelIds, preflight } = await inlineAsked(c, body);
+      const { agent, warnings } = await runInlinePreflight({ ...preflight, mode: "accumulate" });
       // Same reserved-name rule as the run endpoint — a manifest that validates
       // here must be runnable there.
       assertContextFilesFieldAvailable(body.manifest, body.input);
@@ -612,10 +603,10 @@ export function createRunsRouter() {
 
       const skillWarnings = await declaredSkillsFillContextWarnings({
         agentManifest: agent.manifest as Record<string, unknown>,
-        orgId,
-        dependencyOverrides: null,
+        orgId: c.get("orgId"),
+        dependencyOverrides: preflight.dependencyOverrides ?? null,
         packageId: agent.manifest.name,
-        modelIds: body.modelId ? [body.modelId] : [],
+        modelIds,
         payerUserId: requestPayerUserId(c),
       });
       // Failures never reach this line — the preflight throws problem+json

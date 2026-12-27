@@ -2,32 +2,32 @@
 
 /**
  * A run that asked, as the run that answers it is launched: the same agent at the same version, or
- * the same inline definition, under what the first one was launched with. The caller names none of it.
+ * the same inline definition, under what the first one was launched with ({@link optionsInForce}).
  */
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
 import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
 } from "@appstrate/core/dependencies";
-import type { ConnectionOverrides } from "@appstrate/core/integration";
+import { canComposeInline } from "@appstrate/core/permissions";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import { asRecord } from "@appstrate/core/safe-json";
 import { AGENT_INTERACTION_META_KEY } from "@appstrate/core/validation";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
-import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 import { runNamed } from "../lib/db-helpers.ts";
 import { presentOrUndefined } from "../lib/launch-schemas.ts";
+import { agentExecutionBlock } from "../lib/package-access.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
-import type { SpaceScope } from "../lib/scope.ts";
-import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
-import { listReachableConnections } from "./integration-connections.ts";
-import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
+import type { OrgScope, SpaceScope } from "../lib/scope.ts";
+import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
+import { askingColumns, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
+import { continuedTurn, type RunContinuation } from "./run-continuation.ts";
+import type { LaunchOptions } from "./run-launch.ts";
 import { openingAnswer, questionOf } from "./run-question.ts";
-import type { RunTreeScope } from "./run-tree.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
 
@@ -39,11 +39,9 @@ export async function readAskedRun(scope: SpaceScope, runId: string) {
       agentScope: runs.agentScope,
       agentName: runs.agentName,
       versionRef: runs.versionRef,
-      modelId: runs.modelId,
-      generationConfigOverride: runs.generationConfigOverride,
-      connectionOverrides: runs.connectionOverrides,
       dependencyOverrides: runs.dependencyOverrides,
       inline: sql<boolean>`coalesce(${packages.ephemeral}, false)`,
+      system: sql<boolean>`coalesce(${packages.source} = 'system', false)`,
       /** An inline run's own; empty once its details were purged. */
       manifest: sql<Record<string, unknown>>`
         CASE WHEN ${packages.ephemeral} THEN ${packages.draftManifest} ELSE '{}'::jsonb END`,
@@ -69,89 +67,77 @@ export function continuedManifest({
   return Object.keys(meta).length > 0 ? { ...manifest, _meta: meta } : manifest;
 }
 
-/** What the run or the message that launches holds, read once a choice depends on it. */
-type HeldBy = () => Pick<RunTreeScope, "connections">;
+/** The version a launch that answers `run` names: a system agent ships its definition, it has none. */
+export const askedVersion = ({ system, versionRef }: AskedRun): string | undefined =>
+  system ? undefined : versionRef;
 
 /**
- * What `run` was launched with and the run that goes on from it keeps, as a launch body states it. A
- * choice that no longer means anything is left out, as if it had not been made: a connection that is
- * gone or that `heldBy`, the launcher an inline run is held to, is no longer bound to, an integration
- * or a dependency the present draft no longer declares. A model that is gone falls back at the launch.
+ * What a launch of `manifest` runs under: what it `stated`, and, when it answers a run that asked,
+ * by a reply or by a message, what that run was launched with wherever it states nothing. Run again,
+ * an answer keeps what `again` had, the run that gave it. One rule for every door that continues a
+ * run, for an answer never to go on under a connection, a model or a version its question was not
+ * asked under. A connection that is gone stays named: the launch refuses it and leaves the question
+ * open, for another to be chosen. A model that is gone falls back at the launch.
  */
-async function keptOptions(
-  { spaceId }: SpaceScope,
-  actor: Actor,
+export async function optionsInForce(
+  scope: OrgScope,
+  continuation: RunContinuation | undefined,
   manifest: Record<string, unknown>,
-  run: Pick<
-    AskedRun,
-    "modelId" | "generationConfigOverride" | "connectionOverrides" | "dependencyOverrides"
-  >,
-  heldBy: HeldBy | undefined,
-) {
+  stated: LaunchOptions,
+  again?: string,
+): Promise<LaunchOptions> {
+  const turn = continuation && continuedTurn(continuation);
+  if (turn?.status !== "input_required") return stated;
+  const [kept] = await db
+    .select({
+      modelId: runs.modelId,
+      generation: runs.generationConfigOverride,
+      connections: runs.connectionOverrides,
+      dependencies: runs.dependencyOverrides,
+    })
+    .from(runs)
+    .where(and(eq(runs.id, again ?? turn.runId), eq(runs.orgId, scope.orgId)));
+  // What the present draft no longer declares has nothing left to say.
   const integrations = new Set(parseManifestIntegrations(manifest).map(({ id }) => id));
-  const picks = Object.entries(run.connectionOverrides ?? {}).filter(([id]) =>
-    integrations.has(id),
-  );
-  const usable = new Set(
-    picks.length === 0
-      ? []
-      : (
-          await listReachableConnections(
-            { spaceId, actor },
-            "usable",
-            picks.map(([id]) => id),
-          )
-        ).map(({ id }) => id),
-  );
-  const stands = (integrationId: string, id: string) =>
-    usable.has(id) &&
-    (!heldBy ||
-      !!heldBy().connections?.[integrationId]?.some(({ connectionId }) => connectionId === id));
   const dependencies = collectOverridableDependencyIds(manifest);
+  const declared = <T>(ids: ReadonlySet<string>, values: Record<string, T> | null | undefined) =>
+    Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => ids.has(id)));
   return {
-    modelId: run.modelId ?? undefined,
-    generation: run.generationConfigOverride ?? undefined,
-    connection_overrides: Object.fromEntries(
-      picks.filter(([integrationId, ids]) => ids.every((id) => stands(integrationId, id))),
-    ),
-    dependency_overrides: Object.fromEntries(
-      Object.entries(run.dependencyOverrides ?? {}).filter(([id]) => dependencies.has(id)),
-    ),
+    modelIdOverride: stated.modelIdOverride ?? kept?.modelId ?? undefined,
+    generationConfigOverride: stated.generationConfigOverride ?? kept?.generation ?? undefined,
+    connectionOverrides: presentOrUndefined({
+      ...declared(integrations, kept?.connections),
+      ...stated.connectionOverrides,
+    }),
+    dependencyOverrides: presentOrUndefined({
+      ...declared(dependencies, kept?.dependencies),
+      ...stated.dependencyOverrides,
+    }),
   };
 }
 
 /**
- * What the run that answers `asked` launches, for the route and for a run's own launch: `agent`, the
- * saved agent it was, at the version it ran, or without one the inline definition it ran, which a
- * loop that launches it holds to what it holds itself (`heldBy`). Refuses first whoever may not
- * answer, or comes second: they have nothing to fix in the rest.
+ * Whether a launch that answers `run` passes the guards of its door for who holds `permissions` in
+ * its space: composing an inline run, or running a saved agent that is active there; and the drafts
+ * the run ran, launched again by who may write them alone.
  */
-export async function answeringLaunch(
+async function launchesAgain(
   scope: SpaceScope,
-  by: { actor: Actor; runId: string | null },
-  asked: AskedRun,
-  agent: LoadedPackage | undefined,
-  connectionOverrides: ConnectionOverrides | undefined,
-  heldBy: HeldBy | undefined,
-) {
-  await assertAwaits(db, scope.orgId, asked, by);
-  // A system agent ships its definition: it has no version to name.
-  const version = agent?.source === "system" ? undefined : asked.versionRef;
-  const manifest = agent
-    ? (await resolveAgentRunManifest(agent, version)).agent.manifest
-    : continuedManifest(asked.manifest);
-  const kept = await keptOptions(scope, by.actor, manifest, asked, agent ? undefined : heldBy);
-  return {
-    version,
-    manifest,
-    options: {
-      ...kept,
-      connection_overrides: presentOrUndefined({
-        ...kept.connection_overrides,
-        ...connectionOverrides,
-      }),
-    },
-  };
+  run: AskedRun,
+  permissions: ReadonlySet<string>,
+  mayRunDraft: (packageId: string) => Promise<boolean>,
+): Promise<boolean> {
+  const { inline, packageId } = run;
+  if (packageId === null || !permissions.has("agents:run")) return false;
+  if (inline && !canComposeInline((permission) => permissions.has(permission))) return false;
+  const versions = Object.entries(run.dependencyOverrides ?? {});
+  if (!inline) versions.push([packageId, askedVersion(run) ?? ""]);
+  const drafts = versions.filter(([, version]) => version === VERSION_SELECTOR_DRAFT);
+  const [block, ...writable] = await Promise.all([
+    inline ? null : agentExecutionBlock(scope, packageId),
+    ...drafts.map(([id]) => mayRunDraft(id)),
+  ]);
+  return block === null && writable.every(Boolean);
 }
 
 /** What `run` asked before it ended, for a reader of that run who holds `permissions` in its space. */
@@ -162,6 +148,7 @@ export async function readRunQuestion(
   >,
   by: { actor: Actor; runId: string | null },
   permissions: ReadonlySet<string>,
+  mayRunDraft: (packageId: string) => Promise<boolean>,
 ): Promise<RunQuestion | null> {
   const abandoned = run.status === "cancelled" && run.error === QUESTION_ABANDONED;
   if (run.status !== "input_required" && !abandoned) return null;
@@ -177,12 +164,14 @@ export async function readRunQuestion(
     awaiting !== null &&
     continuesRun(permissions, by.actor, stored!) &&
     (await mayAnswer(db, scope.orgId, stored!, by));
-  const launches = stored?.inline ? permissions.has("agents:write") : !!stored?.packageId;
   return {
     asked: question ? { call_id: question.callId, questions: question.questions } : null,
     answer: answer ?? null,
     awaiting: awaiting === "message" ? "chat" : awaiting,
-    can_answer: settles && permissions.has("agents:run") && launches && question !== undefined,
+    can_answer:
+      settles &&
+      question !== undefined &&
+      (await launchesAgain(scope, stored!, permissions, mayRunDraft)),
     can_abandon: settles && permissions.has("runs:cancel"),
   };
 }

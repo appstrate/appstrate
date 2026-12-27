@@ -44,9 +44,10 @@ import { connectionOverridesSchema, presentOrUndefined } from "../lib/launch-sch
 import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
-import { answeringLaunch, readAskedRun } from "./asked-run.ts";
+import { askedVersion, continuedManifest, optionsInForce, readAskedRun } from "./asked-run.ts";
 import type { RunInputCaller } from "./input-parser.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
+import { assertAwaits } from "./run-answer.ts";
 import {
   resolveRunContinuation,
   type RunContinuation,
@@ -519,7 +520,12 @@ async function launchChildOfAgent(
   const definition = await savedAgentDefinition({
     agent: effective,
     overrideVersionLabel,
-    options,
+    options: await optionsInForce(
+      caller,
+      continuation,
+      effective.manifest as unknown as Record<string, unknown>,
+      options,
+    ),
     orgId: caller.orgId,
     spaceId: place.spaceId,
     actor: parent.actor,
@@ -646,24 +652,24 @@ async function launchInlineChild(
   return launchComposedChild(launch, request);
 }
 
-/**
- * Launch the inline child of `request`. One that answers a run brings its `answer`, and the
- * dependencies that run ran at another version than its manifest names.
- */
+/** Launch the inline child of `request`, which may answer a run. */
 async function launchComposedChild(
-  launch: LaunchContext,
+  context: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "inline" }>,
-  {
-    answer,
-    dependencyOverrides = {},
-  }: { answer?: QuestionReply; dependencyOverrides?: Record<string, string> | undefined } = {},
+  answer?: QuestionReply,
 ): Promise<LaunchedChild> {
-  const { caller, parent, place } = launch;
+  const { caller, parent, place } = context;
   const { orgId } = caller;
-  const continuation = await childContinuation(launch, request.previousResponseId);
+  const continuation = await childContinuation(context, request.previousResponseId);
+  const options = await optionsInForce(caller, continuation, request.manifest, {
+    modelIdOverride: request.modelId,
+    generationConfigOverride: request.generation,
+    connectionOverrides: context.connectionOverrides,
+  });
+  const launch = { ...context, connectionOverrides: options.connectionOverrides };
   const scope = place.reach
     ? ownScope(launch, request.manifest)
-    : inheritedScope(launch, request.manifest, dependencyOverrides);
+    : inheritedScope(launch, request.manifest, options.dependencyOverrides ?? {});
   const body: InlineRunBody = {
     manifest: {
       // A child that states no `timeout` has all the time its parent has left to give.
@@ -677,7 +683,6 @@ async function launchComposedChild(
     ...(request.input ? { input: request.input } : {}),
     context_files: request.contextFiles,
     connection_overrides: scope.connectionOverrides,
-    modelId: request.modelId ?? parent.modelId,
   };
   const definition = await inlineDefinition(
     {
@@ -689,9 +694,9 @@ async function launchComposedChild(
       authorizeDependencies: scope.authorizeDependencies,
     },
     {
-      modelIds: [body.modelId].filter((id) => id != null),
+      modelIds: [options.modelIdOverride, parent.modelId].filter((id) => id != null),
       generationConfig: parent.generationConfig,
-      generationConfigOverride: request.generation,
+      generationConfigOverride: options.generationConfigOverride,
       runSize: parent.runSize,
     },
   );
@@ -707,48 +712,35 @@ async function launchAnswerChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "answer" }>,
 ): Promise<LaunchedChild> {
-  const { caller, parent, place } = launch;
+  const { caller, place } = launch;
   const { answer, workspace, previousResponseId } = request;
-  const scope = { orgId: caller.orgId, spaceId: place.spaceId };
   const { mayContinue, by } = childContinuer(launch);
+  const scope = { orgId: caller.orgId, spaceId: place.spaceId };
   const asked = await readAskedRun(scope, previousResponseId);
   if (!asked || !mayContinue(asked)) throw notFound("Run not found");
-  const agent = asked.inline ? undefined : await childAgent(launch, runAgentIdentity(asked));
-  const { version, manifest, options } = await answeringLaunch(
-    scope,
-    by,
-    asked,
-    agent,
-    launch.connectionOverrides,
-    () => parent.hosted,
-  );
-  if (agent) {
+  await assertAwaits(db, caller.orgId, asked, by);
+  if (!asked.inline) {
+    const { connectionOverrides } = launch;
+    const agent = await childAgent(launch, runAgentIdentity(asked));
+    const version = askedVersion(asked);
     return launchChildOfAgent(launch, request, agent, {
       version,
       answer,
-      options: {
-        modelIdOverride: options.modelId,
-        generationConfigOverride: options.generation,
-        connectionOverrides: options.connection_overrides,
-      },
+      options: { connectionOverrides },
     });
   }
   // The time the run that asked had left says nothing of what this one has.
-  const { timeout: _past, ...definition } = manifest;
-  const { modelId } = options;
-  const usable = modelId && (await loadModel(caller.orgId, modelId, parent.hosted.payerUserId));
+  const { timeout: _past, ...manifest } = continuedManifest(asked.manifest);
   return launchComposedChild(
-    { ...launch, connectionOverrides: options.connection_overrides },
+    launch,
     {
       kind: "inline",
-      manifest: definition,
+      manifest,
       prompt: asked.prompt,
-      generation: options.generation,
       previousResponseId,
-      ...(usable ? { modelId } : {}),
       ...(workspace ? { workspace } : {}),
     },
-    { answer, dependencyOverrides: options.dependency_overrides },
+    answer,
   );
 }
 

@@ -74,7 +74,7 @@ curl -X POST https://your-instance/api/runs/run_0194.../answer \
 
 `answers` holds one item per question, in their order: the `choices` taken, by their `label`, a `text` in the person's own words, both, or neither to leave that question blank. Send `{ "skipped": true }` instead to have the agent go on without an answer.
 
-This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model or a connection that is gone is chosen again as for a new launch. When the launch asks you to choose a connection (`409`), send the same answer with `connection_overrides`.
+This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model that is gone is chosen again as for a new launch. A connection never is: when the one the first run was launched with is gone, the answer is refused (`409 missing_integration_connection`) and the question stays open. Send the same answer with `connection_overrides` to choose another.
 
 **Who can answer.** The one the run waits for, and nobody else, whatever they can read:
 
@@ -89,7 +89,7 @@ Once the run or the chat that launched it was deleted, it waits for the person o
 
 Anyone else gets `403 run_answer_not_yours`, here and on every launch that names the run in `previous_response_id`. With its Appstrate tools, a run does not answer for the person it works for: it is refused too, unless it launched the run that asked with its own `start_run`. A run it launches another way, through the MCP server for example, waits for the person.
 
-**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer. An application [sends its answer again](/api/responses-api#questions-of-the-agent) instead.
+**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. That run also keeps what the first one was launched with, except what the launch states itself. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer. An application [sends the same answer again](/api/responses-api#questions-of-the-agent) instead.
 
 **Abandon.** [Cancelling the run](/features/runs#cancelling) (`POST /api/runs/{id}/cancel`) ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, with `runs:cancel`, for an inline run whose details were deleted too, which can no longer be answered.
 
@@ -185,7 +185,7 @@ The Journal opens on the question when its run waits for an answer, at the end w
 
 A role without `agents:read` reads the answers of a saved agent, and is told that the messages are out of its reach.
 
-**Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
+**Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible. A run that answered a question gives the same answer again: it starts at once, with no input to review.
 
 A message of your chat opens the chat instead. A run your [personal assistant](/using-appstrate/chat#my-assistant) made without you is continued there, with **Reply** on its page (Preview).
 

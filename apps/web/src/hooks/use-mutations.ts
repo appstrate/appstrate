@@ -40,6 +40,7 @@ import {
   launchRefusal,
   retryLaunch,
   runAgentRequest,
+  type ConnectionPicks,
   type LaunchRefusal,
   type RunLaunch,
 } from "../lib/run-launch";
@@ -100,15 +101,14 @@ export function launchedRunSpace(
 /**
  * The one way the SPA launches a run, in the space each launch names, one at a time: `start` sends
  * the launch, and the slot is held until it settles. A `409 missing_integration_connection` is a
- * question: the refused launch is kept for `RunLaunchRecovery`, and `retry` replays it there, as
- * `again` makes it.
+ * question: the refused launch is kept for `RunLaunchRecovery`, and `retry` replays it there under
+ * the connections chosen (`retryLaunch`).
  *
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
  */
-function useLauncher<L>(
+function useLauncher<L extends Pick<RunLaunch, "connectionOverrides">>(
   start: (launch: L, spaceId: string | null) => Promise<unknown>,
-  again: (launch: L, errors: LaunchRefusal["errors"]) => L,
 ) {
   const [refusal, setRefusal] = useState<
     | (LaunchRefusal & {
@@ -119,19 +119,21 @@ function useLauncher<L>(
       })
     | null
   >(null);
-  const replay = useRef<{ launch: L; spaceId: string | null } | null>(null);
+  const refused = useRef<{ launch: L; errors: LaunchRefusal["errors"]; spaceId: string | null }>(
+    null,
+  );
   const resume = useRef<(() => void) | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [flight] = useState(() => launchFlight(setIsPending));
 
   const raise = (
-    refused: LaunchRefusal,
+    known: LaunchRefusal,
     spaceId: string | null,
     beforeLaunch: boolean,
     resumes = false,
   ) =>
     setRefusal((previous) => ({
-      ...refused,
+      ...known,
       spaceId,
       beforeLaunch,
       resumes,
@@ -143,10 +145,10 @@ function useLauncher<L>(
       onSuccess: () => setRefusal(null),
       // The mutation cache reports every failure; this picks up the 409.
       onError: (err) => {
-        const refused = launchRefusal(err);
-        if (!refused) return;
-        raise(refused, spaceId, false);
-        replay.current = { launch: again(launch, refused.errors), spaceId };
+        const known = launchRefusal(err);
+        if (!known) return;
+        raise(known, spaceId, false);
+        refused.current = { launch, errors: known.errors, spaceId };
       },
     });
   };
@@ -159,17 +161,19 @@ function useLauncher<L>(
     launch: send,
     ask: (known: LaunchRefusal, next: L | (() => void), spaceId: string | null) => {
       if (typeof next === "function") {
-        resume.current = next as () => void;
+        resume.current = next;
       } else {
         resume.current = null;
-        replay.current = { launch: again(next, known.errors), spaceId };
+        refused.current = { launch: next, errors: known.errors, spaceId };
       }
       raise(known, spaceId, true, typeof next === "function");
     },
-    retry: () => {
+    retry: (chosen: ConnectionPicks) => {
       const next = resume.current;
       if (!next) {
-        if (replay.current) send(replay.current.launch, replay.current.spaceId);
+        if (!refused.current) return;
+        const { launch, errors, spaceId } = refused.current;
+        send(retryLaunch(launch, errors, chosen), spaceId);
         return;
       }
       resume.current = null;
@@ -191,13 +195,11 @@ export function useRunLauncher(packageId: string) {
   const studio = useStudioPath();
   const allSpaces = useAllSpaces();
   const navigate = useNavigate();
-  return useLauncher<RunLaunch>(
-    (launch, spaceId) =>
-      runAgent.mutateAsync({ launch, spaceId }).then((run) => {
-        const page = studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId));
-        navigate(isTalkedTo(run) ? page + RUN_THREAD_HASH : page);
-      }),
-    retryLaunch,
+  return useLauncher<RunLaunch>((launch, spaceId) =>
+    runAgent.mutateAsync({ launch, spaceId }).then((run) => {
+      const page = studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId));
+      navigate(isTalkedTo(run) ? page + RUN_THREAD_HASH : page);
+    }),
   );
 }
 
@@ -363,21 +365,26 @@ function useOpenNextRun() {
   };
 }
 
+interface RunAnswer {
+  reply: QuestionReply;
+  connectionOverrides?: ConnectionPicks;
+}
+
 /** Answers the question `run` asks, then opens the run the answer launched. */
 export function useAnswerRun(run: ExchangeRun) {
   const qc = useQueryClient();
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useMutation({
-    mutationFn: async (reply: QuestionReply) => {
+    mutationFn: async ({ reply, connectionOverrides }: RunAnswer) => {
       const { data } = await client.POST("/api/runs/{id}/answer", {
         params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
-        body: reply,
+        body: { ...reply, connection_overrides: connectionOverrides },
       });
       return data!;
     },
     onMutate: () => window.location.pathname,
-    onSuccess: (launched, _reply, sentFrom) => {
+    onSuccess: (launched, _answer, sentFrom) => {
       if (run.packageId) {
         toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
       }
@@ -388,11 +395,12 @@ export function useAnswerRun(run: ExchangeRun) {
     // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
     onError: () => void refreshRuns(qc),
   });
-  const launcher = useLauncher<QuestionReply>(
-    (reply) => mutateAsync(reply),
-    (reply) => reply,
-  );
-  return { ...launcher, error };
+  const launcher = useLauncher<RunAnswer>((answer) => mutateAsync(answer));
+  return {
+    ...launcher,
+    error,
+    reply: (reply: QuestionReply) => launcher.launch({ reply }, run.spaceId),
+  };
 }
 
 /** Goes on with the exchange `run` ends by a message in `field`, at the version `run` executed. */
@@ -408,7 +416,7 @@ export function useSendMessage(
     const launched = await runAgent.mutateAsync({ launch, spaceId });
     onSent();
     await open(launched, sentFrom);
-  }, retryLaunch);
+  });
   // The page holds it from one run to the next: what it was refused is said under the run it was for.
   const here = runAgent.variables?.launch.previous_response_id === run.id;
   return {

@@ -82,9 +82,9 @@ describe("useRunLauncher — replaying a refused launch", () => {
     const picks = { [CRM]: ["c_out"], [MAIL]: ["c_m"], [DRIVE]: ["c_d"] };
     launch.launch({ input: { prompt: "bonjour" }, connectionOverrides: picks }, "spc_b");
     await settled();
-    launch.retry();
+    launch.retry({});
     await settled();
-    launch.retry();
+    launch.retry({});
     await settled();
 
     expect(sentPicks()).toEqual([
@@ -102,6 +102,25 @@ describe("useRunLauncher — replaying a refused launch", () => {
     expect(spaces).toEqual(Array(3).fill({ "X-Org-Id": undefined, "X-Space-Id": "spc_b" }));
   });
 
+  it("names what was chosen in place of the picks refused, and names it again", async () => {
+    post
+      .mockRejectedValueOnce(refusal(CRM, "override_connection_unavailable"))
+      .mockRejectedValueOnce(refusal(DRIVE, "not_connected"))
+      .mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+    const launch = launcher();
+    launch.launch({ rerun_from: "run_0" }, "spc_b");
+    await settled();
+    launch.retry({ [CRM]: ["c_new"] });
+    await settled();
+    launch.retry({ [DRIVE]: [] });
+    await settled();
+    expect(sentPicks()).toEqual([
+      undefined,
+      { [CRM]: ["c_new"] },
+      { [CRM]: ["c_new"], [DRIVE]: [] },
+    ]);
+  });
+
   it("drops every pick a refusal names, sending no empty map", async () => {
     post
       .mockRejectedValueOnce(refusal(CRM, "override_connection_unavailable"))
@@ -109,7 +128,7 @@ describe("useRunLauncher — replaying a refused launch", () => {
     const launch = launcher();
     launch.launch({ connectionOverrides: { [CRM]: ["c_gone"] } }, "spc_b");
     await settled();
-    launch.retry();
+    launch.retry({});
     await settled();
     expect(sentPicks()).toEqual([{ [CRM]: ["c_gone"] }, undefined]);
   });
@@ -128,7 +147,7 @@ describe("useRunLauncher — a refusal known before the launch", () => {
     await settled();
     expect(post).not.toHaveBeenCalled();
 
-    launch.retry();
+    launch.retry({});
     await settled();
     expect(post).toHaveBeenCalledTimes(1);
   });
@@ -139,9 +158,9 @@ describe("useRunLauncher — a refusal known before the launch", () => {
       .mockResolvedValue({ data: { id: "run_1", warnings: [] } });
     const launch = launcher();
     launch.ask(known, { connectionOverrides: { [CRM]: ["c_out"], [MAIL]: ["c_m"] } }, "spc_b");
-    launch.retry();
+    launch.retry({});
     await settled();
-    launch.retry();
+    launch.retry({});
     await settled();
     // The answer is the modal's pin, never the launch's own pick for the refused integration.
     expect(sentPicks()).toEqual([{ [MAIL]: ["c_m"] }, { [MAIL]: ["c_m"] }]);
@@ -151,13 +170,13 @@ describe("useRunLauncher — a refusal known before the launch", () => {
     const launch = launcher();
     let resumed = 0;
     launch.ask(known, () => resumed++, "spc_b");
-    launch.retry();
+    launch.retry({});
     await settled();
     expect(resumed).toBe(1);
     expect(post).not.toHaveBeenCalled();
     // Answered once: a later retry is the 409 path's, not this step again.
     post.mockResolvedValue({ data: { id: "run_1", warnings: [] } });
-    launch.retry();
+    launch.retry({});
     await settled();
     expect(resumed).toBe(1);
   });
@@ -168,7 +187,7 @@ describe("useRunLauncher — a refusal known before the launch", () => {
     let resumed = 0;
     launch.ask(known, () => resumed++, "spc_b");
     launch.dismiss();
-    launch.retry();
+    launch.retry({});
     await settled();
     expect(resumed).toBe(0);
   });

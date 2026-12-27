@@ -14,6 +14,8 @@ import {
   type MissingIntegrationFieldError,
 } from "./connection-choice";
 
+export type ConnectionPicks = Record<string, string[]>;
+
 export interface RunLaunch {
   input?: Record<string, unknown>;
   /** Replay a prior run's persisted input instead of supplying `input`. */
@@ -23,7 +25,7 @@ export interface RunLaunch {
   /** Forwarded as `?version=`; omitted = the API's published-when-exists default. `"draft"` needs `home_writable` (`defaultRunVersion`). */
   version?: string;
   /** Per-integration connection sets chosen for THIS run only (the launch override). */
-  connectionOverrides?: Record<string, string[]>;
+  connectionOverrides?: ConnectionPicks;
   modelId?: string;
   generation?: ModelGenerationSettings;
   /** `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`; "draft" runs the working copy, else replaces the manifest pin. */
@@ -102,22 +104,27 @@ export function launchFlight(onBusyChange: (busy: boolean) => void): {
   };
 }
 
-/** Replay of a launch a `409 missing_integration_connection` refused, minus the refused integrations' picks (the recovery modal's answer wins). */
-export function retryLaunch(
-  launch: RunLaunch,
+/**
+ * Replay of a launch, or of an answer, a `409 missing_integration_connection` refused: under `chosen`,
+ * the sets the recovery modal shows, in place of its own picks for the refused integrations. Stated,
+ * not left to the server: a run that goes on from a question keeps the picks of the run that asked,
+ * the refused one included.
+ */
+export function retryLaunch<L extends Pick<RunLaunch, "connectionOverrides">>(
+  launch: L,
   errors: readonly MissingIntegrationFieldError[],
-): RunLaunch {
-  const { connectionOverrides: own, ...rest } = launch;
-  if (!own) return launch;
+  chosen: ConnectionPicks,
+): L {
   const refused = new Set(errors.map((e) => integrationIdOfField(e.field)));
-  const kept = Object.entries(own).filter(([id]) => !refused.has(id));
-  return kept.length > 0 ? { ...rest, connectionOverrides: Object.fromEntries(kept) } : rest;
+  const kept = Object.entries(launch.connectionOverrides ?? {}).filter(([id]) => !refused.has(id));
+  const picks = { ...Object.fromEntries(kept), ...chosen };
+  return { ...launch, connectionOverrides: Object.keys(picks).length > 0 ? picks : undefined };
 }
 
 /**
  * « Relancer »: the definition `run` executed, as far as this caller may replay it, after the run it
- * continued. `input`: what the reader reviewed; `null` when they may not read it, and the server
- * replays the run's own.
+ * continued. `input`: what the reader reviewed; `null` when they may not, and the server replays the
+ * run's own.
  */
 export function replayLaunch(
   run: Pick<EnrichedRun, "id" | "version_ref" | "previous_response_id">,

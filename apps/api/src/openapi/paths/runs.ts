@@ -51,6 +51,9 @@ const inlineRunPermission =
 const ANSWERERS =
   "The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.";
 
+const KEPT_FROM_ASKING =
+  "A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\n";
+
 const ASKING_REFUSALS =
   "- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n" +
   "- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n";
@@ -419,6 +422,7 @@ const canonicalRunsPaths = {
                   minLength: 1,
                   description:
                     "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
+                    KEPT_FROM_ASKING +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n" +
                     ASKING_REFUSALS +
@@ -837,6 +841,7 @@ const canonicalRunsPaths = {
                   minLength: 1,
                   description:
                     "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
+                    KEPT_FROM_ASKING +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n" +
                     ASKING_REFUSALS +
@@ -1608,7 +1613,7 @@ const canonicalRunsPaths = {
       summary: "Answer the question a run ended on",
       description:
         "Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.\n\n" +
-        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, connection and dependency overrides. A model or a connection that is gone falls back as if it had not been chosen. No input is taken, and none is required.\n\n" +
+        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, connection and dependency overrides. A model that is gone falls back as if it had not been chosen. A connection that is gone is never replaced: the launch is refused (`override_connection_unavailable`) until `connection_overrides` names another. No input is taken, and none is required.\n\n" +
         "**Who.** " +
         ANSWERERS +
         " The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.\n\n" +

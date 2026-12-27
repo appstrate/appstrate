@@ -6,6 +6,7 @@ import type { Page } from "@playwright/test";
 import { apiIntegrationManifest } from "../../../apps/api/test/helpers/integration-manifests.ts";
 import { createAuthedContext, expect, test } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
+import type { ApiClient } from "../../helpers/api-client.ts";
 import {
   createAskingAgent,
   FOLDER,
@@ -265,32 +266,37 @@ test("a question is abandoned after a confirmation, and its reader keeps the exc
   });
 });
 
+/** An agent that asks, with an integration its runs bind an account of. */
+async function askingWithAccounts(apiClient: ApiClient, scope: string) {
+  const integration = `${scope}/keyed`;
+  const created = await apiClient.post("/packages/integrations", {
+    publish: true,
+    manifest: apiIntegrationManifest({
+      name: integration,
+      displayName: "Keyed",
+      auths: { api: { type: "api_key", credentialFields: ["api_key"] } },
+      apiCall: { authKey: "api" },
+    }),
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const connect = async (api_key: string) => {
+    const path = `/integrations/${integration}/auths/api/connect/fields`;
+    const connected = await apiClient.post(path, { credentials: { api_key } });
+    expect(connected.ok(), await connected.text()).toBe(true);
+    return ((await connected.json()) as { id: string }).id;
+  };
+  const agent = await createAskingAgent(apiClient, scope, "rangement", integration);
+  return { integration, agent, connect };
+}
+
 test("a message refused for want of a chosen connection leaves again at its reader's word alone", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
 }) => {
   test.slow();
-  const scope = `@${org.orgSlug}`;
   await withAskingModel(apiClient, [NAME], async () => {
-    const id = `${scope}/keyed`;
-    const created = await apiClient.post("/packages/integrations", {
-      publish: true,
-      manifest: apiIntegrationManifest({
-        name: id,
-        displayName: "Keyed",
-        auths: { api: { type: "api_key", credentialFields: ["api_key"] } },
-        apiCall: { authKey: "api" },
-      }),
-    });
-    expect(created.status(), await created.text()).toBe(201);
-    const connect = async (api_key: string) => {
-      const path = `/integrations/${id}/auths/api/connect/fields`;
-      const connected = await apiClient.post(path, { credentials: { api_key } });
-      expect(connected.ok(), await connected.text()).toBe(true);
-      return ((await connected.json()) as { id: string }).id;
-    };
-    const agent = await createAskingAgent(apiClient, scope, "rangement", id);
+    const { integration, agent, connect } = await askingWithAccounts(apiClient, `@${org.orgSlug}`);
     const first = await connect("k1");
     const launched = await apiClient.post(`/agents/${agent}/run`, {
       input: { message: "Et maintenant ?" },
@@ -309,9 +315,9 @@ test("a message refused for want of a chosen connection leaves again at its read
     await page.goto(addressesOf(org).studio(journal(agent, run)));
     await page.getByRole("textbox", { name: "Message à Rangement" }).fill("Et maintenant ?");
     await page.keyboard.press("Enter");
-    await page.getByTestId(`member-pick-edit-${id}`).click();
+    await page.getByTestId(`member-pick-edit-${integration}`).click();
     await page.getByTestId(`member-pick-option-${first}`).click();
-    const save = page.getByTestId(`member-pick-save-${id}`);
+    const save = page.getByTestId(`member-pick-save-${integration}`);
     await save.click();
     await expect(save).toHaveCount(0);
     const again = page.getByTestId("missing-connections-retry");
@@ -320,6 +326,37 @@ test("a message refused for want of a chosen connection leaves again at its read
     await again.click();
     await expect(parts(page)).toHaveCount(2);
     expect(launches).toBe(2);
+  });
+});
+
+test("an answer never moves to another account by itself: its reader sees which one, and says so", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withAskingModel(apiClient, [FOLDER], async () => {
+    const { integration, agent, connect } = await askingWithAccounts(apiClient, `@${org.orgSlug}`);
+    const [gone, left] = [await connect("k1"), await connect("k2")];
+    const asking = await launchUntilAsked(apiClient, agent, "Range mes factures", {
+      connection_overrides: { [integration]: [gone] },
+    });
+    const removed = await apiClient.delete(`/me/connections/${gone}`);
+    expect(removed.ok(), await removed.text()).toBe(true);
+
+    await page.goto(addressesOf(org).studio(journal(agent, asking)));
+    await form(page).getByText("Clients", { exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Connexions d'intégration requises" });
+    await expect(dialog.getByTestId(`member-picker-${integration}`)).toBeVisible();
+    await expect(dialog).toContainText("La connexion choisie n'est plus accessible");
+    const sent = page.waitForRequest((request) => request.url().endsWith(`/runs/${asking}/answer`));
+    await dialog.getByTestId("missing-connections-retry").click();
+    expect((await sent).postDataJSON()).toEqual({
+      answers: [{ choices: ["Clients"] }],
+      connection_overrides: { [integration]: [left] },
+    });
+    await expect(parts(page)).toHaveCount(2);
+    await expect(parts(page).nth(1)).toContainText("Rangé dans Clients.");
   });
 });
 

@@ -245,7 +245,7 @@ describe("a question a run asked", () => {
       }
     });
 
-    it("its model, its generation settings and its connections, those that are left", async () => {
+    it("its model, its generation settings and its connections", async () => {
       const [kept, other] = [
         await seedIntegrationConnection(ctx, INTEGRATION),
         await seedIntegrationConnection(ctx, INTEGRATION),
@@ -264,23 +264,73 @@ describe("a question a run asked", () => {
         await answer(second.id, { ...ANSWER, connection_overrides: { [INTEGRATION]: [other] } }),
       );
       expect((await rowOf(overridden.id)).connectionOverrides).toEqual({ [INTEGRATION]: [other] });
-      // Gone since: the launch chooses, as if none had been named.
+      // What the agent no longer declares goes with it; a model that is gone is chosen again.
       const gone = await seedAskingTurn(ctx, agentId, {
         modelId: crypto.randomUUID(),
-        connectionOverrides: { [INTEGRATION]: [crypto.randomUUID()], "@gone/service": [kept] },
+        connectionOverrides: { [INTEGRATION]: [kept], "@gone/service": [kept] },
         dependencyOverrides: { "@gone/skill": "1.0.0" },
       });
-      const missing = await refusal(await answer(gone.id));
-      expect(missing).toMatchObject({ status: 409, code: "missing_integration_connection" });
-      await expectOpen(gone.id);
-      const chosenNow = await created(
-        await answer(gone.id, { ...ANSWER, connection_overrides: { [INTEGRATION]: [kept] } }),
-      );
+      const chosenNow = await created(await answer(gone.id));
       expect(await rowOf(chosenNow.id)).toMatchObject({
         modelId,
         connectionOverrides: { [INTEGRATION]: [kept] },
         dependencyOverrides: null,
       });
+    });
+
+    it("the same by a message, and when it is run again: what the launch states wins", async () => {
+      const connection = await seedIntegrationConnection(ctx, INTEGRATION);
+      const chosen = {
+        modelId: await seedScriptedModel(ctx.orgId, "chosen"),
+        generationConfigOverride: { temperature: 0.2 },
+        // Turned off for this run: the connection that is there must not come back.
+        connectionOverrides: { [INTEGRATION]: [] },
+      };
+      const launch = (body: Record<string, unknown>) =>
+        post(`/api/agents/${agentId}/run`, { input: { subject: "Monthly" }, ...body });
+      const asked = await seedAskingTurn(ctx, agentId, chosen);
+      const run = await created(await launch({ previous_response_id: asked.id }));
+      expect(await rowOf(run.id)).toMatchObject({ ...chosen, previousRunId: asked.id });
+      const again = await created(await post(`/api/agents/${agentId}/run`, { rerun_from: run.id }));
+      expect(await rowOf(again.id)).toMatchObject({ ...chosen, previousRunId: asked.id });
+
+      const second = await seedAskingTurn(ctx, agentId, chosen);
+      const stated = { modelId, connection_overrides: { [INTEGRATION]: [connection] } };
+      const other = await created(await launch({ previous_response_id: second.id, ...stated }));
+      expect(await rowOf(other.id)).toMatchObject({
+        ...chosen,
+        modelId,
+        connectionOverrides: { [INTEGRATION]: [connection] },
+      });
+      // A run that asked nothing is continued as it is launched.
+      const plain = await seedTurn(ctx, agentId, chosen);
+      const next = await created(await launch({ previous_response_id: plain.id }));
+      expect(await rowOf(next.id)).toMatchObject({ modelId, connectionOverrides: null });
+    });
+
+    it("never another connection than the one chosen: gone, it is chosen again", async () => {
+      const left = await seedIntegrationConnection(ctx, INTEGRATION);
+      const lost = { connectionOverrides: { [INTEGRATION]: [crypto.randomUUID()] } };
+      const asked = await seedAskingTurn(ctx, agentId, lost);
+      for (const refused of [
+        await answer(asked.id),
+        await post(`/api/agents/${agentId}/run`, {
+          previous_response_id: asked.id,
+          input: { subject: "Monthly" },
+        }),
+      ]) {
+        expect(await refusal(refused)).toMatchObject({
+          status: 409,
+          code: "missing_integration_connection",
+          errors: [
+            { field: `integrations.${INTEGRATION}`, code: "override_connection_unavailable" },
+          ],
+        });
+      }
+      await expectOpen(asked.id);
+      const connection_overrides = { [INTEGRATION]: [left] };
+      const run = await created(await answer(asked.id, { ...ANSWER, connection_overrides }));
+      expect(await rowOf(run.id)).toMatchObject({ connectionOverrides: connection_overrides });
     });
 
     it("its definition but its input, for an inline run, by whoever may compose one", async () => {
@@ -530,6 +580,33 @@ describe("a question a run asked", () => {
       const { question } = await read(asked.id, { Authorization: `Bearer ${rawKey}` });
       expect(question).toMatchObject({ awaiting: "user", ...flags });
     }
+  });
+
+  it("of a draft is answered by who may write it, and by them alone said to be", async () => {
+    const runner = await memberHolding(ctx, ["agents:run", "agents:read", "runs:read"]);
+    const own = { userId: runner.user.id };
+    const published = await seedAskingTurn(ctx, agentId, own);
+    const drafts = [
+      await seedAskingTurn(ctx, agentId, { ...own, versionRef: "draft" }),
+      await seedAskingTurn(ctx, agentId, {
+        ...own,
+        dependencyOverrides: { [INTEGRATION]: "draft" },
+      }),
+    ];
+    const headers = authHeaders(runner);
+    for (const { id } of drafts) {
+      expect((await read(id, headers)).question).toMatchObject({
+        awaiting: "user",
+        can_answer: false,
+      });
+      expect(await refusal(await answer(id, ANSWER, headers))).toMatchObject({
+        status: 403,
+        code: "draft_not_writable",
+      });
+    }
+    expect((await read(published.id, headers)).question).toMatchObject({ can_answer: true });
+    const mine = await seedAskingTurn(ctx, agentId, { versionRef: "draft" });
+    await expectOpen(mine.id);
   });
 
   it("says in every read whether it was answered, by what the reader may not read included", async () => {

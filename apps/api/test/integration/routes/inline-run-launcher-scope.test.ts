@@ -352,7 +352,7 @@ describe("an inline run launched by a request", () => {
     ).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
   });
 
-  it("answered by a loop, is held to what that one holds, on the account it is bound to now", async () => {
+  it("answered by a loop, is held to what that one holds, and never moves to its account unsaid", async () => {
     const other = await account(CRM, "other");
     holds([apiSpec()]);
     const { id: asked } = await launch(byMessage, team, manifestOf({ [CRM]: {} }), {
@@ -377,7 +377,7 @@ describe("an inline run launched by a request", () => {
       );
       return {
         status: response.status,
-        ...((await response.json()) as { id?: string; code?: string }),
+        ...((await response.json()) as { id?: string; code?: string; detail?: string }),
       };
     };
 
@@ -387,12 +387,13 @@ describe("an inline run launched by a request", () => {
       code: "run_tree_integration_not_held",
     });
     holds([apiSpec()], { [CRM]: boundTo(other) });
-    const picked = { connection_overrides: { [CRM]: [crmAccount] } };
-    expect(await answer(await byMessage(team), picked)).toMatchObject({
-      status: 403,
-      code: "run_tree_connection_not_held",
-    });
-    const { id: byLoop } = await answer(await byMessage(team));
+    for (const picked of [{}, { connection_overrides: { [CRM]: [crmAccount] } }]) {
+      const refused = await answer(await byMessage(team), picked);
+      expect(refused).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
+      expect(refused.detail).toContain(`\`connection_overrides["${CRM}"]\` = ["${other}"]`);
+    }
+    const chosen = { connection_overrides: { [CRM]: [other] } };
+    const { id: byLoop } = await answer(await byMessage(team), chosen);
     expect((await launched(byLoop)).accounts).toEqual({ [CRM]: [other] });
     await runEnded(byLoop!);
 
