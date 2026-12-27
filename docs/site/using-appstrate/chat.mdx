@@ -76,7 +76,7 @@ While you preview a role, your assistant's settings and the cards are hidden, an
 
 ### Your assistant's integrations
 
-**Why does my assistant not have an integration?** It uses only the ones on its list, even when you have connected others. Open **My assistant**: if the integration is not under **Integrations**, add it. If it is there, its status says whether it is ready. Open the row to see what is missing, for example an account to connect, to reconnect or to choose.
+**Why does my assistant not have an integration?** It uses only the ones on its list, even when you have connected others. Open **My assistant**: if the integration is not under **Integrations**, add it. If it is there, its status says whether its account is ready. Open the row to see what is missing, for example an account to connect, to reconnect or to choose.
 
 **How do I add one?** Ask for it in the chat. The assistant finds it, has you connect an account if you have none, then proposes it on a card. **Apply** adds it, activates it in your personal space if needed, and the assistant goes on with your request. You can also select **Edit the integrations** on **My assistant**. For the card, your role in your personal space must let you run agents. For the page, it must let you edit them.
 
@@ -182,13 +182,13 @@ A tool result too large for the model's context is not lost. The turn keeps it, 
 
 The chat has its own limits, separate from those of [MCP clients](/using-appstrate/mcp-clients):
 
-| Limit                                        | Value                                                                                    |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| One answer of a remote MCP server (Preview)  | At most 2 MiB. Past that, the call fails                                                 |
-| One API response (Preview)                   | The instance's limit, 50 MiB by default. Past that, a text is cut and says so            |
-| API calls of one message at a time (Preview) | Three. The others wait before sending anything                                           |
-| Results kept by one turn                     | 16 MiB. Past that, the oldest are dropped                                                |
-| Results kept by all turns of one API process | 16 MiB per concurrent turn, 256 MiB at most. Past that, a new result is cut, with a note |
+| Limit                                        | Value                                                                                                            |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| One answer of a remote MCP server (Preview)  | At most 2 MiB. Past that, the call fails                                                                         |
+| One API response (Preview)                   | The instance's limit, 50 MiB by default. Past that, a text is cut and says so, and any other file fails the call |
+| API calls of one message at a time (Preview) | Three. The others wait before sending anything                                                                   |
+| Results kept by one turn                     | 16 MiB. Past that, the oldest are dropped                                                                        |
+| Results kept by all turns of one API process | 16 MiB per concurrent turn, 256 MiB at most. Past that, a new result is cut, with a note                         |
 
 ## Control what it can do
 

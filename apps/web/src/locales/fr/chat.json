@@ -219,7 +219,7 @@
   "proposal.integrationEdit": "Modifier l’intégration « {{name}} »",
   "proposal.integrationRemove": "Retirer l’intégration « {{name}} »",
   "proposal.switchesOn": "Elle sera activée dans votre espace personnel.",
-  "proposal.schedulesToo": "Vos planifications y auront accès aussi.",
+  "proposal.schedulesToo": "Les planifications de votre assistant y auront accès aussi.",
   "proposal.account_one": "Compte",
   "proposal.account_other": "Comptes",
   "proposal.tools": "Outils",

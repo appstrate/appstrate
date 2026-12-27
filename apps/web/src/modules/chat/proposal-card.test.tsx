@@ -174,9 +174,10 @@ describe("the card of a proposed change", () => {
       stored = proposal({ changes: [{ ...change, ...over }] as Changes });
       const text = (await open()).text();
       unmount();
-      return ["sera activée dans votre espace", "Vos planifications y auront accès"].map((line) =>
-        text.includes(line),
-      );
+      return [
+        "sera activée dans votre espace",
+        "Les planifications de votre assistant y auront accès",
+      ].map((line) => text.includes(line));
     };
     expect(await said({ before: null, switches_on: true })).toEqual([true, true]);
     expect(await said({ before: null })).toEqual([false, true]);

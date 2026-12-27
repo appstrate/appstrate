@@ -364,11 +364,12 @@ holds what it declares.
   account of an integration it uses without one, in a space where the person has one
   (`run_tree_connection_not_held`).
 - **The launcher's facts are in the memory of the process that hosts its loop** (`holdRunTreeScope`,
-  a chat message's too): its integrations with their versions, connections, tools and limits. Without them, a run that names an integration is refused
-  (`run_tree_parent_not_hosted`).
+  a chat message's too): its integrations with their versions, connections, tools and limits.
+  Without them, a run that names an integration is refused (`run_tree_parent_not_hosted`).
 - **A connection is never replaced by another**: a manifest that names another refuses the launch
-  (`run_tree_connection_not_held`), and so does one that cannot be used in the target space, or a
-  space that enforces another, as for any launch (`missing_integration_connection`).
+  (`run_tree_connection_not_held`), and so does a space that binds its own to every run. One that
+  cannot be used in the target space, or that the space does not allow, is refused as for any
+  launch (`missing_integration_connection`).
 - **A tool the launcher's space blocks stays out of reach** in a space that does not block it.
 - **An inline run a loop asks for is executed by the platform**: `POST /api/runs/remote` refuses it,
   since nothing there would hold it to the launcher's tools.

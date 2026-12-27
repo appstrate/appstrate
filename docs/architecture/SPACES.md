@@ -577,7 +577,7 @@ the path, `X-Space-Id` ignored, the dashboard's own session alone served
    `apps/api/src/modules/mcp/call-space.ts`), in this order:
    1. one reachable space (a limited conversation);
    2. a space the user names;
-   3. for an inline run, a new package or a direct integration tool call, the caller's **personal**
+   3. for an inline run, a new package or an MCP client's direct integration tool call, the caller's **personal**
       space, whatever their role there;
    4. any other act needing a request space: the origin space;
    5. with no origin, a new connection (`initiateIntegrationConnect`, `initiateIntegrationOAuth` or
