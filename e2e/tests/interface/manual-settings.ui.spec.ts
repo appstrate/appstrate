@@ -257,9 +257,8 @@ test("the trail shows a conversation's name, and the header's « … » renames 
   const at = addressesOf(browserCtx.org);
   await page.goto(at.chat(ALL_SPACES, a));
   const trail = page.locator("[data-trail]:visible");
-  // The trail names where you are, like every page; it edits nothing.
-  await expect(trail).toContainText("Chat");
-  await expect(trail).toContainText("Rename A");
+  // The trail is the conversation's name alone, not "Chat / <name>"; it edits nothing.
+  await expect(trail).toHaveText("Rename A");
   await expect(trail.getByRole("textbox")).toHaveCount(0);
 
   // The open conversation's « … » in the header: the same menu as its row.
