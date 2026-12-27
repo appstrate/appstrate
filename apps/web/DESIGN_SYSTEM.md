@@ -702,9 +702,9 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
   When the caller arms a schedule that runs as themself and holds a single connection for an
   integration, the server names that connection on the write (`withScheduleFallback`); the SPA sends
   only the user's picks (`savedScheduleOverrides`) and shows the 409 `must_choose_connection` panel
-  when the actor holds several; a launch that is refused is replayed without its own pick for the
-  refused integrations, and « Relancer » waits for the live verdict of each of them
-  (`retryDecision`).
+  when the actor holds several; a launch that is refused is replayed with the connections the dialog
+  shows in place of its own pick for the refused integrations (`retryLaunch`), a pick that is gone is
+  said to be, and « Relancer » waits for the live verdict of each of them (`retryDecision`).
 
 ### Sharing a connection
 
