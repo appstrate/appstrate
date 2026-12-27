@@ -88,6 +88,7 @@ import {
 } from "./transcript/context-gauge.ts";
 import { lastCallText, limitModelCalls, type CallLimit } from "./call-limit.ts";
 import { createFileRefusal } from "./file-refusal.ts";
+import { openingCallExtension, type OpeningCall } from "./opening-call.ts";
 import type { FileKind } from "./file-input.ts";
 import type { PiImageContent } from "./attachment-inputs.ts";
 import {
@@ -392,6 +393,8 @@ export interface PiRunnerOptions {
    * answers with none (with `output` alone, when the run owes it). Default: no limit.
    */
   maxModelCalls?: number;
+  /** The call the loop opens on: its model is asked only once that call left the turn open. */
+  openingCall?: OpeningCall;
   /**
    * What the end of `context.timeoutSeconds` makes of the run. `timeout` (the default): its
    * failure. `answer`: a normal end, with what was written, recorded by a `deadline` step; the
@@ -1001,6 +1004,9 @@ export class PiRunner {
           ]
         : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
+      ...(this.opts.openingCall
+        ? [openingCallExtension(this.opts.openingCall, () => session.agent)]
+        : []),
       ...(promptReturn ? [promptReturn.extension] : []),
       ...(conversationReturn ? [conversationReturn.extension] : []),
       anchors.extension,

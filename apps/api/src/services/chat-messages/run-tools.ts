@@ -10,10 +10,13 @@
 
 import {
   isStartRunTerminalStatus,
+  launchStartRun,
   saysSomething,
   START_RUN_CHAT_RESUME,
   type InlineRunModel,
+  type StartRunLaunch,
 } from "@appstrate/core/start-run-client";
+import { prefixedId } from "@appstrate/db/ids";
 import { platformToolName, RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import {
   ANSWER_TEXT_MAX_CHARS,
@@ -32,10 +35,12 @@ import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { unsafeSchema, untilAborted, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
+import { ApiError, forbidden, type ProblemDetail } from "../../lib/errors.ts";
 import { continuedManifest } from "../asked-run.ts";
+import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
 import { fieldValue } from "../responses/request.ts";
-import type { AskedOfConversation } from "./agent-answer.ts";
+import type { AgentReply, AskedOfConversation } from "./agent-answer.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
 import type { AgentRun, InlineComposition } from "./owed-runs.ts";
@@ -58,17 +63,15 @@ const START_RUN = `\`${platformToolName(START_RUN_TOOL)}\``;
 const CONTINUE_RUN = `\`${platformToolName(CONTINUE_RUN_TOOL)}\``;
 
 interface RunToolsContext {
-  origin: string;
-  /** Auth + org headers; the space rides in `X-Space-Id`, set per call. */
-  headers: Record<string, string>;
+  /** Where every request made here goes; the space rides in `X-Space-Id`, set per call. */
+  access: AppstrateMcpAccess;
   organization: TurnSpaces;
   /** The parts of the message the turn answers; empty when it answers none. */
   userParts: UserEntryBody["parts"];
-  /** Transport of every request made here (`platformFetch`). */
-  fetch: typeof fetch;
   signal: AbortSignal;
   turnBudget: PiTurnBudget;
   inlineRunModel?: InlineRunModel;
+  opening?: OpeningRun | undefined;
 }
 
 type Payload = Record<string, unknown>;
@@ -89,8 +92,7 @@ type AnswerTo = (typeof ANSWER_TO_VALUES)[number];
 
 /**
  * What a call launches, by the arguments of `start_run`, who its answer is for and the files of the
- * user's message it goes without, or why it launches nothing. `earlierReply` is what the agent is
- * given in place of what the call says ({@link earlierReplyTo}). `recompose` is what a launch refused
+ * user's message it goes without, or why it launches nothing. `recompose` is what a launch refused
  * as composed gives the model to go on from the same run with a `start_run` of its own.
  */
 type RunPlan =
@@ -100,9 +102,17 @@ type RunPlan =
       at: LaunchSpace;
       answerTo: AnswerTo;
       filesNotSent?: FileNotSent[];
-      earlierReply?: QuestionReply | undefined;
       recompose?: Payload;
     };
+
+/** The call a message opens on, made by the platform: `args` as `start_run` takes them. */
+export interface OpeningRun {
+  toolCallId: string;
+  args: Payload;
+  at: LaunchSpace;
+  /** Its run, launched before the loop: the call only follows it. */
+  launch: StartRunLaunch;
+}
 
 const ANSWER_TO_DESCRIPTION =
   "`user`: the user reads the agent's answer as it is and your turn ends there: you can write " +
@@ -136,8 +146,7 @@ const continueRunParameters = (startRun: RunToolSchema) => ({
       ...(startRun.properties?.answer as object | undefined),
       description:
         "The answer to the question the agent's last run ended on, when you know it or the user " +
-        `gave it: ${QUESTION_REPLY_FORMS}. Leave it out when the user replied on the agent's card: ` +
-        "their reply is sent as they gave it.",
+        `gave it: ${QUESTION_REPLY_FORMS}.`,
     },
     answer_to: ANSWER_TO_PARAMETER,
   },
@@ -181,28 +190,75 @@ function launchSpace(
   return { space, eligible };
 }
 
-/**
- * What the user replied on the card of the run `runId` in an earlier message than the one answered:
- * it is their answer (`withPersonsReply`), and what they say since is not given with it.
- */
-const earlierReplyTo = (
-  { userParts }: RunToolsContext,
+/** The client of a launch the call `toolCallId` of the run `runId` makes in `spaceId`. */
+const launchClient = (
+  { url, headers, fetch }: AppstrateMcpAccess,
   runId: string,
-  asked: AskedOfConversation | undefined,
-): QuestionReply | undefined =>
-  userParts.some((part) => part.type === "agent_answer" && part.runId === runId)
-    ? undefined
-    : asked?.replied;
+  toolCallId: string,
+  spaceId: string,
+) => ({
+  origin: new URL(url).origin,
+  headers: { ...headers, "x-space-id": spaceId },
+  // The launch records this call as the run's origin.
+  fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    withLaunchOrigin(runId, toolCallId, () => fetch(input, init))) as typeof fetch,
+});
+
+/** The refusal of a launch, as the platform words it. */
+function launchRefusal(payload: Payload): ApiError {
+  const {
+    type: _type,
+    instance: _instance,
+    request_id: _request,
+    ...problem
+  } = (payload.body ?? {}) as ProblemDetail;
+  const { status, code, title, detail, param, retry_after: retryAfter, errors, ...rest } = problem;
+  return new ApiError({
+    status: status ?? 500,
+    code: code ?? "internal_error",
+    title: title ?? "Internal Server Error",
+    detail: detail ?? "The agent could not be launched.",
+    ...(param !== undefined ? { param } : {}),
+    ...(retryAfter !== undefined ? { retryAfter } : {}),
+    ...(errors ? { errors } : {}),
+    extensions: rest,
+  });
+}
+
+/**
+ * Gives the agent that asked, in `spaceId`, what the person replied on its card: the run that
+ * answers is launched as they gave it, by the message `runId` that holds the reply, before its loop
+ * opens on the call. No model has a say in it. Throws the platform's refusal, which is the person's
+ * to read: the message is then not sent, and the question still open.
+ */
+export async function giveReply(
+  access: AppstrateMcpAccess,
+  organization: TurnSpaces,
+  runId: string,
+  { part, spaceId }: AgentReply,
+  connectOffers: boolean,
+): Promise<OpeningRun> {
+  const at = launchSpace(organization, spaceId, false);
+  if ("refusal" in at) throw forbidden("Your role does not allow launching this agent any more.");
+  await organization.touch(spaceId);
+  const toolCallId = prefixedId("call");
+  const args = { kind: "answer", previous_response_id: part.runId, answer: part.reply };
+  const launched = await launchStartRun(args, {
+    ...launchClient(access, runId, toolCallId, spaceId),
+    connectOffers,
+  });
+  if (!launched.ok) throw launchRefusal(launched.step.payload);
+  return { toolCallId, args: { ...args, answer_to: "user" }, at, launch: launched.launch };
+}
 
 /**
  * `space_id` and `answer_to` are the chat's own: the shared launch refuses what it does not declare.
  * An answer goes where the run that asked is.
  */
 async function planStart(
-  ctx: RunToolsContext,
+  { organization }: RunToolsContext,
   { space_id: explicit, answer_to: answerTo, ...args }: Payload,
 ): Promise<RunPlan> {
-  const { organization } = ctx;
   const inline = args.kind === "inline";
   const continued = args.previous_response_id;
   const asked = typeof continued === "string" ? await organization.asked(continued) : undefined;
@@ -213,9 +269,7 @@ async function planStart(
         ? asked.spaceId
         : defaultMcpSpaceId(organization.spaces, organization.originSpaceId, inline);
   const at = launchSpace(organization, spaceId, inline);
-  if ("refusal" in at) return at;
-  const earlierReply = earlierReplyTo(ctx, String(continued), asked);
-  return { args, at, answerTo: answerTo as AnswerTo, earlierReply };
+  return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo };
 }
 
 /**
@@ -228,8 +282,9 @@ async function readAgentInput(
   signal: AbortSignal,
 ): Promise<{ input: AgentInput } | { refusal: Payload }> {
   const path = `/api/packages/agents/${encodePackageIdPath(run.packageId)}?version=${encodeURIComponent(run.versionRef)}`;
-  const response = await ctx.fetch(new URL(path, ctx.origin).toString(), {
-    headers: { ...ctx.headers, "x-space-id": run.spaceId },
+  const { url, headers, fetch } = ctx.access;
+  const response = await fetch(new URL(path, url).toString(), {
+    headers: { ...headers, "x-space-id": run.spaceId },
     signal,
   });
   if (!response.ok) {
@@ -293,13 +348,11 @@ function textInput(
 
 /** What an answer to a run is, in the words of the user or of the model; none for a text it cannot be. */
 function replyTo(
-  { questions, replied }: AskedOfConversation,
+  { questions }: AskedOfConversation,
   ctx: RunToolsContext,
   { answer, message }: { answer: QuestionReply | undefined; message: string | undefined },
 ): QuestionReply | undefined {
-  // The reply on a card is the answer, whatever is written since: the launch holds every door to it
-  // (`withPersonsReply`).
-  if (replied ?? answer) return replied ?? answer;
+  if (answer) return answer;
   const answers =
     message !== undefined &&
     questions.length === 1 &&
@@ -343,12 +396,7 @@ async function planContinue(
 ): Promise<RunPlan> {
   const { agent } = call;
   const lastRuns = await ctx.organization.lastRuns(agent);
-  // The run whose card the user replied on in this message, until it is answered; else the last one.
-  const card = ctx.userParts.find((part) => part.type === "agent_answer")?.runId;
-  const replied = lastRuns
-    .flatMap((last) => [last, ...(last.waiting ?? [])])
-    .find(({ id }) => id === card);
-  const run = replied ?? lastRuns[0];
+  const run = lastRuns[0];
   if (!run) {
     return {
       refusal: {
@@ -357,7 +405,7 @@ async function planContinue(
       },
     };
   }
-  if (!replied && lastRuns.length > 1) {
+  if (lastRuns.length > 1) {
     const accepted = lastRuns.map(({ packageId }) => packageId);
     return {
       refusal: {
@@ -371,7 +419,7 @@ async function planContinue(
   const written = call.message?.trim() ? call.message : undefined;
   const followsUp =
     written !== undefined && !saysSomething(call.answer) && run.status !== "input_required";
-  if (!replied && run.waiting && !followsUp) return { refusal: await ambiguousAnswer(ctx, run) };
+  if (run.waiting && !followsUp) return { refusal: await ambiguousAnswer(ctx, run) };
   const { inline } = run;
   const at = launchSpace(ctx.organization, run.spaceId, inline !== undefined);
   if ("refusal" in at) return at;
@@ -431,7 +479,6 @@ async function planContinue(
       args: { kind: "answer", previous_response_id: run.id, answer: reply },
       at,
       answerTo: call.answer_to,
-      earlierReply: earlierReplyTo(ctx, run.id, asked),
       filesNotSent: ctx.userParts.flatMap((part) =>
         part.type === "file"
           ? [{ file: part.name ?? part.uri, reason: "an answer to a question holds no file" }]
@@ -496,13 +543,10 @@ const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them 
 const RECOMPOSE_NOTE = `To continue that run composed otherwise, use ${START_RUN} with the arguments in \`start_run\`, a \`manifest\` and a \`prompt\`, without what was refused.`;
 
 /** What a question shown to the user tells the model: they answer the agent, not the assistant. */
-const SHOWN_QUESTION_NOTE = `The user sees this question on the agent's card and answers it there or in a message: do not ask it again and add nothing about it. Their next message brings the answer, for ${CONTINUE_RUN}.`;
+const SHOWN_QUESTION_NOTE = `The user sees this question on the agent's card: do not ask it again and add nothing about it. What they reply on the card goes to the agent without you; an answer they write in a message is yours to send, with ${CONTINUE_RUN}.`;
 
 /** The same, when the user must also be told what the call left out. */
-const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\`, \`reply_sent\` or \`warnings\` says.`;
-
-/** What an agent given the reply of an earlier message tells the model, whose words it did not get. */
-const REPLY_SENT_NOTE = `The agent was given this, which the user replied on its card before, and nothing of what they wrote since. If their last message adds to that reply or corrects it, send it with the \`message\` of ${CONTINUE_RUN} once this run has ended.`;
+const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\` or \`warnings\` says.`;
 
 /** What a question that comes back to the model asks of it. */
 export const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of ${CONTINUE_RUN} what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
@@ -545,9 +589,7 @@ function saysItAll(payload: Payload): boolean {
   const warnings = (payload.warnings ?? []) as { code?: string }[];
   const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
   return (
-    payload.files_not_sent === undefined &&
-    payload.reply_sent === undefined &&
-    warnings.every(({ code }) => aboutRun.includes(code))
+    payload.files_not_sent === undefined && warnings.every(({ code }) => aboutRun.includes(code))
   );
 }
 
@@ -608,20 +650,18 @@ function runToolExtension(
       async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
         const signal = execSignal ?? ctx.signal;
         await untilAborted(organization.requireInFlight(turnBudget.runId), signal);
-        const planned = await plan((params as Payload | null) ?? {}, signal);
+        const opening = ctx.opening?.toolCallId === toolCallId ? ctx.opening : undefined;
+        const planned: RunPlan = opening
+          ? { ...opening, answerTo: "user" }
+          : await plan((params as Payload | null) ?? {}, signal);
         if ("refusal" in planned) return refused(planned.refusal);
         const { space, eligible } = planned.at;
         // Recorded before anything is launched.
         await organization.touch(space.id);
         let finalPayload: Payload = { error: `${tool.name} produced no result` };
         for await (const step of startRunStepsWithinTurnBudget(planned.args, {
-          origin: ctx.origin,
-          headers: { ...ctx.headers, "x-space-id": space.id },
-          // The launch records this call as the run's origin.
-          fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-            withLaunchOrigin(turnBudget.runId, toolCallId, () =>
-              ctx.fetch(input, init),
-            )) as typeof fetch,
+          ...launchClient(ctx.access, turnBudget.runId, toolCallId, space.id),
+          ...(opening ? { launched: opening.launch } : {}),
           signal,
           // The chat holds the connect capability itself — the link goes to a
           // card, never to the model. See `RUN_CONNECT_OFFERS_HEADER` in
@@ -648,10 +688,6 @@ function runToolExtension(
         }
         if (planned.filesNotSent?.length) {
           finalPayload = { ...finalPayload, files_not_sent: planned.filesNotSent };
-        }
-        if (planned.earlierReply && typeof finalPayload.id === "string") {
-          const replySent = { ...planned.earlierReply, note: REPLY_SENT_NOTE };
-          finalPayload = { ...finalPayload, reply_sent: replySent };
         }
         const recompose = refusedAsComposed(finalPayload) ? planned.recompose : undefined;
         if (recompose) finalPayload = { ...finalPayload, ...recompose };

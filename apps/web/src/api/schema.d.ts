@@ -4974,7 +4974,7 @@ export interface paths {
          *
          *     **Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.
          *
-         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). `answer` replies to it the same way, `runId` being that run. It is one that the current path of this conversation launched for the person (else a 400), and it is given the reply as sent, whatever the assistant writes. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
+         *     **A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). `answer` replies to it the same way, `runId` being that run. It is one that the current path of this conversation launched for the person (else a 400). The run that answers it is launched with the reply as sent, before this answers `202`: when that launch is refused, the message is refused the same way, nothing is written, and the question still waits. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.
          *
          *     **Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.
          *
@@ -33197,11 +33197,11 @@ export interface operations {
              *
              *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
              *
-             *     Or `missing_integration_connection`: an integration the assistant requires has no account that serves it, is switched off in the person's personal space or cannot be loaded; the body is the one a run launch answers (`errors[]` names each integration, with a `connect_url` when the request asked for one with `X-Appstrate-Connect-Offers: 1`). Or `sandbox_backend_missing`: one it requires runs in a sandbox, and the instance has none. Or `agent_launch_not_held`: the message launches an agent (`data-agent-prompt`) and the assistant's page does not give it the `start_run` tool. Nothing was written.
+             *     Or `missing_integration_connection`: an integration the assistant requires has no account that serves it, is switched off in the person's personal space or cannot be loaded; the body is the one a run launch answers (`errors[]` names each integration, with a `connect_url` when the request asked for one with `X-Appstrate-Connect-Offers: 1`). Or `sandbox_backend_missing`: one it requires runs in a sandbox, and the instance has none. Or `agent_launch_not_held`: the message launches an agent (`data-agent-prompt`) or replies to one, and the assistant's page does not give it the `start_run` tool. Nothing was written.
              *
              *     Or `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the question was abandoned, or the message that asked it was stopped or failed. Nothing was written.
              *
-             *     Or, for a reply to an agent, `run_already_answered`: the run was answered otherwise than by a reply, by `answered_by_run_id`. Or `run_not_awaiting_answer`: it waits for no answer. Nothing was written.
+             *     Or, for a reply to an agent, `run_already_answered`: the run was answered otherwise than by a reply, by `answered_by_run_id`. Or `run_not_awaiting_answer`: it waits for no answer. Or what `answerRun` refuses the launch with, `missing_integration_connection` among them: `errors[]` then names the agent's integrations. Nothing was written.
              */
             409: {
                 headers: {
@@ -33220,7 +33220,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Rate limited (20/min per caller), or `chat_capacity` — the instance is answering as many messages as it can at once. Both carry `Retry-After`. */
+            /** @description Rate limited (20/min per caller), or `chat_capacity` — the instance is answering as many messages as it can at once. Both carry `Retry-After`. Or, for a reply to an agent, a limit on runs (`org_run_rate_limited`, `org_run_concurrency_exceeded`). */
             429: components["responses"]["RateLimited"];
             /** @description `bad_gateway` — the message launches an agent (`data-agent-prompt`) and the platform's MCP server could not be reached or failed to answer `prompts/get`. Nothing was written. RFC 9457 problem+json. */
             502: {

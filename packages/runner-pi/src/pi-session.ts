@@ -25,7 +25,7 @@ import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
 type SessionSettings = NonNullable<Parameters<PiCodingAgentSdk["SettingsManager"]["inMemory"]>[0]>;
-type PiAgentSession = Awaited<ReturnType<PiCodingAgentSdk["createAgentSession"]>>["session"];
+export type PiAgentSession = Awaited<ReturnType<PiCodingAgentSdk["createAgentSession"]>>["session"];
 
 /** A construction step, as {@link PiSessionOptions.step} sees it. */
 type PiSessionStep = "modelRuntime" | "credential" | "resourceLoader" | "session";

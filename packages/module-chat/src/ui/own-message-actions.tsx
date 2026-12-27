@@ -38,7 +38,7 @@ export function OwnMessageActions({
   copy,
 }: {
   turnId: string;
-  /** What was said can change no more: its versions alone are offered. */
+  /** What was said can not change: its versions alone are offered. */
   final?: boolean;
   editLabel: string;
   editRef: React.Ref<HTMLButtonElement>;

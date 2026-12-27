@@ -54,7 +54,6 @@ import {
   type RunPipelineParams,
 } from "./run-pipeline.ts";
 import { openingResponse, questionOf } from "./run-question.ts";
-import { personsReply } from "./chat-messages/agent-answer.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { assertAssistantLaunch } from "./assistant/launch.ts";
 
@@ -195,22 +194,6 @@ interface RunRequest extends Pick<
   answer?: QuestionOutcome | undefined;
 }
 
-/**
- * `request`, for a launch that comes from a message of a conversation where the person replied on
- * the card of the run it continues: that reply is its answer, whatever the model wrote in its place.
- */
-async function withPersonsReply(
-  { caller: { orgId }, launchOrigin }: RunLaunchDoor,
-  request: RunRequest,
-): Promise<RunRequest> {
-  const turn = request.continuation && continuedTurn(request.continuation);
-  if (!launchOrigin || turn?.status !== "input_required") return request;
-  const replied = await personsReply(orgId, launchOrigin.runId, turn.runId);
-  if (!replied) return request;
-  const { replayed: _replayed, ...own } = request;
-  return { ...own, input: undefined, answer: replied.reply };
-}
-
 /** What the run opens on for the question of the run it continues, if that one waits for an answer. */
 async function answerTo(
   orgId: string,
@@ -250,7 +233,7 @@ export async function launchRun(
   const { orgId, spaceId, actor } = caller;
   const { inputOptions, warnings, ...launched } = definition;
   const { agent } = launched;
-  const { input, replayed, answer, ...asked } = await withPersonsReply(door, request);
+  const { input, replayed, answer, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
   // The agent's input schema is for a message: results or a reply alone bring none.

@@ -18,20 +18,7 @@ const asking = (...questions: unknown[]) => [
   turnEnd(4),
 ];
 
-test("one click replies to it, and the reply can be changed until the agent goes on from it", async ({
-  authedPage: page,
-  openChat,
-}) => {
-  let answered = false;
-  await page.route("**/api/orgs/*/runs?id=*", (route) =>
-    route.fulfill({
-      json: {
-        object: "list",
-        hasMore: false,
-        data: [{ id: "run_asks", status: "input_required", answered }],
-      },
-    }),
-  );
+test("one click replies to it, for good", async ({ authedPage: page, openChat }) => {
   const chat = await openChat(asking(PERIOD));
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAccessibleName("@acme/facturier vous pose une question");
@@ -53,25 +40,39 @@ test("one click replies to it, and the reply can be changed until the agent goes
   await expect(card).toHaveAttribute("data-phase", "answered");
   await expectOutOfUse(card, height);
   await expect(card.getByRole("radio", { name: /^Par mois/ })).toBeChecked();
-  await page.getByRole("button", { name: "Changer la réponse" }).click();
-  const form = page.getByRole("group", { name: "Changer la réponse" });
-  await expect(form.getByRole("radio", { name: /^Par mois/ })).toBeChecked();
-  await form.getByText("Par trimestre", { exact: true }).click();
-  await expect.poll(() => chat.sends.length).toBe(2);
-  expect(chat.sends[1]).toMatchObject({
-    replaces_turn_id: "trn_2",
-    answer: { runId: "run_asks", answers: [{ choices: ["Par trimestre"] }] },
-  });
-  await expect(page.getByText("2 / 2")).toBeVisible();
-
-  answered = true;
-  await page.reload();
-  await page.getByRole("button", { name: "Version précédente" }).click();
-  await expect(page.getByText("1 / 2")).toBeVisible();
-  const answer = page.locator('[data-turn="trn_2"]');
-  await expect(answer).toContainText("Par mois");
+  // The agent has it: it is copied, never changed.
+  const answer = page.locator('[data-turn="trn_2"]').first();
+  await expect(answer.getByRole("button", { name: "Copier", exact: true })).toHaveCount(1);
   for (const name of ["Changer la réponse", "Relancer"])
     await expect(answer.getByRole("button", { name, exact: true })).toHaveCount(0);
+});
+
+test("an agent that cannot go on leaves the question open and filled in, with what fixes it", async ({
+  authedPage: page,
+  openChat,
+}) => {
+  const chat = await openChat(asking(FORMAT));
+  const connect_url = "https://app.example.com/connect/start?token=t";
+  const errors = [{ field: "integrations.@acme/docs", code: "not_connected", connect_url }];
+  chat.refusals.push([409, "missing_integration_connection", errors], [404, "agent_not_active"]);
+  const card = page.getByTestId("question-card");
+  const field = card.getByRole("textbox", { name: FORMAT.question });
+  await field.fill("PDF");
+  const reply = card.getByRole("button", { name: "Répondre", exact: true });
+  await reply.click();
+  const alert = card.getByRole("alert");
+  await expect(alert).toContainText("est nécessaire pour continuer");
+  await expect(alert.getByRole("link", { name: "Connecter" })).toHaveAttribute("href", connect_url);
+  await expect(field).toHaveValue("PDF");
+  await expect(page.locator('[data-turn="trn_2"]')).toHaveCount(0);
+  await reply.click();
+  await expect(alert).not.toContainText("est nécessaire pour continuer");
+  await expect(alert.getByRole("link")).toHaveCount(0);
+  await reply.click();
+  await expect(card).toHaveAttribute("data-phase", "answered");
+  expect(chat.sends.map(({ answer }) => answer)).toEqual(
+    Array(3).fill({ runId: "run_asks", answers: [{ text: "PDF" }] }),
+  );
 });
 
 test("a refused reply stays filled in; one the agent no longer takes closes the card", async ({

@@ -6,11 +6,7 @@
  * written to the transcript.
  */
 
-import {
-  classifyModelError,
-  MODEL_ERROR_RETRYABLE_BY_CATEGORY,
-  type ModelErrorReason,
-} from "@appstrate/core/model-error";
+import { classifyModelError, type ModelErrorReason } from "@appstrate/core/model-error";
 import type { ChatTurnErrorCategory } from "@appstrate/core/chat-turn-metadata";
 
 export interface ClientTurnError {
@@ -93,6 +89,8 @@ export function turnErrorLogIds(
 export interface TurnRefusal {
   status: number;
   code?: string;
+  /** Its detail, in English: what a sentence of the app may quote. */
+  message?: string;
   requestId?: string;
   /** RFC 9457 `errors`, unread: they name what the refusal is about, and may link its fix. */
   errors?: readonly unknown[];
@@ -100,21 +98,15 @@ export interface TurnRefusal {
 
 export function turnRefusalOf(error: unknown): TurnRefusal | undefined {
   if (!error || typeof error !== "object") return undefined;
-  const { status, code, requestId, errors } = error as Record<string, unknown>;
+  const { status, code, message, requestId, errors } = error as Record<string, unknown>;
   if (typeof status !== "number") return undefined;
   return {
     status,
     ...(typeof code === "string" && code ? { code } : {}),
+    ...(typeof message === "string" && message ? { message } : {}),
     ...(typeof requestId === "string" && REQUEST_ID.test(requestId) ? { requestId } : {}),
     ...(Array.isArray(errors) ? { errors } : {}),
   };
-}
-
-/** A refused send's 429 (route rate limit, chat capacity), whatever its code: retryable. */
-export function clientTurnErrorFromRateLimit(value: unknown): ClientTurnError | undefined {
-  return turnRefusalOf(value)?.status === 429
-    ? { category: "rate_limited", retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY.rate_limited }
-    : undefined;
 }
 
 /** The request id of a refused send. */

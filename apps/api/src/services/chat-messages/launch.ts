@@ -11,7 +11,8 @@
  * 2. A seat is taken, then the conversation's turn ({@link claimMessage}): from there on the message
  *    has a run, and every other message is refused.
  * 3. Only then is anything of it written: its attachments, the spaces it touches, its first entry. A
- *    refusal there takes the run back, and the conversation is what it was.
+ *    refusal there takes the run back, and the conversation is what it was. So does the refusal of the
+ *    run that gives an agent the reply the message holds, launched last.
  * 4. It is answered in this process (`answer.ts`).
  */
 
@@ -57,8 +58,14 @@ import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts
 import { recordRunUnavailableTools, runAgentIdentity } from "../state/runs.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { agentAnswerIn } from "./agent-answer.ts";
-import { resolveAgentLaunch } from "./agent-launch.ts";
-import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
+import { assertLaunches, resolveAgentLaunch } from "./agent-launch.ts";
+import {
+  answerMessage,
+  hostMessage,
+  openMessageRights,
+  type AnswerInput,
+  type MessageRights,
+} from "./answer.ts";
 import type { MessageAuthor } from "./author.ts";
 import { claimMessage, releaseMessage, type ClaimOutcome } from "./claim.ts";
 import {
@@ -91,6 +98,7 @@ import {
 } from "./prompt.ts";
 import { answeredStep, judgeAnswer, questionOfHead, type AnsweredQuestion } from "./question.ts";
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
+import { giveReply } from "./run-tools.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./seats.ts";
 import { readSurroundings } from "./surroundings.ts";
 import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
@@ -301,6 +309,8 @@ async function prepareAndStart(
     return bound;
   }
   const { model } = bound;
+  const toAgent = judged?.toAgent;
+  if (toAgent) assertLaunches(tools);
   const preparedAt = Date.now();
 
   const slot = acquirePiChatSlot({ woken: said === undefined });
@@ -374,6 +384,7 @@ async function prepareAndStart(
     personalSpaceId: reach.personalSpaceId,
     beforeResolve: turnSpaces.touch,
   };
+  let rights: MessageRights | undefined;
   try {
     hosted.beat();
     const lastRead = before.at(-1);
@@ -387,7 +398,7 @@ async function prepareAndStart(
         ? opening(authorizationOver(reach.spaces), now).then((entry) => ({ ...entry, uploads: [] }))
         : message
           ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
-          : { entry: again?.entry ?? answerOpening(judged?.part), uploads: [], toldRunIds: [] },
+          : { entry: again?.entry ?? answerOpening(toAgent?.part), uploads: [], toldRunIds: [] },
       recordRunUnavailableTools(orgId, runId, tools.unavailable),
     ]);
     const history = [...before, ...tail];
@@ -442,10 +453,7 @@ async function prepareAndStart(
     });
     const prompt: TurnPrompt = { ...entry, id: String(position), turn_id: runId };
     const { generation } = picked;
-    const ended = answerMessage({
-      runLoop: request.runLoop ?? runMessageLoop,
-      hosted,
-      slot,
+    const acting = {
       author,
       conversation: conversationRef,
       run: {
@@ -457,18 +465,32 @@ async function prepareAndStart(
           agentName: null,
         }),
         versionRef: "draft",
-        actor: { type: "user", id: user.id },
+        actor: { type: "user", id: user.id } as const,
         userId: user.id,
         endUserId: null,
         apiKeyId: null,
         ofAssistant: true,
-        runOrigin: "platform",
+        runOrigin: "platform" as const,
         resolvedConnections: tools.resolved,
         resolvedIntegrationVersions: tools.integrationVersions,
         platformCeiling: ceiling,
         messageSessionId: chatSessionId,
       },
       tools,
+      reach,
+      skills: surroundings.skills,
+    };
+    rights = openMessageRights(acting);
+    const { access } = rights;
+    const given =
+      toAgent && (await giveReply(access, turnSpaces, runId, toAgent, !!request.connectOffers));
+    const ended = answerMessage({
+      ...acting,
+      runLoop: request.runLoop ?? runMessageLoop,
+      hosted,
+      slot,
+      rights,
+      opening: given,
       picked,
       model,
       ...(choices.inlineRunsUseChatModel === true
@@ -486,9 +508,7 @@ async function prepareAndStart(
         instructions: state?.instructions ?? "",
         skills: surroundings.skills,
       }),
-      skills: surroundings.skills,
       skillDrafts: surroundings.drafts,
-      reach,
       turnSpaces,
       readAttachment: (uri, options) => readChatAttachment({ ...attachments, uri, ...options }),
       ...(request.requestId ? { requestId: request.requestId } : {}),
@@ -509,6 +529,7 @@ async function prepareAndStart(
       },
     };
   } catch (err) {
+    rights?.close();
     await releaseMessage({ runId, scope, chatSessionId }, conversation.headRunId).catch(
       (error: unknown) => {
         // The watchdog closes it: nothing beats for it any more.

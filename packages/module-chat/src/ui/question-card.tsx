@@ -3,9 +3,9 @@
 /**
  * A question to the person, in the reply that asks it: the form that answers it, which stays once it
  * was, out of use and filled with the answer, for the thread not to move. What was answered is also a
- * message of the person (`UserMessage`), changed as any other is. The assistant's own is answered by
- * what is typed in the composer too. That of an agent it launched stands under the agent's line, as
- * the agent wrote it, and waits for as long as its run does.
+ * message of the person (`UserMessage`). The assistant's own is answered by what is typed in the
+ * composer too, and its answer is changed as any message is. That of an agent it launched stands
+ * under the agent's line, as the agent wrote it, and waits for as long as its run does.
  */
 
 import * as React from "react";
@@ -26,12 +26,6 @@ import { useChatHost } from "./runtime-context.ts";
 import { useLatest } from "./use-latest.ts";
 import { isSettled } from "./use-run-status.ts";
 import { PlaceContext } from "./version-place.ts";
-
-/** Under a form of questions an agent wrote. */
-export function AgentNote() {
-  const { t } = useChatHost();
-  return <p className={cn("text-muted-foreground", NOTE_TEXT_CLASS)}>{t("question.agentNote")}</p>;
-}
 
 /** The question the message itself ends on. */
 export function OwnQuestionCard({ item }: { item: ToolCallItem }) {
@@ -134,7 +128,13 @@ export function QuestionCard({
           // The control that held the focus is out of use from now on.
           card.current?.focus({ preventScroll: true });
         }}
-        note={agent !== undefined && <AgentNote />}
+        note={
+          agent !== undefined && (
+            <p className={cn("text-muted-foreground", NOTE_TEXT_CLASS)}>
+              {t("question.agentNote")}
+            </p>
+          )
+        }
       />
       <p role="status" className="text-muted-foreground empty:hidden">
         {phase === "closed" &&
@@ -147,7 +147,9 @@ export function QuestionCard({
           )}
       </p>
       {/* The form sends again itself, with what it now holds. */}
-      {asks && question?.refused && <RefusalAlert refusal={question.refused.refusal} />}
+      {asks && question?.refused && (
+        <RefusalAlert refusal={question.refused.refusal} ofAgent={agent !== undefined} />
+      )}
     </QuestionFrame>
   );
 }

@@ -145,6 +145,8 @@ export interface StartRunClientOptions {
   inlineRunModel?: InlineRunModel;
   /** As in {@link ShapeStartRunOptions}. */
   textAnswer?: boolean;
+  /** The run of the call, launched already: it is followed, and nothing is launched. */
+  launched?: StartRunLaunch;
 }
 
 /** What a call launches of its own, beside the agent or the inline run it names. */
@@ -1161,13 +1163,17 @@ export async function* startRunSteps(
   rawArgs: unknown,
   opts: StartRunClientOptions,
 ): AsyncGenerator<StartRunStep> {
-  const launch = await launchStartRun(rawArgs, opts);
-  if (!launch.ok) {
-    yield launch.step;
-    return;
+  let { launched } = opts;
+  if (!launched) {
+    const launch = await launchStartRun(rawArgs, opts);
+    if (!launch.ok) {
+      yield launch.step;
+      return;
+    }
+    launched = launch.launch;
   }
-  yield { payload: launch.launch.preliminary };
-  yield await waitForStartRunCompletion(launch.launch, opts);
+  yield { payload: launched.preliminary };
+  yield await waitForStartRunCompletion(launched, opts);
 }
 
 /**

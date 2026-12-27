@@ -187,6 +187,7 @@
   "question.agentTitle_other": "{{agent}} asks you {{count}} questions",
   "question.agentNote": "The agent wrote this question. Never answer it with a password, a key or a code.",
   "question.agentClosed": "The agent no longer waits for an answer.",
+  "question.integrationRequired": "The integration {{integration}} is needed to go on, and none of its accounts can be used here.",
   "question.inConversation": "The agent got its answer in the conversation.",
   "version.edit": "Edit the message",
   "version.editField": "Your message",

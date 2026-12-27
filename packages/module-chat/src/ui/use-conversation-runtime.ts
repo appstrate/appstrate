@@ -196,6 +196,8 @@ export function useConversationRuntime({
     const last = held[held.length - 1];
     if (last && !endsOpen(held) && endsOpen(entries) && entries.includes(last))
       setAwaitedSinceId(last.id);
+    // It ended, or the server took back the message it answered: a refusal leaves nothing of it.
+    if (endsOpen(held) && !endsOpen(entries)) setAwaitedSinceId(null);
   }
   // Its end was seen: another version of the conversation may not hold it.
   if (awaitedSinceId !== null && !awaitsReply(entries, awaitedSinceId)) setAwaitedSinceId(null);

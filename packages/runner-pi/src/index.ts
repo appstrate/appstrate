@@ -13,6 +13,8 @@ export {
   type PiModelConfig,
 } from "./pi-runner.ts";
 
+export { isOpeningMessage } from "./opening-call.ts";
+
 // Same rule as the `pi-sdk.ts` block below: only what something OUTSIDE the
 // package imports FROM THE BARREL (knip cannot tell — `index.ts` is an entry).
 export { deriveProviderFromApi, PROVIDER_BY_API } from "./provider-map.ts";

@@ -2,19 +2,17 @@
 
 /**
  * The reply of the person to a question of an agent their conversation launched, given on its card. It
- * is what their message holds, which goes on from the conversation like any other: its model passes the
- * reply on with `continue_run`. What the person gave reaches the agent as they gave it, whichever
- * message of the conversation passes it on, and whatever its model writes in its place: the launch that
- * answers the run reads it here ({@link personsReply}).
+ * is what their message holds, which goes on from the conversation like any other. The platform gives it
+ * to the agent itself before anything answers the message (`giveReply`, `run-tools.ts`): a reply is
+ * passed on as the person gave it, or refused with its message, and none waits for a model to send it.
  *
  * A message is judged on one path of the conversation (`path.ts`); the question is answered once
- * whatever the path: a reply that no run was given yet may be sent again, or changed.
+ * whatever the path.
  */
 
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
-import { platformToolName } from "@appstrate/core/integration";
 import type { AskedQuestion, QuestionReply } from "@appstrate/core/question";
 import type { AgentAnswerPart, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { askingColumns, assertAwaits, notAwaitingAnswer } from "../run-answer.ts";
@@ -60,16 +58,16 @@ export const agentAnswerIn = (entry: TranscriptEntryBody): AgentAnswerPart | und
     ? entry.parts.find((part) => part.type === "agent_answer")
     : undefined;
 
-/** The reply to the run `askedRunId` that the message `messageRunId`, or one before it, holds. */
-export const personsReply = (orgId: string, messageRunId: string, askedRunId: string) =>
-  repliedOn(pathTo(orgId, messageRunId), orgId, askedRunId);
+/** A reply to give to the agent that asked, whose run is in `spaceId`. */
+export interface AgentReply {
+  part: AgentAnswerPart;
+  spaceId: string;
+}
 
 /** What a run of the conversation asked, as its message's tools need it to answer. */
 export interface AskedOfConversation {
   spaceId: string;
   questions: AskedQuestion[];
-  /** What the person replied on its card, in a message of the path. */
-  replied?: QuestionReply;
 }
 
 /** The question the run `runId`, launched on the conversation's current path, ended on. */
@@ -83,17 +81,8 @@ export async function askedOfConversation(
     .from(runs)
     .where(and(launchedFrom(path, orgId, sessionId, runId), eq(runs.status, "input_required")));
   if (!run) return undefined;
-  const [question, replied] = await Promise.all([
-    questionOf({ orgId }, runId),
-    repliedOn(path, orgId, runId),
-  ]);
-  return (
-    question && {
-      spaceId: run.spaceId,
-      questions: question.questions,
-      ...(replied ? { replied: replied.reply } : {}),
-    }
-  );
+  const question = await questionOf({ orgId }, runId);
+  return question && { spaceId: run.spaceId, questions: question.questions };
 }
 
 /** The run `runId`, launched by a message of `path` in the conversation `sessionId`. */
@@ -106,8 +95,8 @@ const launchedFrom = (path: SQL, orgId: string, sessionId: string, runId: string
   );
 
 /**
- * What a reply to the run `runId` comes to, for a message that goes on from `previousRunId`: the part
- * it holds, or the reply a message up to there holds already; `undefined` when none of them launched
+ * What a reply to the run `runId` comes to, for a message that goes on from `previousRunId`: what the
+ * agent is given, or the reply a message up to there gave it; `undefined` when none of them launched
  * that run for this person. Refused when the run was answered any other way, or waits no more. Only the
  * reply is the request's: what was asked, and by whom, is read here.
  */
@@ -117,10 +106,15 @@ export async function judgeAgentAnswer(
   runId: string,
   reply: QuestionReply,
   previousRunId: string | null,
-): Promise<{ part: AgentAnswerPart } | { answered: AnsweredQuestion } | undefined> {
+): Promise<AgentReply | { answered: AnsweredQuestion } | undefined> {
   const path = pathTo(orgId, previousRunId);
   const [asked] = await db
-    .select({ ...askingColumns, agent: runs.agentName, packageId: runs.packageId })
+    .select({
+      ...askingColumns,
+      agent: runs.agentName,
+      packageId: runs.packageId,
+      spaceId: runs.spaceId,
+    })
     .from(runs)
     .where(and(launchedFrom(path, orgId, sessionId, runId), eq(runs.userId, userId)));
   if (!asked) return undefined;
@@ -133,7 +127,10 @@ export async function judgeAgentAnswer(
   const { questions } = question;
   checkReply(questions, reply);
   const agent = asked.agent ?? asked.packageId ?? "";
-  return { part: { type: "agent_answer", runId, agent, questions, reply } };
+  return {
+    part: { type: "agent_answer", runId, agent, questions, reply },
+    spaceId: asked.spaceId,
+  };
 }
 
 /**
@@ -141,7 +138,7 @@ export async function judgeAgentAnswer(
  * result: they are not repeated among the user's.
  */
 export function repliedText({ runId, agent, reply }: AgentAnswerPart): string {
-  const head = `[The user replied on the card of the agent ${JSON.stringify(agent)} (run \`${runId}\`). Pass it on with \`${platformToolName("continue_run")}\`: the agent gets it as they gave it.]`;
+  const head = `[The user replied on the card of the agent ${JSON.stringify(agent)} (run \`${runId}\`). Appstrate gave this to the agent as it stands: do not send it again.]`;
   return "skipped" in reply
     ? `${head}\nNo answer: the agent goes on without one.`
     : `${head}\n${answersText(reply.answers)}`;

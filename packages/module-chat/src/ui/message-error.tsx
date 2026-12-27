@@ -85,13 +85,23 @@ function ErrorAlert({ state, onRetry }: { state: TurnErrorState; onRetry?: () =>
   );
 }
 
-/** What the server refused, said where it was sent from: a first answer on its card, a new version. */
-export function RefusalAlert({ refusal, onRetry }: { refusal: unknown; onRetry?: () => void }) {
+/**
+ * What the server refused, said where it was sent from: a first answer on its card, a new version.
+ * `ofAgent`: it was for an agent, which could not go on from it.
+ */
+export function RefusalAlert({
+  refusal,
+  ofAgent,
+  onRetry,
+}: {
+  refusal: unknown;
+  ofAgent?: boolean;
+  onRetry?: () => void;
+}) {
   const { t, can, orgHref, modelId } = useChatHost();
   const membersProvide = useMembersProvide(modelId);
-  return (
-    <ErrorAlert state={refusalState(refusal, t, can, orgHref, membersProvide)} onRetry={onRetry} />
-  );
+  const state = refusalState(refusal, t, can, orgHref, membersProvide, ofAgent);
+  return <ErrorAlert state={state} onRetry={onRetry} />;
 }
 
 /**
