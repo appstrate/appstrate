@@ -114,7 +114,7 @@ interface AgentRunLaunch {
 }
 
 /** The conversation the request's launch joins, of `saved` or, without it, of an inline run. */
-export async function requestedContinuation(
+async function requestedContinuation(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
   saved?: SavedAgentLaunch,
