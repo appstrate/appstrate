@@ -746,7 +746,7 @@ An integration is a member of the agent's run bundle, at the version the run fro
 
 The prompt does not inline `INTEGRATION.md`: `renderPlatformPrompt` emits a `### Integrations` catalog, `<available_integrations>`, one entry per root-declared integration spawned for the run (name, manifest `description`, and the URI of its `INTEGRATION.md` as `<location>` when the version ships one), and tells the agent to read it with `read_resource` before its first call to the integration's tools. The tools themselves still arrive through MCP `tools/list`.
 
-`appstrate run` builds the same catalog from the bundle, restricted to the integrations it wired tools for, and registers the same `read_resource` over the bundle's docs.
+`appstrate run` builds the same catalog from the bundle, restricted to the integrations it wired tools for, and registers the same `read_resource` over the bundle's docs. The others are listed as unavailable: those it never serves, or whose `api_call` it lacks under `--integrations none` (`unsupportedIntegrations`, `apps/cli/src/commands/run/required-integrations.ts`), and those that did not start. One whose `api_call` it wired and whose server it does not reach stays in the catalog, its entry saying that the other tools are missing (`withoutServerTools`).
 
 ## AFPS Integrations — connection model
 
