@@ -22,7 +22,6 @@ const PAGE_SIZE = 100;
 const RUN_FIELDS = [
   "id",
   "status",
-  "error",
   "packageId",
   "agent_name",
   "duration",
@@ -30,7 +29,6 @@ const RUN_FIELDS = [
   "sub_runs",
   "previous_response_id",
   "answered",
-  "answered_by_run_id",
 ].join(",");
 
 /** Every row of an organization list under `filters`: it holds what the reader may read, whatever its space. */

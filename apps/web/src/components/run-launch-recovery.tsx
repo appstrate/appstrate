@@ -21,7 +21,7 @@ const MissingConnectionsModal = lazy(() =>
 );
 
 /**
- * The recovery modal of a refused launch (`useRunLauncher`, an answer, a message) — renders nothing otherwise. It reads
+ * The recovery modal of a refused launch, answer or message — renders nothing otherwise. It reads
  * and connects in the space the launch was refused in, whatever space the page reads in.
  */
 export function RunLaunchRecovery({

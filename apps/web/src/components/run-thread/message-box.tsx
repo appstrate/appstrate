@@ -32,7 +32,7 @@ export function MessageBox({
   field: string;
   agentName: string;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "chat"]);
   const { can } = usePermissions();
   const mayLaunch = can("agents:run");
   const { data: agent } = usePackageDetail("agent", run.packageId ?? undefined, {
@@ -91,7 +91,7 @@ export function MessageBox({
             pending={launcher.isPending}
             disabled={empty || !rests}
           >
-            {t("run.message.send")}
+            {t("chat:composer.send")}
           </PendingButton>
         </div>
         <FieldError className="px-2">

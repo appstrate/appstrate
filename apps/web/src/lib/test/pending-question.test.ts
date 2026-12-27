@@ -51,7 +51,7 @@ describe("pendingQuestion", () => {
   });
 
   it("tells one who is awaited but may not launch from one who is not awaited", () => {
-    expect(read(waiting({ can_abandon: true }))).toBe("unable");
+    expect(read(waiting({ can_abandon: true }))).toBe("nobody");
     expect(read(waiting({}))).toBe("others");
     expect(read(waiting({ awaiting: "run" }))).toBe("others");
     expect(read(waiting({ awaiting: null, can_abandon: true }))).toBe("nobody");

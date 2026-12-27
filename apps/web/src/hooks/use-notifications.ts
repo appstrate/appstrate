@@ -6,7 +6,6 @@ import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { $api, client } from "../api/client";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
 import { useOrgScope } from "./use-org-scope";
-import { useRowSpaceGrants } from "./use-permissions";
 import { useSpaces } from "./use-spaces";
 import { markAllReadIn } from "../lib/mark-all-read";
 import { scopeHeader } from "../lib/scoping-headers";
@@ -115,26 +114,11 @@ export function useNotificationHere(id: string | undefined) {
   );
 }
 
-type ReadableNotification = Pick<NotificationItem, "id" | "type" | "spaceId" | "read_at">;
+type ReadableNotification = Pick<NotificationItem, "id" | "spaceId" | "read_at">;
 
 /**
- * Whether a notification stays unread whatever its reader does with it: a question asks until it is
- * settled. One who may not run agents in its space settles none, and reads theirs as any other.
- */
-export function useIsNotificationHeld(): (
-  notification: Pick<ReadableNotification, "type" | "spaceId">,
-) => boolean {
-  const grants = useRowSpaceGrants();
-  return useCallback(
-    ({ type, spaceId }) => type === "run_input_required" && grants(spaceId, "agents:run"),
-    [grants],
-  );
-}
-
-/**
- * Marks a notification read, once, in its own space, which the page's address may not name; nothing
- * for one held unread ({@link useIsNotificationHeld}). The organization is named too: the request can
- * leave once the row has led to an address without one.
+ * Marks a notification read, once, in its own space, which the page's address may not name. The
+ * organization is named too: the request can leave once the row has led to an address without one.
  * `background`: the reader asked for something else, a failure is not theirs to hear of.
  */
 export function useReadNotification({ background }: { background: boolean }) {
@@ -142,34 +126,26 @@ export function useReadNotification({ background }: { background: boolean }) {
   const { mutate } = $api.useMutation("put", "/api/notifications/{id}/read", {
     meta: background ? { errorHandledByCaller: true } : {},
   });
-  const isHeld = useIsNotificationHeld();
   return useCallback(
-    (notification: ReadableNotification) => {
-      const { id, spaceId, read_at } = notification;
-      if (read_at !== null || isHeld(notification)) return;
+    ({ id, spaceId, read_at }: ReadableNotification) => {
+      if (read_at !== null) return;
       mutate({ params: { header: scopeHeader({ orgId, spaceId }), path: { id } } });
     },
-    [orgId, mutate, isHeld],
+    [orgId, mutate],
   );
 }
 
 export function useReadWhenShown(notification: ReadableNotification | null | undefined) {
   const read = useReadNotification({ background: true });
-  const { id, type, spaceId, read_at } = notification ?? {};
+  const { id, spaceId, read_at } = notification ?? {};
   useEffect(() => {
-    if (id && type && spaceId && read_at === null) read({ id, type, spaceId, read_at });
-  }, [id, type, spaceId, read_at, read]);
+    if (id && spaceId && read_at === null) read({ id, spaceId, read_at });
+  }, [id, spaceId, read_at, read]);
 }
 
-/**
- * `unavailable` when it would read nothing: until the spaces are known, and while every unread
- * notification is one of `shown` held unread ({@link useIsNotificationHeld}).
- */
-export function useMarkAllRead(shown: readonly ReadableNotification[]) {
+/** `unavailable` until the spaces are known too: it would read nothing and say it did. */
+export function useMarkAllRead() {
   const { data: spaces } = useSpaces();
-  const { data: unread = 0 } = useUnreadCount();
-  const isHeld = useIsNotificationHeld();
-  const held = shown.filter((row) => row.read_at === null && isHeld(row)).length;
   const mutation = useMutation({
     mutationFn: () =>
       markAllReadIn(
@@ -177,6 +153,5 @@ export function useMarkAllRead(shown: readonly ReadableNotification[]) {
         (init) => client.PUT("/api/notifications/read-all", init),
       ),
   });
-  const nothingToRead = spaces === undefined || (unread > 0 && held >= unread);
-  return { ...mutation, unavailable: mutation.isPending || nothingToRead };
+  return { ...mutation, unavailable: mutation.isPending || spaces === undefined };
 }

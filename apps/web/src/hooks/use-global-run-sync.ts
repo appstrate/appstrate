@@ -16,7 +16,6 @@ import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { applyCacheEffects } from "../lib/cache-effects";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
-import { conversationKey } from "../lib/run-conversation";
 import { publishRunStreamOpen, publishRunUpdate } from "../lib/run-updates";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
@@ -34,7 +33,6 @@ import {
   orgKeys,
 } from "../lib/query-keys";
 import {
-  type AgentDetail,
   type EnrichedRun,
   type RunUpdateEvent,
   TERMINAL_RUN_STATUSES,
@@ -343,38 +341,6 @@ interface StreamGaps {
   connected: (now: number) => void;
 }
 
-/** The details held of the runs that wait for an answer, of one conversation when it is named. */
-function waitingRunKeys(qc: QueryClient, orgId: string, conversationId?: string) {
-  return qc
-    .getQueriesData<EnrichedRun>({ queryKey: runKeys.inOrg(orgId) })
-    .flatMap(([key, run]) =>
-      run?.question?.awaiting && (!conversationId || conversationKey(run) === conversationId)
-        ? [key]
-        : [],
-    );
-}
-
-/** The agent details held whose last run waits for an answer. */
-function waitingAgentKeys(qc: QueryClient, orgId: string) {
-  return qc
-    .getQueriesData<Partial<AgentDetail>>({ queryKey: packageKeys.familyInOrg("agents", orgId) })
-    .flatMap(([key, agent]) =>
-      agent?.last_run?.status === "input_required" && !agent.last_run.answered ? [key] : [],
-    );
-}
-
-/**
- * The runs a conversation's frame moves: its messages, which no `run_update` carries, and those that
- * wait for the answer one of them may be.
- */
-function refreshChatRuns(qc: QueryClient, broad: BroadInvalidator, orgId: string) {
-  broad.schedule(paginatedRunsKeys.inOrg(orgId));
-  broad.schedule(runConversationKeys.inOrg(orgId));
-  for (const key of [...waitingRunKeys(qc, orgId), ...waitingAgentKeys(qc, orgId)]) {
-    broad.schedule(key);
-  }
-}
-
 /** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
 export function handleSSEMessage(
   qc: QueryClient,
@@ -402,9 +368,9 @@ export function handleSSEMessage(
   // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
   broad.schedule(runConversationKeys.inOrg(orgId));
 
-  if (evt.conversationId) {
-    // It may answer the question an earlier run waits on: no frame of that run says so.
-    for (const key of waitingRunKeys(qc, orgId, evt.conversationId)) broad.schedule(key);
+  // It may answer the question of the run it continues: no frame of that run says so.
+  if (evt.previousResponseId) {
+    broad.schedule(runKeys.detail(orgId, spaceId, evt.previousResponseId));
   }
 
   if (scheduleId) {
@@ -473,7 +439,11 @@ function useOrgStream(channels: string | null) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
           chatSessions.schedule(parseChatSessionId(data));
-          refreshChatRuns(qcRef.current, broad, orgId);
+          // No `run_update` carries a conversation's message: the lists that show it, and the run
+          // whose question it may answer, are read again.
+          for (const { inOrg } of [paginatedRunsKeys, runConversationKeys, runKeys]) {
+            broad.schedule(inOrg(orgId));
+          }
         }
       },
       // A refused persona also ends the preview the banner still claims.

@@ -3,7 +3,6 @@
 import {
   Ban,
   CheckCircle2,
-  CircleHelp,
   Clock,
   MessageCircleQuestionIcon,
   XCircle,
@@ -30,14 +29,11 @@ const GLYPH: Record<RunStatus | "answered", StatusGlyph> = {
   cancelled: { tone: "text-muted-foreground", Icon: Ban },
 };
 
-/** A status newer than this page: the glyph may be all that is drawn of it. */
-const UNKNOWN: StatusGlyph = { tone: "text-muted-foreground", Icon: CircleHelp };
-
 /**
  * The glyph of a run status, in the theme's semantic tone: a spinner while the
- * run is going, a distinct icon per way it ended.
+ * run is going, a distinct icon per way it ended. Nothing for an unknown status.
  */
 export function RunStatusIcon({ status, className }: { status: string; className?: string }) {
-  const { tone, Icon } = (GLYPH as Partial<Record<string, StatusGlyph>>)[status] ?? UNKNOWN;
-  return <Icon className={cn(tone, className)} />;
+  const glyph = (GLYPH as Partial<Record<string, StatusGlyph>>)[status];
+  return glyph ? <glyph.Icon className={cn(glyph.tone, className)} /> : null;
 }

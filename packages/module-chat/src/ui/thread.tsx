@@ -98,7 +98,7 @@ import {
 } from "./message-queue.ts";
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
-import { chatSourceOf, questionsPassed } from "./chat-thread.ts";
+import { chatSourceOf } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -744,7 +744,6 @@ export function UserMessage() {
   // Plain values from the selectors, never a derived object. See `turn-error-state.ts`.
   const hasBubble = useAuiState(({ message }) => hasBubbleContent(message));
   const source = useAuiState((s) => chatSourceOf(s.message));
-  const passed = questionsPassed(source);
   const { turnId, refused } = source?.role === "user" ? source : { turnId: null };
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
@@ -797,7 +796,6 @@ export function UserMessage() {
             <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
           </UserBubble>
         )}
-        {passed > 0 && <UserBubble>{t("question.skipped", { count: passed })}</UserBubble>}
         {/* Always there on touch, on hover under a mouse. */}
         {turnId === null ? (
           <div className={USER_ACTION_BAR_CLASS}>{copy}</div>

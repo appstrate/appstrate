@@ -35,7 +35,6 @@ import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 export interface RunUpdate {
   id: string;
   status: RunStatus;
-  error?: string | null | undefined;
   packageId?: string | null | undefined;
   agentName?: string | null | undefined;
   duration?: number | null | undefined;
@@ -47,15 +46,12 @@ export interface RunUpdate {
   previousRunId?: string | null | undefined;
   /** Whether what it asked was answered, by a run the reader may not read included. */
   answered?: boolean | undefined;
-  /** The run that answered it, when the reader may read it. */
-  answeredBy?: string | null | undefined;
 }
 
 const runResourceSchema = z
   .object({
     id: z.string(),
     status: z.enum(runStatusValues),
-    error: z.string().nullable().optional(),
     packageId: z.string().nullable().optional(),
     agent_name: z.string().nullable().optional(),
     duration: z.number().nullable().optional(),
@@ -66,23 +62,14 @@ const runResourceSchema = z
       .optional(),
     previous_response_id: z.string().nullable().optional(),
     answered: z.boolean().optional(),
-    answered_by_run_id: z.string().nullable().optional(),
   })
   .transform(
-    ({
-      agent_name,
-      tool_call_count,
-      sub_runs,
-      previous_response_id,
-      answered_by_run_id,
-      ...rest
-    }): RunUpdate => ({
+    ({ agent_name, tool_call_count, sub_runs, previous_response_id, ...rest }): RunUpdate => ({
       ...rest,
       agentName: agent_name,
       toolCalls: tool_call_count,
       subRuns: sub_runs,
       previousRunId: previous_response_id,
-      answeredBy: answered_by_run_id,
     }),
   );
 
@@ -95,7 +82,6 @@ export function parseRunPage(body: unknown): z.infer<typeof runPageSchema> {
 
 export function runFactsOf({
   status,
-  error,
   agentName,
   duration,
   toolCalls,
@@ -104,7 +90,6 @@ export function runFactsOf({
 }: RunUpdate): RunFacts {
   return {
     status,
-    error,
     name: agentName ?? null,
     duration: duration ?? null,
     toolCalls: toolCalls ?? null,
@@ -203,51 +188,37 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
   return out;
 }
 
-/** A stored response never changes: its answer is read out of its content once. */
-const shownAnswers = new WeakMap<object, string | null>();
-
-/**
- * The agent's answer the platform showed the person as it is, off a launch's stored response;
- * `null` for any other. The platform alone decides it: `shownToUser`, beside the response's content.
- * Never blank: a frame is not drawn around nothing.
- */
-export function shownAnswerOf(response: unknown): string | null {
-  const stored = asRecordOrNull(response);
-  if (stored?.shownToUser !== true) return null;
-  let answer = shownAnswers.get(stored);
-  if (answer === undefined) {
-    const result = asRecordOrNull(asRecordOrNull(unwrapMcpResult(stored))?.result);
-    const message = result?.message;
-    answer = typeof message === "string" && message.trim() ? message : null;
-    shownAnswers.set(stored, answer);
-  }
-  return answer;
+/** What the platform showed the person of a run, as its agent wrote it. */
+interface ShownRun {
+  answer: string | null;
+  /** What the agent asks them, and the run that asks. */
+  question: { runId: string; questions: AskedQuestion[] } | null;
 }
 
-/** What an agent asks the person, and the run that asks. */
-export interface ShownQuestion {
-  runId: string;
-  questions: AskedQuestion[];
-}
+const NOTHING_SHOWN: ShownRun = { answer: null, question: null };
 
-const shownQuestions = new WeakMap<object, ShownQuestion | null>();
+/** A stored response never changes: its content is read once. */
+const shownRuns = new WeakMap<object, ShownRun>();
 
 /**
- * The agent's question the platform showed the person, off a launch's stored response; `null` for any
- * other: one the run's agent asked the assistant is not theirs to answer.
+ * What the run of a launch's stored response tells the person itself. The platform alone decides it:
+ * `shownToUser`, beside the response's content; without it, the agent answered or asked the assistant.
+ * Never a blank answer: a frame is not drawn around nothing.
  */
-export function shownQuestionOf(response: unknown): ShownQuestion | null {
+export function shownRunOf(response: unknown): ShownRun {
   const stored = asRecordOrNull(response);
-  if (stored?.shownToUser !== true) return null;
-  let shown = shownQuestions.get(stored);
-  if (shown === undefined) {
+  if (stored?.shownToUser !== true) return NOTHING_SHOWN;
+  let shown = shownRuns.get(stored);
+  if (!shown) {
     const run = asRecordOrNull(unwrapMcpResult(stored));
+    const message = asRecordOrNull(run?.result)?.message;
     const questions = askedQuestions(run?.question);
-    shown =
-      run?.status === "input_required" && typeof run.id === "string" && questions.length > 0
-        ? { runId: run.id, questions }
-        : null;
-    shownQuestions.set(stored, shown);
+    const asks = run?.status === "input_required" && questions.length > 0;
+    shown = {
+      answer: typeof message === "string" && message.trim() ? message : null,
+      question: asks && typeof run.id === "string" ? { runId: run.id, questions } : null,
+    };
+    shownRuns.set(stored, shown);
   }
   return shown;
 }

@@ -42,12 +42,7 @@ import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
 import { readTranscriptPage } from "./chat-route.ts";
 import { MarkdownText, WholeMarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
-import {
-  orgSpaceFromHeaders,
-  requestInSpace,
-  shownAnswerOf,
-  shownQuestionOf,
-} from "./run-events.ts";
+import { orgSpaceFromHeaders, requestInSpace, shownRunOf } from "./run-events.ts";
 import {
   forgetRevealedToolCalls,
   REVEAL_RING_CLASS,
@@ -133,11 +128,11 @@ function callIdsOf(block: TranscriptBlock): string[] {
     : [];
 }
 
-/** The run's agent answers the person itself ({@link shownAnswerOf}). */
-const answersPerson = (item: ToolCallItem) => shownAnswerOf(item.response?.response) !== null;
+const shownRun = (item: ToolCallItem) => shownRunOf(item.response?.response);
 
-/** The run's agent asks the person ({@link shownQuestionOf}). */
-const asksPerson = (item: ToolCallItem) => shownQuestionOf(item.response?.response) !== null;
+/** The run's agent answers the person itself, or asks them. */
+const speaksToPerson = (item: ToolCallItem) =>
+  shownRun(item).answer !== null || shownRun(item).question !== null;
 
 export function ChatReply() {
   const { t, lang } = useChatHost();
@@ -153,8 +148,7 @@ export function ChatReply() {
     inHand.call !== undefined ||
     inHand.block?.kind === "activity" ||
     inHand.block?.kind === "message" ||
-    (inHand.block?.kind === "runs" &&
-      inHand.block.items.every((item) => answersPerson(item) || asksPerson(item)));
+    (inHand.block?.kind === "runs" && inHand.block.items.every(speaksToPerson));
   const contentIndex = React.useMemo(
     () => new Map(items.map((item, index) => [item.id, index])),
     [items],
@@ -209,7 +203,9 @@ export function ChatReply() {
         <ChatRunBlock
           props={props}
           waitedOn={waitedOn}
-          answer={answersPerson(props.item) ? textOf(props.item, WholeMarkdownText) : null}
+          answer={
+            shownRun(props.item).answer !== null ? textOf(props.item, WholeMarkdownText) : null
+          }
         />
       ),
     };
@@ -219,7 +215,7 @@ export function ChatReply() {
     () => items.flatMap((item) => (item.kind === "tool" ? (runCallOf(item) ?? []) : [])),
     [items],
   );
-  const host = useNestedRunHost(useRunFacts(calls, reply?.agentQuestions));
+  const host = useNestedRunHost(useRunFacts(calls));
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 

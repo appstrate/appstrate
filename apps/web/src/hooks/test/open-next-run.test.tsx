@@ -52,7 +52,7 @@ describe("a run launched from a run's page", () => {
           go = useNavigate();
           const { pathname, hash } = useLocation();
           here = `${useNavigationType()} ${pathname}${hash}`;
-          const reply = useAnswerRun(run, { onSettle: () => {} });
+          const reply = useAnswerRun(run);
           const { send } = useSendMessage(run, "message", { onSent: () => {} });
           return (
             <>

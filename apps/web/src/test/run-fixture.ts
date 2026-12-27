@@ -37,6 +37,8 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
       cache_read_input_tokens: 30,
       cache_creation_input_tokens: 4,
     },
+    previous_response_id: null,
+    previous_run: null,
     origin_run_id: null,
     origin_run: null,
     origin_chat_session_id: null,

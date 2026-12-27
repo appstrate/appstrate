@@ -30,6 +30,7 @@ export function DoneStaysNote({ turnId }: { turnId: string }) {
 
 export function OwnMessageActions({
   turnId,
+  final = false,
   editLabel,
   editRef,
   onEdit,
@@ -38,6 +39,8 @@ export function OwnMessageActions({
   rowClassName,
 }: {
   turnId: string;
+  /** What was said can change no more: its versions alone are offered. */
+  final?: boolean;
   editLabel: string;
   editRef: React.Ref<HTMLButtonElement>;
   onEdit: () => void;
@@ -47,6 +50,7 @@ export function OwnMessageActions({
 }) {
   const { t } = useChatHost();
   const { locked, didSince, tryAgain } = useConversationPath();
+  const offered = !locked && !final;
   const [confirming, setConfirming] = React.useState(false);
   const confirm = useFocusWhenDrawn<HTMLButtonElement>();
   const again = useFocusWhenDrawn<HTMLButtonElement>();
@@ -55,7 +59,7 @@ export function OwnMessageActions({
       <div className={cn("flex max-w-full items-center justify-end", rowClassName)}>
         <div className={className}>
           {copy}
-          {!locked && (
+          {offered && (
             <>
               <IconButton ref={editRef} label={editLabel} onClick={onEdit}>
                 <PencilIcon />
@@ -77,7 +81,7 @@ export function OwnMessageActions({
         </div>
         <MessageVersions turnId={turnId} />
       </div>
-      {confirming && !locked && (
+      {confirming && offered && (
         <div
           role="group"
           aria-label={t("version.tryAgain")}

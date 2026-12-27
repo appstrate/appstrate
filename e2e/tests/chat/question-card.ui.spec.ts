@@ -136,7 +136,7 @@ test("the arrows go through one question's choices without answering it", async 
   await expect(card).toHaveAttribute("data-phase", "open");
   expect(chat.sends).toHaveLength(0);
   await card.getByRole("button", { name: "Passer" }).press("Enter");
-  await expect(card).toContainText("Vous avez passé cette question.");
+  await expect(card).toContainText("Passé, sans réponse.");
   expect(chat.sends).toMatchObject([{ answer: { runId: "trn_1", skipped: true } }]);
 });
 
@@ -160,7 +160,7 @@ test("a refused answer stays filled in, and what is typed in the composer answer
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   await composer.fill("factures-2026.pdf");
   await page.keyboard.press("Enter");
-  await expect(card).toContainText("Vous avez répondu par le message qui suit.");
+  await expect(card).toContainText("Répondu par un message.");
   expect(chat.sends[2]).toMatchObject({ message: { parts: [{ text: "factures-2026.pdf" }] } });
   expect(chat.sends[2]).not.toHaveProperty("answer");
 });

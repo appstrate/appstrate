@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Suspense, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
@@ -18,9 +18,6 @@ import {
 } from "lucide-react";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
-import type { QuestionOutcome } from "@appstrate/core/question";
-import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import { RunTurnsDetail } from "./run-turns-detail";
 import type { RunTurnRow } from "../../lib/run-transcript-facts";
@@ -29,8 +26,6 @@ import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
 import type { RunsBelow } from "../../hooks/use-run-tree";
 import { useFiles, type FileDto } from "../../hooks/use-files";
-import { useGivenAnswerFacts } from "../../hooks/use-given-answer";
-import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
@@ -75,7 +70,6 @@ export function RunSnapshotInspector({
   below,
   mcpLaunches,
   externalResults,
-  answer,
   structuredOutput,
   journalLoading,
   memoryChangeCount,
@@ -95,8 +89,6 @@ export function RunSnapshotInspector({
   mcpLaunches: readonly string[] | null;
   /** The results of external tools its transcript opens on. */
   externalResults: readonly ClientResultItem[];
-  /** The answer to a question its transcript opens on. */
-  answer: QuestionOutcome | undefined;
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
   journalLoading: boolean;
@@ -392,7 +384,6 @@ export function RunSnapshotInspector({
                 filesDenied={filesDenied}
                 canReadAgent={can("agents:read")}
                 results={externalResults}
-                answer={answer && <InputAnswer run={run} answer={answer} />}
                 resultsLoading={journalLoading}
               />
             </DetailSectionCard>
@@ -528,7 +519,6 @@ export function RunInputFacts({
   filesDenied,
   canReadAgent,
   results,
-  answer,
   resultsLoading,
 }: {
   run: EnrichedRun;
@@ -543,9 +533,7 @@ export function RunInputFacts({
   /** Without it, the run carries no input value ({@link runInputWithheld}). */
   canReadAgent: boolean;
   results: readonly ClientResultItem[];
-  /** The answer to a question that opened it. */
-  answer?: ReactNode;
-  /** The transcript holding the results, or that answer, is still being read. */
+  /** The transcript holding the results is still being read. */
   resultsLoading: boolean;
 }) {
   const { t } = useTranslation("agents");
@@ -570,20 +558,14 @@ export function RunInputFacts({
   // The run already says how many input files it consumed: a run with none has no files row to wait for.
   const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
 
-  const resultsAlone = launchedOnResultsAlone(run, canReadAgent);
-  const awaitsResults = resultsAlone && resultsLoading;
-  const awaitsAnswer =
-    !resultsAlone && !run.input && run.previous_response_id !== null && resultsLoading;
+  const awaitsResults = launchedOnResultsAlone(run, canReadAgent) && resultsLoading;
   const showFacts =
-    results.length > 0 ||
-    awaitsResults ||
-    awaitsAnswer ||
-    !!answer ||
-    inputValueEntries.length > 0 ||
-    showFiles;
+    results.length > 0 || awaitsResults || inputValueEntries.length > 0 || showFiles;
   const notice = inputDenied
     ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
-    : !showFacts && t(resultsAlone ? "run.snapshotResultsUnread" : "run.snapshotNoInput");
+    : !showFacts &&
+      // An answer, or results that could not be read: the Journal shows either.
+      t(run.previous_response_id !== null ? "run.snapshotContinues" : "run.snapshotNoInput");
 
   return (
     <div className="flex flex-col gap-4">
@@ -608,18 +590,6 @@ export function RunInputFacts({
             <Fact label={t("common:externalTool")}>
               <SkeletonLine className="w-48" />
             </Fact>
-          )}
-          {(answer || awaitsAnswer) && (
-            // Its words (`chat`) may still be on their way: the other facts stay meanwhile.
-            <Suspense
-              fallback={
-                <Fact label={<SkeletonLine className="w-32" />}>
-                  <SkeletonLine className="w-48" />
-                </Fact>
-              }
-            >
-              <AnswerFact>{answer ?? <SkeletonLine className="w-48" />}</AnswerFact>
-            </Suspense>
           )}
           {inputValueEntries.map(([key, value]) => (
             <Fact key={key} label={humanizeInputKey(key)}>
@@ -654,23 +624,6 @@ export function RunInputFacts({
         </FactGrid>
       )}
     </div>
-  );
-}
-
-function AnswerFact({ children }: { children: ReactNode }) {
-  const { t } = useTranslation("chat");
-  return <Fact label={t("transcript.question.answer")}>{children}</Fact>;
-}
-
-function InputAnswer({ run, answer }: { run: EnrichedRun; answer: QuestionOutcome }) {
-  const { questions, note } = useGivenAnswerFacts(run, true);
-  return (
-    <TranscriptTextContext value={useTranscriptWords()}>
-      <div className="flex flex-col gap-2">
-        <GivenAnswer questions={questions} outcome={answer} />
-        {note && <p className="text-muted-foreground text-xs">{note}</p>}
-      </div>
-    </TranscriptTextContext>
   );
 }
 

@@ -25,16 +25,13 @@ export function RunActions({
   run,
   packageId,
   agent,
-  asks,
   onAnswer,
 }: {
   run: EnrichedRun;
   packageId: string;
   /** Its agent, once it is read; none for an inline run. */
   agent: AgentDetail | undefined;
-  /** The card of its question is on screen, and says what its reader may do. */
-  asks: boolean;
-  /** Leads to that card, for who answers there. */
+  /** Leads to its question, for who answers it there. */
   onAnswer: (() => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
@@ -72,7 +69,7 @@ export function RunActions({
   return (
     <>
       <RunHeaderActions
-        onReply={asks ? undefined : onReply}
+        onReply={onReply}
         replyPending={reply.isPending}
         canRerun={canRerun}
         rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}

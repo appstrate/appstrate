@@ -24,11 +24,7 @@ import {
   type AppendMessage,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import {
-  RUNS_ENDED_REASON,
-  runLaunchedStepDataSchema,
-  type PublicTranscriptEntry,
-} from "@appstrate/core/transcript";
+import { RUNS_ENDED_REASON, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
@@ -42,22 +38,18 @@ import {
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { askedQuestions, questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
-import { shownAnswerOf, shownQuestionOf } from "./run-events.ts";
+import { shownRunOf } from "./run-events.ts";
 import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
 /** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
   /** The run that asked: the message, or the agent's. */
   runId: string;
-  /** An agent's: the runs the conversation launched since, one of which may answer it. */
-  since?: readonly string[];
-  /** How many questions its card asks. */
-  count: number;
   /**
    * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: nobody
    * can answer any more, that message was stopped or failed, or another followed it. The transcript
-   * does not say that a run was abandoned, or answered elsewhere: an agent's is read apart
-   * (`useQuestionPhase`), one the conversation replies to is told by the refusal of its answer.
+   * does not say that a run was abandoned, or answered without its card: the card of an agent's reads
+   * its row too, and the refusal of an answer tells the rest.
    */
   phase: "waiting" | "open" | "sending" | "answered" | "closed";
   outcome?: QuestionOutcome;
@@ -170,28 +162,19 @@ function askedCall(
 export function questionsWaiting(messages: readonly ChatThreadMessage[]): number {
   for (const message of messages) {
     if (message.role === "assistant" && message.question?.phase === "open")
-      return message.question.count;
+      return askedCall(message.entries)?.count ?? 0;
   }
   return 0;
 }
 
 /** The questions the agents launched by the calls of `entries` ask the person. */
-function agentsAsking(
-  entries: readonly PublicTranscriptEntry[],
-  launched: readonly { entryId: string; runId: string }[],
-): QuestionState[] {
+function agentsAsking(entries: readonly PublicTranscriptEntry[]): QuestionState[] {
   return entries.flatMap((entry) => {
     if (entry.kind !== "message" || entry.role !== "tool") return [];
     return entry.parts.flatMap((part) => {
-      const shown = shownQuestionOf(part.response);
-      if (!shown) return [];
-      const since = launched.filter(({ entryId }) => Number(entryId) > Number(entry.id));
-      return {
-        runId: shown.runId,
-        since: since.map(({ runId }) => runId),
-        count: shown.questions.length,
-        phase: "open" as const,
-      };
+      const { question } = shownRunOf(part.response);
+      if (!question) return [];
+      return { runId: question.runId, phase: "open" as const };
     });
   });
 }
@@ -250,7 +233,6 @@ function sameQuestion(a: QuestionState | undefined, b: QuestionState | undefined
     a.phase === b.phase &&
     a.answeredBy === b.answeredBy &&
     a.refused === b.refused &&
-    a.since?.length === b.since?.length &&
     JSON.stringify(a.outcome) === JSON.stringify(b.outcome)
   );
 }
@@ -293,15 +275,10 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
   let asking: { message: AssistantThreadMessage; callId: string } | undefined;
   let previous = "start";
   let onCard = false;
-  const launched = entries.flatMap((entry) => {
-    if (entry.kind !== "step" || entry.type !== "run_launched") return [];
-    const { data } = runLaunchedStepDataSchema.safeParse(entry.data);
-    return data ? [{ entryId: entry.id, runId: data.runId }] : [];
-  });
   const closeReply = () => {
     if (!reply) return;
     const asked = askedCall(reply.entries);
-    const agentQuestions = agentsAsking(reply.entries, launched);
+    const agentQuestions = agentsAsking(reply.entries);
     // Without an end, a run that is no message, which the conversation goes on from.
     const ended = reply.end?.finishReason ?? "stop";
     const asks = ended === "stop" || ended === "deadline";
@@ -311,7 +288,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
       live: [],
       running: false,
       ...(asked && {
-        question: { runId: reply.turnId, count: asked.count, phase: asks ? "open" : "closed" },
+        question: { runId: reply.turnId, phase: asks ? "open" : "closed" },
       }),
       ...(agentQuestions.length > 0 && { agentQuestions }),
     };
@@ -590,7 +567,7 @@ export function replyItems(message: AssistantThreadMessage): readonly Transcript
 
 /** What the item gives to read: the model's text, or an agent's answer shown as it is. */
 function itemText(item: TranscriptItem): string | null {
-  if (item.kind === "tool") return shownAnswerOf(item.response?.response);
+  if (item.kind === "tool") return shownRunOf(item.response?.response).answer;
   if (item.kind !== "message") return null;
   const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
   return text.trim() ? text : null;
@@ -613,7 +590,7 @@ export function agentsAloneAnswer(message: unknown): boolean {
   const said = replyItems(source).filter(
     (item) =>
       itemText(item) !== null ||
-      (item.kind === "tool" && shownQuestionOf(item.response?.response) !== null),
+      (item.kind === "tool" && shownRunOf(item.response?.response).question !== null),
   );
   return said.length > 0 && said.every((item) => item.kind === "tool");
 }
@@ -683,13 +660,6 @@ function userMessage(message: UserThreadMessage): ThreadMessageLike {
     content,
     ...(attachments.length > 0 ? { attachments } : {}),
   };
-}
-
-/** How many questions of an agent `message` passes; `0` for any other. */
-export function questionsPassed(message: ChatThreadMessage | null): number {
-  if (message?.role !== "user") return 0;
-  const [part] = message.parts;
-  return part?.type === "agent_answer" && "skipped" in part.reply ? part.questions.length : 0;
 }
 
 /** The external store's `convertMessage`. */

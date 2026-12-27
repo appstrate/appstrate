@@ -18,7 +18,7 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import type { FileDto } from "../../../hooks/use-files.ts";
 import { fileFixture } from "../../../test/render.tsx";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
-import { makeRun } from "../../../test/run-fixture.ts";
+import { continuing, makeRun } from "../../../test/run-fixture.ts";
 import { RunInputFacts } from "../run-snapshot-inspector.tsx";
 
 // The working space, where the reader is a Lecteur: the refusal names that role.
@@ -52,12 +52,14 @@ function facts(
     clientTools?: EnrichedRun["client_tools"];
     results?: ClientResultItem[];
     resultsLoading?: boolean;
+    continues?: boolean;
   } = {},
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
     input: extra.input ?? null,
     client_tools: extra.clientTools ?? null,
+    ...(extra.continues && continuing()),
     file_counts: { input: extra.inputCount ?? 0, output: 0 },
   });
   return renderInSpace(
@@ -131,6 +133,16 @@ describe("a run answered without an input", () => {
   });
 });
 
+const inJournal = agentsFr["run.snapshotContinues"];
+
+describe("a run launched by the answer to a question", () => {
+  it("leads to the Journal, which shows it, at once", () => {
+    const html = facts([], { continues: true, resultsLoading: true });
+    expect(html).toContain(inJournal);
+    expect(html).not.toContain("animate-pulse");
+  });
+});
+
 describe("a run launched with external tools", () => {
   const clientTools = [{ name: "ask", parameters: {} }];
   const results: ClientResultItem[] = [
@@ -149,7 +161,6 @@ describe("a run launched with external tools", () => {
       },
     },
   ];
-  const unread = agentsFr["run.snapshotResultsUnread"];
   const none = agentsFr["run.snapshotNoInput"];
 
   it("shows the results it received, beside its message when it has one", () => {
@@ -164,16 +175,17 @@ describe("a run launched with external tools", () => {
   });
 
   it("never says it received nothing while they load, nor once they could not be read", () => {
-    const loading = facts([], { clientTools: [], resultsLoading: true });
+    const loading = facts([], { clientTools: [], continues: true, resultsLoading: true });
     expect(loading).toContain("animate-pulse");
-    const failed = facts([], { clientTools: [] });
-    expect(failed).toContain(unread);
+    const failed = facts([], { clientTools: [], continues: true });
+    expect(failed).toContain(inJournal);
     for (const html of [loading, failed]) expect(html).not.toContain(none);
   });
 
   it("claims nothing of them for a run given an input, nor to a role that may not read it", () => {
-    expect(facts([], { clientTools, input: { message: "Bleu" } })).not.toContain(unread);
-    expect(facts([], { clientTools, inputDenied: true })).not.toContain(unread);
+    const input = { message: "Bleu" };
+    expect(facts([], { clientTools, continues: true, input })).not.toContain(inJournal);
+    expect(facts([], { clientTools, continues: true, inputDenied: true })).not.toContain(inJournal);
   });
 });
 

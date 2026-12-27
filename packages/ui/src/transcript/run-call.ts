@@ -10,7 +10,6 @@
  */
 
 import {
-  QUESTION_ABANDONED,
   terminalRunStatusValues,
   type RunStatus,
   type TerminalRunStatus,
@@ -63,22 +62,9 @@ export function isFailedRunStatus(status: string | undefined): boolean {
   return status === "failed" || status === "timeout";
 }
 
-/**
- * The run ended on calls the platform does not answer: an external tool's, or the agent's question,
- * even abandoned since.
- */
-export function handsOverCalls({
-  status,
-  error,
-}: {
-  status?: string | undefined;
-  error?: string | null | undefined;
-}): boolean {
-  return (
-    status === "success" ||
-    status === "input_required" ||
-    (status === "cancelled" && error === QUESTION_ABANDONED)
-  );
+/** The run ended well, so the external calls it left unanswered are the caller's to answer. */
+export function handsOverCalls({ status }: { status?: string | undefined }): boolean {
+  return status === "success" || status === "input_required";
 }
 
 export interface RunCall {

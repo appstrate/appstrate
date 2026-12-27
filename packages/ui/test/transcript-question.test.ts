@@ -66,15 +66,14 @@ describe("a question as an entry", () => {
 
 describe("a question in a transcript", () => {
   const entries = parseTranscriptEntries([asking]);
-  const call = (progress: { running: boolean; handsOver?: boolean }) => {
-    const items = transcriptItems(entries, [], progress);
+  const call = (running: boolean) => {
+    const items = transcriptItems(entries, [], { running });
     return items.find((item) => item.kind === "tool");
   };
 
-  it("waits for the person once its run ended on it, and is cut short otherwise", () => {
-    expect(call({ running: false, handsOver: true })?.state).toBe("handed_over");
-    expect(call({ running: false })?.state).toBe("interrupted");
-    expect(call({ running: true })?.state).toBe("running");
+  it("is the person's once its run ended, however it did", () => {
+    expect(call(true)?.state).toBe("running");
+    expect(call(false)?.state).toBe("handed_over");
   });
 
   it("is a block of its own, never a step of an activity", () => {

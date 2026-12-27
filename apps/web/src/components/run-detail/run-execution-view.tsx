@@ -29,7 +29,6 @@ import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript"
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { openingAnswer, useGivenAnswerFacts } from "../../hooks/use-given-answer";
 import { useActionCalls } from "../../hooks/use-integration-usage";
-import type { JournalNarrowing } from "../../hooks/use-journal-narrowing";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import { useExchange } from "../../hooks/use-run-conversation";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
@@ -72,17 +71,15 @@ export function RunExecutionView({
   run,
   transcript,
   agentName,
-  answering = false,
   headerActions,
-  narrowing,
+  initialFilter,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
   agentName: string;
-  /** The reader came to answer the run's question. */
-  answering?: boolean;
   headerActions?: ReactNode;
-  narrowing: JournalNarrowing;
+  /** The filter its address asks for. */
+  initialFilter?: TranscriptFilter | undefined;
 }) {
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
@@ -94,7 +91,19 @@ export function RunExecutionView({
   const navigation = useNavigationType();
   // The entry whose detail the list itself opened: no reason to move the list.
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
-  const { query, setQuery, filters, setFilters, narrowed, reset } = narrowing;
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<string[]>(initialFilter ? [initialFilter] : []);
+  const narrowed = filters.length > 0 || query.trim().length > 0;
+  const reset = () => {
+    setQuery("");
+    setFilters([]);
+  };
+  // They act on one run: the next one of the exchange, which takes its place here, starts whole.
+  const [narrowedRun, setNarrowedRun] = useState(run.id);
+  if (narrowedRun !== run.id) {
+    setNarrowedRun(run.id);
+    reset();
+  }
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
@@ -208,7 +217,7 @@ export function RunExecutionView({
             run={run}
             exchange={exchange}
             next={next}
-            current={{ focusEntryId, itemActions, answering }}
+            current={{ focusEntryId, itemActions }}
             anchorEntryId={anchorEntryId}
             scroll={threadScroll}
             hidden={narrowed}

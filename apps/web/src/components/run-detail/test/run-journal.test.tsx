@@ -4,7 +4,6 @@
 
 import { describe, it, expect } from "bun:test";
 import { act, type ComponentProps, type ReactElement } from "react";
-import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
@@ -32,7 +31,6 @@ const { findElement } = await import("../../../test/testid-walker.tsx");
 const { DetailSheet } = await import("../../detail-sheet.tsx");
 const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
 const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
-const { useJournalNarrowing } = await import("../../../hooks/use-journal-narrowing.ts");
 const { RunActionDetail, RunExecutionView } = await import("../run-execution-view.tsx");
 
 await i18nReady;
@@ -88,15 +86,15 @@ function reading(over: Partial<TranscriptReading> = {}): TranscriptReading {
 }
 
 function journal(transcript: TranscriptReading, opts: { filter?: "errors" } = {}): string {
-  const Journal = () => (
+  return render(
     <RunExecutionView
       run={makeRun({ status: "failed" })}
       transcript={transcript}
       agentName="Rapport"
-      narrowing={useJournalNarrowing("run_1", opts.filter)}
-    />
+      initialFilter={opts.filter}
+    />,
+    { initialEntries: ["/o/acme/s/spc_a/runs/run_1"] },
   );
-  return render(<Journal />, { initialEntries: ["/o/acme/s/spc_a/runs/run_1"] });
 }
 
 /** The Journal of `run`, mounted over its transcript. */
@@ -364,15 +362,9 @@ describe("a run with external tools", () => {
     expect(page.said()).not.toContain(AWAITED);
   });
 
-  it("says a call its run did not hand over was interrupted, none a question abandoned since", async () => {
-    const labels = async (over: Partial<EnrichedRun>) => {
-      const page = await shownWith(over);
-      return page.names().concat(page.said()).join(" ");
-    };
-    expect(await labels({ status: "failed" })).toContain("Appel interrompu");
-    expect(await labels({ status: "cancelled", error: QUESTION_ABANDONED })).not.toContain(
-      "Appel interrompu",
-    );
+  it("says a call its run did not hand over was interrupted", async () => {
+    const page = await shownWith({ status: "failed" });
+    expect(page.names().concat(page.said()).join(" ")).toContain("Appel interrompu");
   });
 });
 
@@ -409,7 +401,6 @@ describe("the open line", () => {
         run: makeRun({ status: "success" }),
         transcript: reading({ entries: [...entries, ...actions], lastId: "7" }),
         agentName: "Rapport",
-        narrowing: useJournalNarrowing("run_1", undefined),
       });
       sheet = findElement<ComponentProps<typeof DetailSheet>>(
         tree,

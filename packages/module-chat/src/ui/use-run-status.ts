@@ -20,7 +20,6 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus, type RunCall } from "@appstrate/ui/transcript/run-call";
-import type { QuestionState } from "./chat-thread.ts";
 import { runFactsOf, type ChatRunFile, type RunUpdate } from "./run-events.ts";
 import { readRunsBelow, runReadsOf } from "./run-reads.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
@@ -62,7 +61,6 @@ function laterRun(held: RunUpdate | null | undefined, next: RunUpdate): RunUpdat
   return {
     id: next.id,
     status: next.status,
-    error: next.error ?? held?.error,
     packageId: next.packageId ?? held?.packageId,
     agentName: next.agentName ?? held?.agentName,
     duration: next.duration ?? held?.duration,
@@ -71,7 +69,6 @@ function laterRun(held: RunUpdate | null | undefined, next: RunUpdate): RunUpdat
     subRuns: next.subRuns === undefined ? held?.subRuns : next.subRuns,
     previousRunId: next.previousRunId === undefined ? held?.previousRunId : next.previousRunId,
     answered: next.answered ?? held?.answered,
-    answeredBy: next.answeredBy === undefined ? held?.answeredBy : next.answeredBy,
   };
 }
 
@@ -128,78 +125,18 @@ function runRowQuery(
 const factsById = (rows: readonly RunUpdate[]): ReadonlyMap<string, RunFacts> =>
   new Map(rows.map((row) => [row.id, runFactsOf(row)]));
 
-type RowReads = readonly UseQueryResult<RunUpdate | null>[];
-const rowsOf = (reads: RowReads) => reads.flatMap(({ data }) => (data ? [data] : []));
+const factsOfReads = (reads: UseQueryResult<RunUpdate | null>[]) =>
+  factsById(reads.flatMap(({ data }) => (data ? [data] : [])));
 
-/**
- * How far an agent's question is: what the path says of it, else the `rows` of the run that asked and
- * of those the conversation launched `since`. An answer given on another version of the conversation
- * is none here: the question is still to answer on this one.
- */
-function questionPhase(
-  { runId, since = [], phase }: QuestionState,
-  rows: readonly RunUpdate[],
-): QuestionState["phase"] {
-  if (phase !== "open") return phase;
-  const asked = rows.find(({ id }) => id === runId);
-  const answers = ({ id, previousRunId }: RunUpdate) =>
-    since.includes(id) && previousRunId === runId;
-  if (rows.some(answers) || (asked?.answeredBy && since.includes(asked.answeredBy))) {
-    return "answered";
-  }
-  return !asked || asked.status === "input_required" ? "open" : "closed";
-}
-
-const NO_QUESTIONS: readonly QuestionState[] = [];
-
-/**
- * The rows of the runs `calls` launched, by id, as {@link useRunStatus} reads them: no request. One
- * whose question is among `questions` was answered when its card says so.
- */
-export function useRunFacts(
-  calls: readonly RunCall[],
-  questions = NO_QUESTIONS,
-): ReadonlyMap<string, RunFacts> {
-  const transport = useChatTransport();
-  const client = useQueryClient();
-  const launched = calls.flatMap(({ runId, status }) => (runId ? [{ runId, status }] : []));
-  const since = questions.flatMap((question) => question.since ?? []);
-  const others = [...new Set(since)].filter((id) => !launched.some(({ runId }) => runId === id));
-  return useQueries({
-    queries: [...launched, ...others.map((runId) => ({ runId, status: undefined }))].map(
-      ({ runId, status }) => ({
-        ...runRowQuery(client, transport, runId, status),
-        enabled: false,
-      }),
-    ),
-    combine: useCallback(
-      (reads: RowReads) => {
-        const rows = rowsOf(reads);
-        const facts = new Map(factsById(rows));
-        for (const question of questions) {
-          const held = facts.get(question.runId);
-          const answered = questionPhase(question, rows) === "answered";
-          if (held) facts.set(question.runId, { ...held, answered });
-        }
-        return facts;
-      },
-      [questions],
-    ),
-  });
-}
-
-/** {@link questionPhase} by the rows {@link useRunStatus} keeps. */
-export function useQuestionPhase(
-  question: QuestionState | undefined,
-): QuestionState["phase"] | undefined {
+/** The rows of the runs `calls` launched, by id, as {@link useRunStatus} reads them: no request. */
+export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunFacts> {
   const transport = useChatTransport();
   const client = useQueryClient();
   return useQueries({
-    queries: (question ? [question.runId, ...(question.since ?? [])] : []).map((runId) => ({
-      ...runRowQuery(client, transport, runId, undefined),
-      enabled: false,
-    })),
-    combine: (reads) => question && questionPhase(question, rowsOf(reads)),
+    queries: calls.flatMap(({ runId, status }) =>
+      runId ? [{ ...runRowQuery(client, transport, runId, status), enabled: false }] : [],
+    ),
+    combine: factsOfReads,
   });
 }
 

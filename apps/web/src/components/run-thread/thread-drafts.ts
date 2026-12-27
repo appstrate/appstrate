@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createContext, useContext } from "react";
-import type { QuestionAnswer, QuestionReply } from "@appstrate/core/question";
-
-interface AnswerDraft {
-  drafts?: readonly QuestionAnswer[] | undefined;
-  /** What settles the question from here is on its way, or `taken`: a `reply`, or its abandon. */
-  sent?: { reply?: QuestionReply | undefined; taken: boolean } | undefined;
-}
+import type { QuestionAnswer } from "@appstrate/core/question";
 
 /** What the reader writes in a thread. */
 export interface ThreadDrafts {
   message: string;
   /** By the id of the run that asks. */
-  answers: Readonly<Record<string, AnswerDraft>>;
+  answers: Readonly<Record<string, readonly QuestionAnswer[]>>;
 }
 
 export const NO_THREAD_DRAFTS: ThreadDrafts = { message: "", answers: {} };
@@ -29,14 +23,11 @@ export function useMessageDraft() {
   return [message, write] as const;
 }
 
-const NONE: AnswerDraft = {};
+const NO_ANSWERS: readonly QuestionAnswer[] = [];
 
 export function useAnswerDraft(runId: string) {
   const [{ answers }, change] = useContext(ThreadDraftsContext);
-  const write = (next: (draft: AnswerDraft) => AnswerDraft) =>
-    change((drafts) => ({
-      ...drafts,
-      answers: { ...drafts.answers, [runId]: next(drafts.answers[runId] ?? NONE) },
-    }));
-  return [answers[runId] ?? NONE, write] as const;
+  const write = (next: readonly QuestionAnswer[]) =>
+    change((drafts) => ({ ...drafts, answers: { ...drafts.answers, [runId]: next } }));
+  return [answers[runId] ?? NO_ANSWERS, write] as const;
 }

@@ -4,7 +4,8 @@
  * A question to the person, in the reply that asks it: the form that answers it, then what was
  * answered, which another version of the answer can change. The assistant's own is answered by what is
  * typed in the composer too (`in_message`), changed as any message is. That of an agent it launched
- * stands under the agent's line, as the agent wrote it, for as long as its run waits.
+ * stands under the agent's line, as the agent wrote it, for as long as its run waits: the agent is
+ * answered once, so a reply it went on from is read, never changed.
  */
 
 import * as React from "react";
@@ -13,6 +14,7 @@ import { Spinner } from "@appstrate/ui/components/spinner";
 import { cn } from "@appstrate/ui/cn";
 import { QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
+import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import {
@@ -33,7 +35,6 @@ import { LoadingLine } from "./thinking-status.tsx";
 import { CARD_ACTION_BAR_CLASS, CARD_ACTION_ROW_CLASS } from "./touch-targets.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { useLatest } from "./use-latest.ts";
-import { useQuestionPhase } from "./use-run-status.ts";
 import { PlaceContext, turnAnchor } from "./version-place.ts";
 
 const draftsOf = (outcome: QuestionOutcome | undefined) =>
@@ -54,38 +55,40 @@ export function QuestionCard({ item }: { item: ToolCallItem }) {
   const questions = React.useMemo(() => askedQuestions(item.arguments), [item.arguments]);
   // Its questions are still being written.
   if (questions.length === 0) return item.state === "running" ? <LoadingLine /> : null;
-  return (
-    <Card
-      questions={questions}
-      runId={asking}
-      question={question ?? { count: questions.length, phase: "waiting" }}
-    />
-  );
+  return <Card questions={questions} runId={asking} question={question ?? { phase: "waiting" }} />;
 }
 
-/** The `questions` the agent's run `runId` ends on for the person; `agent` names who asks. */
+/** The `questions` the agent's run `runId` ends on for the person. */
 export function AgentQuestionCard({
   runId,
   questions,
   agent,
+  facts,
 }: {
   runId: string;
   questions: readonly AskedQuestion[];
+  /** Who asks. */
   agent: string;
+  /** The run's row, once read. */
+  facts: RunFacts | undefined;
 }) {
   const question = useAuiState((s) => {
     const source = chatSourceOf(s.message);
     return source?.role === "assistant" ? questionIn(source, runId) : undefined;
   });
-  // It may be answered or abandoned otherwise than on this card.
-  const phase = useQuestionPhase(question);
-  if (!question || !phase) return null;
+  if (!question) return null;
+  const answered = facts?.answered === true;
+  const settled = answered || (facts !== undefined && facts.status !== "input_required");
+  let { phase } = question;
+  // Without a reply on this card, the row alone says what became of it.
+  if (settled && phase === "open") phase = answered ? "answered" : "closed";
   return (
     <Card
       questions={questions}
       runId={runId}
-      question={phase === question.phase ? question : { ...question, phase }}
+      question={{ ...question, phase }}
       agent={agent}
+      settled={settled}
     />
   );
 }
@@ -95,6 +98,7 @@ function Card({
   runId,
   question,
   agent,
+  settled = false,
 }: {
   questions: readonly AskedQuestion[];
   /** The run that asks; `null` until its message is stored. */
@@ -102,6 +106,8 @@ function Card({
   question: Omit<QuestionState, "runId">;
   /** The agent that asks; the assistant does without. */
   agent?: string;
+  /** That agent went on, or was abandoned: the server refuses any other reply. */
+  settled?: boolean;
 }) {
   const { t } = useChatHost();
   const canWrite = useConversationTurnCan()("chat:write");
@@ -109,7 +115,8 @@ function Card({
   const card = React.useRef<HTMLElement>(null);
   const change = useFocusWhenDrawn<HTMLButtonElement>();
   const [drafts, setDrafts] = React.useState<readonly QuestionAnswer[]>([]);
-  const { phase, outcome, answeredBy, refused } = question;
+  const { phase, outcome, answeredBy } = question;
+  const refused = settled ? undefined : question.refused;
 
   // The answer being changed.
   const [changing, setChanging] = React.useState<string | null>(null);
@@ -126,6 +133,11 @@ function Card({
     setSeen({ phase, answeredBy, sent: sending ?? seen.sent, elsewhere });
     // Another answer took the place of the one being changed.
     if (answeredBy !== undefined && answeredBy !== changing) setChanging(null);
+  }
+  // The agent went on from it meanwhile.
+  if (settled && changing !== null) {
+    setSeen((held) => ({ ...held, elsewhere: true }));
+    setChanging(null);
   }
 
   const give = (said: QuestionReply) => {
@@ -187,6 +199,7 @@ function Card({
           {phase === "answered" && answeredBy !== undefined && changing === null && (
             <OwnMessageActions
               turnId={answeredBy}
+              final={settled}
               rowClassName={CARD_ACTION_ROW_CLASS}
               className={CARD_ACTION_BAR_CLASS}
               editLabel={t("question.change")}
@@ -236,7 +249,7 @@ function Card({
         role="status"
         className={phase === "sending" ? "sr-only" : "text-muted-foreground empty:hidden"}
       >
-        {filling ? null : statusOf(question, agent !== undefined, elsewhere, t)}
+        {filling ? null : statusOf(question, agent !== undefined, elsewhere && !settled, t)}
       </p>
       {refused && (
         // The form sends again itself, with what it now holds.
@@ -250,7 +263,7 @@ function Card({
 }
 
 function statusOf(
-  { phase, outcome, count }: Omit<QuestionState, "runId">,
+  { phase, outcome }: Omit<QuestionState, "runId">,
   ofAgent: boolean,
   elsewhere: boolean,
   t: ChatTranslate,
@@ -261,7 +274,7 @@ function statusOf(
   if (phase === "answered" && !outcome)
     return t(ofAgent ? "question.inConversation" : "common:apiError.run_already_answered");
   if (phase !== "answered" || !outcome) return null;
-  if ("in_message" in outcome) return t("question.inMessage");
-  const said = "skipped" in outcome ? t("question.skipped", { count }) : null;
+  if ("in_message" in outcome) return t("transcript.question.inMessage");
+  const said = "skipped" in outcome ? t("transcript.question.skipped") : null;
   return elsewhere ? [said, t("question.elsewhere")].filter(Boolean).join(" ") : said;
 }

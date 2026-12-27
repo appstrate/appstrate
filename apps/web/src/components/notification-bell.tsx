@@ -128,7 +128,7 @@ export function NotificationBell({ className }: { className?: string }) {
     isError,
     isPlaceholderData,
   } = useNotifications({ unread: filter === "unread", enabled: open });
-  const markAllRead = useMarkAllRead(notifications ?? []);
+  const markAllRead = useMarkAllRead();
   const unread = count ?? 0;
 
   const triggerButton = (

@@ -12,7 +12,6 @@ import { toast } from "sonner";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
-import { ApiError, isTransientError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -305,7 +304,10 @@ export function useImportFromGithub() {
   });
 }
 
-/** Cancels a run, in `spaceId` when it is not the working space's (a conversation's run). */
+/**
+ * Cancels a run, or abandons the question it ended on, in `spaceId` when it is not the working space's
+ * (a conversation's run). A refusal reads the run again too: something else may have ended it.
+ */
 export function useCancelRun() {
   const qc = useQueryClient();
   return useMutation({
@@ -315,7 +317,7 @@ export function useCancelRun() {
       });
       return data!;
     },
-    onSuccess: () => void refreshRuns(qc),
+    onSettled: () => refreshRuns(qc),
   });
 }
 
@@ -352,99 +354,40 @@ function useOpenNextRun() {
   };
 }
 
-/**
- * Where what settles a question stands: on its way, taken (though the page may not have read it yet),
- * or refused. Of one that failed without a refusal, only the run read again tells: it is still on its
- * way. Told even once the question has left the screen.
- */
-export type SettleState = "sending" | "taken" | "refused";
-type OnSettle<Sent> = { onSettle: (state: SettleState, sent: Sent) => void };
-
-/** `settle` a question, then what follows from it on the page it was sent from (`sentFrom`, its path). */
-function useSettleQuestion<Sent, Settled>({
-  onSettle,
-  settle,
-  then,
-  meta,
-}: OnSettle<Sent> & {
-  settle: (sent: Sent) => Promise<Settled>;
-  then: (settled: Settled, sentFrom: string) => Promise<unknown>;
-  meta?: MutationMeta;
-}) {
-  const qc = useQueryClient();
-  return useMutation({
-    meta,
-    mutationFn: settle,
-    onMutate: (sent) => {
-      onSettle("sending", sent);
-      return window.location.pathname;
-    },
-    onSuccess: (settled, sent, sentFrom) => {
-      onSettle("taken", sent);
-      // Stale, not refetched: the change feed moves the list on screen.
-      void qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
-      return then(settled, sentFrom);
-    },
-    onError: (err, sent) => {
-      const uncertain = isTransientError(err);
-      if (!uncertain) onSettle("refused", sent);
-      // Settled first elsewhere, or perhaps by this: the page reads how.
-      if (uncertain || (err instanceof ApiError && SETTLED_CODES.has(err.code))) {
-        void refreshRuns(qc);
-      }
-    },
-  });
-}
-const SETTLED_CODES: ReadonlySet<string> = new Set([
-  "run_already_answered",
-  "run_not_awaiting_answer",
-]);
-
-export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle<QuestionReply>) {
+/** Answers the question `run` asks, then opens the run the answer launched. */
+export function useAnswerRun(run: ExchangeRun) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
-  const { mutateAsync, error } = useSettleQuestion({
-    onSettle,
-    // Said where the question is.
-    meta: { errorHandledByCaller: true },
-    settle: async (reply: QuestionReply) => {
+  const { mutateAsync, error } = useMutation({
+    mutationFn: async (reply: QuestionReply) => {
       const { data } = await client.POST("/api/runs/{id}/answer", {
         params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
         body: reply,
       });
       return data!;
     },
-    then: (launched, sentFrom) => {
+    onMutate: () => window.location.pathname,
+    onSuccess: (launched, _reply, sentFrom) => {
       if (run.packageId) {
         toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
       }
+      // Stale, not refetched: the change feed moves the list on screen.
+      void qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
       return Promise.all([
         open(launched, sentFrom),
         qc.invalidateQueries({ queryKey: runKeys.detail(orgId, run.spaceId, run.id) }),
       ]);
     },
+    // Settled first elsewhere, or by this answer when its response was lost: the page reads how.
+    onError: () => void refreshRuns(qc),
   });
   const launcher = useLauncher<QuestionReply>(
     (reply) => mutateAsync(reply),
     (reply) => reply,
   );
   return { ...launcher, error };
-}
-
-export function useAbandonRun({ onSettle }: OnSettle<ExchangeRun>) {
-  const qc = useQueryClient();
-  return useSettleQuestion({
-    onSettle,
-    settle: async (run: ExchangeRun) => {
-      const { data } = await client.POST("/api/runs/{id}/abandon", {
-        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
-      });
-      return data!;
-    },
-    then: () => refreshRuns(qc),
-  });
 }
 
 /** Goes on with the exchange `run` ends by a message in `field`, at the version `run` executed. */

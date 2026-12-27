@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLayoutEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { ArrowDownRight } from "lucide-react";
@@ -53,10 +53,6 @@ export function RunThread({
 
   const goes = !isTerminalRunStatus(run.status);
   const waits = run.status === "input_required" && !run.answered;
-  const { answering } = current;
-  useLayoutEffect(() => {
-    if (answering) scroll.toQuestion(run.id);
-  }, [answering, scroll, run.id]);
 
   const { runs, loading, failure } = exchange;
   // What it continues is missing from a list that was read, never for want of one.

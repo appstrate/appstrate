@@ -4,7 +4,6 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -14,7 +13,6 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
-const { useJournalNarrowing } = await import("../../../hooks/use-journal-narrowing.ts");
 const { RunExecutionView } = await import("../run-execution-view.tsx");
 const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
 const { useLaunchedRunFacts } = await import("../../../hooks/use-run-in-tree.ts");
@@ -113,7 +111,7 @@ describe("a child's line in the Journal", () => {
     entries: PublicTranscriptEntry[] = cancelled,
     over: Partial<EnrichedRun> = { sub_runs: makeSubRuns() },
   ) => {
-    const Journal = () => (
+    return inAtelier(
       <RunExecutionView
         run={published({ id: "run_p", status: "success", ...over })}
         transcript={
@@ -127,10 +125,10 @@ describe("a child's line in the Journal", () => {
         }
         agentName="reporter"
         // What the thread draws is read as it comes on screen; these lines are drawn at once.
-        narrowing={useJournalNarrowing("run_p", "tools")}
-      />
-    );
-    return inAtelier(<Journal />, queryClient)
+        initialFilter="tools"
+      />,
+      queryClient,
+    )
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ");
   };
@@ -180,26 +178,18 @@ describe("a child's line in the Journal", () => {
     const deep = { root_run_id: "run_p", status: "success", duration: 72_000 } as const;
     queryClient.setQueryData(treeKey, [
       child({ ...deep, id: "run_c", origin_run_id: "run_p" }),
-      child({
-        ...deep,
-        id: "run_d",
-        origin_run_id: "run_c",
-        agent_name: "Fiche",
-        error: QUESTION_ABANDONED,
-      }),
+      child({ ...deep, id: "run_d", origin_run_id: "run_c", agent_name: "Fiche" }),
     ]);
     const facts: unknown[] = [];
     function Probe() {
       const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
-      for (const [id, { name, error }] of useLaunchedRunFacts(run, cancelled)) {
-        facts.push([id, name, error]);
-      }
+      for (const [id, { name }] of useLaunchedRunFacts(run, cancelled)) facts.push([id, name]);
       return null;
     }
     inAtelier(<Probe />, queryClient);
     expect(facts).toEqual([
-      ["run_c", "reporter", null],
-      ["run_d", "Fiche", QUESTION_ABANDONED],
+      ["run_c", "reporter"],
+      ["run_d", "Fiche"],
     ]);
   });
 

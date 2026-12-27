@@ -39,14 +39,9 @@ const OPENING_ENTRIES = 5;
 
 /**
  * What the question of `run` was answered, and who gave it, off the run that opens on it: `next`, whose
- * transcript is read as it is drawn, else the one the run names, whose first entries say it. `sent`:
- * the answer given from here, for which nothing is read.
+ * transcript is read as it is drawn, else the one the run names, whose first entries say it.
  */
-export function useAnswerOf(
-  run: EnrichedRun,
-  next: MessageRun | undefined,
-  sent: QuestionOutcome | undefined,
-) {
+export function useAnswerOf(run: EnrichedRun, next: MessageRun | undefined) {
   const { t } = useTranslation("agents");
   const runId = next?.id ?? run.answered_by_run_id;
   const { spaceId } = run;
@@ -62,7 +57,7 @@ export function useAnswerOf(
         header: scopeHeader({ spaceId }),
       },
     },
-    { enabled: !next && !sent && runId !== null },
+    { enabled: !next && runId !== null },
   );
   const entries = next ? drawn.entries : opening.data?.data;
   const outcome = useMemo(
@@ -70,9 +65,9 @@ export function useAnswerOf(
     [entries],
   );
   // By a run its reader is not told of: only the chat answers the assistant.
-  const untold = run.answered && !runId && !sent;
+  const untold = run.answered && !runId;
   return {
-    outcome: outcome ?? sent,
+    outcome,
     by: untold
       ? t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable")
       : answering && answeredBy(answering, t),

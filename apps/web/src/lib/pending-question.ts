@@ -9,8 +9,7 @@ type AskingRun = Pick<EnrichedRun, "status" | "answered" | "question" | "can_rep
  * assistant, whose questions the chat answers; open the `conversation` that launched it for them,
  * which answers it. Else they are told why nobody may, or whom it waits for (`others`).
  */
-export type PendingQuestion =
-  "answer" | "reply" | "conversation" | "purged" | "nobody" | "unable" | "others";
+export type PendingQuestion = "answer" | "reply" | "conversation" | "purged" | "nobody" | "others";
 
 /** {@link PendingQuestion}; `null` for a run that waits for no answer, or whose detail is not read. */
 export function pendingQuestion(
@@ -26,5 +25,5 @@ export function pendingQuestion(
   if (asked === null) return can_abandon ? "purged" : "others";
   if (can_answer) return "answer";
   // Awaited, but what the run executed is not theirs to launch, or is gone.
-  return can_abandon ? "unable" : "others";
+  return can_abandon ? "nobody" : "others";
 }

@@ -157,7 +157,6 @@ export function NestedRunBlock({
     spaceId,
     read: opened,
     status,
-    error: facts?.error,
     goes,
     onFilesPublished: slot?.onFilesPublished,
   });

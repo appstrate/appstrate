@@ -26,7 +26,7 @@ import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { runReadAccess, useRunsBelow, useRunStatus } from "./use-run-status.ts";
-import { extractRunFiles, mergeRunFiles, shownQuestionOf, type ChatRunFile } from "./run-events.ts";
+import { extractRunFiles, mergeRunFiles, shownRunOf, type ChatRunFile } from "./run-events.ts";
 import { AgentQuestionCard } from "./question-card.tsx";
 import { FileAttachment } from "./file-attachment.tsx";
 import { AgentGlyph } from "./agent-glyph.tsx";
@@ -99,7 +99,7 @@ export function ChatRunBlock({
   const result = item.response?.response;
   // Stable per result: the file union below memoizes on it.
   const initialFiles = React.useMemo(() => extractRunFiles(result), [result]);
-  const asked = shownQuestionOf(result);
+  const { question } = shownRunOf(result);
   const label = runCallLabel(item.arguments, call.packageId);
   const host = React.useContext(NestedRunHostContext);
   const facts = runId ? host?.runs?.get(runId) : undefined;
@@ -162,7 +162,7 @@ export function ChatRunBlock({
             ) : (
               fileChips
             )}
-            {asked && <AgentQuestionCard {...asked} agent={title} />}
+            {question && <AgentQuestionCard {...question} agent={title} facts={facts} />}
           </>
         ),
         around: runId

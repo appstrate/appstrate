@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { RunUpdate } from "../src/ui/run-events.ts";
 import {
   ChatTransportProvider,
@@ -12,7 +11,6 @@ import {
   type RunFollower,
 } from "../src/ui/runtime-context.ts";
 import {
-  useQuestionPhase,
   useRunFacts,
   useRunsBelow,
   useRunStatus,
@@ -25,7 +23,7 @@ const container = installPlainDocument();
 
 const RUN = "run_1";
 const FIELDS =
-  "fields=id%2Cstatus%2Cerror%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered%2Canswered_by_run_id&limit=100";
+  "fields=id%2Cstatus%2CpackageId%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs%2Cprevious_response_id%2Canswered&limit=100";
 const rowsPath = (...ids: string[]) => `/api/orgs/org_1/runs?id=${ids.join("%2C")}&${FIELDS}`;
 const filesPath = (...ids: string[]) =>
   `/api/orgs/org_1/files?runId=${ids.join("%2C")}&purpose=agent_output&limit=100`;
@@ -609,110 +607,61 @@ describe("what a run's line says of it, kept up to date", () => {
   });
 });
 
-describe("useQuestionPhase", () => {
+describe("the row of a run that asked", () => {
   const NEXT = "run_2";
-  const QUESTION = { runId: RUN, since: [NEXT], count: 1, phase: "open" as const };
-  const QUESTIONS = [QUESTION];
-  const CALLS = [{ runId: RUN, launchFailed: false }];
 
-  /** What the card of {@link RUN}'s question reads, beside the lines of both runs. */
-  async function card(
-    asked: Record<string, unknown>,
-    next: Record<string, unknown>,
-    lines = [RUN, NEXT],
-  ) {
-    const { transport, stream, calls } = fakeTransport({
-      [rowsPath(RUN, NEXT)]: () =>
-        page([
-          { id: RUN, ...asked },
-          { id: NEXT, ...next },
-        ]),
-      [ROW]: () => ({ id: RUN, ...asked }),
-      [rowsPath(NEXT)]: () => page([{ id: NEXT, ...next }]),
+  /** The lines of `runIds` over one cache, each run's row read from `rows`. */
+  async function lines(rows: Record<string, Record<string, unknown>>, ...runIds: string[]) {
+    const { transport, stream } = fakeTransport({
+      [ROW]: () => ({ id: RUN, ...rows[RUN] }),
+      [rowsPath(NEXT)]: () => page([{ id: NEXT, ...rows[NEXT] }]),
     });
-    let said: string | undefined;
-    let facts: RunFacts | undefined;
+    let facts: ReadonlyMap<string, RunFacts> = new Map();
     const Line = ({ runId }: { runId: string }) => {
       useRunStatus(runId, undefined, undefined, { runs: true, files: false });
       return null;
     };
-    const Card = () => {
-      said = useQuestionPhase(QUESTION);
-      facts = useRunFacts(CALLS, QUESTIONS).get(RUN);
+    const Reply = () => {
+      facts = useRunFacts([{ runId: RUN, launchFailed: false }]);
       return null;
     };
     mounted = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const root = createRoot(container());
-    const show = async (runIds: string[]) => {
-      const drawn = runIds.map((runId) => createElement(Line, { key: runId, runId }));
+    const show = async (...shown: string[]) => {
+      const drawn = shown.map((runId) => createElement(Line, { key: runId, runId }));
       act(() =>
         root.render(
           createElement(
             QueryClientProvider,
             { client: mounted },
-            createElement(ChatTransportProvider, { value: transport }, createElement(Card), drawn),
+            createElement(ChatTransportProvider, { value: transport }, createElement(Reply), drawn),
           ),
         ),
       );
       await settle();
     };
-    await show(lines);
-    return {
-      said: () => said,
-      facts: () => facts,
-      show,
-      stream,
-      calls,
-      unmount: () => act(() => root.unmount()),
-    };
+    await show(...runIds);
+    return { facts: () => facts.get(RUN), show, stream, unmount: () => act(() => root.unmount()) };
   }
 
-  it("is answered by a run launched since that continues the one that asked, and by no other", async () => {
-    const asked = { status: "input_required" };
-    const answered = await card(asked, { status: "running", previous_response_id: RUN });
-    expect(answered.said()).toBe("answered");
-    // The rows its lines read are enough.
-    expect(answered.calls).toEqual([rowsPath(RUN, NEXT)]);
-    answered.unmount();
-    const other = await card(asked, { status: "success", previous_response_id: "run_0" });
-    expect(other.said()).toBe("open");
-    other.unmount();
-  });
-
-  it("has the line of the run that asked say it was answered, once the answering run is read", async () => {
+  it("says it was answered once the run that answered it is read", async () => {
     const asked: Record<string, unknown> = { status: "input_required", answered: false };
     const next = { status: "running", previous_response_id: RUN };
-    const { facts, show, unmount } = await card(asked, next, [RUN]);
+    const { facts, show, unmount } = await lines({ [RUN]: asked, [NEXT]: next }, RUN);
     expect(facts()).toMatchObject({ status: "input_required", answered: false });
     asked.answered = true;
-    await show([RUN, NEXT]);
+    await show(RUN, NEXT);
     expect(facts()).toMatchObject({ status: "input_required", answered: true });
     unmount();
   });
 
-  it("is answered by such a run though no line reads it", async () => {
-    const asked = { status: "input_required", answered: true, answered_by_run_id: NEXT };
-    const read = await card(asked, {}, [RUN]);
-    expect(read.said()).toBe("answered");
-    expect(read.facts()).toMatchObject({ answered: true });
-    read.unmount();
-    // On another version of the conversation, it is still to answer here.
-    const elsewhere = await card({ ...asked, answered_by_run_id: "run_9" }, {}, [RUN]);
-    expect(elsewhere.said()).toBe("open");
-    expect(elsewhere.facts()).toMatchObject({ status: "input_required", answered: false });
-    elsewhere.unmount();
-  });
-
-  it("is closed as soon as the run is abandoned", async () => {
-    const asked: Record<string, unknown> = { status: "input_required" };
-    const { said, facts, stream, unmount } = await card(asked, { status: "success" });
-    expect(said()).toBe("open");
+  it("is followed until it is abandoned", async () => {
+    const asked: Record<string, unknown> = { status: "input_required", answered: false };
+    const { facts, stream, unmount } = await lines({ [RUN]: asked }, RUN);
     asked.status = "cancelled";
-    asked.error = QUESTION_ABANDONED;
     stream.update({ id: RUN, status: "cancelled" });
     await settle();
-    expect(said()).toBe("closed");
-    expect(facts()).toMatchObject({ status: "cancelled", error: QUESTION_ABANDONED });
+    expect(facts()).toMatchObject({ status: "cancelled" });
     unmount();
   });
 });

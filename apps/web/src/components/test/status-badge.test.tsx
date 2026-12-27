@@ -32,12 +32,12 @@ describe("RunStatusBadge", () => {
     expect(html).not.toMatch(/text-(warning|success|destructive)/);
   });
 
-  it("gives every status a glyph of its own, and one to a status it does not know", () => {
+  it("gives every status a glyph of its own", () => {
     const glyph = (status: string) => {
       const [svg] = render(<RunStatusIcon status={status} />).match(/<svg.*<\/svg>/s) ?? [];
       return svg;
     };
-    const ended = [...terminalRunStatusValues, "answered", "later"].map(glyph);
+    const ended = [...terminalRunStatusValues, "answered"].map(glyph);
     expect(ended).not.toContain(undefined);
     expect(new Set(ended).size).toBe(ended.length);
   });

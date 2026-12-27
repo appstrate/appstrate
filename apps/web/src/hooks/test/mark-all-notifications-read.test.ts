@@ -18,7 +18,7 @@ describe("useMarkAllRead", () => {
     const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
     const box: { mutation?: ReturnType<typeof useMarkAllRead> } = {};
     function Probe() {
-      box.mutation = useMarkAllRead([]);
+      box.mutation = useMarkAllRead();
       return null;
     }
     try {
@@ -50,7 +50,7 @@ describe("useMarkAllRead", () => {
     const unavailable = (queryClient: ReturnType<typeof memberSpaceClient>) => {
       let said: boolean | undefined;
       function Probe() {
-        said = useMarkAllRead([]).unavailable;
+        said = useMarkAllRead().unavailable;
         return null;
       }
       renderInSpace(createElement(Probe), { spanning: true, queryClient });

@@ -52,10 +52,7 @@ export function QuestionAnswers({
   );
 }
 
-/**
- * What was answered to an agent, for whoever reads it: the questions when they are known, and the
- * reply. Without them, several answers are numbered as they were.
- */
+/** What was answered to an agent, for whoever reads it, under its questions when they are known. */
 export function GivenAnswer({
   questions,
   outcome,
@@ -64,29 +61,16 @@ export function GivenAnswer({
   outcome: QuestionOutcome;
 }) {
   const { t } = useTranscriptText();
-  if (!("answers" in outcome)) {
-    const skipped = "skipped" in outcome;
-    return (
-      <div className="flex min-w-0 flex-col gap-2">
-        {questions?.map(({ question }, index) => (
-          <p key={index} className="text-muted-foreground break-words">
-            {question}
-          </p>
-        ))}
-        <p>{t(skipped ? "transcript.question.skipped" : "transcript.question.inMessage")}</p>
-      </div>
-    );
-  }
-  if (questions?.length) return <QuestionAnswers questions={questions} outcome={outcome} />;
-  const { answers } = outcome;
-  if (answers.length === 1) return <AnswerLines answer={answers[0]!} />;
+  const answers = "answers" in outcome ? outcome.answers : null;
   return (
-    <ol className="flex list-decimal flex-col gap-2 pl-5">
-      {answers.map((answer, index) => (
-        <li key={index}>
-          <AnswerLines answer={answer} />
-        </li>
-      ))}
-    </ol>
+    <div className="flex min-w-0 flex-col gap-2">
+      {questions?.length ? (
+        <QuestionAnswers questions={questions} outcome={outcome} />
+      ) : (
+        answers?.map((answer, index) => <AnswerLines key={index} answer={answer} />)
+      )}
+      {"skipped" in outcome && <p>{t("transcript.question.skipped")}</p>}
+      {"in_message" in outcome && <p>{t("transcript.question.inMessage")}</p>}
+    </div>
   );
 }

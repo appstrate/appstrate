@@ -22,7 +22,7 @@ export function RunChatLink({
     <RunLine
       href={chat(run.message_session_id, "all")}
       icon={MessageSquare}
-      label={t("run.question.openConversation")}
+      label={t("run.openConversation")}
       subject={name}
       className={
         name &&

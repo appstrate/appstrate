@@ -21,7 +21,6 @@ export function useRunWork({
   spaceId,
   read,
   status,
-  error,
   goes,
   whole = false,
   onFilesPublished,
@@ -32,8 +31,6 @@ export function useRunWork({
   read: boolean;
   /** What is known of the run's status; `undefined` when nothing is. */
   status: string | undefined;
-  /** What it ended on, as far as it is known. */
-  error?: string | null | undefined;
   /** Something says the run goes; its own transcript's end stops it, whatever that says. */
   goes: boolean;
   /** With its system instructions and its user-role messages, which are its own page's. */
@@ -46,7 +43,7 @@ export function useRunWork({
   const alreadyOpen = runId !== null && ancestors.includes(runId);
   const [open, setOpen] = React.useState<Record<string, boolean>>({});
   const over = isTerminalRunStatus(status);
-  const handsOver = handsOverCalls({ status, error });
+  const handsOver = handsOverCalls({ status });
   const reading = useRunTranscript(read && !alreadyOpen && host && spaceId ? runId : null, {
     orgId: host?.orgId ?? "",
     spaceId: spaceId ?? "",

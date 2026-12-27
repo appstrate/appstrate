@@ -47,13 +47,13 @@ export function MeNotificationsPage() {
   const groups = list.values("kind", GROUP_KEYS);
   const unread = list.values("read", READ_STATES).length > 0;
   const { data: unreadCount } = useUnreadCount();
+  const markAllRead = useMarkAllRead();
   const query = useNotificationHistory({
     types: groups.length > 0 ? groups.flatMap((group) => [...GROUPS[group].types]) : undefined,
     unread,
   });
   const { data, isPending, error } = query;
   const notifications = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data]);
-  const markAllRead = useMarkAllRead(notifications);
 
   const filters: FilterSpec[] = [
     {

@@ -9,8 +9,6 @@ import type { RunTranscriptPageReader } from "./run-transcript.ts";
 /** What a run's row says of it: its line reads the same whichever transcript it is in. */
 export interface RunFacts {
   status: RunStatus;
-  /** What it ended on, when it did not end well. */
-  error?: string | null | undefined;
   name: string | null;
   /** In ms. */
   duration: number | null;

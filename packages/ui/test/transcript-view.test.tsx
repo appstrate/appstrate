@@ -146,10 +146,8 @@ describe("TranscriptBlocks", () => {
       return render({ blocks: transcriptBlocks(items, { fold: true }), open: { "1": true } });
     };
     const answered = view({ answers: [{ choices: ["Mois"] }] });
-    expect(answered).toContain("transcript.question.answerTo");
     expect(answered).toContain("Quelle période ?");
     expect(answered).toContain("Mois");
-    expect(answered).not.toContain("question.skipped");
     expect(view({ skipped: true })).toContain("transcript.question.skipped");
   });
 

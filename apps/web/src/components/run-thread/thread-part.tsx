@@ -53,8 +53,6 @@ export interface CurrentPart {
   /** The entry the address names. */
   focusEntryId: string | null;
   itemActions: (item: TranscriptItem) => ReactNode;
-  /** The reader came to answer its question. */
-  answering: boolean;
 }
 
 /** Goes to the branch the run `to` opens; `from` and `at`: the elements holding the switch, before and after. */
@@ -93,7 +91,7 @@ export function ThreadPart({
   following: readonly MessageRun[] | undefined;
   onChoose: ChooseVersion;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "chat"]);
   const { message: row, gap } = turn;
   const ref = useRef<HTMLElement>(null);
   const scroller = useContext(TranscriptScrollContext)?.element ?? null;
@@ -108,7 +106,6 @@ export function ThreadPart({
     spaceId: row.spaceId,
     read: near,
     status: run.status,
-    error: run.error,
     goes: !isTerminalRunStatus(run.status),
     whole: !!current,
   });
@@ -149,9 +146,9 @@ export function ThreadPart({
         ids={choices.map(({ id }) => id)}
         shown={message.id}
         labels={{
-          previous: t("run.thread.previousBranch"),
-          next: t("run.thread.nextBranch"),
-          position: (at, total) => t("run.thread.branchPosition", { at, total }),
+          previous: t("chat:version.previous"),
+          next: t("chat:version.next"),
+          position: (at, total) => t("chat:version.position", { at, total }),
         }}
         onShow={(id, step) => onChoose(id, step, { from: held(message.id), at: held(id) })}
       />
@@ -165,7 +162,6 @@ export function ThreadPart({
       questions={read?.question?.asked?.questions ?? askedQuestions(call?.arguments)}
       next={answered?.message}
       versions={answered && versions(answered, () => threadQuestionId(row.id))}
-      takesFocus={!!current?.answering}
     />
   );
   // The agent's words and its settled activities start on the column's edge, as in the chat.

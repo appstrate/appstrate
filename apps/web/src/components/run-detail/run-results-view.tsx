@@ -131,7 +131,6 @@ export function RunResultsContent({
   const { hasStructuredOutput, hasFinalMessage, shouldRenderDocuments, hasProduction, isPartial } =
     classifyRunResults({
       status: run.status,
-      error: run.error,
       output,
       finalMessage,
       expectedDocumentCount: run.file_counts.output,

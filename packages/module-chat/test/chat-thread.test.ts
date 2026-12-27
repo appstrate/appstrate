@@ -348,7 +348,7 @@ describe("a question asked by a run that is no message", () => {
     messages.flatMap((message) => (message.role === "assistant" ? (message.question ?? []) : []));
 
   it("waits for its answer", () => {
-    expect(questions(threadOf(asking))).toEqual([{ runId: "run_1", count: 1, phase: "open" }]);
+    expect(questions(threadOf(asking))).toEqual([{ runId: "run_1", phase: "open" }]);
     const notice = inTurn(
       "run_notice_1",
       turnEndEntry("3", {
@@ -440,20 +440,11 @@ describe("a question of an agent the assistant launched", () => {
       message.role === "assistant" ? (message.agentQuestions ?? []) : [],
     );
 
-  it("waits on the message that shows it, with the runs launched since", () => {
-    const later = inTurn(
-      "trn_b",
-      userEntry("6", "et ?"),
-      stepEntry("7", "run_launched", {
-        tool_call_id: "c2",
-        runId: "run_2",
-        spaceId: "s",
-        packageId: "@a/b",
-      }),
-    );
-    const open = { runId: "run_1", count: 1, phase: "open" as const };
-    expect(asksOf(threadOf(asking()))).toEqual([{ ...open, since: [] }]);
-    expect(asksOf(threadOf([...asking(), ...later]))).toEqual([{ ...open, since: ["run_2"] }]);
+  it("waits on the message that shows it, past those that follow", () => {
+    const later = inTurn("trn_b", userEntry("6", "et ?"));
+    const open = [{ runId: "run_1", phase: "open" as const }];
+    expect(asksOf(threadOf(asking()))).toEqual(open);
+    expect(asksOf(threadOf([...asking(), ...later]))).toEqual(open);
   });
 
   it("put to the assistant, is none of the person's", () => {

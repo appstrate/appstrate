@@ -222,14 +222,7 @@ describe("GivenAnswer", () => {
       "Which name?transcript.question.skipped",
     );
     expect(text({ outcome: { in_message: true } })).toBe("transcript.question.inMessage");
-  });
-
-  it("numbers several answers whose questions are not known, never a single one", () => {
-    const items = (answers: QuestionAnswer[]) =>
-      elementsOf(draw(<GivenAnswer outcome={{ answers }} />))
-        .filter(({ tagName }) => tagName === "LI")
-        .map(({ textContent }) => textContent);
-    expect(items([{ text: "a" }, {}])).toEqual(["a", "question.noAnswer"]);
-    expect(items([{ text: "a" }])).toEqual([]);
+    // The run that asked is not always known.
+    expect(text({ outcome: answers })).toBe("PDFx.pdf");
   });
 });

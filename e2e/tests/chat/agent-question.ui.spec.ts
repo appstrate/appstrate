@@ -17,10 +17,20 @@ const asking = (...questions: unknown[]) => [
   turnEnd(4),
 ];
 
-test("one click replies to it, the reply is changed and read again after a reload", async ({
+test("one click replies to it, and the reply can be changed until the agent goes on from it", async ({
   authedPage: page,
   openChat,
 }) => {
+  let answered = false;
+  await page.route("**/api/orgs/*/runs?id=*", (route) =>
+    route.fulfill({
+      json: {
+        object: "list",
+        hasMore: false,
+        data: [{ id: "run_asks", status: "input_required", answered }],
+      },
+    }),
+  );
   const chat = await openChat(asking(PERIOD));
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAccessibleName("@acme/facturier vous pose une question");
@@ -49,13 +59,14 @@ test("one click replies to it, the reply is changed and read again after a reloa
     answer: { runId: "run_asks", answers: [{ choices: ["Par trimestre"] }] },
   });
   await expect(card.getByText("2 / 2")).toBeVisible();
+
+  answered = true;
+  await page.reload();
   await card.getByRole("button", { name: "Version précédente" }).click();
   await expect(card.getByText("1 / 2")).toBeVisible();
   await expect(card).toContainText("Par mois");
-  await card.getByRole("button", { name: "Relancer", exact: true }).click();
-  await expect.poll(() => chat.sends.length).toBe(3);
-  expect(chat.sends[2]).not.toHaveProperty("answer");
-  await expect(card.getByText("3 / 3")).toBeVisible();
+  for (const name of ["Changer la réponse", "Relancer"])
+    await expect(card.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
 test("the keyboard fills several questions, on a phone, in the dark, and nothing overflows", async ({
@@ -115,7 +126,7 @@ test("another tab's reply is the one the card shows", async ({ authedPage: page,
     answer: { runId: "run_asks", skipped: true },
   });
   await expect(card).toHaveAttribute("data-phase", "answered");
-  await expect(card).toContainText("Vous avez passé cette question.");
+  await expect(card).toContainText("Passé, sans réponse.");
   await expect(card.getByText("Réponse donnée dans un autre onglet.")).toHaveCount(1);
   expect(chat.sends).toHaveLength(0);
 });

@@ -47,7 +47,7 @@ test("from the notification to the answer, then to the next run and the next mes
     await page.getByRole("tab", { name: "Vue d’ensemble" }).click();
     await expect(form(page)).toHaveCount(0);
     await answer(page).click();
-    await expect(form(page)).toBeFocused();
+    await expect(form(page)).toBeInViewport();
     // The form's own.
     await expect(answer(page)).toHaveCount(1);
 
@@ -111,7 +111,7 @@ test("from the notification to the answer, then to the next run and the next mes
   });
 });
 
-test("who comes to answer sees the start of a card taller than the view, from a search too", async ({
+test("who comes to answer sees the start of a card taller than the view", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -149,21 +149,10 @@ test("who comes to answer sees the start of a card taller than the view, from a 
     await back.click();
     await expect.poll(async () => (await card()).offset).toBe(0);
     await expect(back).toHaveCount(0);
-
-    // The reader left it, then looked for something else: the head leads back to it.
-    await form(page).getByRole("textbox").last().scrollIntoViewIfNeeded();
-    const search = page.getByPlaceholder("Rechercher dans le journal…");
-    await search.fill("factures");
-    await expect(page.getByTestId("matching-lines")).toContainText("Range mes factures");
-    await expect(form(page)).not.toBeVisible();
-    await answer(page).click();
-    await expect(search).toHaveValue("");
-    await expect(form(page)).toBeFocused();
-    await expect.poll(async () => (await card()).offset).toBe(0);
   });
 });
 
-test("answered elsewhere while it is being filled in, it says what was not sent", async ({
+test("answered elsewhere while it is being filled in, it shows that answer", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -178,16 +167,12 @@ test("answered elsewhere while it is being filled in, it says what was not sent"
 
     const elsewhere = await apiClient.post(`/runs/${asking}/answer`, { skipped: true });
     expect(elsewhere.status(), await elsewhere.text()).toBe(201);
-    const unsent = page.getByRole("alert").filter({ hasText: "n’a pas été envoyé" });
-    await expect(unsent).toContainText("factures-2026.pdf");
     await expect(form(page)).toContainText("Passé, sans réponse.");
     await expect(page.getByRole("link", { name: /^Suite dans le run #/ })).toBeVisible();
-    await unsent.getByRole("button", { name: "Fermer" }).click();
-    await expect(unsent).toHaveCount(0);
   });
 });
 
-test("answered elsewhere as this page answers, the click says so and keeps what was written", async ({
+test("answered elsewhere as this page answers, the click says so and shows that answer", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -211,15 +196,13 @@ test("answered elsewhere as this page answers, the click says so and keeps what 
     });
 
     await answer(page).click();
-    await expect(page.getByRole("alert").filter({ hasText: "n’a pas été envoyé" })).toContainText(
-      "factures-2026.pdf",
-    );
+    await expect(page.getByText("Cette question a déjà reçu une réponse.")).toBeVisible();
     await expect(form(page)).toContainText("octobre.pdf");
     expect(refused).toBe(409);
   });
 });
 
-test("an answer the server took is never said unsent, though nothing came back of it", async ({
+test("an answer the server took is shown, though nothing came back of it", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -240,7 +223,6 @@ test("an answer the server took is never said unsent, though nothing came back o
     await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
     await expect(form(page)).toContainText("factures-2026.pdf");
     await expect(page.getByRole("link", { name: /^Suite dans le run #/ })).toBeVisible();
-    await expect(page.getByRole("alert").filter({ hasText: "n’a pas été envoyé" })).toHaveCount(0);
   });
 });
 

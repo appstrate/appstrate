@@ -124,7 +124,7 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   const chooser = part(page, "variante").getByText("2 / 2", { exact: true });
   await chooser.scrollIntoViewIfNeeded();
   const before = (await chooser.boundingBox())!;
-  await page.getByRole("button", { name: "Branche précédente", exact: true }).click();
+  await page.getByRole("button", { name: "Version précédente", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${studio(journal("deuxieme"))}$`));
   await expect(shown(page)).toHaveCount(2);
   const failed = part(page, "deuxieme");
@@ -136,12 +136,12 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
     .toBeLessThanOrEqual(1);
 
   // The keyboard goes on from the chooser of the run now shown.
-  await expect(failed.getByRole("button", { name: "Branche suivante", exact: true })).toBeFocused();
+  await expect(failed.getByRole("button", { name: "Version suivante", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   // The newest run of the other branch.
   await expect(page).toHaveURL(new RegExp(`${studio(journal("dernier"))}$`));
   await expect(
-    part(page, "variante").getByRole("button", { name: "Branche précédente", exact: true }),
+    part(page, "variante").getByRole("button", { name: "Version précédente", exact: true }),
   ).toBeFocused();
 
   await page.goBack();
@@ -240,7 +240,7 @@ test.describe("on a phone", () => {
     );
     expect(scrollWidth).toBe(clientWidth);
 
-    const previous = page.getByRole("button", { name: "Branche précédente", exact: true });
+    const previous = page.getByRole("button", { name: "Version précédente", exact: true });
     await previous.scrollIntoViewIfNeeded();
     const { width, height } = (await previous.boundingBox())!;
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);

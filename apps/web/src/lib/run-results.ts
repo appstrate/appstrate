@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
-
 export interface RunResultsStateInput {
   status: string;
-  error?: string | null;
   output: Record<string, unknown> | null;
   /** The text the run ended on, when it returned no `output`. */
   finalMessage: string | null;
@@ -33,10 +30,6 @@ export function classifyRunResults(input: RunResultsStateInput) {
     hasFinalMessage,
     shouldRenderDocuments,
     hasProduction: hasDurableProduction,
-    // A run whose question was abandoned had done its work when it asked.
-    isPartial:
-      hasDurableProduction &&
-      (input.status === "failed" ||
-        (input.status === "cancelled" && input.error !== QUESTION_ABANDONED)),
+    isPartial: (input.status === "failed" || input.status === "cancelled") && hasDurableProduction,
   };
 }

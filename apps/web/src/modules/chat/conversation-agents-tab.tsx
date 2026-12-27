@@ -57,14 +57,12 @@ const HEAD_CLASS =
 /** The sub-agents a line unfolds, before the link to its page. */
 const UNFOLDED_LINES = 5;
 
-const PAGE_TONE: Record<RunStatus, string | null> = {
-  pending: null,
+const PAGE_TONE: Partial<Record<RunStatus, string>> = {
   running: "text-primary",
   success: "text-success",
   input_required: "text-warning",
   failed: "text-destructive",
   timeout: "text-destructive",
-  cancelled: null,
 };
 
 /** It goes, or an agent below it does. */

@@ -6,7 +6,6 @@ import {
   BotIcon,
   CircleAlertIcon,
   FileIcon,
-  MessageCircleQuestionIcon,
   PlugIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -15,21 +14,6 @@ import { GivenAnswer } from "./answer-lines.tsx";
 import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import { stepText, type MessageItem, type StepItem, type UserPart } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
-
-/** A reply given on an agent's card, under what the agent asked. */
-function AgentAnswer({ part }: { part: Extract<UserPart, { type: "agent_answer" }> }) {
-  const { t } = useTranscriptText();
-  const title = t("transcript.question.answerTo", { agent: part.agent });
-  return (
-    <section aria-label={title} className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
-      <p className="text-muted-foreground flex items-start gap-2">
-        <MessageCircleQuestionIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-        <span className="min-w-0 break-words">{title}</span>
-      </p>
-      <GivenAnswer questions={part.questions} outcome={part.reply} />
-    </section>
-  );
-}
 
 /** One part of a message the agent was given, its text drawn as the model's is. */
 export function PartView({ part }: { part: UserPart }) {
@@ -63,7 +47,7 @@ export function PartView({ part }: { part: UserPart }) {
         </span>
       );
     case "agent_answer":
-      return <AgentAnswer part={part} />;
+      return <GivenAnswer questions={part.questions} outcome={part.reply} />;
   }
 }
 

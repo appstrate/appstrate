@@ -935,10 +935,11 @@ picks a model uses this component.
     `pendingQuestion` says which of its cases the reader is in, the form (`QuestionForm` of
     `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once answered the
     same card holds the answer and who gave it, and the next part says nothing of it; when the run that
-    asked is not on the page, the next part opens on the answer. Settled elsewhere, it says what was
-    being written was not sent, and shows it. An answer that left without a word back is not said
-    unsent: the run is read again. Where the card is out of sight, « Répondre » in the header leads to
-    it from another tab or a search, « Aller au plus récent » from higher in the thread.
+    asked is not on the page, the next part opens on the answer. What the card says is what the server
+    holds: a reply or an « Abandonner » that fails reads the run again. « Répondre » in the header
+    opens the Journal from another tab, « Aller au plus récent » leads back to the card from higher in
+    the thread; the questions of the reader's assistant are answered in the chat, by that same
+    « Répondre ».
   - A gap is a rule across the column with its words in the middle, above the part that follows it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble, or
     in the head of the card for an answer. It replaces the address, so Back leaves the page; the version
@@ -1040,8 +1041,7 @@ picks a model uses this component.
     space and the name of what the row opens. The date ends the title's line on a wide row and
     follows the space on a narrow one. An unread row has a dot and the foreground colour, a read one
     `text-muted-foreground`; a screen reader hears the kind and « non lue ». A question stays unread
-    until it is settled (`useIsNotificationHeld`); « Tout marquer comme lu » is disabled when only
-    such ones are unread. The whole row is one link; the history's « … » menu
+    until it is settled: the server keeps it so, and its menu offers no « Marquer comme lu ». The whole row is one link; the history's « … » menu
     stands beside it, never inside.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one list:
   `components/package-collection.tsx`, with `PackageCard` and `packages-table.tsx`. Do not build
@@ -1541,8 +1541,9 @@ questions with their answers.
 The question of an agent the assistant launched is the same card, under the agent's line: its title
 names the agent, and a note above the buttons says that the agent wrote it, never to be answered with
 a password, a key or a code. It stays open past the messages that follow, and the composer does not
-answer it. The reply sent has no bubble: it is read on the card. Answered in the conversation or no
-longer waiting, the card says so and offers nothing. The agent's line reads « en attente de
+answer it. The reply sent has no bubble: it is read on the card. Once the agent went on from it, the
+card offers only the versions of the reply. Answered in the conversation or no longer waiting, the
+card says so and offers nothing. The agent's line reads « en attente de
 réponse », then « question posée ».
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several

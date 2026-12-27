@@ -97,13 +97,12 @@ describe("following a row", () => {
     handler: "onClick" | "onAuxClick",
     pressed: object,
     mounted: (row: Awaited<ReturnType<typeof mountNode>>) => void = () => {},
-    spaces = SPACES,
   ) {
     let left = 0;
     const row = await mountNode(
       container(),
       <NotificationItem notification={notification} onLeave={() => left++} />,
-      spaces,
+      SPACES,
     );
     unmount = row.unmount;
     mounted(row);
@@ -160,38 +159,22 @@ describe("following a row", () => {
     expect(written()).toEqual([]);
   });
 
-  describe("of a question", () => {
-    const question = makeNotification("run_input_required");
-    const reader = (here: string[], there: string[] = []) => [
-      testSpace("spc_a", ["runs:read", ...here]),
-      testSpace("spc_b", ["runs:read", ...there]),
-    ];
-    /** Whether the row's menu lets `spaces`' reader mark it read. */
-    async function offersToRead(spaces: typeof SPACES) {
+  it("offers no menu entry to read a question: it asks until it is settled", async () => {
+    for (const [type, offered] of [
+      ["run_failed", true],
+      ["run_input_required", false],
+    ] as const) {
       unmount();
+      const notification = makeNotification(type);
       const row = await mountNode(
         container(),
-        <NotificationItem notification={question} menu />,
-        spaces,
+        <NotificationItem notification={notification} menu />,
+        SPACES,
       );
       unmount = row.unmount;
       const [{ actions } = { actions: undefined }] = row.propsOf(TableRowActions);
-      return actions!.some(({ id, hidden }) => id === "mark-read" && !hidden);
+      expect(actions!.some(({ id, hidden }) => id === "mark-read" && !hidden)).toBe(offered);
     }
-
-    it("leaves it unread for one who may answer: it asks until it is settled", async () => {
-      const answers = reader(["agents:run"]);
-      expect(await follow(question, "onClick", {}, undefined, answers)).toBe(1);
-      expect(written()).toEqual([]);
-      expect(await offersToRead(answers)).toBe(false);
-    });
-
-    it("reads it as any other for one who may launch nothing in its space", async () => {
-      const watches = reader([], ["agents:run"]);
-      await follow(question, "onClick", {}, undefined, watches);
-      expect(written()).toEqual([readIn("spc_a")]);
-      expect(await offersToRead(watches)).toBe(true);
-    });
   });
 });
 

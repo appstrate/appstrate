@@ -189,7 +189,7 @@ const responseFailed = new WeakMap<ToolResponsePart, boolean>();
 interface TranscriptProgress {
   /** It still grows: a call without its response is still running. */
   running: boolean;
-  /** Its run's end hands over the calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
+  /** Its run's end hands over the external calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
   handsOver?: boolean;
 }
 
@@ -200,7 +200,8 @@ function callState(
 ): ToolCallState {
   if (!response) {
     if (running) return "running";
-    return (call.client || call.question) && handsOver ? "handed_over" : "interrupted";
+    // However the run ended since, its question was put.
+    return call.question || (call.client && handsOver) ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);

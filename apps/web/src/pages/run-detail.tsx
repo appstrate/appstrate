@@ -9,12 +9,10 @@ import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
-import { openingAnswer } from "../hooks/use-given-answer";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
-import { useJournalNarrowing } from "../hooks/use-journal-narrowing";
 import type { MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
 import { HeaderActionButton } from "../components/header-action-button";
@@ -180,11 +178,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
 
   useReadShownRun(run);
 
-  const narrowing = useJournalNarrowing(`${runId} ${tab}`, journalFilter);
   const pending = partial ? null : pendingQuestion(run, viewerId);
-  // The run whose question the reader came to answer, until it ends or they look for something else.
-  const [answering, setAnswering] = useState<string | null>(null);
-  if (answering && (narrowing.narrowed || pending !== "answer")) setAnswering(null);
   const handsOver = handsOverCalls(run);
   const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
@@ -201,12 +195,11 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
       externalResults: items.flatMap((item) =>
         item.kind === "client_result" && !item.answer ? [item] : [],
       ),
-      answer: openingAnswer(items),
       launches: runLaunches(transcript.entries),
     };
   }, [transcript.entries, isRunning, handsOver]);
   const { structuredOutput, turnRows, journalCounts, handedOver } = facts;
-  const { externalResults, answer, launches } = facts;
+  const { externalResults, launches } = facts;
 
   // An unreadable transcript cannot say what the run launched.
   const launched = transcript.status === "error" ? null : launches;
@@ -316,11 +309,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
     inlineName,
     numberedTitle: runCrumbLabel,
   });
-  const openQuestion = () => {
-    setAnswering(runId);
-    narrowing.reset();
-    if (tab !== "journal" || journalFilter) openTab(RUN_THREAD_HASH);
-  };
   const tabs: DetailTab<RunDetailTab>[] = [
     { value: "overview", label: t("run.tabOverview"), icon: LayoutGrid },
     { value: "journal", label: t("run.tabJournal"), icon: ScrollText },
@@ -328,13 +316,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   ];
 
   return (
-    <DetailTabs
-      value={tab}
-      onChange={(next) => {
-        setAnswering(null);
-        setTab(next);
-      }}
-    >
+    <DetailTabs value={tab} onChange={setTab}>
       <DetailBar
         icon={
           <PackageIcon
@@ -372,8 +354,9 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             run={run}
             packageId={packageId}
             agent={agent}
-            asks={tab === "journal" && !narrowing.narrowed && pending !== null}
-            onAnswer={pending === "answer" ? openQuestion : undefined}
+            onAnswer={
+              pending === "answer" && tab !== "journal" ? () => openTab(RUN_THREAD_HASH) : undefined
+            }
           />
         }
       />
@@ -391,7 +374,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             below={inTree.below}
             mcpLaunches={launched && launched.mcpRuns}
             externalResults={externalResults}
-            answer={answer}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
             journalLoading={transcriptLoading}
@@ -408,8 +390,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             run={enrichedRun}
             transcript={transcript}
             agentName={agent?.display_name || knownAgentName || packageId}
-            answering={answering === runId}
-            narrowing={narrowing}
+            initialFilter={journalFilter}
             headerActions={
               run.status === "success" && hasDurableResults ? (
                 <HeaderActionButton onClick={() => setTab("results")}>

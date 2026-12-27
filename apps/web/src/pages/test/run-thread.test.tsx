@@ -168,14 +168,14 @@ describe("an exchange with branches", () => {
     const page = await view(branches());
     expect(page.said()).toMatch(/Question 4.*2 \/ 2/);
     const [first] = page.parts();
-    await page.press("Branche précédente");
+    await page.press("Version précédente");
     await page.settle();
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(page.address()).toBe("REPLACE run_3#journal");
     expect(page.said()).toMatch(/Question 2.*1 \/ 2/);
     expect(page.parts()[0]).toBe(first);
     expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
-    await page.press("Branche suivante");
+    await page.press("Version suivante");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_4#journal");
     expect(page.reads.filter((read) => read === "transcript run_4")).toHaveLength(1);
@@ -514,83 +514,20 @@ describe("a question", () => {
     expect(page.names().filter((name) => name === "Répondre")).toHaveLength(1);
   });
 
-  it("is reached by « Répondre » from a search too, which is cleared", async () => {
-    const page = await view([asking({ question: question({ can_answer: true }) })], {
-      transcripts: { run_1: ASKS },
-      rest: "?journalFilter=errors#journal",
-    });
-    const replies = () => page.names().filter((name) => name === "Répondre");
-    const narrowed = () =>
-      page.elements().some((at) => at.attributes.get("data-testid") === "matching-lines");
-    // The head's, over the one of the card out of sight.
-    expect(replies()).toHaveLength(2);
-    await page.press("Répondre");
-    await page.settle();
-    expect([narrowed(), replies().length]).toEqual([false, 1]);
-    await page.type("format");
-    expect([narrowed(), replies().length]).toEqual([true, 2]);
-    await page.press("Répondre");
-    await page.settle();
-    expect([narrowed(), replies().length]).toEqual([false, 1]);
-  });
-
-  it("is led to anew by each « Répondre », and by none once it is settled", async () => {
-    const runs = [asking({ question: question({ can_answer: true }) })];
-    const page = await view(runs, {
-      transcripts: { run_1: ASKS, run_2: [ANSWERS[0]] },
-      rest: "",
-      post: () => {
-        const next = message(2, 1, { input: null });
-        Object.assign(runs[0]!, settled);
-        runs.push(next);
-        return structuredClone({ ...next, warnings: [] });
-      },
-    });
-    await page.press("Répondre");
-    await page.settle();
-    let focused = 0;
-    const card = page.elements().find((at) => at.attributes.get("data-testid") === "run-question")!;
-    Object.assign(card, { focus: () => (focused += 1) });
-    await page.type("format");
-    await page.press("Répondre");
-    expect(focused).toBe(1);
-
-    await page.press("Passer");
-    await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
-    await page.follow("Run #1");
-    await page.settle();
-    expect(page.elements().includes(card)).toBe(true);
-    expect(focused).toBe(1);
-  });
-
-  it("keeps what is being written with its version, and says it unsent once settled elsewhere", async () => {
+  it("keeps what is being written with its version", async () => {
     const free = { asked: { call_id: "c1", questions: [{ question: "Quel nom ?" }] } };
     const waits = asking({ question: question({ ...free, can_answer: true }) }, 2, 1);
-    const other = message(3, 1);
-    const page = await view([message(1, null), waits, other], { at: "run_2" });
-    const UNSENT = "n’a pas été envoyé";
+    const page = await view([message(1, null), waits, message(3, 1)], { at: "run_2" });
     const areas = () => page.elements().filter(({ tagName }) => tagName === "TEXTAREA");
     await page.type("factures.pdf", areas()[0]);
-    await page.press("Branche suivante");
+    await page.press("Version suivante");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_3#journal");
-    expect(page.said()).not.toContain(UNSENT);
-    await page.press("Branche précédente");
+    await page.press("Version précédente");
     await page.settle();
     expect(areas().map((area) => (propsOf(area) as unknown as { value: string }).value)).toEqual([
       "factures.pdf",
     ]);
-
-    await page.moves(() =>
-      Object.assign(waits, {
-        ...settled,
-        answered_by_run_id: "run_4",
-        question: question({ ...free, awaiting: null }),
-      }),
-    );
-    expect(page.said()).toContain(UNSENT);
-    expect(page.said()).toContain("factures.pdf");
   });
 
   it("abandoned, is left as asked: no call was cut short", async () => {
@@ -661,7 +598,7 @@ describe("going to another run of the exchange by its link", () => {
       expect(page.said()).toMatch(/Réponse 1.*Réponse 3/);
       expect(page.parts()[0] === first).toBe(true);
 
-      await page.press("Branche précédente");
+      await page.press("Version précédente");
       await page.settle();
       expect(drafts(page)).toEqual(["factures.pdf"]);
       expect(page.waits()).toBe(opening);
@@ -735,11 +672,26 @@ describe("what the page holds of the run shown", () => {
     await submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
     await page.settle();
     expect(page.text()).toContain("Trop de requêtes");
-    await page.press("Branche précédente");
+    await page.press("Version précédente");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2#journal");
     expect(page.text()).not.toContain("Trop de requêtes");
     expect((propsOf(box()!) as unknown as { value: string }).value).toBe("Et là ?");
+  });
+
+  it("leaves with it: the search and the filter of its Journal", async () => {
+    const page = await view([message(1, null), message(2, 1)], {
+      at: "run_1",
+      rest: "?journalFilter=errors#journal",
+    });
+    const narrowed = () =>
+      page.elements().some((at) => at.attributes.get("data-testid") === "matching-lines");
+    await page.type("Question");
+    expect(narrowed()).toBe(true);
+    await page.go(agentPage("run_2"));
+    await page.settle();
+    expect(narrowed()).toBe(false);
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
   });
 
   it("leaves with it: the connections a re-run asked for, and how its results were shown", async () => {
@@ -884,90 +836,73 @@ describe("going on from the Journal", () => {
 });
 
 describe("a question settled from here", () => {
-  const UNSENT = "n’a pas été envoyé";
   const questions = [{ question: "Quel nom ?" }];
   const free = { asked: { call_id: "c1", questions } };
   const call = { type: "tool_call", id: "c1", name: "ask_user", question: true };
   const asks = { ...said(""), parts: [{ ...call, arguments: { questions } }] };
-  /** The page once its reader wrote a name; the server answers what `settle` does, else fails. */
-  const written = async (settle: (run: EnrichedRun, sent: number) => unknown, failure: Error) => {
+  const elsewhere = answered({ answers: [{ text: "octobre.pdf" }] });
+  /** The page once its reader wrote a name; the server does what `settle` does, then fails. */
+  const written = async (settle: (run: EnrichedRun) => void, failure: Error) => {
     const run = asking({ question: question({ ...free, can_answer: true, can_abandon: true }) });
-    const posted: unknown[] = [];
+    const posted: string[] = [];
     const page = await view([run], {
-      transcripts: { run_1: [asks] },
-      post: (_, { body }) => {
-        const answer = settle(run, posted.push(body));
-        if (answer) return answer;
+      transcripts: { run_1: [asks], run_2: [elsewhere] },
+      post: (path) => {
+        posted.push(path);
+        settle(run);
         throw failure;
       },
     });
-    const area = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA")!;
-    const reply = async () => {
-      await submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
-      await page.settle();
-    };
+    const area = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA");
+    const reply = () => submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
     const abandon = async () => {
       await page.press("Abandonner");
       const confirm = page.propsOf(ConfirmModal).find(({ open }) => open)!;
       await act(async () => confirm.onConfirm());
-      await page.settle();
     };
     await page.type("factures.pdf", area());
-    return { ...page, area, reply, abandon, posted, run };
+    return { ...page, area, reply, abandon, posted };
   };
   const over = { answered: false, status: "cancelled", question: null, error: QUESTION_ABANDONED };
   const kept = { ...settled, question: question({ ...free, awaiting: null }) };
   const LOST = new TypeError("network");
 
-  it("is not said unsent when it was taken and nothing came back", async () => {
-    for (const failure of [LOST, new ApiError("bad_gateway", "no", 502)]) {
-      const answered = await written((run) => void Object.assign(run, kept), failure);
-      await answered.reply();
-      expect(answered.names()).not.toContain("Passer");
-      expect(answered.said()).toContain("factures.pdf");
-      expect(answered.said()).not.toContain(UNSENT);
+  it("reads as the server says it was settled, whether it refused or nothing came back", async () => {
+    for (const failure of [new ApiError("run_already_answered", "no", 409), LOST]) {
+      const page = await written((run) => void Object.assign(run, kept), failure);
+      await page.reply();
+      await page.settle();
+      expect(page.area()).toBeUndefined();
+      expect(page.said()).toContain("octobre.pdf");
+      expect(page.said()).not.toContain("factures.pdf");
+    }
+    const page = await written((run) => void Object.assign(run, over), LOST);
+    await page.abandon();
+    await page.settle();
+    expect(page.posted).toEqual(["/api/runs/{id}/cancel"]);
+    expect(page.area()).toBeUndefined();
+    expect(page.said()).toContain("Quel nom ?");
+  });
 
-      const skipped = await written((run) => void Object.assign(run, kept), failure);
-      await skipped.press("Passer");
-      await skipped.settle();
-      expect(skipped.said()).toContain("Passé, sans réponse.");
-      expect(skipped.said()).not.toContain(UNSENT);
-
-      const abandoned = await written((run) => void Object.assign(run, over), failure);
-      await abandoned.abandon();
-      expect(abandoned.names()).not.toContain("Passer");
-      expect(abandoned.said()).toContain("Quel nom ?");
-      expect(abandoned.said()).not.toContain(UNSENT);
+  it("keeps what was written, to send again, when it still waits", async () => {
+    const page = await written(() => {}, LOST);
+    for (const sent of [1, 2]) {
+      await page.reply();
+      await page.settle();
+      expect(page.posted).toHaveLength(sent);
+      expect((propsOf(page.area()!) as unknown as { value: string }).value).toBe("factures.pdf");
     }
   });
 
-  it("is said unsent when it was refused", async () => {
-    const refusal = new ApiError("run_already_answered", "no", 409);
-    const page = await written((run) => void Object.assign(run, kept), refusal);
-    await page.reply();
-    expect(page.names()).not.toContain("Passer");
-    expect(page.said()).toContain(UNSENT);
-  });
-
-  it("keeps its form, to send again or write anew, when nothing took it", async () => {
+  it("is sent once, however often it is clicked", async () => {
     const page = await written(() => {}, LOST);
-    await page.reply();
-    expect(page.elements().some((at) => at.attributes.get("role") === "alert")).toBe(true);
-    await page.reply();
-    expect(page.posted).toHaveLength(2);
-    // Written since, it never left.
-    await page.type("octobre.pdf", page.area());
-    await page.moves(() => void Object.assign(page.run, kept));
-    expect(page.said()).toContain(UNSENT);
-  });
-
-  it("is not drawn answered by a reply that was lost before it was abandoned", async () => {
-    const page = await written((run, sent) => sent === 2 && Object.assign(run, over), LOST);
-    await page.reply();
-    await page.abandon();
-    expect(page.names()).not.toContain("Passer");
-    expect(page.said()).toContain("Quel nom ?");
-    expect(page.said()).not.toContain("factures.pdf");
+    const form = page.elements().find(({ tagName }) => tagName === "FORM")!;
+    const { onSubmit } = propsOf(form) as unknown as { onSubmit: (event: object) => void };
+    await act(async () => {
+      for (let click = 0; click < 3; click += 1) onSubmit({ preventDefault() {} });
+    });
+    await page.settle();
+    expect(page.posted).toHaveLength(1);
   });
 
   it("has the runs lists read again when they are next opened", async () => {

@@ -4,21 +4,16 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { X } from "lucide-react";
 import { useStore } from "zustand";
-import type { AskedQuestion, QuestionAnswer, QuestionReply } from "@appstrate/core/question";
+import type { AskedQuestion } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { GivenAnswer, QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
-import { answersOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
-import { PendingButton } from "@/components/app-ui/pending-button";
 import { useAnswerOf } from "../../hooks/use-given-answer";
-import { useAbandonRun, useAnswerRun, type SettleState } from "../../hooks/use-mutations";
+import { useAnswerRun, useCancelRun } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
-import { useReplyToRun } from "../../hooks/use-reply-to-run";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useChatPath } from "../../hooks/use-scope";
 import { errorMessage } from "../../lib/mutation-error";
@@ -31,8 +26,6 @@ import { RunLaunchRecovery } from "../run-launch-recovery";
 import { SkeletonLine } from "../skeleton-line";
 import { useAnswerDraft } from "./thread-drafts";
 
-const NO_DRAFTS: readonly QuestionAnswer[] = [];
-
 /**
  * The question run `run` asks, in its agent's turn: the form for who answers it, or whom it waits for;
  * once it is settled, what was answered, and by whom.
@@ -43,7 +36,6 @@ export function RunQuestion({
   questions,
   next,
   versions,
-  takesFocus,
 }: {
   run: MessageRun;
   /** The run's detail, `undefined` until it is read. */
@@ -54,30 +46,16 @@ export function RunQuestion({
   next: MessageRun | undefined;
   /** The other answers it was given. */
   versions?: ReactNode;
-  /** The reader came to answer it. */
-  takesFocus: boolean;
 }) {
   const { t } = useTranslation("agents");
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  const [{ drafts = NO_DRAFTS, sent }, write] = useAnswerDraft(runId);
-  const settle = (state: SettleState, reply?: QuestionReply) =>
-    write((draft) => ({
-      ...draft,
-      sent: state === "refused" ? undefined : { reply, taken: state === "taken" },
-    }));
-
-  const answered = isAnswered || !!(sent?.taken && sent.reply);
+  const answered = isAnswered || !!run?.answered;
   const pending = run && !answered ? pendingQuestion(run, viewerId) : null;
-  // Settled elsewhere, its form goes for good: what was written in it is said not to have left.
-  const unsent = run && !run.question?.awaiting && !sent ? answersOf(questions, drafts) : null;
 
   // The control that held the focus goes away with the question.
   const card = useRef<HTMLElement>(null);
   const waits = pending !== null;
   const waited = useRef(waits);
-  useEffect(() => {
-    if (takesFocus) card.current?.focus({ preventScroll: true });
-  }, [takesFocus]);
   useEffect(() => {
     if (waited.current && !waits && document.activeElement === document.body) {
       card.current?.focus({ preventScroll: true });
@@ -87,53 +65,40 @@ export function RunQuestion({
 
   const count = questions.length || 1;
   return (
-    <div className="my-2 flex flex-col gap-4">
-      {unsent && (
-        <UnsentNotice questions={questions} answers={unsent} onClose={() => write(() => ({}))} />
+    <QuestionFrame
+      ref={card}
+      id={threadQuestionId(runId)}
+      tabIndex={-1}
+      title={t(waits ? "run.question.title" : "run.question.titleAsked", { count })}
+      heading="h2"
+      actions={versions}
+      data-testid="run-question"
+      className="my-2 outline-none"
+    >
+      {run && pending === "answer" ? (
+        <AnswerForm run={run} questions={questions} />
+      ) : run && pending ? (
+        <WaitingQuestion run={run} questions={questions} pending={pending} />
+      ) : run && answered ? (
+        <GivenReply run={run} questions={questions} next={next} />
+      ) : (
+        <QuestionAnswers questions={questions} outcome={undefined} />
       )}
-      <QuestionFrame
-        ref={card}
-        id={threadQuestionId(runId)}
-        tabIndex={-1}
-        title={t(waits ? "run.question.title" : "run.question.titleAsked", { count })}
-        heading="h2"
-        actions={versions}
-        data-testid="run-question"
-        className="outline-none"
-      >
-        {run && pending === "answer" ? (
-          <AnswerForm
-            run={run}
-            questions={questions}
-            drafts={drafts}
-            onDrafts={(next) => write(() => ({ drafts: next }))}
-            onSettle={settle}
-          />
-        ) : run && pending ? (
-          <WaitingQuestion run={run} questions={questions} pending={pending} onSettle={settle} />
-        ) : run && answered ? (
-          <GivenReply run={run} questions={questions} next={next} sent={sent?.reply} />
-        ) : (
-          <QuestionAnswers questions={questions} outcome={undefined} />
-        )}
-      </QuestionFrame>
-    </div>
+    </QuestionFrame>
   );
 }
 
-/** What was answered: `sent` from here, until the run that opens on it is read. */
+/** What was answered. */
 function GivenReply({
   run,
   questions,
   next,
-  sent,
 }: {
   run: EnrichedRun;
   questions: readonly AskedQuestion[];
   next: MessageRun | undefined;
-  sent: QuestionReply | undefined;
 }) {
-  const { outcome, by, loading } = useAnswerOf(run, next, sent);
+  const { outcome, by, loading } = useAnswerOf(run, next);
   if (!outcome && loading) return <SkeletonLine className="w-2/3" />;
   return (
     <>
@@ -147,31 +112,18 @@ function GivenReply({
   );
 }
 
-function AnswerForm({
-  run,
-  questions,
-  drafts,
-  onDrafts,
-  onSettle,
-}: {
-  run: EnrichedRun;
-  questions: readonly AskedQuestion[];
-  drafts: readonly QuestionAnswer[];
-  onDrafts: (drafts: readonly QuestionAnswer[]) => void;
-  onSettle: (state: SettleState, reply?: QuestionReply) => void;
-}) {
+function AnswerForm({ run, questions }: { run: EnrichedRun; questions: readonly AskedQuestion[] }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const answer = useAnswerRun(run, { onSettle });
+  const [drafts, setDrafts] = useAnswerDraft(run.id);
+  const answer = useAnswerRun(run);
   const inline = run.package_ephemeral;
   const agent = usePackageDetail("agent", inline ? undefined : (run.packageId ?? undefined));
-  // An inline run has no agent to choose a connection for: the refusal is said, not asked about.
-  const asks = !inline && answer.refusal !== null;
   return (
     <>
       <QuestionForm
         questions={questions}
         drafts={drafts}
-        onDrafts={onDrafts}
+        onDrafts={setDrafts}
         pending={answer.isPending}
         onReply={(reply) => answer.launch(reply, run.spaceId)}
         note={
@@ -180,17 +132,11 @@ function AnswerForm({
             {run.version_ref === VERSION_DRAFT && <p>{t("run.question.draft")}</p>}
           </div>
         }
-        error={answer.error && !answer.isPending && !asks ? errorMessage(answer.error) : null}
-        actions={
-          <AbandonButton
-            run={run}
-            variant="ghost"
-            disabled={answer.isPending}
-            onSettle={onSettle}
-          />
-        }
+        // An inline run has no agent to choose a connection for: the refusal is said, not asked about.
+        error={inline && answer.refusal ? errorMessage(answer.error) : null}
+        actions={<AbandonButton run={run} variant="ghost" disabled={answer.isPending} />}
       />
-      {asks && run.packageId && (
+      {!inline && run.packageId && (
         <RunLaunchRecovery
           launcher={answer}
           packageId={run.packageId}
@@ -206,15 +152,12 @@ function WaitingQuestion({
   run,
   questions,
   pending,
-  onSettle,
 }: {
   run: EnrichedRun;
   questions: readonly AskedQuestion[];
   pending: PendingQuestion;
-  onSettle: (state: SettleState) => void;
 }) {
   const { t } = useTranslation("agents");
-  const reply = useReplyToRun();
   const chat = useChatPath();
   const conversationId = run.message_session_id ?? run.origin_chat_session_id;
   const said = {
@@ -223,7 +166,6 @@ function WaitingQuestion({
     conversation: t("run.question.inConversation"),
     purged: t("run.question.purged"),
     nobody: t("run.question.nobody"),
-    unable: t("run.question.unable"),
     others: expectedSentence(run, t),
   }[pending];
   return (
@@ -231,28 +173,16 @@ function WaitingQuestion({
       {questions.length > 0 && <QuestionAnswers questions={questions} outcome={undefined} />}
       <p className="text-muted-foreground">{said}</p>
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
-        {pending === "reply" && (
-          <PendingButton
-            size="sm"
-            className="max-sm:h-10"
-            pending={reply.isPending}
-            onClick={() => reply.mutate(run.id)}
-          >
-            {t("run.reply")}
-          </PendingButton>
-        )}
         {pending === "conversation" && conversationId && (
           <Button
             size="sm"
             className="max-sm:h-10"
             render={<Link to={chat(conversationId, "all")} />}
           >
-            {t("run.question.openConversation")}
+            {t("run.openConversation")}
           </Button>
         )}
-        {run.question?.can_abandon && (
-          <AbandonButton run={run} variant="outline" onSettle={onSettle} />
-        )}
+        {run.question?.can_abandon && <AbandonButton run={run} variant="outline" />}
       </div>
     </>
   );
@@ -277,16 +207,14 @@ function AbandonButton({
   run,
   variant,
   disabled,
-  onSettle,
 }: {
   run: EnrichedRun;
   variant: "ghost" | "outline";
   disabled?: boolean;
-  onSettle: (state: SettleState) => void;
 }) {
   const { t } = useTranslation("agents");
   const [asking, setAsking] = useState(false);
-  const abandon = useAbandonRun({ onSettle: (state) => onSettle(state) });
+  const abandon = useCancelRun();
   return (
     <>
       <Button
@@ -302,39 +230,17 @@ function AbandonButton({
       <ConfirmModal
         open={asking}
         onClose={() => setAsking(false)}
-        onConfirm={() => abandon.mutate(run, { onSuccess: () => setAsking(false) })}
+        onConfirm={() =>
+          abandon.mutate(
+            { id: run.id, spaceId: run.spaceId },
+            { onSuccess: () => setAsking(false) },
+          )
+        }
         isPending={abandon.isPending}
         title={t("run.question.abandonTitle")}
         description={t("run.question.abandonDescription")}
         confirmLabel={t("run.question.abandon")}
       />
     </>
-  );
-}
-
-function UnsentNotice({
-  questions,
-  answers,
-  onClose,
-}: {
-  questions: readonly AskedQuestion[];
-  answers: readonly QuestionAnswer[];
-  onClose: () => void;
-}) {
-  const { t } = useTranslation(["agents", "common"]);
-  return (
-    <Alert
-      variant="warning"
-      action={
-        <Button variant="ghost" size="icon-sm" aria-label={t("common:btn.close")} onClick={onClose}>
-          <X />
-        </Button>
-      }
-    >
-      <AlertTitle>{t("run.question.unsent")}</AlertTitle>
-      <AlertDescription>
-        <QuestionAnswers questions={questions} outcome={{ answers: [...answers] }} />
-      </AlertDescription>
-    </Alert>
   );
 }

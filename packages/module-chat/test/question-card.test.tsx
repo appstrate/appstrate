@@ -237,7 +237,7 @@ describe("a question answered", () => {
   it("says a skipped one", () => {
     const { card, phase } = render([...asks, ...answered({ skipped: true })]);
     expect(phase).toBe("answered");
-    expect(card).toContain("question.skipped");
+    expect(card).toContain("transcript.question.skipped");
   });
 
   it("answered by a message leaves it to that message to change", () => {
@@ -246,7 +246,7 @@ describe("a question answered", () => {
       ...inTurn("trn_a", answerEntry("4", "c1", { in_message: true }), userEntry("5", "en PDF")),
     ];
     const { card, html } = render(entries);
-    expect(card).toContain("question.inMessage");
+    expect(card).toContain("transcript.question.inMessage");
     expect(card).not.toContain("question.change");
     expect(html).toContain("en PDF");
     expect(html.match(/data-turn="trn_a"/g)).toHaveLength(1);
@@ -346,18 +346,8 @@ describe("a question of an agent the assistant launched", () => {
   );
   const replySent = (over: Partial<PendingTurn> = {}) =>
     answerSent({ answer: { runId: "run_1", outcome: reply }, ...over });
-  /** Another run launched by the conversation since. */
-  const laterRun = inTurn(
-    "trn_b",
-    userEntry("5", "en Word"),
-    stepEntry("6", "run_launched", {
-      tool_call_id: "c2",
-      runId: "run_2",
-      spaceId: "spc_1",
-      packageId: "@acme/digest",
-    }),
-    turnEndEntry("7"),
-  );
+  const wentOn = { id: "run_1", status: "input_required", answered: true } as const;
+  const abandoned = { id: "run_1", status: "cancelled" } as const;
 
   it("is put by the agent, with who wrote it, and nothing of the assistant beside it", () => {
     const { html, card, phase } = render(shown());
@@ -395,6 +385,30 @@ describe("a question of an agent the assistant launched", () => {
     expect(html).toContain("C’est envoyé.");
   });
 
+  it.each([
+    ["went on", wentOn],
+    ["was abandoned", abandoned],
+  ])(
+    "whose agent %s, keeps the reply it had and its versions, with no way to change it",
+    (_, row) => {
+      const versions = [{ turn_id: "trn_a", turn_ids: ["trn_a", "trn_c"] }];
+      const refused = replySent({
+        replaces: "trn_a",
+        refusal: { status: 429, code: "chat_capacity" },
+      });
+      const { card, phase } = render([...shown(), ...replied], {
+        rows: [row],
+        pending: [refused],
+        actions: { versions },
+      });
+      expect(phase).toBe("answered");
+      expect(card).toContain("en couleur");
+      expect(buttonNamed(card, "version.next")).toBeDefined();
+      for (const name of ["question.change", "version.tryAgain", "common:btn.retry"])
+        expect(buttonNamed(card, name)).toBeUndefined();
+    },
+  );
+
   it("is answered at once by the reply being sent", () => {
     const pending = [replySent()];
     const { card, phase } = render(shown(), { pending, running: true });
@@ -403,23 +417,14 @@ describe("a question of an agent the assistant launched", () => {
   });
 
   it("answered in the conversation without the card, says so and takes no reply", () => {
-    const answering = { id: "run_2", status: "success", previousRunId: "run_1" } as const;
-    const { card, phase } = render([...shown(), ...laterRun], { rows: [answering] });
+    const { card, phase } = render(shown(), { rows: [wentOn] });
     expect(phase).toBe("answered");
     expect(card).toContain("question.inConversation");
     expect(card).not.toContain("<button");
   });
 
-  it("stays open for a run of the conversation that answers something else", () => {
-    const rows = [
-      { id: "run_1", status: "input_required" },
-      { id: "run_2", status: "success", previousRunId: null },
-    ] as const;
-    expect(render([...shown(), ...laterRun], { rows: [...rows] }).phase).toBe("open");
-  });
-
   it("abandoned, says so and takes no reply", () => {
-    const { card, phase } = render(shown(), { rows: [{ id: "run_1", status: "cancelled" }] });
+    const { card, phase } = render(shown(), { rows: [abandoned] });
     expect(phase).toBe("closed");
     expect(card).toContain("question.agentClosed");
     expect(card).not.toContain("<button");
@@ -443,12 +448,8 @@ describe("a question of an agent the assistant launched", () => {
     ) =>
       [...render(entries, options).html.matchAll(/data-phase="(\w+)"/g)].map(([, phase]) => phase);
     expect(phases(asking)).toEqual(["open", "open"]);
-    const rows = [
-      { id: "run_1", status: "input_required" },
-      { id: "run_2", status: "success", previousRunId: "run_1" },
-      { id: "run_3", status: "input_required" },
-    ] as const;
-    expect(phases([...asking, ...replied], { rows: [...rows] })).toEqual(["answered", "open"]);
+    const rows = [wentOn, { id: "run_3", status: "input_required" } as const];
+    expect(phases([...asking, ...replied], { rows })).toEqual(["answered", "open"]);
   });
 
   it.each([

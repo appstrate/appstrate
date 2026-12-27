@@ -107,6 +107,12 @@ describe("handleSSEMessage", () => {
     expect(keys).not.toContain(JSON.stringify(["agents", ORG]));
   });
 
+  it("reads again the run it continues, whose question it may answer", () => {
+    const { qc, broad, scheduled } = harness();
+    handleSSEMessage(qc, broad, ORG, frame({ previousResponseId: "run_0" }));
+    expect(scheduled).toContainEqual(runKeys.detail(ORG, "spc_b", "run_0"));
+  });
+
   it("refreshes what a conversation's panel reads of its runs, whatever the frame's space", () => {
     for (const path of ["runs", "runs/summary", "runs/{id}"]) {
       expect(broadRunKeys(ORG, "spc_b")).toContainEqual(["get", `/api/orgs/{orgId}/${path}`]);

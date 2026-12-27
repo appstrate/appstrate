@@ -14,7 +14,7 @@ import { SpaceNameOf } from "./space-name";
 import { TableRowActions } from "./table-row-actions";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useCopyNotificationLink } from "../hooks/use-notification-link";
-import { useIsNotificationHeld, useReadNotification } from "../hooks/use-notifications";
+import { useReadNotification } from "../hooks/use-notifications";
 import { useStudioScope } from "../hooks/use-scope";
 import type { StudioScope } from "../lib/addresses";
 import {
@@ -126,8 +126,7 @@ function followHandlers(onRead: () => void, onLeave?: () => void) {
 
 /**
  * A notification in a list (the bell, the history): one link to where it is answered, which marks
- * it read however it is followed, unless it is held unread (`useIsNotificationHeld`). `onLeave`: this
- * tab goes there (a panel closes), not a new one.
+ * it read however it is followed. `onLeave`: this tab goes there (a panel closes), not a new one.
  */
 export function NotificationItem({
   notification,
@@ -223,7 +222,6 @@ function NotificationMenu({
 }) {
   const { t } = useTranslation("common");
   const read = useReadNotification({ background: false });
-  const isHeld = useIsNotificationHeld();
   const copyLink = useCopyNotificationLink();
   return (
     <div className={MENU_CLASS}>
@@ -241,7 +239,8 @@ function NotificationMenu({
             id: "mark-read",
             label: t("notifications.markRead"),
             icon: Check,
-            hidden: notification.read_at !== null || isHeld(notification),
+            // A question asks until it is settled.
+            hidden: notification.read_at !== null || notification.type === "run_input_required",
             onSelect: () => read(notification),
           },
         ]}
