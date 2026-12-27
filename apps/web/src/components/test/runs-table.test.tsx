@@ -162,9 +162,26 @@ describe("the trigger column", () => {
 });
 
 describe("the status column", () => {
-  it("draws no head: the badge says what it is", () => {
-    const html = table();
+  const html = table([makeRun({ status: "failed", unread: true })]);
+  const cell = html.match(/<td[^>]*data-column="status"[^>]*>[\s\S]*?<\/td>/)?.[0] ?? "";
+
+  it("draws no head: the icon says what it is", () => {
     expect(html).toMatch(/<th[^>]*data-column="status"[^>]*>\s*<span class="sr-only">/);
+  });
+
+  it("is the icon's width, whatever the table's", () => {
+    expect(html).toMatch(/<th[^>]*data-column="status"[^>]*style="width:40px;left:0/);
+  });
+
+  it("draws the icon alone, its word for screen readers, the unread dot on its corner", () => {
+    expect(cell).toContain("text-destructive");
+    expect(cell).toContain('<span class="sr-only">échoué</span>');
+    expect(cell.replace(/<[^>]*>/g, "")).toBe("échoué");
+    expect(cell).toContain("bg-destructive absolute");
+  });
+
+  it("takes no tab stop: a click on the icon opens the run", () => {
+    expect(cell).not.toMatch(/tabindex="0"|role="button"|<button/);
   });
 });
 

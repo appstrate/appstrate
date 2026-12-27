@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId } from "react";
 import { Link } from "react-router";
 import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
-import { RunStatusBadge } from "./status-badge";
+import { RunStatusMark } from "./status-badge";
 import { RunIdentity } from "./run-identity";
 import { useRunLineLink } from "../hooks/use-run-page-href";
 import { isLineUnread } from "../lib/run-conversation";
@@ -13,7 +12,7 @@ import { SpaceNameOf, SpaceTilesOf } from "./space-name";
 /**
  * A run as a dense list row on the dashboard, where runs are listed outside a table: its identity
  * (`RunIdentity`, the runs table's « Run » column), then the run's space in a list spanning spaces
- * (the runs table's « Espace » cell), then its status.
+ * (the runs table's « Espace » cell), then its status, the icon alone as in the table.
  * The whole row opens what the line stands for (`useRunLineLink`), when that page opens for the
  * reader: its link covers the row.
  */
@@ -31,25 +30,29 @@ export function RunRow({
   spanning?: boolean;
 }) {
   const href = useRunLineLink()(run);
-  const statusId = useId();
   const named = (
     <>
       <RunIdentity run={run} agent={{ name: agentName, identity: agent }} />
       {spanning && <RowSpaceName spaceId={run.spaceId} />}
+      {/* Raised over the link's cover for its word on hover, and in the link: a click on it opens the run. */}
+      <span className="relative z-10 shrink-0">
+        <RunStatusMark status={run.status} unread={isLineUnread(run)} />
+      </span>
     </>
   );
   return (
     <div
       className={cn(
-        "@container relative flex min-h-16 items-center gap-3 px-4 py-3",
-        href && "hover:bg-muted/50 transition-colors",
+        // `--tile-ring`: the row's ground, which the unread dot rings itself in.
+        "@container relative flex min-h-16 items-center gap-3 px-4 py-3 [--tile-ring:var(--color-card)]",
+        href &&
+          "hover:bg-muted/50 transition-colors hover:[--tile-ring:color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]",
       )}
     >
       {href ? (
         <Link
           to={href}
           state={{ runNumber: run.runNumber }}
-          aria-describedby={statusId}
           className="focus-visible:after:ring-ring flex min-w-0 flex-1 items-center gap-3 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset"
         >
           {named}
@@ -57,10 +60,6 @@ export function RunRow({
       ) : (
         named
       )}
-      {/* Over the link's cover, whose click it would take. */}
-      <span id={statusId} className="pointer-events-none contents">
-        <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />
-      </span>
     </div>
   );
 }
