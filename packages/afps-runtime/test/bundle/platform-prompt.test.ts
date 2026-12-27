@@ -490,6 +490,24 @@ describe("renderPlatformPrompt", () => {
     expect(out).not.toContain("    <location>");
   });
 
+  it("says in its entry that an integration has its api_call tools alone", () => {
+    const out = renderPlatformPrompt({
+      template: "T",
+      context: ctx(),
+      integrations: [{ id: "@org/docs", withoutServerTools: true }, { id: "@org/gmail" }],
+    }).systemPrompt;
+    expect(out).toContain(
+      [
+        "    <name>@org/docs</name>",
+        "    <missing_tools>Only its `api_call` tools work in this run: every other tool is missing. Do the work of a missing one with `api_call` only at an address the task or the API's documentation gives, never a guessed one. Otherwise report the tool as unavailable in this run.</missing_tools>",
+        "  </integration>",
+        "  <integration>",
+        "    <name>@org/gmail</name>",
+        "  </integration>",
+      ].join("\n"),
+    );
+  });
+
   it("places the integrations catalog before the unavailable integrations", () => {
     const out = renderPlatformPrompt({
       template: "T",
