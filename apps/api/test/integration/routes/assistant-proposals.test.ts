@@ -8,12 +8,13 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { parseManifestIntegrations, parseManifestSkills } from "@appstrate/core/dependencies";
 import {
   assistantProposals,
   auditEvents,
   chatSessions,
+  integrationConnections,
   integrationPins,
   organizationMembers,
   organizations,
@@ -416,26 +417,52 @@ describe("the click", () => {
     });
   });
 
-  it("is out of date when an account changes as it is applied", async () => {
-    const card = await propose([crmChange({ connection_id: connectionId })]);
+  it("is out of date when an account changes as it is applied, unless the card names its own", async () => {
     const { spaceId } = assistant.scope;
-    const other = await seedProxyConnection(
-      { ...ctx, defaultSpaceId: spaceId },
-      CRM,
-      "primary",
-      { token: "t2" },
-      "support@acme.test",
+    const named = await propose([crmChange({ connection_id: connectionId })]);
+    const card = await propose([crmChange()]);
+    const pin = { packageId: assistant.packageId, integrationId: CRM, userId: ctx.user.id };
+    const pinOther = async () => {
+      const other = await seedProxyConnection(
+        { ...ctx, defaultSpaceId: spaceId },
+        CRM,
+        "primary",
+        { token: "t2" },
+        "support@acme.test",
+      );
+      await db.insert(integrationPins).values({ ...pin, spaceId, connectionIds: [other] });
+    };
+    expect(await settled(await acceptWhile(card.id, pinOther))).toBe("out_of_date");
+    await db.delete(integrationPins);
+    await db.delete(integrationConnections).where(ne(integrationConnections.id, connectionId));
+    expect(await settled(await acceptWhile(named.id, pinOther))).toBe("applied");
+    expect(await db.select().from(integrationPins)).toMatchObject([
+      { ...pin, connectionIds: [connectionId] },
+    ]);
+  });
+
+  it("is applied after another card accepted at the same moment, which touched nothing of it", async () => {
+    const card = await propose([crmChange()]);
+    const other = await propose([{ kind: "instructions", text: "Answer in French." }]);
+    const answer = await acceptWhile(card.id, async () => {
+      expect((await decided(other.id, "accept")).status).toBe("applied");
+    });
+    expect(await settled(answer)).toBe("applied");
+    const { draftContent, draftManifest } = await saved();
+    expect(draftContent).toBe("Answer in French.");
+    expect(parseManifestIntegrations(draftManifest as Record<string, unknown>)).toContainEqual(
+      expect.objectContaining({ id: CRM, tools: ["api_call"] }),
     );
-    const answer = await acceptWhile(card.id, () =>
-      db.insert(integrationPins).values({
-        spaceId,
-        packageId: assistant.packageId,
-        integrationId: CRM,
-        connectionIds: [other],
-        userId: ctx.user.id,
-      }),
-    );
+  });
+
+  it("is out of date after another card accepted at the same moment, which changed what it says", async () => {
+    const card = await propose([{ kind: "instructions", text: "Answer in English." }]);
+    const other = await propose([{ kind: "instructions", text: "Answer in French." }]);
+    const answer = await acceptWhile(card.id, async () => {
+      expect((await decided(other.id, "accept")).status).toBe("applied");
+    });
     expect(await settled(answer)).toBe("out_of_date");
+    expect((await saved()).draftContent).toBe("Answer in French.");
   });
 
   it("changes a schedule, then removes it", async () => {

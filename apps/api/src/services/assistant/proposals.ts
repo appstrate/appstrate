@@ -208,25 +208,29 @@ export function refuseProposal(owner: ProposalOwner, id: string): Promise<Propos
   return settle(owner, id, "refused");
 }
 
-/** The refusals that mean a thing of the card moved between its last check and the write. */
+/** The refusals that mean a thing the plan read moved before its write, of the card or not. */
 const MOVED: ReadonlySet<string> = new Set([
   "conflict",
   "schedule_modified_concurrently",
   "schedule_governance_changed",
 ]);
 
+/** How often a card is worked out again when another is applied at the same moment. */
+const ACCEPT_TRIES = 3;
+
 const isRefusal = (err: unknown): err is ApiError => err instanceof ApiError && err.status < 500;
 
 /**
  * Apply proposal `id` for its owner, at their dashboard, in their personal space (the request's).
  * A right they do not hold now, or a choice the ordinary services refuse, is thrown and leaves the
- * card open, as does a conversation that went back above the message proposing it; a thing that
- * changed since makes it out of date. Asked twice, the first answer stands.
+ * card open, as does a conversation that went back above the message proposing it; a thing of the
+ * card that changed since makes it out of date. Asked twice, the first answer stands.
  */
 export async function acceptProposal(
   c: Context<AppEnv>,
   owner: ProposalOwner,
   id: string,
+  tries = ACCEPT_TRIES,
 ): Promise<ProposalWire> {
   const proposal = await loadProposal(owner, id);
   if (proposal.status !== "open") return proposalWire(proposal);
@@ -284,8 +288,10 @@ export async function acceptProposal(
       return done;
     });
   } catch (err) {
-    if (isRefusal(err) && MOVED.has(err.code)) return settle(owner, id, "out_of_date");
-    throw err;
+    if (!isRefusal(err) || !MOVED.has(err.code)) throw err;
+    // Another card applied meanwhile, say: worked out again, this one may still say the truth.
+    if (tries > 1) return acceptProposal(c, owner, id, tries - 1);
+    return settle(owner, id, "out_of_date");
   }
   if (applied) {
     await Promise.all(applied.armed.map(syncScheduleJob));
