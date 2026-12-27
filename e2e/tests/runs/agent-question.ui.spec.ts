@@ -99,11 +99,14 @@ test("from the notification to the answer, then to the next run and the next mes
     await page.goto(at.studio(journal(agent, asking)));
     await expect(parts(page)).toHaveCount(1);
     await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
+    const stood = (await form(page).boundingBox())!.y;
     await following(page).click();
     await expect(parts(page)).toHaveCount(3);
-    // The button pressed is gone: a keyboard goes on from the run it brought.
+    // The button pressed is gone: a keyboard goes on from the run it brought, drawn in its place.
     await expect(parts(page).nth(1)).toBeFocused();
-    await expect(parts(page).nth(1).getByText("Rangé dans Clients.")).toBeInViewport();
+    await expect(parts(page).nth(1)).toBeInViewport();
+    await expect(parts(page).nth(1)).toContainText("Rangé dans Clients.");
+    expect((await form(page).boundingBox())!.y).toBeCloseTo(stood, 0);
   });
 });
 
