@@ -69,13 +69,23 @@ const entryOf = (id: string) => {
     : null;
 };
 
+/** What holds the parts, as tall as they are unless room is made under them. */
+const column = {
+  ...elementAt(
+    () => 0,
+    () => total(),
+    () => true,
+  ),
+  style: { marginBottom: "" },
+};
 const card = {
   clientHeight: 500,
+  firstElementChild: column,
   // `[data-entry-id~="7"]`, whichever line is marked as the open one.
   querySelector: (selector: string) => entryOf(selector.match(/"(.*)"/)![1]!),
   children: [],
   get scrollHeight() {
-    return Math.max(500, total());
+    return Math.max(500, total() + (Number.parseFloat(column.style.marginBottom) || 0));
   },
   get scrollTop() {
     return scrollTop;
@@ -144,6 +154,7 @@ beforeEach(() => {
   entries = {};
   focused = "";
   steps = [button("previous"), button("next")];
+  column.style.marginBottom = "";
 });
 
 function attached(parts: Record<string, number>) {
@@ -292,6 +303,26 @@ describe("runs drawn on a side of those that were", () => {
     expect(scrollTop).toBe(1580);
     grow("b", 1200);
     expect(scrollTop).toBe(1780);
+  });
+
+  it("are given room under a run too short to stay where it is, until the thread goes elsewhere", () => {
+    const scroll = attached({ button: 60, "-b": 20, b: 100 });
+    scroll.open("b", null, "top");
+    scroll.extend("b", () => (heights = { a: 300, "-b": 20, b: 100 }));
+    expect([scrollTop, card.scrollHeight]).toEqual([240, 740]);
+    grow("a", 1000);
+    expect([scrollTop, card.scrollHeight]).toEqual([940, 1440]);
+    // What comes at its end takes the room.
+    grow("b", 300);
+    expect([scrollTop, card.scrollHeight]).toEqual([940, 1440]);
+    // A reader who has scrolled keeps their place too.
+    scrollTo(800);
+    grow("b", 100);
+    expect([scrollTop, card.scrollHeight]).toEqual([800, 1300]);
+    grow("a", 1400);
+    expect([scrollTop, card.scrollHeight]).toEqual([800, 1520]);
+    scroll.follow(true);
+    expect([scrollTop, card.scrollHeight]).toEqual([1020, 1520]);
   });
 });
 

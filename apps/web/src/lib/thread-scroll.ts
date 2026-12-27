@@ -39,6 +39,8 @@ export function createThreadScroll() {
   let last = 0;
   /** How far the thread could be scrolled when it was last put in its place. */
   let reach = 0;
+  /** What is held keeps its height even where the thread ends too early for it: the room is made. */
+  let roomy = false;
   /** The reader has had a hand on the thread since it was given its place. */
   let touched = false;
   /** What the listeners were last told. */
@@ -63,10 +65,19 @@ export function createThreadScroll() {
     stand = next;
     tell();
   };
+  /** Has the thread end `height` down at the earliest; its column keeps its size, which is watched. */
+  const makeRoom = (height: number) => {
+    const column = scroller?.firstElementChild as HTMLElement | null | undefined;
+    if (!column) return;
+    const room = height - column.getBoundingClientRect().height;
+    column.style.marginBottom = room > 0 ? `${room}px` : "";
+  };
   /** {@link take}, until the reader has a hand on the thread again. */
-  const place = (next: Stand) => {
+  const place = (next: Stand, room = false) => {
     take(next);
     touched = false;
+    roomy = room;
+    if (!room) makeRoom(0);
   };
 
   const standOf = (start: ThreadStart, runId: string): Stand => {
@@ -90,6 +101,7 @@ export function createThreadScroll() {
         stand.at === "center"
           ? Math.max(0, (scroller.clientHeight - el.getBoundingClientRect().height) / 2)
           : stand.at;
+      if (roomy) makeRoom(top(el) + scroller.scrollTop - at + scroller.clientHeight);
       const by = top(el) - at;
       if (Math.abs(by) >= 1) scroller.scrollTop += by;
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
@@ -112,8 +124,10 @@ export function createThreadScroll() {
     // The browser pulls the offset back under a content that is shorter for a moment.
     if (!touched && scrollHeight - clientHeight !== reach) return settle();
     last = scrollTop;
-    if (scrollHeight - scrollTop - clientHeight < AT_END_SLACK) place("end");
-    else holdWhatIsRead();
+    if (scrollHeight - scrollTop - clientHeight < AT_END_SLACK) {
+      take("end");
+      touched = false;
+    } else holdWhatIsRead();
   };
   const onGesture = () => {
     touched = true;
@@ -182,7 +196,7 @@ export function createThreadScroll() {
       const at = line && top(line);
       draw();
       const drawn = find();
-      if (drawn) place({ find, at: at ?? top(drawn) });
+      if (drawn) place({ find, at: at ?? top(drawn) }, true);
       settle();
       // The button went away with the focus.
       byId(threadPartId(runId))()?.focus({ preventScroll: true });
@@ -192,7 +206,7 @@ export function createThreadScroll() {
       const el = byId(threadVersionsId(from))();
       if (!el || !scroller) return;
       const find = byId(threadVersionsId(to));
-      place({ find, at: top(el) });
+      place({ find, at: top(el) }, true);
       asked = { step, in: find };
     },
     /** « Follow the end », or stay where the reader is. */

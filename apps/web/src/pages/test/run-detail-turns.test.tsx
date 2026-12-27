@@ -132,7 +132,9 @@ describe("the page of a message still running", () => {
 
     Object.assign(shown, { status: "success", final_message: "Trois courriels vous attendent." });
     end();
-    await act(() => Bun.sleep(20));
+    for (let tries = 0; tries < 200 && !mounted.text().includes("Réponse"); tries++) {
+      await act(() => Bun.sleep(5));
+    }
     expect(mounted.text()).not.toContain("en cours");
     expect(mounted.text()).toContain("Réponse");
     expect(reads()).toEqual(["run run_2", "run run_2"]);

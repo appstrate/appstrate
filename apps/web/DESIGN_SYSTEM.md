@@ -954,7 +954,7 @@ picks a model uses this component.
     else at the head of its run, or at the top when that run is the first drawn; the reader's own
     scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
     move nothing in view: the line of the run under the button keeps its place, or takes the button's
-    when it is new. The focus of a link that goes away once followed lands on the run opened, on its
+    when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
     question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
     two sides.
   - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of

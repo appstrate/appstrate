@@ -29,14 +29,14 @@ const WIDE = [
 
 /**
  * Five messages: « deuxieme », which failed, and « variante » both answer « premier »; « quatrieme »
- * goes on from « variante »; « dernier » continued a message deleted since.
+ * goes on from « variante »; « dernier », shorter than the thread, continued a message deleted since.
  */
 const MESSAGES = [
   { id: "premier", runNumber: 51, asked: "Résume la réunion", answer: long("Voici le résumé.") },
   { id: "deuxieme", runNumber: 52, asked: "Plus court", answer: long("Je raccourcis.") },
   { id: "variante", runNumber: 53, asked: "Plus formel", answer: long("Version formelle.") },
   { id: "quatrieme", runNumber: 54, asked: `Ajoute ${"x".repeat(200)}`, answer: long(WIDE) },
-  { id: "dernier", runNumber: 55, asked: "Merci", answer: long("Avec plaisir.") },
+  { id: "dernier", runNumber: 55, asked: "Merci", answer: "Avec plaisir." },
 ];
 const EDGES: Record<string, Partial<Parameters<typeof conversationRuns>[1][number]>> = {
   deuxieme: { status: "failed", error: "Quota du modèle épuisé" },
@@ -72,6 +72,9 @@ const thread = (page: Page) => page.getByRole("log", { name: "Événements du ru
 const shown = (page: Page) => thread(page).getByRole("article");
 const part = (page: Page, id: string) => page.locator(`#part-${id}`);
 
+const line = (page: Page, id: string) => page.locator(`#line-${id}`);
+const top = async (of: Locator) => (await of.boundingBox())!.y;
+
 const more = (page: Page, name: string) => thread(page).getByRole("button", { name, exact: true });
 
 /** Where the thread stands: what is left to scroll, and how far a part is from its top. */
@@ -102,7 +105,14 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   // Its run alone, under the way to those before it; the deleted one is said.
   await expect(shown(page)).toHaveCount(1);
   await expect(more(page, "Afficher les 3 runs précédents")).toBeInViewport();
+  await expect(part(page, "dernier").getByText("Avec plaisir.")).toBeVisible();
+  const stood = await top(line(page, "dernier"));
   await more(page, "Afficher les 3 runs précédents").click();
+  // Under the others it stays where it was, short as it is.
+  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
+  await expect
+    .poll(async () => Math.abs((await top(line(page, "dernier"))) - stood))
+    .toBeLessThanOrEqual(1);
   // The latest of the runs that compete, then what follows it.
   await expect(shown(page)).toHaveCount(4);
   await expect(part(page, "dernier").getByText("Run supprimé", { exact: true })).toBeVisible();
@@ -120,7 +130,6 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
     part(page, "variante").getByRole("link", { name: "Run #53", exact: true }),
   ).toHaveAttribute("href", studio(journal("variante")));
   // A run's line opens its part: what the person said is under it.
-  const top = async (of: Locator) => (await of.boundingBox())!.y;
   expect(await top(part(page, "variante").getByRole("link", { name: "Run #53" }))).toBeLessThan(
     await top(part(page, "variante").getByText("Plus formel", { exact: true })),
   );
@@ -173,14 +182,12 @@ test("a thread opens on its run alone, and each side comes without moving what i
   await expect(shown(page)).toHaveCount(1);
   expect((await standing(page, "variante")).scrolled).toBe(0);
 
-  const top = async (of: Locator) => (await of.boundingBox())!.y;
-  const line = (id: string) => page.locator(`#line-${id}`);
   // Its line is there from the start, and stands where it was once the run before it is read.
-  const stood = await top(line("variante"));
+  const stood = await top(line(page, "variante"));
   await more(page, "Afficher le run précédent").click();
   await expect(part(page, "premier").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
   await expect
-    .poll(async () => Math.abs((await top(line("variante"))) - stood))
+    .poll(async () => Math.abs((await top(line(page, "variante"))) - stood))
     .toBeLessThanOrEqual(1);
   await expect(part(page, "variante")).toBeFocused();
 
@@ -192,7 +199,7 @@ test("a thread opens on its run alone, and each side comes without moving what i
   await expect(shown(page)).toHaveCount(4);
   await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
   await expect
-    .poll(async () => Math.abs((await top(line("quatrieme"))) - pressed))
+    .poll(async () => Math.abs((await top(line(page, "quatrieme"))) - pressed))
     .toBeLessThanOrEqual(1);
   await expect(part(page, "quatrieme")).toBeFocused();
 
