@@ -38,6 +38,7 @@ import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import { stepInHand, transcriptBlocks } from "@appstrate/ui/transcript/rows";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
   AgentTurn,
@@ -47,6 +48,12 @@ import {
   UserTurn,
   UserTurnFiles,
 } from "@appstrate/ui/transcript/turn";
+import {
+  ACTION_BAR_CLASS,
+  TurnFooter,
+  TurnModel,
+  WorkingStatus,
+} from "@appstrate/ui/transcript/turn-footer";
 import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
@@ -68,16 +75,12 @@ import {
   turnModelLabel,
   turnModelSentenceKey,
 } from "./turn-model.ts";
+import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
 import { takesDraft } from "./composer-draft.ts";
 import { InitialComposerAgent, type ComposerHandoff } from "./initial-composer-agent.tsx";
-import {
-  ACTION_BAR_CLASS,
-  ACTION_ROW_CLASS,
-  COMPOSER_BUTTON_CLASS,
-  USER_ACTION_BAR_CLASS,
-} from "./touch-targets.ts";
+import { COMPOSER_BUTTON_CLASS, USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
   COMPOSER_PLACEHOLDER_CLASS,
@@ -101,7 +104,13 @@ import {
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
 import { AnswerEdit } from "./answer-edit.tsx";
-import { answerIn, chatSourceOf, settledBy } from "./chat-thread.ts";
+import {
+  answerIn,
+  chatSourceOf,
+  replyItems,
+  settledBy,
+  type AssistantThreadMessage,
+} from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -853,8 +862,8 @@ export function UserMessage() {
 // ─── Assistant message (markdown + tools, copy only) ─────────────────────────
 // Going back is offered on the person's own messages and answers, never on a reply.
 
-/** Shown without hover, on the last reply of a chain, so a mid-conversation model switch is visible. */
-function TurnModelBadge() {
+/** The model that signs the reply, shown without hover, so a mid-conversation switch is visible. */
+function ReplyModel() {
   const { t } = useChatHost();
   // A plain string selector — never a derived object. See `turn-error-state.ts`.
   const label = useAuiState((s) => turnModelLabel(s.message));
@@ -864,13 +873,32 @@ function TurnModelBadge() {
   const sentence =
     t(sentenceKey, { model: label }) +
     (connection === null ? "" : ` · ${t("model.servedBy", { connection })}`);
+  return <TurnModel model={label} connection={connection} sentence={sentence} />;
+}
+
+function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
+  const { t } = useChatHost();
+  const startedAt = useAuiState((s) => turnStartOf(s.thread.messages, s.message.index));
+  const step = React.useMemo(() => stepInHand(transcriptBlocks(replyItems(reply)), t), [reply, t]);
+  return <WorkingStatus startedAt={startedAt} step={step} />;
+}
+
+/** That the turn works, then what signed it and its copy: one row, the same height all along. */
+function ReplyFooter() {
+  const source = useAuiState((s) => chatSourceOf(s.message));
   return (
-    // `min-w-0` lets `truncate` shrink inside the flex row. Assistive tech reads
-    // the full sentence: a bare model name says nothing out of context.
-    <span className="text-muted-foreground max-w-[20rem] min-w-0 truncate text-xs" title={sentence}>
-      <span aria-hidden="true">{connection === null ? label : `${label} · ${connection}`}</span>
-      <span className="sr-only">{sentence}</span>
-    </span>
+    <TurnFooter>
+      {source?.role === "assistant" && source.running ? (
+        <ReplyStatus reply={source} />
+      ) : (
+        <>
+          <ReplyModel />
+          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
+            <CopyMessageButton />
+          </ActionBarPrimitive.Root>
+        </>
+      )}
+    </TurnFooter>
   );
 }
 
@@ -886,20 +914,7 @@ function AssistantMessage() {
           <ChatReply />
           <MessageError />
         </AgentTurnBody>
-        {continued ? null : (
-          <div className={ACTION_ROW_CLASS}>
-            <TurnModelBadge />
-            {/* Space reserved (fixed h-7 wrapper) and the bar mounted for as long as the
-                reply ends its chain, revealed by opacity only. `hideWhenRunning`/`autohide`
-                would unmount it and collapse every assistant message by the bar's
-                height at each inference start/finish — the whole transcript would
-                visibly jump. Copy stays usable mid-stream (copies the current
-                snapshot), which is the seamless behavior we want. */}
-            <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
-              <CopyMessageButton />
-            </ActionBarPrimitive.Root>
-          </div>
-        )}
+        {continued ? null : <ReplyFooter />}
       </AgentTurn>
     </MessagePrimitive.Root>
   );

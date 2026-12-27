@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Dispatch } from "react";
-import { WrenchIcon } from "lucide-react";
+import { ExternalLinkIcon, WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
+import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { TextSkeleton } from "../../components/loading-skeletons";
+import { useAssistant } from "../../hooks/use-assistant";
+import { useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
 import { AgentLineOf } from "./conversation-agents-tab";
@@ -43,6 +47,26 @@ function CallFacts({ call: { turn, item, status } }: { call: ConversationToolCal
         </>
       )}
     </>
+  );
+}
+
+/** The call's line in the Trace of the run that made it, which is one of the assistant's. */
+function ViewInTraceAction({ call: { runId, item } }: { call: ConversationToolCall }) {
+  const { t } = useTranslation("agents");
+  const { data: assistant } = useAssistant();
+  const lineOf = useTraceLink();
+  const href =
+    runId && assistant
+      ? lineOf({ id: runId, packageId: assistant.id, spaceId: assistant.spaceId }, item)
+      : undefined;
+  if (!href) return null;
+  return (
+    <ArtifactAction
+      icon={ExternalLinkIcon}
+      label={t("run.viewInTrace")}
+      type={undefined}
+      render={<Link to={href} />}
+    />
   );
 }
 
@@ -92,7 +116,15 @@ export function AssistantCallPage({
   const runId = runCallOf(call.item)?.runId;
   const title = [label, idText].filter(Boolean).join(" · ");
   return (
-    <PanelPage nav={nav} actions={<ShowInThreadAction onShowInThread={onShowInThread} />}>
+    <PanelPage
+      nav={nav}
+      actions={
+        <>
+          <ShowInThreadAction onShowInThread={onShowInThread} />
+          <ViewInTraceAction call={call} />
+        </>
+      }
+    >
       {missing ? <NotInThreadNote label={t("context.calls.notInThread")} /> : null}
       <PanelPageTitle title={title}>
         <CallFacts call={call} />

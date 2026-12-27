@@ -1,24 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** `src/ui/turn-status.ts` — the running turn's clock. */
+/** `src/ui/turn-status.ts` — when a turn started. */
 
 import { describe, expect, it } from "bun:test";
-import { formatDuration } from "@appstrate/core/format";
-import { turnClock, turnStartOf } from "../src/ui/turn-status.ts";
-
-describe("turnClock", () => {
-  it("shows nothing before a second, nor without a time", () => {
-    expect(turnClock(undefined, "fr")).toBeUndefined();
-    expect(turnClock(0, "fr")).toBeUndefined();
-    expect(turnClock(999, "fr")).toBeUndefined();
-  });
-
-  it("shows whole seconds from a second on, in the host's language", () => {
-    expect(turnClock(1000, "en")).toMatch(/^1\ssec$/);
-    expect(turnClock(12_900, "fr")).toMatch(/^12\ss$/);
-    expect(turnClock(75_400, "fr")).toBe(formatDuration(75_000, "fr"));
-  });
-});
+import { turnStartOf } from "../src/ui/turn-status.ts";
 
 describe("turnStartOf", () => {
   const asked = { role: "user", createdAt: new Date("2026-11-26T10:00:00.000Z") };

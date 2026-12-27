@@ -504,17 +504,9 @@ export function startedUnwritten(message: unknown): boolean {
 type LikePart = Exclude<ThreadMessageLike["content"], string>[number];
 type LikeAttachment = NonNullable<ThreadMessageLike["attachments"]>[number];
 
-/**
- * The steps a reply does not draw: the turn's own failure, which is the message's error
- * (`MessageError`), and a warning of level info, which says of the run replied to what somebody
- * chose for it: its page tells it.
- */
+/** The turn's own failure is the message's error (`MessageError`), never a step of its reply. */
 function leftOut(entry: PublicTranscriptEntry, end: ChatTurnEnd | null): boolean {
-  if (entry.kind !== "step") return false;
-  return (
-    (entry.type === "error" && turnFailed(end)) ||
-    (entry.type === "warning" && entry.level === "info")
-  );
+  return entry.kind === "step" && entry.type === "error" && turnFailed(end);
 }
 
 const itemsOfReply = new WeakMap<AssistantThreadMessage, readonly TranscriptItem[]>();

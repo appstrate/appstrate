@@ -56,10 +56,7 @@ function runBlock(
   };
   const call = runCallOf(item)!;
   return (
-    <ChatRunBlock
-      props={{ item, call, open: false, aroundRunning, onOpenChange: () => {} }}
-      waitedOn={false}
-    />
+    <ChatRunBlock props={{ item, call, open: false, aroundRunning, onOpenChange: () => {} }} />
   );
 }
 

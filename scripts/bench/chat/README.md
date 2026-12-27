@@ -89,7 +89,7 @@ is even asked) and `relay` (upstream token → client).
 `firstText`, `blank` (time before the first answer word with nothing moving on
 screen), `lastText`, and render smoothness during the stream
 (`longTaskMs`, `slowFrames` > 50 ms, `maxFrame`). `dots` is the element marked
-`data-testid="chat-thinking-status"` (1.0.0-beta.64 and later). It serves the checkout's
+`data-testid="turn-status"`. It serves the checkout's
 `apps/web/dist` — build it first (`cd apps/web && bunx vite build`) — and drives
 the Playwright of `e2e/` (`cd e2e && npx playwright install chromium`).
 

@@ -23,7 +23,6 @@ import { useConversationTurnCan } from "./conversation-scope.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost } from "./runtime-context.ts";
-import { LoadingLine } from "./thinking-status.tsx";
 import { useLatest } from "./use-latest.ts";
 import { isSettled } from "./use-run-status.ts";
 import { PlaceContext } from "./version-place.ts";
@@ -38,8 +37,8 @@ export function AgentNote() {
 export function OwnQuestionCard({ item }: { item: ToolCallItem }) {
   const runId = useAuiState((s) => chatSourceOf(s.message)?.turnId ?? null);
   const questions = React.useMemo(() => askedQuestions(item.arguments), [item.arguments]);
-  // Its questions are still being written.
-  if (questions.length === 0) return item.state === "running" ? <LoadingLine /> : null;
+  // Its arguments hold no question to draw.
+  if (questions.length === 0) return null;
   return <QuestionCard runId={runId} questions={questions} />;
 }
 

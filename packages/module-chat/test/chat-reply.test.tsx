@@ -2,7 +2,7 @@
 
 /**
  * An assistant reply through the whole `Thread`, as the chat page mounts it: drawn by the shared
- * transcript renderer (activities, step groups, nested runs, by the Journal's rule) inside
+ * transcript renderer (activities, warnings, nested runs, by the Journal's rule) inside
  * assistant-ui's message, with what the chat adds through its slots. SSR only: the runtime
  * derives every message status during render, and an activity is folded until its reader opens
  * it, a click this DOM-less harness cannot drive (the context panel's reveal opens it instead).
@@ -30,6 +30,7 @@ import { testHost } from "./test-host.ts";
 import {
   ThreadRuntime,
   assistantEntry,
+  questionPart,
   runResponse,
   stepEntry,
   threadOf,
@@ -74,7 +75,17 @@ function render(
 }
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
-const statusRegions = (html: string) => count(html, 'data-testid="chat-thinking-status"');
+const statusRegions = (html: string) => count(html, 'data-testid="turn-status"');
+/** A reply's row, by the class that gives it its height. */
+const ROW = /<div class="(mt-1 flex h-11 [^"]*)">/;
+/** The reply `html` draws: its lines, then its one row, which the thread's own content follows. */
+function parts(html: string) {
+  const reply = html.slice(html.indexOf("group flex flex-col py-2"));
+  const [above, rowClass, row, ...more] = reply.split(ROW);
+  expect(more).toEqual([]);
+  // What takes room in the lines: their elements, whatever they say.
+  return { html, above: above!, row: row!, rowClass, lines: above!.match(/<[a-z]+/g) };
+}
 const disclosures = (html: string) => count(html, "aria-expanded=");
 
 const search = (id: string) => toolCallPart(id, "search", { query: "x" }, { lookup: true });
@@ -126,15 +137,16 @@ describe("a settled reply", () => {
     expect(line).not.toContain("aria-expanded");
   });
 
-  it("folds consecutive system steps into one group, and shows a warning on its own", () => {
+  it("leaves the platform's routine steps to the Trace, and shows a warning on its own", () => {
     const html = render([
-      stepEntry("e_s1", "retry", { message: "un" }),
-      stepEntry("e_s2", "retry", { message: "deux" }),
+      stepEntry("e_s1", "compaction", { summary: "résumé" }),
+      stepEntry("e_s2", "warning", { message: "sans suite" }, "info"),
       stepEntry("e_s3", "warning", { message: "attention" }, "warn"),
       assistantEntry("e_a", "fin"),
       turnEndEntry("e_end"),
     ]);
-    expect(html).toContain("transcript.steps:2");
+    expect(html).not.toContain("transcript.step.compaction");
+    expect(html).not.toContain("sans suite");
     expect(html).toContain("attention");
   });
 
@@ -175,52 +187,115 @@ describe("a settled reply", () => {
 });
 
 describe("a running reply", () => {
-  it("holds the turn's status on a loading line while nothing else shows it", () => {
-    const html = render([], { running: true });
-    expect(statusRegions(html)).toBe(1);
-    expect(html).toContain("reasoning.running");
-  });
+  const writing = (...parts: LiveTranscriptMessage["parts"]): LiveTranscriptMessage[] => [
+    { turn_id: "trn_1", message: "m_live", seq: 1, parts },
+  ];
+  const launched = [
+    assistantEntry("e_a", [runCall("c_run")]),
+    stepEntry("e_l", "run_launched", {
+      tool_call_id: "c_run",
+      runId: "run_1",
+      spaceId: "spc_1",
+      packageId: "@acme/digest",
+    }),
+  ];
 
-  it("moves the status to the activity the turn is on, open for a reader who follows it", () => {
-    setActivityAutoOpenEnabled(true);
-    const html = render([assistantEntry("e_a", [search("c1")])], { running: true });
-    expect(statusRegions(html)).toBe(1);
-    expect(html).toContain('aria-expanded="true"');
-    expect(count(html, "data-tool-call-id=")).toBe(1);
-  });
-
-  it("draws the reasoning being written as the activity's step in progress", () => {
-    const live: LiveTranscriptMessage[] = [
-      {
-        turn_id: "trn_1",
-        message: "m_live",
-        seq: 1,
-        parts: [{ index: 0, type: "reasoning", content: "**Lire le fichier.**\nPuis" }],
-      },
-    ];
-    const html = render([], { running: true, live });
-    expect(statusRegions(html)).toBe(1);
-    expect(html).toContain("Lire le fichier.");
-    expect(html).not.toContain("reasoning.running");
-  });
-
-  it("counts the calls being written on the turn's one line, naming none", () => {
-    const live: LiveTranscriptMessage[] = [
-      {
-        turn_id: "trn_1",
-        message: "m_live",
-        seq: 1,
-        parts: ["c1", "c2"].map((id, index) => ({
+  /** Each moment of a turn, and the step its status announces; without one, that the model thinks. */
+  const moments: [string, string, Parameters<typeof render>[0], LiveTranscriptMessage[]?][] = [
+    ["has only started", "reasoning.running", []],
+    [
+      "thinks",
+      "Lire le fichier.",
+      [],
+      writing({ index: 0, type: "reasoning", content: "**Lire le fichier.**\nPuis" }),
+    ],
+    [
+      "writes calls",
+      "tool.preparing:2",
+      [],
+      writing(
+        ...["c1", "c2"].map((id, index) => ({
           index,
           type: "tool_call" as const,
           id,
           name: "acme_gmail__api_call",
           content: '{"target":',
         })),
-      },
+      ),
+    ],
+    ["calls", "tool.name.search", [assistantEntry("e_a", [search("c1")])]],
+    ["waits on a run", "@acme/digest", launched],
+    [
+      "writes",
+      "reasoning.running",
+      [assistantEntry("e_a", [search("c1")]), answered("c1")],
+      writing({ index: 0, type: "text", content: "Voici" }),
+    ],
+    [
+      "asks the person",
+      "reasoning.running",
+      [assistantEntry("e_a", [questionPart("c_q", { question: "Quel nom ?" })])],
+    ],
+  ];
+  for (const [moment, step, entries, live] of moments) {
+    it(`says that it works in its row alone while it ${moment}`, () => {
+      const { above, row, html } = parts(render(entries, { running: true, live }));
+      expect(statusRegions(html)).toBe(1);
+      expect(statusRegions(row)).toBe(1);
+      expect(row).toContain(`<span class="sr-only">${step}</span>`);
+      expect(above).not.toContain("spark");
+      // Neither a model nor a copy before there is an answer.
+      expect(row).not.toContain("common:btn.copy");
+    });
+  }
+
+  it("ends with its model and its copy in the same row, the lines above as they were", () => {
+    const OPUS = turnEndEntry("e_end", { model_label: "Opus" });
+    // A static render draws the text still being revealed empty: none ends these.
+    const ends = [
+      [
+        assistantEntry("e_a", [{ type: "text", content: "Je cherche." }, search("c1")]),
+        answered("c1"),
+      ],
+      [
+        ...launched,
+        toolEntry("e_r", [
+          toolResponsePart("c_run", { id: "run_1", status: "success", packageId: "@acme/digest" }),
+        ]),
+      ],
     ];
+    for (const entries of ends) {
+      const during = parts(render(entries, { running: true }));
+      const after = parts(render([...entries, OPUS]));
+      expect(after.lines).toEqual(during.lines);
+      expect(after.rowClass).toBe(during.rowClass);
+      expect(statusRegions(after.html)).toBe(0);
+      expect(after.row).toContain("model.answeredBy");
+      expect(after.row).toContain("common:btn.copy");
+    }
+  });
+
+  it("opens the activity it is on for a reader who follows it", () => {
+    setActivityAutoOpenEnabled(true);
+    const html = render([assistantEntry("e_a", [search("c1")])], { running: true });
+    expect(html).toContain('aria-expanded="true"');
+    expect(count(html, "data-tool-call-id=")).toBe(1);
+  });
+
+  it("keeps a reasoning folded on its line while it is written, as once it is", () => {
+    setActivityAutoOpenEnabled(true);
+    const live = writing({ index: 0, type: "reasoning", content: "**Trier.**\n\nPar date." });
+    const html = render([assistantEntry("e_a", [search("c1")]), answered("c1")], {
+      running: true,
+      live,
+    });
+    expect(count(html, "Trier.")).toBeGreaterThan(0);
+    expect(html).not.toContain("Par date.");
+  });
+
+  it("counts the calls being written on the turn's one line, naming none", () => {
+    const [, , , live] = moments.find(([moment]) => moment === "writes calls")!;
     const html = render([], { running: true, live });
-    expect(statusRegions(html)).toBe(1);
     expect(html).toContain("tool.preparing:2");
     expect(html).not.toContain("acme_gmail__api_call");
     expect(disclosures(html)).toBe(disclosures(render([], { running: true })));
@@ -230,9 +305,6 @@ describe("a running reply", () => {
 describe("a run the reply launched", () => {
   it("is its own block, outside any activity, starting until its call answers", () => {
     const html = render([assistantEntry("e_a", [runCall("c_run")])], { running: true });
-    // The turn waits on it: the status region is its header's, no loading line.
-    expect(statusRegions(html)).toBe(1);
-    expect(html).not.toContain("reasoning.running");
     expect(html).toContain("@acme/digest");
     expect(html).toContain("run.starting");
     expect(html).not.toContain("tool.reads");
@@ -296,7 +368,7 @@ describe("a run the reply launched", () => {
     expect(render(entries, { running: true })).toContain('aria-expanded="true"');
   });
 
-  it("stands with those its message launched too, the turn's status on one of them", () => {
+  it("stands with those its message launched too", () => {
     const launched = [
       assistantEntry("e_a", [runCall("c_1"), runCall("c_2"), runCall("c_3")]),
       toolEntry("e_r", [
@@ -307,31 +379,8 @@ describe("a run the reply launched", () => {
     expect(html).toContain("transcript.runs.together:3");
     expect(html).toContain("transcript.runs.finished:1");
     expect(html).toContain("transcript.run.failures:1");
-    expect(statusRegions(html)).toBe(1);
-    expect(html).not.toContain("reasoning.running");
     // The context panel finds each of them.
     for (const id of ["c_1", "c_2", "c_3"]) expect(html).toContain(`data-tool-call-id="${id}"`);
-  });
-
-  it("holds the turn's status while its call runs, whatever its message did before it", () => {
-    const answeredRun = toolEntry("e_r", [
-      toolResponsePart("c_1", { id: "run_1", status: "success", packageId: "@acme/digest" }),
-    ]);
-    const text = { type: "text" as const, content: "Je lance la suite." };
-    for (const between of [text, search("c1")]) {
-      const html = render(
-        [
-          assistantEntry("e_a", [runCall("c_1"), between, runCall("c_2")]),
-          answeredRun,
-          ...(between === text ? [] : [answered("c1")]),
-        ],
-        { running: true },
-      );
-      expect(statusRegions(html)).toBe(1);
-      expect(html).not.toContain("reasoning.running");
-      const line = html.slice(html.indexOf('data-tool-call-id="c_2"'));
-      expect(statusRegions(line)).toBe(1);
-    }
   });
 
   it("says a launch cut before its answer was interrupted, on its line and aloud", () => {
@@ -538,22 +587,9 @@ describe("an agent's answer shown to the person", () => {
     expect(count(html, SIGNATURE)).toBe(1);
   });
 
-  it("is drawn whole as it arrives, without a loading line until the turn's end is stored", () => {
+  it("is drawn whole as it arrives, before the turn's end is stored", () => {
     const html = draw(alone.slice(0, 2), { running: true });
     expect(html).toContain("Trois points <strong>urgents</strong>.");
-    expect(statusRegions(html)).toBe(0);
-    expect(html).not.toContain("reasoning.running");
-  });
-
-  it("keeps the turn's status in view when another run of the step is the assistant's to tell", () => {
-    const html = draw(
-      [
-        assistantEntry("e_a", [continueCall("c_1", "digest"), runCall("c_2")]),
-        answer(),
-        toolEntry("e_r2", [toolResponsePart("c_2", { id: "run_2", status: "failed" })]),
-      ],
-      { running: true },
-    );
     expect(statusRegions(html)).toBe(1);
   });
 
@@ -655,10 +691,18 @@ describe("the footer of replies in a row", () => {
     expect(html).not.toContain("pb-0");
   });
 
-  it("leaves as the next turn starts, before that turn names its model", () => {
-    const html = render([...reply("a", OPUS), wake("b")], { running: true });
-    expect(html).not.toContain("model.answeredBy");
-    expect(count(html, "py-2 pb-0")).toBe(1);
+  it("goes to the next turn as it starts, one row from its first frame to its end", () => {
+    const frames = [
+      render(reply("a", OPUS)),
+      render([...reply("a", OPUS), wake("b")], { running: true }),
+      render([...reply("a", OPUS), wake("b"), ...reply("b", OPUS)]),
+    ];
+    for (const html of frames) expect(html.split(ROW)).toHaveLength(3);
+    const started = frames[1]!;
+    expect(started).not.toContain("model.answeredBy");
+    expect(count(started, "py-2 pb-0")).toBe(1);
+    expect(started.search(ROW)).toBeGreaterThan(started.lastIndexOf("group flex flex-col py-2"));
+    expect(statusRegions(started)).toBe(1);
   });
 
   it("stays above a notice naming no model, and a failed turn keeps its alert without it", () => {

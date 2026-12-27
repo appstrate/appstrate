@@ -13,6 +13,7 @@ import { conversationTools, isPanelLookup } from "../src/ui/conversation-tools.t
 import { presentationSubject } from "@appstrate/ui/transcript/tool-presentation";
 import {
   assistantEntry,
+  inTurn,
   threadOf,
   toolCallPart,
   toolEntry,
@@ -73,6 +74,16 @@ describe("conversationTools", () => {
       ["c1", 1, "get_me"],
       ["c2", 2, "invoke_operation"],
     ]);
+  });
+
+  it("names the run that made each call", () => {
+    const { calls } = conversationTools(
+      threadOf([
+        ...inTurn("trn_a", ...turn(1, [toolCallPart("c1", "get_me")])),
+        ...inTurn("trn_b", ...turn(2, [toolCallPart("c2", "get_me")])),
+      ]),
+    );
+    expect(calls.map((c) => c.runId)).toEqual(["trn_a", "trn_b"]);
   });
 
   it("groups the calls by turn under the start of what the user asked", () => {
