@@ -13,6 +13,7 @@ import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import {
   elementsOf,
   installPlainDocument,
+  propsOf,
 } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -30,6 +31,10 @@ const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
 const { handleSSEMessage } = await import("../../hooks/use-global-run-sync.ts");
 const { RunLaunchRecovery } = await import("../../components/run-launch-recovery.tsx");
+const { MissingConnectionsModal } = await import("../../components/missing-connections-modal.tsx");
+const { Modal } = await import("../../components/modal.tsx");
+const { ErrorState } = await import("../../components/page-states.tsx");
+const { TextSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
 const { DetailSheet } = await import("../../components/detail-sheet.tsx");
@@ -898,7 +903,7 @@ describe("going on from the Journal", () => {
         post: () => {
           Object.assign(runs[0]!, settled);
           runs.push(next);
-          return structuredClone({ ...next, warnings: [] });
+          return launched(next);
         },
       });
       const [part] = page.parts();
@@ -1150,7 +1155,9 @@ describe("the message box", () => {
     await page.submit();
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2#journal");
-    expect(page.queryClient.getQueryData(detailOf("run_2"))).not.toHaveProperty("can_message");
+    // It is as the one it continues, until it is read.
+    expect(page.queryClient.getQueryData(detailOf("run_2"))).toHaveProperty("can_message", true);
+    expect(page.reads).not.toContain("run run_2");
     expect(boxOf(page) === box).toBe(true);
     await page.moves(() => Object.assign(next, { status: "success" }));
     expect(page.queryClient.getQueryData(detailOf("run_2"))).toHaveProperty("can_message", true);
@@ -1159,33 +1166,199 @@ describe("the message box", () => {
     expect(boxOf(page)).toBeUndefined();
   });
 
-  it("reads its agent once a launch is refused for a connection, which it asks for meanwhile", async () => {
-    const integrations = [{ id: "@acme/crm", version: "^1.0.0", tools: ["find"], scopes: [] }];
-    const page = await view([message(1, null)], {
-      permissions: WRITER,
-      agent: { dependencies: { skills: [], integrations } },
-      post: () => {
-        throw new ApiError("missing_integration_connection", "no", 409);
-      },
+  it.each([
+    ["a message", false, true],
+    ["an answer", true, true],
+    ["an answer, where no message may follow", true, false],
+  ])(
+    "is as it was for who comes back while the run launched by %s goes",
+    async (_by, asks, may) => {
+      const over = { question: question({ can_answer: true }), can_message: may };
+      const first = asks ? asking(over) : message(1, null);
+      const runs = [first];
+      const page = await view(runs, {
+        permissions: WRITER,
+        transcripts: { run_1: asks ? ASKS : [said("Réponse 1")] },
+        post: () => {
+          const next = message(2, 1, { status: "running", can_message: may });
+          if (asks) Object.assign(first, settled);
+          runs.push(next);
+          return launched(next);
+        },
+      });
+      if (asks) await page.press("Passer");
+      else {
+        await page.type("Question 2", page.area());
+        await page.submit();
+      }
+      await page.settle();
+      expect(page.address()).toBe("REPLACE run_2#journal");
+      const writes = () => elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA");
+      if (may) await page.type("Et là ?", writes());
+      const elsewhere = [agentPage("run_2").replace("#journal", "#trace"), "/o/acme/s/spc_a/runs"];
+      for (const [at, away] of elsewhere.entries()) {
+        await page.go(away);
+        await page.settle();
+        expect(boxOf(page)).toBeUndefined();
+        await page.go(agentPage("run_2"));
+        await page.settle();
+        expect(!!boxOf(page)).toBe(may);
+        if (!may) continue;
+        // What was being written is the page's: it outlives a tab, and leaves with the page.
+        expect(propsOf(writes()!)).toHaveProperty("value", at === 0 ? "Et là ?" : "");
+        await page.type("Et là ?", writes());
+        expect(sending(page)).toBe(false);
+      }
+      expect(page.reads).not.toContain("run run_2");
+    },
+  );
+
+  it.each([true, false])(
+    "follows what the API says of a last run that is not the page's own (every run drawn: %p)",
+    async (whole) => {
+      const last = message(3, 2, { can_message: false });
+      const runs = [message(1, null), message(2, 1), last];
+      const page = await view(runs, { at: "run_2", permissions: WRITER, whole });
+      expect(boxOf(page)).toBeUndefined();
+      for (const can_message of [true, false]) {
+        page.reads.length = 0;
+        await page.moves(() => Object.assign(last, { can_message }));
+        expect(!!boxOf(page)).toBe(can_message);
+        // The one before the page's, settled, is not read again.
+        const read = page.reads.filter((each) => each.startsWith("run "));
+        expect(read.sort()).toEqual(["run run_2", "run run_3"]);
+      }
+    },
+  );
+
+  describe("on a page opened from a list, its run still to be read", () => {
+    /** The page of `run` drawn off its row; `read` lets its own read answer. */
+    const opened = async (run: EnrichedRun, permissions = WRITER) => {
+      const answer = Promise.withResolvers<void>();
+      const held: Record<string, Promise<unknown>> = {};
+      const posted: string[] = [];
+      const page = await view([run], {
+        permissions,
+        held,
+        post: (path) => {
+          posted.push(path);
+          return new Promise(() => {});
+        },
+      });
+      await page.go("/o/acme/s/spc_a/runs");
+      page.queryClient.removeQueries({ queryKey: detailOf(run.id) });
+      const { can_message: _may, question: _question, ...row } = run;
+      listed(page, row);
+      held[run.id] = answer.promise;
+      await page.go(agentPage(run.id));
+      await act(() => Bun.sleep(20));
+      expect(page.said()).toContain(`Run #${run.runNumber}`);
+      const read = async () => {
+        answer.resolve();
+        await page.settle();
+      };
+      return { ...page, posted, read };
+    };
+
+    it("holds its place, out of use until the API says that a message may follow", async () => {
+      const page = await opened(message(1, null));
+      const box = boxOf(page);
+      await page.type("Et là ?", page.area());
+      expect(sending(page)).toBe(false);
+      const enter = { key: "Enter", nativeEvent: {}, preventDefault() {} };
+      const press = () =>
+        act(async () =>
+          (propsOf(page.area()!) as unknown as { onKeyDown: (event: object) => void }).onKeyDown(
+            enter,
+          ),
+        );
+      await press();
+      await page.submit();
+      expect(page.posted).toEqual([]);
+      await page.read();
+      expect(boxOf(page) === box).toBe(true);
+      expect(sending(page)).toBe(true);
+      await press();
+      expect(page.posted).toHaveLength(1);
     });
-    const recoveries = () =>
+
+    it("goes when the API says that none may", async () => {
+      const page = await opened(message(1, null, { can_message: false }));
+      expect(boxOf(page)).toBeDefined();
+      await page.read();
+      expect(boxOf(page)).toBeUndefined();
+    });
+
+    it("is not there where its row makes it unlikely", async () => {
+      const unlikely: [Partial<EnrichedRun>, string[]?][] = [
+        [TASK],
+        [{ of_assistant: true }],
+        [{ userId: "usr_other" }],
+        [{ root_run_id: "run_0" }],
+        [{ origin_chat_session_id: "chs_1" }],
+        [{ message_session_id: "chs_1" }],
+        [{}, ["runs:read", "agents:read"]],
+      ];
+      for (const [over, permissions] of unlikely) {
+        const page = await opened(message(1, null, { ...over, can_message: false }), permissions);
+        expect(boxOf(page)).toBeUndefined();
+      }
+    });
+  });
+
+  describe("whose launch is refused for a connection", () => {
+    const integrations = [{ id: "@acme/crm", version: "^1.0.0", tools: ["find"], scopes: [] }];
+    /** The page once a message was refused; its agent's detail at the version refused is `read`. */
+    const refused = async (read: () => unknown) => {
+      const versions: unknown[] = [];
+      const errors = [{ field: "integrations.@acme/crm", code: "not_connected", message: "no" }];
+      const page = await view([message(1, null)], {
+        permissions: WRITER,
+        agent: (version) => {
+          if (version === undefined) return {};
+          versions.push(version);
+          return read();
+        },
+        post: () => {
+          throw new ApiError("missing_integration_connection", "no", 409, errors, {
+            version_ref: "1.0.0",
+          });
+        },
+      });
+      expect(versions).toEqual([]);
+      await page.type("Question 2", page.area());
+      await page.submit();
+      await act(() => Bun.sleep(20));
+      return { ...page, versions };
+    };
+    /** What offers the connections, and what the dialog shows in its place. */
+    const offered = (page: Page) =>
+      page.propsOf(MissingConnectionsModal).map(({ integrationEntries }) => integrationEntries);
+    const shows = (page: Page) =>
       page
-        .propsOf(RunLaunchRecovery)
-        .filter(({ launcher }) => launcher.refusal !== null)
-        .map(({ integrationEntries }) => integrationEntries);
-    const agentReads = () =>
-      page.queryClient
-        .getQueryCache()
-        .getAll()
-        .filter(({ queryKey, state }) => queryKey.includes("1.0.0") && state.dataUpdateCount > 0);
-    expect(agentReads()).toEqual([]);
-    await page.type("Question 2", page.area());
-    await page.submit();
-    expect(recoveries()).toEqual([undefined]);
-    await page.settle();
-    expect(agentReads()).toHaveLength(1);
-    expect(recoveries()).toEqual([integrations as never]);
-    expect(page.written()).toEqual(["Question 2"]);
+        .propsOf(Modal)
+        .filter(({ open }) => open !== false)
+        .map(({ children }) => (children as ReactElement).type);
+
+    it("offers no connection until its agent says which scopes it takes", async () => {
+      const agent = Promise.withResolvers<object>();
+      const page = await refused(() => agent.promise);
+      expect(offered(page)).toHaveLength(0);
+      expect(shows(page)).toEqual([TextSkeleton]);
+      agent.resolve({ dependencies: { skills: [], integrations } });
+      await page.settle();
+      expect(offered(page)).toEqual([integrations as never]);
+      expect(page.versions).toEqual(["1.0.0"]);
+      expect(page.written()).toEqual(["Question 2"]);
+    });
+
+    it("says that its agent could not be read, and offers none", async () => {
+      const page = await refused(() => {
+        throw FORBIDDEN;
+      });
+      expect(offered(page)).toHaveLength(0);
+      expect(shows(page)).toEqual([ErrorState]);
+    });
   });
 
   it("waits, just answered, for the run its answer launched", async () => {
@@ -1310,7 +1483,7 @@ describe("a question settled from here", () => {
       const runs = [asking({ question: question({ can_answer: true, can_abandon: true }) })];
       const page = await view(runs, {
         transcripts: { run_1: ASKS },
-        post: () => ({ ...message(2, 1, { input: null }), warnings: [] }),
+        post: () => launched(message(2, 1, { input: null })),
       });
       const stale = listed(page, ...runs);
       await settles(page);

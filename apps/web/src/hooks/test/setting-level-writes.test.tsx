@@ -20,7 +20,8 @@ const { useSetAgentModel } = await import("../use-models.ts");
 const { useSetAgentRunSize } = await import("../use-run-size.ts");
 const { useSaveInputSettings } = await import("../use-mutations.ts");
 const { useUpdateOrgPackageSettings } = await import("../use-org-package-settings.ts");
-const { packageKeys } = await import("../../lib/query-keys.ts");
+const { invalidatePackageActivation } = await import("../use-library.ts");
+const { packageKeys, runKeys } = await import("../../lib/query-keys.ts");
 
 const calls: { method: string; path: string; body: unknown }[] = [];
 const stubs = (["PATCH", "PUT"] as const).map((method) =>
@@ -125,6 +126,27 @@ describe("a space's write", () => {
         body: { block_user_connections: true },
       }),
     ).toBe(true);
+  });
+});
+
+describe("a run's detail, which says whether a message may follow it", () => {
+  const RUN = runKeys.detail("org_1", "spc_a", "run_1");
+
+  it("is read again after a write that moves it", async () => {
+    const writes: ((qc: QueryClient) => Promise<unknown>)[] = [
+      (qc) =>
+        mounted(() => useSaveInputSettings(AGENT), qc).mutateAsync({
+          values: {},
+          locked_fields: ["message"],
+        }),
+      invalidatePackageActivation,
+    ];
+    for (const write of writes) {
+      const qc = new QueryClient();
+      qc.setQueryData(RUN, {});
+      await write(qc);
+      expect(qc.getQueryState(RUN)?.isInvalidated).toBe(true);
+    }
   });
 });
 

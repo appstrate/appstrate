@@ -79,8 +79,10 @@ interface Shown {
   exchange?: "failed";
   /** The runs that cannot be read by themselves, and why; read at each read. */
   unread?: Record<string, Error>;
-  /** What else its agent's detail says. */
-  agent?: object;
+  /** The runs whose own read is answered once this settles. */
+  held?: Record<string, Promise<unknown>>;
+  /** What else its agent's detail says; a function answers instead, for the version asked. */
+  agent?: object | ((version?: string) => unknown);
   /** The agents of the organization's library. */
   library?: unknown[];
   /** The runs on both sides of the page's are asked for. */
@@ -182,7 +184,8 @@ export function runPage(container: () => HTMLElement) {
       { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
     ) => {
       const id = params.path?.id ?? "";
-      const answer = () => {
+      const { agent } = shown;
+      const answer = async () => {
         if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
           reads.push("exchange");
           if (shown.exchange) throw new ApiError("forbidden", "no", 403);
@@ -193,6 +196,7 @@ export function runPage(container: () => HTMLElement) {
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
+          await shown.held?.[id];
           if (shown.unread?.[id]) throw shown.unread[id];
           const found = messages.find((run) => run.id === id);
           if (!found) throw new ApiError("not_found", "gone", 404);
@@ -228,7 +232,9 @@ export function runPage(container: () => HTMLElement) {
               in_force: { values: {}, sources: {} },
             },
             manifest: {},
-            ...shown.agent,
+            ...(typeof agent === "function"
+              ? await (agent as (version?: unknown) => object)(params.query?.version)
+              : agent),
           };
         }
         if (path === "/api/agents/{scope}/{name}/model") {

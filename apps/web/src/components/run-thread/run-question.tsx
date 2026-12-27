@@ -12,7 +12,6 @@ import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import { useAnswerRun, useCancelRun } from "../../hooks/use-mutations";
-import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useChatPath } from "../../hooks/use-scope";
 import { errorMessage } from "../../lib/mutation-error";
@@ -49,7 +48,6 @@ export function RunQuestion({
   const answer = useAnswerRun(row);
   const inline = row.package_ephemeral;
   const agentId = pending === "answer" && !inline ? row.packageId : null;
-  const agent = usePackageDetail("agent", agentId ?? undefined);
   const chat = useChatPath();
   const conversationId = run && (run.message_session_id ?? run.origin_chat_session_id);
 
@@ -110,13 +108,7 @@ export function RunQuestion({
           </>
         }
       />
-      {agentId && (
-        <RunLaunchRecovery
-          launcher={answer}
-          packageId={agentId}
-          integrationEntries={agent.data?.dependencies.integrations}
-        />
-      )}
+      {agentId && <RunLaunchRecovery launcher={answer} packageId={agentId} />}
     </QuestionFrame>
   );
 }

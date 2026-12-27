@@ -168,7 +168,9 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
   is new alone. The page holds the run it shows until the other one is read (`RunRead`,
   `apps/web/src/pages/run-detail.tsx`).
 - **A run drawn beside the page's own is read once it is settled, and never again** (`onceSettled` of
-  `useRun`): the end of a run re-reads every run on screen, and the settled ones did not move. A frame
+  `useRun`), except the last of the branch: the end of a run re-reads every run on screen, and what is
+  drawn of the settled ones did not move. The last one is re-read as the page's own is, for its `can_message`,
+  which moves with the agent (its settings, its activation in the space). A frame
   that says one ended says little of what it came to: it is read again before it is patched, or
   forgotten when nothing on screen reads it (`handleSSEMessage`).
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
@@ -180,8 +182,10 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
   when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
   its answer: the launch carries it as `previous_response_id` alone. Whether there is a box is the API's
   answer, `can_message` of that run's own read (`canMessage`, `apps/api/src/services/run-message.ts`): who
-  may go on and with what, never when, which the box judges by the state of the run. What a launch answers
-  does not carry it: until the new run is read, the box keeps the last answer it had.
+  may go on and with what, never when, which the box judges by the state of the run. Neither what a launch
+  answers nor a row of a list carries it. The run just launched is given the answer of the one it
+  continues, until it is read (`useOpenNextRun`). Under a row, the box holds its place, out of use, when
+  the row makes it likely.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.

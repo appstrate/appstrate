@@ -34,6 +34,7 @@ import {
   invalidateVersionInfo,
   invalidatePaths,
   invalidateOrgPackageSettings,
+  invalidateRunDetails,
 } from "../lib/query-keys";
 import {
   launchFlight,
@@ -65,6 +66,7 @@ export function useSaveInputSettings(packageId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
       void invalidateOrgPackageSettings(qc);
+      void invalidateRunDetails(qc);
     },
   });
 }
@@ -335,8 +337,8 @@ type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
  * Opens the Journal of the run just launched, in place of the one it continues, unless the reader left
- * the page they sent it from (`sentFrom`, its path). Its page starts from what the launch answered:
- * nothing on screen waits for it.
+ * the page they sent it from (`sentFrom`, its path). Its page starts from what the launch answered,
+ * nothing on screen waits for it: whether a message may follow is said as of the run it continues.
  */
 function useOpenNextRun() {
   const qc = useQueryClient();
@@ -345,7 +347,12 @@ function useOpenNextRun() {
   const threadHref = useRunThreadLink();
   return (launched: EnrichedRun, sentFrom: string) => {
     const exchange = conversationKey(launched);
-    qc.setQueryData(runKeys.detail(orgId, launched.spaceId, launched.id), launched);
+    const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
+    const continued = qc.getQueryData<EnrichedRun>(detail(launched.previous_response_id));
+    qc.setQueryData<EnrichedRun>(detail(launched.id), {
+      ...launched,
+      can_message: continued?.can_message,
+    });
     const href = threadHref(launched);
     if (href && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen
@@ -356,9 +363,7 @@ function useOpenNextRun() {
     // its detail says that it was answered.
     return Promise.all([
       qc.invalidateQueries({ queryKey: runConversationKeys.of(orgId, exchange) }),
-      qc.invalidateQueries({
-        queryKey: runKeys.detail(orgId, launched.spaceId, launched.previous_response_id),
-      }),
+      qc.invalidateQueries({ queryKey: detail(launched.previous_response_id) }),
     ]);
   };
 }

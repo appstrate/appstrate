@@ -66,7 +66,10 @@ export const runKeys = {
   detail: (orgId: Id, spaceId: Id, runId: Id) => ["run", orgId, spaceId, runId] as const,
 };
 
-/** Refetch every cached run detail when the file's container is unknown at the call site: deleting a produced file changes `file_counts` (tab badge, single-file rule). */
+/**
+ * Every cached run detail, when the call site cannot name the runs it moves: deleting a produced file
+ * changes `file_counts` (tab badge, single-file rule), a write to an agent `can_message`.
+ */
 export function invalidateRunDetails(qc: QueryClient) {
   return qc.invalidateQueries({ queryKey: runKeys.all });
 }

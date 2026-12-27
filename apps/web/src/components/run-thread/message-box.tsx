@@ -11,10 +11,9 @@ import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useSendMessage } from "../../hooks/use-mutations";
-import { usePackageDetail } from "../../hooks/use-packages";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
-import { isAtRest } from "../../lib/exchange-message";
+import { isAtRest, isTalkedTo } from "../../lib/exchange-message";
 import { errorMessage } from "../../lib/mutation-error";
 import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
@@ -45,30 +44,30 @@ export function MessageBox({
   const viewerId = useStore(authStore, (s) => s.user?.id);
   const row = thread.turns[thread.turns.length - 1]!.message;
   const own = row.id === run.id;
-  const query = useRun(own || !mayLaunch ? undefined : row.id, { onceSettled: true });
+  const query = useRun(own || !mayLaunch ? undefined : row.id);
   const read = own ? run : query.isPlaceholderData ? undefined : query.data;
   // Until the last run is read, the one read before it says whether there is a box.
   const [held, setHeld] = useState(run);
   if (read && read !== held) setHeld(read);
   const last = read ?? held;
-  // What a launch answers does not say it: a run just launched is as the one it continues, until read.
-  const [told, setTold] = useState(last.can_message);
-  const mayMessage = last.can_message ?? told;
-  if (mayMessage !== told) setTold(mayMessage);
+  // A list's row does not say it: a guess off the row holds the box's place, and lets nothing be sent.
+  const likely =
+    mayLaunch &&
+    isTalkedTo(last) &&
+    last.userId === viewerId &&
+    !last.root_run_id &&
+    !last.origin_chat_session_id &&
+    !last.message_session_id;
 
   const pending = pendingQuestion(last, viewerId);
   const [message, setMessage] = useMessageDraft();
   const { send, error, ...launcher } = useSendMessage(last, last.message_field ?? "", {
     onSent: () => setMessage(""),
   });
-  const { data: agent } = usePackageDetail("agent", last.packageId ?? undefined, {
-    enabled: launcher.refusal !== null,
-    version: last.version_ref,
-  });
 
-  if (!mayMessage) return null;
+  if (!(last.can_message ?? likely)) return null;
   const takes = isAtRest(last) || pending === "answer";
-  const ready = !!read && thread.known && takes;
+  const ready = !!read?.can_message && thread.known && takes;
   const empty = !message.trim();
   const hidden = thread.end < thread.turns.length;
   const submit = () => {
@@ -140,13 +139,7 @@ export function MessageBox({
         </FieldError>
       </form>
       {/* Outside the form: what its own forms submit would send the message. */}
-      {last.packageId && (
-        <RunLaunchRecovery
-          launcher={launcher}
-          packageId={last.packageId}
-          integrationEntries={agent?.dependencies.integrations}
-        />
-      )}
+      {last.packageId && <RunLaunchRecovery launcher={launcher} packageId={last.packageId} />}
     </div>
   );
 }
