@@ -25,6 +25,10 @@ import {
 } from "@appstrate/db/schema";
 import * as platformApp from "../../../src/lib/platform-app.ts";
 import { openRunBearer, type RunBearer } from "../../../src/lib/run-bearer.ts";
+import {
+  appstrateToolSource,
+  openRunConnection,
+} from "../../../src/services/run-loop/tool-sources/appstrate-source.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -57,6 +61,7 @@ import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts
 import {
   seedPackageShare,
   seedPublishedVersion,
+  seedRun,
   seedSchedule,
   seedSpace,
   seedSpaceMember,
@@ -619,6 +624,48 @@ describe("Appstrate's tools in a run", () => {
       });
       await expectGiven(launched.id, "bob");
     });
+  });
+
+  it("calls nothing once the run is over, on a connection it still holds", async () => {
+    const run = await seedRun({
+      packageId: await seedAssistant("alice"),
+      orgId: owner.orgId,
+      spaceId: personal,
+      userId: person.user.id,
+      status: "running",
+    });
+    const { signal } = new AbortController();
+    const connection = await openRunConnection({
+      run: { id: run.id, orgId: owner.orgId, spaceId: personal, userId: person.user.id },
+      ceiling: { permissions: null, spaceIds: null, chatSessionId: null },
+      signal,
+      connectDeadlineMs: 10_000,
+    });
+    const { source } = appstrateToolSource({
+      spec: {
+        integrationId: PLATFORM,
+        namespace: "platform",
+        sourceKind: "remote",
+        manifest: { name: PLATFORM, version: "1.0.0", server: { platformEndpoint: true } },
+        spawnEnv: {},
+        toolAllowlist: ["get_me"],
+      },
+      runId: run.id,
+      connection,
+      signal,
+      finishResult: async () => ({ content: [], details: undefined }),
+    });
+    try {
+      expect(source.announced.map(({ descriptor }) => descriptor.name)).toEqual([
+        "platform__get_me",
+      ]);
+      const getMe = () => source.call("platform__get_me", {}, undefined, "call_1");
+      expect(JSON.stringify(await getMe())).toContain(person.user.email);
+      await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, run.id));
+      await expect(getMe()).rejects.toThrow("no longer active");
+    } finally {
+      await connection.close();
+    }
   });
 
   describe("the credential of its calls", () => {

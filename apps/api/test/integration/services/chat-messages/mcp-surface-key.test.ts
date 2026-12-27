@@ -21,11 +21,9 @@ import { spaces } from "@appstrate/db/schema";
 import { openConversationBearer } from "../../../../src/lib/run-bearer.ts";
 import { authorNow } from "../../../../src/services/chat-messages/author.ts";
 import { platformMcpSurfaceKey } from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
-import {
-  connectPlatformMcp,
-  platformMcpAccess,
-} from "../../../../src/services/chat-messages/platform-connection.ts";
+import { platformMcpAccess } from "../../../../src/services/chat-messages/platform-connection.ts";
 import { reachOf, turnSpacesOf } from "../../../../src/services/chat-messages/reach.ts";
+import { connectAppstrateMcp } from "../../../../src/services/run-loop/tool-sources/appstrate-client.ts";
 import { buildRunTools } from "../../../../src/services/run-tools-mcp.ts";
 import { createTestContext, memberContext, type TestContext } from "../../../helpers/auth.ts";
 import { truncateAll } from "../../../helpers/db.ts";
@@ -194,7 +192,7 @@ describe("platform MCP surface key purity", () => {
 describe("the chat's own run tools", () => {
   it("are declared by neither the MCP server nor a run", async () => {
     const { access } = await connectionOf({ ctx: owner });
-    const client = await connectPlatformMcp(access, new AbortController().signal);
+    const client = await connectAppstrateMcp(access, new AbortController().signal);
     const { tools: served } = await client.listTools().finally(() => client.close());
     const run = { id: "run_1", orgId: "org_1", spaceId: "spc_1", packageId: "@acme/lead" };
     const ofRun = buildRunTools(

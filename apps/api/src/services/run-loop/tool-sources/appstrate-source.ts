@@ -13,24 +13,17 @@ import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import { isAppstrateToolName } from "@appstrate/core/integration";
 import { disclosedSpaces } from "@appstrate/core/mcp-spaces";
 import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
-import {
-  createMcpHttpClient,
-  type AppstrateMcpClient,
-  type CallToolResult,
-  type Tool,
-} from "@appstrate/mcp-transport";
+import type { AppstrateMcpClient, CallToolResult, Tool } from "@appstrate/mcp-transport";
 import { untilAborted, type ToolSource } from "@appstrate/runner-pi";
-import { getMcpOrgResourceUri } from "../../../lib/audiences.ts";
 import { openRunBearer } from "../../../lib/run-bearer.ts";
-import { platformFetch, withLaunchOrigin } from "../../run-launcher/platform-fetch.ts";
 import { requireAttributableRun } from "../../state/runs.ts";
+import {
+  appstrateMcpAccess,
+  callAppstrateTool,
+  connectAppstrateMcp,
+  type AppstrateCallOptions,
+} from "./appstrate-client.ts";
 import { exposeSpecTools, upstreamTool } from "./exposure.ts";
-
-interface AppstrateRun {
-  id: string;
-  orgId: string;
-  spaceId: string;
-}
 
 /** An open access to the platform's MCP server. */
 export interface AppstrateConnection {
@@ -38,11 +31,13 @@ export interface AppstrateConnection {
   tools: readonly Tool[];
   /** What the server says of its tools, for the system prompt. */
   instructions?: string | undefined;
-  callTool(
-    tool: Tool,
-    args: Record<string, unknown>,
-    call: { signal: AbortSignal; toolCallId: string | undefined },
-  ): Promise<CallToolResult>;
+  /** Rejects once the run is over (`callAppstrateTool`). */
+  requireInFlight(): Promise<unknown>;
+  client(): Promise<AppstrateMcpClient>;
+  /** What a call is sent with, its signal aside. */
+  callOptions?(tool: Tool, toolCallId: string | undefined): Omit<AppstrateCallOptions, "signal">;
+  /** Told what the server answered to a call, before the model reads it. */
+  received(tool: Tool, args: Record<string, unknown>, result: CallToolResult): Promise<void> | void;
   close(): Promise<void>;
 }
 
@@ -59,7 +54,7 @@ export function appstrateToolsOf(selected: readonly string[]): string[] {
 
 /** The access of a run, under a bearer valid until `close`. Rejects with nothing left open. */
 export async function openRunConnection(input: {
-  run: AppstrateRun & { userId: string };
+  run: { id: string; orgId: string; spaceId: string; userId: string };
   ceiling: RunPlatformCeiling;
   signal: AbortSignal;
   connectDeadlineMs: number;
@@ -74,13 +69,8 @@ export async function openRunConnection(input: {
   };
   let tools: Tool[];
   try {
-    client = await createMcpHttpClient(getMcpOrgResourceUri(run.orgId), {
-      clientInfo: { name: "appstrate-run", version: "1.0" },
-      era: "modern",
-      extraHeaders: { Authorization: bearer.authorization },
-      signal: opening,
-      fetch: platformFetch,
-    });
+    const access = appstrateMcpAccess(run.orgId, bearer.authorization);
+    client = await connectAppstrateMcp(access, opening);
     ({ tools } = await untilAborted(client.listTools({ signal: opening }), opening));
   } catch (err) {
     await close();
@@ -90,20 +80,17 @@ export async function openRunConnection(input: {
   return {
     tools,
     instructions: mcp.getInstructions(),
+    requireInFlight: () =>
+      requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId }),
+    client: async () => mcp,
     close,
-    callTool: async (tool, args, { signal }) => {
-      const received = await mcp.callTool(
-        { name: tool.name, arguments: args },
-        // Asking for progress keeps a long call from its idle timeout.
-        { signal, onProgress: () => {} },
-      );
-      // The spaces a call acts in are recorded before the act (`beforeMcpSpaceAct`); the ones a
-      // result alone tells it read, here, before the model reads it.
-      const disclosed = disclosedSpaces(tool, args, received);
+    // The spaces a call acts in are recorded before the act (`beforeMcpSpaceAct`); the ones a
+    // result alone tells it read, here.
+    received: async (tool, args, result) => {
+      const disclosed = disclosedSpaces(tool, args, result);
       if (ceiling.chatSessionId && Array.isArray(disclosed)) {
         await touchLaunchingSessionSpaces(run.orgId, ceiling.chatSessionId, disclosed);
       }
-      return received;
     },
   };
 }
@@ -118,13 +105,14 @@ export interface AppstrateToolSource {
 export function appstrateToolSource(input: {
   /** `@appstrate/platform`'s spec, its allowlist narrowed by {@link appstrateToolsOf}. */
   spec: IntegrationSpawnSpec;
-  run: AppstrateRun;
+  runId: string;
   connection: AppstrateConnection;
   signal: AbortSignal;
   /** Shapes a result for the run's model, called under the server's own name of the tool. */
   finishResult: NonNullable<ToolSource["finishResult"]>;
 }): AppstrateToolSource {
-  const { spec, run, connection } = input;
+  const { spec, connection } = input;
+  const loop = { ...connection, runId: input.runId, signal: input.signal };
   const listed = new Map(connection.tools.map((tool) => [tool.name, tool]));
   const exposure = exposeSpecTools(spec, [...listed.values()].map(upstreamTool), {
     from: "platform",
@@ -140,15 +128,16 @@ export function appstrateToolSource(input: {
       ready: Promise.resolve(exposure.definitions),
       finishResult: (result, call) =>
         input.finishResult(result, { ...call, toolName: servedName(call.toolName) }),
-      call: async (exposedName, args, callSignal, toolCallId) => {
+      call: async (exposedName, args, signal, toolCallId) => {
         const tool = listed.get(servedName(exposedName));
         if (!tool) throw new Error(`Tool '${exposedName}' is not served by this run`);
-        const signal = callSignal ? AbortSignal.any([callSignal, input.signal]) : input.signal;
-        // A run no longer in flight calls nothing, as on every run door.
-        await requireAttributableRun({ orgId: run.orgId, runId: run.id, spaceId: run.spaceId });
-        return withLaunchOrigin(run.id, toolCallId, () =>
-          connection.callTool(tool, args, { signal, toolCallId }),
-        );
+        const call = { name: tool.name, arguments: args };
+        const received = await callAppstrateTool(loop, call, toolCallId, {
+          ...connection.callOptions?.(tool, toolCallId),
+          signal,
+        });
+        await connection.received(tool, args, received);
+        return received;
       },
     },
   };

@@ -23,6 +23,7 @@ import {
   applyTranscriptDelta,
   transcriptLiveFrameSchema,
   type TranscriptDelta,
+  type TranscriptEntryBody,
   type TranscriptLiveFrame,
   type TranscriptPartial,
 } from "@appstrate/core/transcript";
@@ -34,6 +35,8 @@ import type { TranscriptReadOwner } from "./state/transcript.ts";
 
 /** A live piece as the transcript driver hands it (`@appstrate/runner-pi`'s `TranscriptDelta`). */
 type LoopDelta = Pick<TranscriptDelta, "type" | "index" | "delta" | "id" | "name">;
+
+type AssistantEntry = Extract<TranscriptEntryBody, { kind: "message"; role: "assistant" }>;
 
 function ownerKey(owner: TranscriptReadOwner): string {
   return "runId" in owner ? `run:${owner.runId}` : `chat:${owner.chatSessionId}`;
@@ -128,22 +131,21 @@ export interface TranscriptLiveHost {
   /** A piece of the message in progress; the first one starts a message. */
   delta(delta: LoopDelta): void;
   /**
-   * The message in progress is being stored: its snapshot is dropped and its key returned, one
-   * drawn now when nothing of it streamed. Called when its entry is handed to the store, which
-   * stamps the key on the entry (`message`): the stored entry retires the message in progress. The
-   * next message is held until `settled` is called with the key, so every key must be settled.
+   * The message in progress is over: `store` its `entry`, and answer as it does. The snapshot is
+   * dropped at the call, and the entry stamped with the key its pieces streamed under (`message`),
+   * one drawn now when nothing of it streamed: the stored entry retires the message in progress.
+   * The next message is held until this one is settled, which it is whatever the store answered: a
+   * message that failed to store has no entry to retire it, and its bubble must not stay.
    */
-  endMessage(): string;
-  /**
-   * The message `key` is over, once the store answered: stored (its `entry` is readable) or not
-   * (the write failed: no entry will retire it).
-   */
-  settled(key: string): void;
+  storeMessage<T>(entry: AssistantEntry, store: (keyed: AssistantEntry) => Promise<T>): Promise<T>;
   /** The turn is over: a message left in progress is settled (abandoned), the snapshot channel left. */
   close(): Promise<void>;
 }
 
-/** Open the live side of `owner`'s turn `turnId` in this process. */
+/**
+ * Open the live side of `owner`'s turn `turnId` in this process. Refused its snapshot channel, the
+ * turn streams all the same: only the requests for its message in progress go unanswered.
+ */
 export async function openTranscriptLive(
   owner: TranscriptReadOwner,
   turnId: string,
@@ -162,7 +164,11 @@ export async function openTranscriptLive(
     if (storing.delete(key)) sendSnapshot();
   };
 
-  const stopAnswering = await listen(pubsub, snapshotChannel(owner), sendSnapshot);
+  const stopAnswering = await listen(pubsub, snapshotChannel(owner), sendSnapshot).catch(
+    (err: unknown) => {
+      logger.warn("transcript live: no snapshot channel", { turnId, error: getErrorMessage(err) });
+    },
+  );
 
   return {
     delta(piece) {
@@ -180,18 +186,22 @@ export async function openTranscriptLive(
       current = applyTranscriptDelta(current, data);
       if (storing.size === 0) send({ event: "delta", data });
     },
-    endMessage() {
+    // No `await` before `store` is called: a piece that comes next is the next message's.
+    async storeMessage(entry, store) {
       const key = current?.message ?? crypto.randomUUID();
       current = null;
       storing.add(key);
-      return key;
+      try {
+        return await store({ ...entry, message: key });
+      } finally {
+        settled(key);
+      }
     },
-    settled,
     async close() {
       const key = current?.message;
       current = null;
       if (key) settled(key);
-      await stopAnswering();
+      await stopAnswering?.();
     },
   };
 }

@@ -254,11 +254,10 @@ async function openSources(
     const { platformCeiling: ceiling, userId } = host;
     if (ceiling && userId) {
       try {
-        const run = { id: host.id, orgId: host.orgId, spaceId: host.spaceId };
         let connection = input.appstrate;
         if (!connection) {
           connection = await openRunConnection({
-            run: { ...run, userId },
+            run: { id: host.id, orgId: host.orgId, spaceId: host.spaceId, userId },
             ceiling,
             signal: input.signal,
             connectDeadlineMs: input.connectDeadlineMs,
@@ -267,7 +266,7 @@ async function openSources(
         }
         const { source, unavailable } = appstrateToolSource({
           spec,
-          run,
+          runId: host.id,
           connection,
           signal: input.signal,
           finishResult: input.finishAppstrateResult,

@@ -19,15 +19,17 @@ export function buildConversationHistory(
   model: HistoryModel,
   {
     userText,
-    running,
+    byRunningModel = () => false,
     ...options
-  }: Omit<TranscriptHistoryOptions, "host"> & Omit<ConversationHostOptions, "checkpoint">,
+  }: Omit<TranscriptHistoryOptions, "host"> &
+    Pick<ConversationHostOptions, "userText"> &
+    Partial<Pick<ConversationHostOptions, "byRunningModel">>,
 ): TranscriptHistory {
   return buildTranscriptHistory(entries, model, {
     ...options,
     host: conversationHost(entries, {
       userText,
-      ...(running ? { running } : {}),
+      byRunningModel,
       ...(options.checkpoint ? { checkpoint: options.checkpoint } : {}),
     }),
   });

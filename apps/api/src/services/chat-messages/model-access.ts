@@ -9,7 +9,6 @@
 import type { UsageRejection } from "@appstrate/core/module";
 import { parseTokenUsage, type TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { ModelPayer } from "@appstrate/core/model-payer";
-import type { SubscriptionModelRequests } from "@appstrate/runner-pi";
 import type { ChatUsageRecord } from "@appstrate/runner-pi/model-binding";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { recordLlmUsageReliably } from "../llm-usage-retry.ts";
@@ -18,31 +17,22 @@ import { cumulativeCostUsd } from "../token-cost.ts";
 import { credentialPayer, type BoundModel } from "../org-models.ts";
 import { loadCredentialBinding } from "../model-providers/credentials.ts";
 import { isOAuthModelProvider } from "../model-providers/registry.ts";
-import { subscriptionModelRequests } from "../model-providers/subscription-requests.ts";
-import {
-  forceRefreshOAuthModelProviderToken,
-  resolveOAuthModelProviderToken,
-} from "../model-providers/token-resolver.ts";
+import { resolveOAuthModelProviderToken } from "../model-providers/token-resolver.ts";
 import { refuseReservedForDeletion } from "../state/runs.ts";
 import { callHook, hasHook } from "../../lib/modules/module-loader.ts";
 import { ApiError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { db } from "@appstrate/db/client";
 
-/** What serves a message: a subscription, called directly, or the llm-proxy. */
+/** What serves a message. */
 interface ServedModel {
   /** The connection that serves it, named for the transcript; absent for a built-in or an alias. */
   connectionLabel?: string;
-  subscription?: {
-    credentialId: string;
-    accessToken: string;
-    requests: SubscriptionModelRequests;
-  };
 }
 
 /**
- * What serves a message on `model`; `null` when its subscription must be reconnected. Only a
- * subscription calls its provider directly: everything else goes through the llm-proxy.
+ * What serves a message on `model`; `null` when its subscription must be reconnected, asked before
+ * the message has a run: its loop reads the token again, as that run (`bindLoopModel`).
  */
 export async function resolveServedModel(
   orgId: string,
@@ -53,20 +43,14 @@ export async function resolveServedModel(
   if (!credentialId || aliased) return {};
   const connectionLabel = (await loadCredentialBinding(orgId, credentialId))?.label;
   if (!isOAuthModelProvider(model.providerId)) return { connectionLabel };
-
-  let accessToken: string;
   try {
-    ({ accessToken } = await resolveOAuthModelProviderToken(credentialId, orgId));
+    await resolveOAuthModelProviderToken(credentialId, orgId);
   } catch (err) {
     // The refresh found the grant revoked.
     if (err instanceof ApiError && err.status === 410) return null;
     throw err;
   }
-  const requests = subscriptionModelRequests({ orgId, credentialId }, model.modelId, {
-    read: () => resolveOAuthModelProviderToken(credentialId, orgId),
-    refresh: () => forceRefreshOAuthModelProviderToken(credentialId, orgId),
-  });
-  return { connectionLabel, subscription: { credentialId, accessToken, requests } };
+  return { connectionLabel };
 }
 
 /**

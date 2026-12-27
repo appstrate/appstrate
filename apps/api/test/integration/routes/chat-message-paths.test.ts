@@ -530,8 +530,14 @@ describe("a conversation that goes back", () => {
     it("their end kept on a path left behind, shown when one comes back, resuming nothing", async () => {
       await said("un");
       const b = await said("deux");
-      const run = await launchedBy(b);
-      const b2 = await edit(b, "deux bis");
+      // It ends once `b` is left: ended before, the end of `b` could tell it first.
+      const run = await launchedBy(b, { status: "running", completedAt: null });
+      const left = await edit(b, "deux bis");
+      await db
+        .update(runs)
+        .set({ status: "success", completedAt: new Date(Date.now() - 1_000) })
+        .where(eq(runs.id, run));
+      const b2 = await edit(left, "deux ter");
       const sent = requests.length;
       await wakeConversation(conversation());
       await sweepOwedConversations(new Date());

@@ -24,9 +24,9 @@ export function ConversationContextProvider({ children }: { children: React.Reac
 /** The conversation's last measure, read against the selected model; `null` before any. */
 export function useConversationContext(): SelectedReading | null {
   const measured = React.useContext(MeasureContext);
-  const { modelId, modelSizing } = useChatHost();
+  const { modelId, modelSizing, modelCompaction } = useChatHost();
   return React.useMemo(
-    () => (measured ? selectedModelReading(measured, modelId, modelSizing) : null),
-    [measured, modelId, modelSizing],
+    () => (measured ? selectedModelReading(measured, modelId, modelSizing, modelCompaction) : null),
+    [measured, modelId, modelSizing, modelCompaction],
   );
 }

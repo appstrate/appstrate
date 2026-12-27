@@ -5,26 +5,21 @@
  * client in front of it, and saved agents whose loops run in this process on a scripted model.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
+import { afterAll, beforeAll, beforeEach, spyOn } from "bun:test";
 import OpenAI from "openai";
 import type { ClientOptions } from "openai";
 import type { Hono } from "hono";
 import type { AppEnv } from "../../src/types/index.ts";
 import { activatePackage } from "../../src/services/space-packages.ts";
 import { completionFrame } from "../../../../e2e/helpers/completion-stream.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../src/services/run-launcher/run-transport.ts";
 import { setDefaultModel } from "../../src/services/org-models.ts";
 import { initRealtime } from "../../src/services/realtime.ts";
 import { getTestApp } from "./app.ts";
 import { createTestContext, type TestContext } from "./auth.ts";
 import { truncateAll } from "./db.ts";
 import { registerTestPlatformApp } from "./platform-app.ts";
-import { waitForRunPipelineSettled } from "./run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "./runtime-bound-system-packages.ts";
-import { scriptModel, seedScriptedModel } from "./scripted-model.ts";
+import { scriptedRuns, scriptModel, seedScriptedModel } from "./scripted-model.ts";
 import { seedAgent, seedApiKey, seedPublishedVersion } from "./seed.ts";
 
 interface ServedApp {
@@ -131,7 +126,7 @@ interface ResponsesSuite {
 export function responsesSuite(): ResponsesSuite {
   const suite = {} as ResponsesSuite;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
+  scriptedRuns(() => restoreSystemPackages());
 
   beforeAll(async () => {
     await initRealtime();
@@ -148,14 +143,7 @@ export function responsesSuite(): ResponsesSuite {
     await setDefaultModel(suite.ctx.orgId, await seedScriptedModel(suite.ctx.orgId));
     suite.agent = await seedServedAgent(suite.ctx, "assistant", NOTE_TOOL);
     suite.client = await applicationClient(suite.served, suite.ctx);
-    transport = inProcessRunTransport();
     scriptModel(async () => "Hello there.");
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   return suite;

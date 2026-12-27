@@ -8,7 +8,7 @@
  * API: `responses.test.ts`; the chat launches through the run API's own routes.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { packages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -22,13 +22,9 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
-import { scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 
 const app = getTestApp();
 
@@ -39,14 +35,14 @@ describe("a run's interaction_mode", () => {
   let agentId: string;
   let manifest: Record<string, unknown>;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
+
+  scriptedRuns(() => restoreSystemPackages());
 
   beforeEach(async () => {
     await truncateAll();
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "interaction" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    transport = inProcessRunTransport();
     scriptModel(async () => "Done.");
 
     // Published without the mark: only the saved manifest ever carries it.
@@ -59,12 +55,6 @@ describe("a run's interaction_mode", () => {
       userId: ctx.user.id,
       manifest,
     });
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   /** Saves the agent without publishing it, as the editor does. */

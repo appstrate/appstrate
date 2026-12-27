@@ -236,7 +236,7 @@ describe("loadRunHistory", () => {
     });
   });
 
-  it("gives reasoning back to the model that wrote it, on the connection it was served by", async () => {
+  it("gives reasoning back to the model that wrote it, on the connection its run was pinned to", async () => {
     const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
     const { turns } = await conversation({ modelCredentialId: key.id });
     const own = async (over: Partial<typeof MODEL>) => {

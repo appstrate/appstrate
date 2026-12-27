@@ -123,7 +123,7 @@ async function titleConversation(
     answerText: outcome.answerText,
     binding: titleModel.titleBinding,
     presetId: titleModel.presetId,
-    credentialId: titleModel.subscriptionCredentialId,
+    credentialId: titleModel.credentialId,
   });
   // Written once per conversation: a process that stops waits for it.
   await trackAudit(titled);

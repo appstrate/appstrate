@@ -34,7 +34,8 @@ export interface MessageLargeResults {
  * A large result the message kept (`appstrate://tool-output/…`) is read by range or by pattern from
  * the message's own store, the only owner its resolver names. Anything else is read whole, by
  * `resources/read` on the platform's server, the only one it reaches: a skill's `SKILL.md` or one of
- * its files by its `skill://` URI, a file by its `appfile://`.
+ * its files by its `skill://` URI, a file by its `appfile://`. A message whose run is over reads
+ * nothing of the platform.
  */
 export function messageReadResource(message: {
   client: () => Promise<AppstrateMcpClient>;
@@ -56,6 +57,7 @@ export function messageReadResource(message: {
     finish: (result) => withTurnBudgetNote(result as PiToolResult, turnBudget),
     async render(uri, toolCallId, execSignal) {
       const callSignal = execSignal ?? signal;
+      await untilAborted(organization.requireInFlight(turnBudget.runId), callSignal);
       const skillSpace = parseSkillUri(uri)?.spaceId;
       if (skillSpace) {
         const refusal = spaceIdRefusal(organization.spaces, skillSpace);

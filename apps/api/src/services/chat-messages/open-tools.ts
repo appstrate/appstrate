@@ -12,7 +12,7 @@ import { isLookupTool } from "@appstrate/core/mcp-presentation";
 import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import type { InlineRunModel } from "@appstrate/core/start-run-client";
-import { untilAborted, type ExtensionFactory } from "@appstrate/runner-pi";
+import type { ExtensionFactory } from "@appstrate/runner-pi";
 import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import type { TurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import {
@@ -20,6 +20,7 @@ import {
   finishPlatformResult,
 } from "@appstrate/runner-pi/platform-result";
 import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
+import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import type { AppstrateConnection } from "../run-loop/tool-sources/appstrate-source.ts";
 import { signRunToken } from "../../lib/run-token.ts";
 import {
@@ -42,7 +43,7 @@ import {
 } from "../run-loop/tool-sources/index.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
 import { finishServerResult, messageResultOptions, type SentResult } from "./message-results.ts";
-import { openMessageConnection, type PlatformMcpAccess } from "./platform-connection.ts";
+import { openMessageConnection } from "./platform-connection.ts";
 import { noToolText, notStartedText } from "./left-out.ts";
 import type { MessageTools } from "./message-tools.ts";
 import { messageReadResource, type MessageLargeResults } from "./read-resource.ts";
@@ -57,7 +58,7 @@ export const FIRST_TOOLS_WAIT_MS = 10_000;
 /** What a message's tools are opened with, its loop aside. */
 export interface MessageToolsAccess
   extends
-    PlatformMcpAccess,
+    AppstrateMcpAccess,
     Pick<
       MessageTools,
       "specs" | "requiredIntegrationIds" | "servedWithoutConnection" | "sandboxWorkspace"
@@ -138,24 +139,17 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
   let presentations: CallPresentations | undefined;
   const appstrate: AppstrateConnection = {
     ...connection,
-    callTool: async (tool, args, { signal: callSignal, toolCallId }) => {
-      const client = await untilAborted(connection.client(), callSignal);
-      const result = await client.callTool(
-        { name: tool.name, arguments: args },
-        {
-          signal: callSignal,
-          ...(input.skillDrafts && tool.name === "search"
-            ? { meta: { [SKILL_DEFINITION_META_KEY]: "draft" } }
-            : {}),
-          // Asking for progress is what has the platform announce the call's presentation.
-          onProgress: (progress) => {
-            if (toolCallId !== undefined) presentations?.heard(toolCallId, progress);
-          },
-        },
-      );
-      sent.set(args, { tool, result });
-      return result;
-    },
+    requireInFlight: () => organization.requireInFlight(host.id),
+    callOptions: (tool, toolCallId) => ({
+      ...(input.skillDrafts && tool.name === "search"
+        ? { meta: { [SKILL_DEFINITION_META_KEY]: "draft" } }
+        : {}),
+      // Asking for progress is what has the platform announce the call's presentation.
+      onProgress: (progress) => {
+        if (toolCallId !== undefined) presentations?.heard(toolCallId, progress);
+      },
+    }),
+    received: (tool, args, result) => void sent.set(args, { tool, result }),
   };
 
   const options = messageResultOptions(input);

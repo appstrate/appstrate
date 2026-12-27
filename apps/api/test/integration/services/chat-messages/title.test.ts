@@ -22,7 +22,7 @@ import {
   titlePrompt,
   type FirstTurnTitleInput,
 } from "../../../../src/services/chat-messages/title.ts";
-import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
+import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
 import { subscriptionRequests } from "../../../unit/services/chat-messages/subscription-requests.ts";
 
 describe("cleanGeneratedTitle", () => {
@@ -80,20 +80,18 @@ const provider = (async () => new Response()) as unknown as typeof fetch;
 const proxyBinding = {
   authMode: "proxy",
   model: { id: "preset_1", api: "openai-completions" },
-  provider: "openai",
   runtimeApiKey: "proxy",
   dispatch: platformApp,
   metering: { kind: "proxy" },
-} as unknown as ResolvedPiChatModelBinding;
+} as unknown as LoopModelBinding;
 
 const oauthBinding = {
   authMode: "oauth2",
   model: { id: "claude-sonnet", api: "anthropic-messages" },
-  provider: "anthropic",
-  runtimeApiKey: "sk-ant-oat-token",
+  runtimeApiKey: "subscription",
   requests: subscriptionRequests("sk-ant-oat-read-again", { fetch: provider }),
   metering: { kind: "inline", cost: null },
-} as unknown as ResolvedPiChatModelBinding;
+} as unknown as LoopModelBinding;
 
 function input(overrides: Partial<FirstTurnTitleInput> = {}): FirstTurnTitleInput {
   return {

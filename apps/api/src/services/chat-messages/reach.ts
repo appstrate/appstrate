@@ -10,6 +10,7 @@ import { turnCapabilities, type TurnCapabilities } from "@appstrate/shared-types
 import { actingSpaces } from "@appstrate/shared-types/chat/conversation-spaces";
 import { callerGrants, turnPermissions } from "@appstrate/shared-types/chat/turn-permissions";
 import { openConversationBearer, type RunBearer } from "../../lib/run-bearer.ts";
+import { requireAttributableRun } from "../state/runs.ts";
 import type { MessageAuthor } from "./author.ts";
 import { fileSpaceId, type Conversation } from "./conversation.ts";
 import { lastAgentRuns } from "./owed-runs.ts";
@@ -111,5 +112,6 @@ export function turnSpacesOf(
         : undefined;
     },
     lastRuns: (agent) => lastAgentRuns({ orgId, sessionId }, agent),
+    requireInFlight: (runId) => requireAttributableRun({ orgId, runId }),
   };
 }

@@ -7,10 +7,6 @@ import {
   recordQuotaSetAside,
 } from "../../../src/services/model-providers/quota-set-aside.ts";
 import { subscriptionModelRequests } from "../../../src/services/model-providers/subscription-requests.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
@@ -29,7 +25,7 @@ const EXHAUSTED = {
 };
 
 describe("subscriptionModelRequests — what it does with a provider's reply", () => {
-  const composed = inProcessRunTransport();
+  const network = globalThis.fetch;
   let ctx: TestContext;
   let connection: { orgId: string; credentialId: string };
 
@@ -45,12 +41,12 @@ describe("subscriptionModelRequests — what it does with a provider's reply", (
     connection = { orgId: ctx.orgId, credentialId: id };
   });
   afterEach(() => {
-    setInProcessRunTransport(composed);
+    globalThis.fetch = network;
   });
 
   /** The reply the loop gets when the provider answers `reply`. */
   function request(reply: Response): Promise<Response> {
-    setInProcessRunTransport({ platform: composed.platform, provider: async () => reply });
+    globalThis.fetch = (async () => reply) as unknown as typeof fetch;
     const unread = () => Promise.reject(new Error("no token is read"));
     return subscriptionModelRequests(connection, MODEL, { read: unread, refresh: unread }).fetch(
       "https://provider.test/v1/messages",

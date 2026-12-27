@@ -447,6 +447,23 @@ describe("POST /api/llm-proxy/openai-completions/v1/chat/completions", () => {
     expect(await res.text()).toContain("anthropic-messages");
   });
 
+  it("refuses a `stream` that is not a boolean, before any upstream call", async () => {
+    const h = await buildHarness();
+    let upstreamCalled = false;
+    mockUpstream(async () => {
+      upstreamCalled = true;
+      return new Response(null);
+    });
+    const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
+      method: "POST",
+      headers: authHeaders(h),
+      body: JSON.stringify({ model: h.presetId, messages: [], stream: "true" }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "invalid_request", param: "stream" });
+    expect(upstreamCalled).toBe(false);
+  });
+
   it("masks the backing protocol family on an apiShape mismatch for an aliased preset", async () => {
     // For an alias the public DTO nulls apiShape (`projectAliasedModel`), so
     // the mismatch message must not name the backing family either.
@@ -1595,6 +1612,7 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       rawBody: new TextEncoder().encode(
         JSON.stringify({ model: presetId, input: "hi", stream: options.stream }),
       ),
+      maxRequestBytes: 10_000,
       fetchImpl,
       beforeUpstream: options.beforeUpstream,
     });

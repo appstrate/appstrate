@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Known limit: quirks Pi keys on `model.id` (Mistral's reasoning format,
-// OpenRouter's `anthropic/` prefix) do not fire behind llm-proxy's preset id.
+// Known limit: a quirk Pi keys on `model.id` (OpenRouter's `anthropic/` prefix)
+// needs the upstream id. A loop the platform hosts names it, except for an
+// alias; `appstrate run` names llm-proxy's preset id, and the quirk does not fire.
 import {
   calculateCost,
   clampThinkingLevel,

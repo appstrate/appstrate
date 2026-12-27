@@ -56,7 +56,7 @@ import {
   waitForRunPipelineSettled,
   waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
-import { hang } from "../../helpers/scripted-model.ts";
+import { hang, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
 import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
@@ -86,10 +86,6 @@ import {
 } from "../../../src/services/run-tree-tools.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
 import { readRunApiAccess } from "../../../src/services/run-integration-access.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
@@ -111,7 +107,6 @@ describe("run trees", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
   let agentId: string;
-  let transport: ReturnType<typeof setInProcessRunTransport>;
   let endLaunched: () => void;
   const releases: Array<() => void> = [];
 
@@ -127,11 +122,7 @@ describe("run trees", () => {
     // What a test launches lives until it is cancelled or the test ends.
     const { promise: over, resolve } = Promise.withResolvers<void>();
     endLaunched = resolve;
-    transport = setInProcessRunTransport({
-      provider: inProcessRunTransport().provider,
-      platform: ((request: Request) =>
-        Promise.race([over.then(noModel), hang(request.signal)])) as unknown as typeof fetch,
-    });
+    scriptModel((_, signal) => Promise.race([over.then(noModel), hang(signal)]));
   });
 
   afterEach(async () => {
@@ -142,8 +133,8 @@ describe("run trees", () => {
       .set({ status: "success", sinkClosedAt: new Date() })
       .where(inArray(runs.status, ["pending", "running"]));
     endLaunched();
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
+  });
+  scriptedRuns(() => {
     restoreSystemPackages();
     initRunLimits();
   });
@@ -2429,7 +2420,6 @@ describe("an inline child's `api_call` limit", () => {
   let ctx: TestContext;
   let connectionId: string;
   let release: (() => void) | undefined;
-  let transport: ReturnType<typeof setInProcessRunTransport>;
   /** At each model request of the child: the limit its loop holds, the methods it is offered. */
   let started: Array<{ access: unknown; methods: unknown }>;
   let parentId: string;
@@ -2473,19 +2463,15 @@ describe("an inline child's `api_call` limit", () => {
     connectionId = await seedIntegrationConnection(ctx, CRM);
 
     started = [];
-    transport = setInProcessRunTransport({
-      provider: inProcessRunTransport().provider,
-      platform: (async (request: Request) => {
-        const body = await request.text();
-        const [child] = await db.select().from(runs).where(eq(runs.originRunId, parentId));
-        const declared = (JSON.parse(body) as { tools: ModelTool[] }).tools;
-        const schema = declared.find(({ name }) => name.endsWith("api_call"))?.parameters;
-        started.push({
-          access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
-          methods: schema?.properties.method.enum,
-        });
-        return noModel();
-      }) as unknown as typeof fetch,
+    scriptModel(async (body) => {
+      const [child] = await db.select().from(runs).where(eq(runs.originRunId, parentId));
+      const declared = (JSON.parse(body) as { tools: ModelTool[] }).tools;
+      const schema = declared.find(({ name }) => name.endsWith("api_call"))?.parameters;
+      started.push({
+        access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
+        methods: schema?.properties.method.enum,
+      });
+      return noModel();
     });
   });
 
@@ -2493,9 +2479,8 @@ describe("an inline child's `api_call` limit", () => {
     release?.();
     release = undefined;
     await db.update(runs).set({ status: "success" }).where(eq(runs.id, parentId));
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
   });
+  scriptedRuns();
 
   /** Launches an inline child of a parent whose `api_call` is limited to `apiAccess`. */
   async function launchUnderReader(

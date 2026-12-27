@@ -36,10 +36,10 @@ import { registerTestPlatformApp } from "../../../../../test/helpers/platform-ap
 import {
   inlineAgentManifest,
   seedConnectionTestIntegration,
-  waitForRunPipelineSettled,
 } from "../../../../../test/helpers/run-connection-fixtures.ts";
 import {
   runEnded,
+  scriptedRuns,
   scriptModel,
   seedScriptedModel,
 } from "../../../../../test/helpers/scripted-model.ts";
@@ -57,10 +57,6 @@ import { appendTranscriptEntry } from "../../../../services/state/transcript.ts"
 import { logger } from "../../../../lib/logger.ts";
 import { drainAudits } from "../../../../services/audit.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../../services/run-launcher/run-transport.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { buildRunTaskStore } from "../../run-tasks.ts";
 import type { McpSurface, McpToolContext } from "../../tools.ts";
@@ -111,14 +107,12 @@ describe("start_run as an MCP task", () => {
   let agentId: string;
   let modelId: string;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
 
   beforeEach(async () => {
     await truncateAll();
     await flushRedis();
     resetOidcGuardsLimiters();
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    transport = inProcessRunTransport();
     owner = await createTestContext({ orgSlug: "runtasks" });
     org = orgOnlyHeaders(owner);
     pinned = inSpace(org, owner.defaultSpaceId);
@@ -135,10 +129,8 @@ describe("start_run as an MCP task", () => {
       .update(runs)
       .set({ status: "success", sinkClosedAt: new Date() })
       .where(and(eq(runs.status, "running"), eq(runs.packageId, agentId)));
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
+  scriptedRuns(() => restoreSystemPackages());
 
   /** Ends the wait of every model request of {@link scriptRun}. */
   let release: (() => void) | undefined;

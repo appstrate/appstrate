@@ -65,6 +65,25 @@ export async function withSinkRetry<T>(
   }
 }
 
+/** Logs an event a sink refused: at debug once the run is closed (410), else a warning. */
+export const reportDropped = (runId: string, eventType: string) => (err: unknown) => {
+  const closed = err instanceof ApiError && err.status === 410;
+  logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
+    runId,
+    eventType,
+    error: getErrorMessage(err),
+  });
+};
+
+/** `InProcessEventSink.emit` over a sink's `handle`. */
+export const emitThrough =
+  (runId: string, handle: InProcessEventSink["handle"]): RuntimeEventEmitter =>
+  (event) => {
+    const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();
+    const full = { ...event, runId, timestamp } as RunEvent;
+    handle(full).catch(reportDropped(runId, event.type));
+  };
+
 /** Opens the sink of `runId` from its run row; a run that does not exist is a 404. */
 export async function openInProcessEventSink(
   runId: string,
@@ -127,16 +146,6 @@ export async function openInProcessEventSink(
         await finalizeRun({ run, result, ...(closing ? { closing } : {}) });
       }, options.sleep);
     },
-    emit(event) {
-      const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();
-      handle({ ...event, runId, timestamp } as RunEvent).catch((err) => {
-        const closed = err instanceof ApiError && err.status === 410;
-        logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
-          runId,
-          eventType: event.type,
-          error: getErrorMessage(err),
-        });
-      });
-    },
+    emit: emitThrough(runId, handle),
   };
 }

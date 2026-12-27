@@ -6,7 +6,11 @@ import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/ev
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { orderedRunSink } from "../../../src/services/run-launcher/transcript-order.ts";
 import type { InProcessEventSink } from "../../../src/services/run-loop/in-process-sink.ts";
-import type { TranscriptLiveHost } from "../../../src/services/transcript-live.ts";
+import {
+  openTranscriptLive,
+  subscribeTranscriptLive,
+} from "../../../src/services/transcript-live.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 
 const RUN = "run_order";
 
@@ -51,6 +55,7 @@ describe("orderedRunSink", () => {
     const { sink, stored, drain } = recordingSink();
     const ordered = orderedRunSink(sink, RUN, {
       launchSteps: [transcriptStep("log", "info", { message: "launch" })],
+      live: await openTranscriptLive({ runId: RUN }, RUN),
     });
 
     await ordered.handle(step("early"));
@@ -77,6 +82,7 @@ describe("orderedRunSink", () => {
     const { sink, stored, drain } = recordingSink();
     const ordered = orderedRunSink(sink, RUN, {
       launchSteps: [transcriptStep("log", "info", { message: "launch" })],
+      live: await openTranscriptLive({ runId: RUN }, RUN),
     });
     await ordered.handle(step("early"));
 
@@ -89,75 +95,39 @@ describe("orderedRunSink", () => {
     expect(stored).toHaveLength(3);
   });
 
-  it("announces an assistant message settled only once its entry is stored", async () => {
-    const { sink, drain } = recordingSink();
-    const calls: string[] = [];
-    const live: TranscriptLiveHost = {
-      delta: () => {},
-      endMessage: () => {
-        calls.push("end");
-        return "msg_1";
-      },
-      settled: (key) => calls.push(`settled:${key}`),
-      close: async () => {},
-    };
-    const ordered = orderedRunSink(sink, RUN, { live });
-    const user = ordered.handle(message("user", "go"));
-    await drain();
-    await user;
-
-    const stored = ordered.handle(message("assistant", "done"));
-    expect(calls).toEqual(["end"]);
-    await drain();
-    await stored;
-    await Bun.sleep(0);
-    expect(calls).toEqual(["end", "settled:msg_1"]);
-  });
-
-  it("settles a streamed message whose entry the store refused", async () => {
-    const calls: string[] = [];
-    const live: TranscriptLiveHost = {
-      delta: () => {},
-      endMessage: () => "msg_2",
-      settled: (key) => calls.push(`settled:${key}`),
-      close: async () => {},
-    };
-    const failing: InProcessEventSink = {
-      handle: () => Promise.reject(new Error("store down")),
-      finalize: async () => {},
-      emit: () => {},
-      drain: async () => {},
-    };
-    const ordered = orderedRunSink(failing, RUN, { live });
-
-    await expect(ordered.handle(message("assistant", "lost"))).rejects.toThrow("store down");
-    await Bun.sleep(0);
-
-    expect(calls).toEqual(["settled:msg_2"]);
-  });
-
-  it("stores a streamed assistant message with the key its pieces streamed under, without touching the event", async () => {
-    const events: RunEvent[] = [];
+  it("hands an assistant message over at the call: the next piece is another message's", async () => {
+    const owner = { runId: `run_${crypto.randomUUID()}` };
+    const frames: string[] = [];
+    const stop = await subscribeTranscriptLive(owner, ({ event, data }) => {
+      frames.push(`${event} ${data.message}`);
+    });
+    const live = await openTranscriptLive(owner, owner.runId);
+    const receipt = { entryId: "7" };
+    const store = Promise.withResolvers<typeof receipt>();
+    const handed: RunEvent[] = [];
     const sink: InProcessEventSink = {
-      handle: async (event) => {
-        events.push(event);
+      ...recordingSink().sink,
+      handle: (event) => {
+        handed.push(event);
+        return store.promise;
       },
-      finalize: async () => {},
-      emit: () => {},
-      drain: async () => {},
     };
-    const live: TranscriptLiveHost = {
-      delta: () => {},
-      endMessage: () => "msg_3",
-      settled: () => {},
-      close: async () => {},
-    };
-    const ordered = orderedRunSink(sink, RUN, { live });
-    const assistant = message("assistant", "done");
+    const assistant = message("assistant", "one");
 
-    await ordered.handle(assistant);
+    live.delta({ type: "text", index: 0, delta: "one" });
+    const answer = orderedRunSink(sink, RUN, { live }).handle(assistant);
+    // The loop goes on writing without waiting for the store.
+    live.delta({ type: "text", index: 0, delta: "two" });
+    store.resolve(receipt);
+    expect(await answer).toEqual(receipt);
+    await waitUntil("the second message", () => frames.length === 3);
 
-    expect(events[0]!.entry).toMatchObject({ role: "assistant", message: "msg_3" });
+    const { message: key } = handed[0]!.entry as { message: string };
+    expect(frames.slice(0, 2)).toEqual([`delta ${key}`, `settled ${key}`]);
+    expect(frames[2]).toMatch(/^partial /);
+    expect(frames[2]).not.toContain(key);
     expect(assistant.entry).not.toHaveProperty("message");
+    await live.close();
+    await stop();
   });
 });

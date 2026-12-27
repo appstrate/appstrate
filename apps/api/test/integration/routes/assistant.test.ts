@@ -28,10 +28,6 @@ import {
   type Assistant,
 } from "../../../src/services/assistant/assistant.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getSystemPackages } from "../../../src/services/system-packages.ts";
@@ -60,7 +56,12 @@ import {
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { runEnded, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import {
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
   seedPackage,
@@ -574,8 +575,7 @@ describe("what it remembers", () => {
       input: { message: "Sum up my day" },
     });
     const sent: string[] = [];
-    const provider = inProcessRunTransport();
-    scriptModel(async (body) => {
+    const restore = scriptModel(async (body) => {
       sent.push(body);
       if (sent.length > 1) return "Done.";
       return { name: "note", arguments: { content: "works from Quebec" } };
@@ -587,7 +587,7 @@ describe("what it remembers", () => {
       expect(run).toMatchObject({ packageId, ofAssistant: true, versionRef: "draft" });
       expect((await runEnded(run!.id)).status).toBe("success");
     } finally {
-      setInProcessRunTransport(provider);
+      restore();
     }
     expect(sent[0]).toContain("Apollo");
     expect((await memories(ctx)).map(({ content }) => content).toSorted()).toEqual([
@@ -624,7 +624,7 @@ describe("the launch of an assistant", () => {
 
   describe("the proposal of settings, an assistant's tool", () => {
     let offered: string[];
-    const provider = inProcessRunTransport();
+    scriptedRuns();
     beforeEach(async () => {
       await defaultModel.setDefault(ctx.orgId, await seedScriptedModel(ctx.orgId));
       scriptModel(async (body) => {
@@ -633,7 +633,6 @@ describe("the launch of an assistant", () => {
         return "Done.";
       });
     });
-    afterEach(() => setInProcessRunTransport(provider));
 
     it("beside those of any run, once a schedule starts it: it notifies its owner alone", async () => {
       const operator = await memberContext(ctx, "member", "operator");
