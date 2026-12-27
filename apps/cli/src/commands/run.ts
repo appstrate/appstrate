@@ -316,7 +316,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // does not depend on which integrations get wired.
   renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set()));
   // `--integrations none` is the caller's choice to run without them: a required one does not stop
-  // the run, and one the CLI never serves is not warned about.
+  // the run, and one it does not serve is not warned about.
   const enforceRequired = mode !== "none";
   if (enforceRequired) requireIntegrations(bundle, unsupportedIntegrations(bundle));
   // `--verbose` / `--quiet` are mutually exclusive (commander does not
@@ -354,8 +354,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     bundle,
     unavailable.map((entry) => entry.id),
   );
-  // What the CLI never serves of the others: the instance's reason stands for the ones above.
-  const unsupported = unsupportedIntegrations(boundBundle);
+  // What this run does not serve of the others: the instance's reason stands for the ones above.
+  const unsupported = unsupportedIntegrations(boundBundle, { apiCalls: mode !== "none" });
 
   // ─── 7. Temp workspace + extension prep ────────────────────────────
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "appstrate-run-"));

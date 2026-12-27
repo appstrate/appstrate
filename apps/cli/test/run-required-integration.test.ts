@@ -112,6 +112,9 @@ const PRESET = {
   cost: null,
 };
 
+/** No server: its `api_call` is all it gives. */
+const API_ONLY = { source: { kind: "none" }, ...API_KEY };
+
 const occurrences = (text: string, part: string): number => text.split(part).length - 1;
 
 describe("appstrate run --local — an integration the run cannot use", () => {
@@ -160,6 +163,15 @@ describe("appstrate run --local — an integration the run cannot use", () => {
             { type: "error", error: { type: "invalid_request_error", message: "no model here" } },
             { status: 400 },
           );
+        }
+        // The model of a run that brings its own key: Gemini, whose SDK reads its address in the env.
+        if (pathname.endsWith(":streamGenerateContent")) {
+          asked += 1;
+          const { systemInstruction } = (await req.json()) as {
+            systemInstruction: { parts: Array<{ text: string }> };
+          };
+          systemPrompt = systemInstruction.parts.map(({ text }) => text).join("\n");
+          return new Response(null, { status: 403 });
         }
         if (pathname.endsWith("/finalize")) finalized.push((await req.json()) as never);
         return Response.json({});
@@ -275,29 +287,32 @@ describe("appstrate run --local — an integration the run cannot use", () => {
     expect(occurrences(systemPrompt, DOCS)).toBe(1);
   }, 30_000);
 
-  it("runs without it under --integrations none, the caller's choice: no warning", async () => {
-    // The model is reached with the caller's own key, through this proxy, which refuses it.
-    const proxy = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => {
-        asked += 1;
-        return new Response(null, { status: 403 });
-      },
-    });
-    try {
+  for (const { name, tool, integration, reason } of [
+    {
+      name: "a local server",
+      tool: "search",
+      integration: LOCAL,
+      reason: "local_server_not_runnable",
+    },
+    { name: "an api_call", tool: "api_call", integration: API_ONLY, reason: "not_active" },
+  ] as const) {
+    it(`runs without ${name} under --integrations none, and tells the agent alone`, async () => {
+      const key = ["--model-source", "env", "--llm-api-key", "test-key"];
+      const gemini = ["--model-api", "google-generative-ai", "--model", "gemini-test"];
       const { printed } = await run(
-        docsAgent({ tools: ["search"], required: true }, LOCAL),
-        ["--integrations", "none", "--model-source", "env", "--llm-api-key", "sk-test"],
-        { HTTPS_PROXY: proxy.url.origin },
+        docsAgent({ tools: [tool], required: true }, integration),
+        ["--integrations", "none", ...key, ...gemini],
+        { GOOGLE_GEMINI_BASE_URL: instance.url.origin },
       );
+
+      expect(asked).toBeGreaterThan(0);
+      // The caller chose it: neither refused nor warned about.
       expect(printed).not.toContain(NOT_STARTED);
       expect(printed).not.toContain(`integration ${DOCS}`);
-      expect(asked).toBeGreaterThan(0);
-    } finally {
-      proxy.stop(true);
-    }
-  }, 60_000);
+      expect(systemPrompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS[reason]}\n`);
+      expect(occurrences(systemPrompt, DOCS)).toBe(1);
+    }, 30_000);
+  }
 });
 
 describe("what a local run serves of an integration", () => {
@@ -311,9 +326,16 @@ describe("what a local run serves of an integration", () => {
     expect(unsupported({ tools: ["api_call"] }, { ...LOCAL, ...API_KEY })).toEqual([]);
     expect(unsupported({ tools: ["api_call"] }, AUTHENTICATED)).toEqual([]);
     expect(unsupported({ tools: ["api_call"] }, OPTIONAL_CONNECTION)).toEqual([]);
-    expect(unsupported({ tools: ["api_call"] }, { source: { kind: "none" }, ...API_KEY })).toEqual(
-      [],
-    );
+    expect(unsupported({ tools: ["api_call"] }, API_ONLY)).toEqual([]);
+  });
+
+  it("serves no api_call in a run that resolves no credential", () => {
+    for (const integration of [{ ...LOCAL, ...API_KEY }, AUTHENTICATED, API_ONLY]) {
+      const bundle = readBundleFromBuffer(docsAgent({ tools: ["api_call"] }, integration));
+      expect(unsupportedIntegrations(bundle, { apiCalls: false })).toEqual([
+        { id: DOCS, reason: REASONS.not_active },
+      ]);
+    }
   });
 
   it("does not serve a selection that names a tool of such a server beside its api_call", () => {
@@ -346,9 +368,7 @@ describe("what a local run serves of an integration", () => {
     expect(unsupported({ tools: [] }, remote("https://docs.example.com/mcp"))).toEqual([
       REASONS.no_tools_selected,
     ]);
-    expect(unsupported({ tools: ["search"] }, { source: { kind: "none" }, ...API_KEY })).toEqual([
-      REASONS.resolve_error,
-    ]);
+    expect(unsupported({ tools: ["search"] }, API_ONLY)).toEqual([REASONS.resolve_error]);
   });
 
   it("names the integration and why, then what to do", () => {

@@ -62,13 +62,17 @@ export function requireIntegrations(
 /**
  * The integrations a local run gives the agent nothing of, or their `api_call` alone and not their
  * server's tools. Disjoint from what `buildRemoteMcpExtensions` reports: the servers it connects to.
+ * `apiCalls`: false when the run resolves no credential (`--integrations none`), so has no `api_call`.
  */
-export function unsupportedIntegrations(bundle: Bundle): UnavailableIntegration[] {
+export function unsupportedIntegrations(
+  bundle: Bundle,
+  { apiCalls }: { apiCalls: boolean } = { apiCalls: true },
+): UnavailableIntegration[] {
   const selections = new Map(declaredIntegrations(bundle).map(({ id, tools }) => [id, tools]));
   return readIntegrationRefs(bundle).flatMap((ref) => {
     const manifest = readIntegrationManifest(bundle, ref) as IntegrationManifest | undefined;
     const why = manifest
-      ? unsupported(manifest, selections.get(ref.name))
+      ? unsupported(manifest, selections.get(ref.name), apiCalls)
       : { reason: UNAVAILABLE_INTEGRATION_REASONS.not_found };
     return why ? [{ id: ref.name, ...why }] : [];
   });
@@ -82,6 +86,7 @@ function declaredIntegrations(bundle: Bundle) {
 function unsupported(
   manifest: IntegrationManifest,
   agentSelection: readonly string[] | "*" | undefined,
+  apiCalls: boolean,
 ): Unavailability | null {
   // Served by Pi's own tools, whatever the agent selects.
   if (providesWorkspace(manifest)) return null;
@@ -92,10 +97,11 @@ function unsupported(
     toolName,
     apiUploadToolNameFor(toolName),
   ]);
+  const apiCallOnly = apiCalls ? null : { reason: UNAVAILABLE_INTEGRATION_REASONS.not_active };
   const kind = getIntegrationSourceKind(manifest);
   if (kind !== "local" && kind !== "remote") {
     return apiTools.length > 0
-      ? null
+      ? apiCallOnly
       : {
           reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
           detail: "it exposes none of the selected tools",
@@ -103,7 +109,7 @@ function unsupported(
   }
   const usesServer =
     isToolsWildcard(selection) || selection.some((name) => !apiTools.includes(name));
-  if (!usesServer) return null;
+  if (!usesServer) return apiCallOnly;
   if (kind === "local") {
     return {
       reason: UNAVAILABLE_INTEGRATION_REASONS.local_server_not_runnable,
