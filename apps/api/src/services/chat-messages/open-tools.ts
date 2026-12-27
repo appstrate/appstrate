@@ -37,6 +37,7 @@ import {
   openSandboxSession,
   platformTimeoutBootGraceMs,
   releaseSandbox,
+  type SandboxSession,
 } from "../run-loop/sandbox-session.ts";
 import {
   openRunToolSources,
@@ -69,6 +70,8 @@ export interface MessageToolsAccess extends PlatformMcpAccess {
   servedWithoutConnection: readonly ServedWithoutConnection[];
   /** Its sandbox holds a workspace. */
   sandboxWorkspace: boolean;
+  /** Its sandbox starts: `gone` settles once it is removed, which the message does not wait for. */
+  onSandbox: (gone: Promise<void>) => void;
   /** Test seam: how long unknown tools hold the message. Default {@link FIRST_TOOLS_WAIT_MS}. */
   firstToolsWaitMs?: number;
   /** It launches runs: `start_run` is held, and `continue_run` with it. */
@@ -114,6 +117,8 @@ export interface OpenedMessageTools {
   /** How the platform announces each call it serves is shown. */
   callPresentations: CallPresentations;
   surfaceCached: boolean;
+  /** `SandboxSession.flushCalls` of the sandbox its calls opened, when one did. Never rejects. */
+  flushCalls(): Promise<void>;
   /** Idempotent. */
   close(): Promise<void>;
 }
@@ -128,7 +133,9 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
   // Whatever ends the message ends what is still starting for it.
   const closing = new AbortController();
   const signal = AbortSignal.any([input.signal, closing.signal]);
-  let releaseSandboxOf: (() => Promise<void>) | undefined;
+  let releaseSandboxOf: (() => void) | undefined;
+  // Once it has opened: a sandbox still starting has served no call.
+  let sandbox: SandboxSession | undefined;
   let opened: RunToolSources | undefined;
 
   // What the server sent for each call, by the call's own arguments: a source's result reaches its
@@ -206,7 +213,15 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
           connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
           bootGraceMs: platformTimeoutBootGraceMs(),
         });
-        releaseSandboxOf = () => releaseSandbox(opening, backend, host.id);
+        const gone = Promise.withResolvers<void>();
+        input.onSandbox(gone.promise);
+        releaseSandboxOf = () => gone.resolve(releaseSandbox(opening, backend, host.id));
+        void opening.then(
+          (session) => {
+            sandbox = session;
+          },
+          () => {},
+        );
         return opening;
       },
       sandboxReadinessMs: platformTimeoutBootGraceMs(),
@@ -269,18 +284,21 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
       ]),
       callPresentations,
       surfaceCached: connection.surfaceCached,
+      flushCalls: async () => sandbox?.flushCalls(),
       close: async () => {
         // Cut with the message, a slow server's first listing would start over at each one.
         if (!input.signal.aborted && !isShuttingDown()) {
           for (const spec of sources.unlisted) void listForNextMessage(host, spec);
         }
         closing.abort(new Error("The message ended"));
-        await Promise.all([sources.close(), connection.close(), releaseSandboxOf?.()]);
+        releaseSandboxOf?.();
+        await Promise.all([sources.close(), connection.close()]);
       },
     };
   } catch (err) {
     closing.abort(err);
-    await Promise.all([opened?.close(), connection.close(), releaseSandboxOf?.()]);
+    releaseSandboxOf?.();
+    await Promise.all([opened?.close(), connection.close()]);
     throw err;
   }
 }

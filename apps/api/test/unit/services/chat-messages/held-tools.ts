@@ -14,6 +14,7 @@ export async function heldTools(): Promise<
     | "requiredIntegrationIds"
     | "servedWithoutConnection"
     | "sandboxWorkspace"
+    | "onSandbox"
     | "launchesRuns"
   >
 > {
@@ -55,6 +56,7 @@ export async function heldTools(): Promise<
     requiredIntegrationIds: new Set(),
     servedWithoutConnection: [],
     sandboxWorkspace: false,
+    onSandbox: () => {},
     launchesRuns: true,
   };
 }

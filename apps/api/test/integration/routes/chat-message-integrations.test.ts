@@ -19,6 +19,7 @@ import {
   runs,
 } from "@appstrate/db/schema";
 import { PLACEHOLDER_ACCOUNT_ID, type IntegrationManifest } from "@appstrate/core/integration";
+import { CALL_JOURNAL_FLUSH_TIMEOUT_MS } from "@appstrate/core/sidecar-types";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { _resetCacheForTesting } from "@appstrate/env";
@@ -27,12 +28,13 @@ import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { LEFT_OUT_HEADING } from "../../../src/services/chat-messages/left-out.ts";
-import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
+import { runMessageLoop, type MessageSink } from "../../../src/services/chat-messages/loop.ts";
 import {
   sweepOwedConversations,
   wakeConversation,
 } from "../../../src/services/chat-messages/wake.ts";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
+import { listHostedRuns } from "../../../src/services/run-tracker.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import { assistantOf, changePlatformTools, giveIntegration } from "../../helpers/assistant.ts";
 import {
@@ -202,13 +204,17 @@ describe("the integrations of an assistant's list in a message", () => {
   };
   const ref = () => ({ orgId: ctx.orgId, sessionId: id });
   /** A message the platform opens on a run that ended, its unknown tools waited for `waitMs`. */
-  async function wakeWaiting(waitMs: number) {
+  async function wakeWaiting(waitMs: number, sinkOf = (sink: MessageSink) => sink) {
     await seedLaunchedRun(ctx, id, { status: "success" });
     const refusal = await wakeConversation(ref(), (request) =>
       launchMessage({
         ...request,
         runLoop: (input) =>
-          runMessageLoop({ ...input, tools: { ...input.tools, firstToolsWaitMs: waitMs } }),
+          runMessageLoop({
+            ...input,
+            sink: sinkOf(input.sink),
+            tools: { ...input.tools, firstToolsWaitMs: waitMs },
+          }),
       }),
     );
     expect(refusal).toBeUndefined();
@@ -918,8 +924,7 @@ describe("the integrations of an assistant's list in a message", () => {
       const { requests } = script(async () => {
         listed.resolve();
         // Its listing is recorded while the message goes on.
-        await waitUntil("the listing", async () => server.requests.length >= 3);
-        await Bun.sleep(100);
+        await waitUntil("the listing", async () => (await db.$count(integrationToolSnapshots)) > 0);
         return "Vu.";
       });
       expect((await wakeWaiting(50)).status).toBe("success");
@@ -932,13 +937,17 @@ describe("the integrations of an assistant's list in a message", () => {
     });
 
     it("remote: is known to the next even when the message ends before its server lists", async () => {
+      const asked = Promise.withResolvers<void>();
       const listed = Promise.withResolvers<void>();
-      const hold = { method: "tools/list", until: listed.promise };
+      const hold = { method: "tools/list", arrived: asked.resolve, until: listed.promise };
       const server = serve({ hold });
       await giveRemote(server.url);
       const connectionId = await connected(DOCS);
-      const { requests } = script(() => "Vu.");
       // Ended while the server still holds its answer.
+      const { requests } = script(async () => {
+        await asked.promise;
+        return "Vu.";
+      });
       expect((await wakeWaiting(50)).status).toBe("success");
       expect(toolNames(requests[0]!)).not.toContain("acme_docs__search");
       const snapshots = () =>
@@ -961,8 +970,10 @@ describe("the integrations of an assistant's list in a message", () => {
     });
 
     it("remote: is listed no further once the person stops the message", async () => {
+      const asked = Promise.withResolvers<void>();
       const listed = Promise.withResolvers<void>();
-      const server = serve({ hold: { method: "tools/list", until: listed.promise } });
+      const hold = { method: "tools/list", arrived: asked.resolve, until: listed.promise };
+      const server = serve({ hold });
       await giveRemote(server.url);
       await connected(DOCS);
       const answering = Promise.withResolvers<void>();
@@ -972,13 +983,65 @@ describe("the integrations of an assistant's list in a message", () => {
         return "";
       });
       const ended = wakeWaiting(50);
-      await answering.promise;
+      await Promise.all([answering.promise, asked.promise]);
       const sent = server.requests.length;
       expect((await chat.request(`/sessions/${id}/stop`, "POST")).ok).toBe(true);
       await ended;
       await Bun.sleep(200);
       listed.resolve();
       expect(server.requests).toHaveLength(sent);
+    });
+
+    it("remote: did not fail when the message ends before it started", async () => {
+      const asked = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const hold = { method: "initialize", arrived: asked.resolve, until: answered.promise };
+      await giveRemote(serve({ hold }).url);
+      await connected(DOCS);
+      script(async () => {
+        await asked.promise;
+        return "Vu.";
+      });
+      const warn = spyOn(logger, "warn");
+      try {
+        const run = await wakeWaiting(50, (sink) => ({
+          ...sink,
+          end: async (ending) => {
+            await sink.end(ending);
+            // The run is over, its teardown is not: time for a start still going to say it failed.
+            answered.resolve();
+            await Bun.sleep(100);
+          },
+        }));
+        expect(run.status).toBe("success");
+        await waitUntil("the teardown", async () => !listHostedRuns().includes(run.id));
+        expect(warn.mock.calls.map(([message]) => message)).not.toContain(
+          "integration tool source failed to start",
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("local: its sandbox's removal holds no other message, and its run until it is gone", async () => {
+      const removed = Promise.withResolvers<void>();
+      const fake = useSandbox({ onStop: () => removed.promise });
+      await giveLocal();
+      const { requests } = script(async () => {
+        // Told by a message of its own, once this one is torn down.
+        if (requests.length === 1) await seedLaunchedRun(ctx, id, { status: "success" });
+        return "Vu.";
+      });
+      try {
+        const first = await chat.say(id, "un");
+        await waitUntil("the next message", async () => requests.length === 2);
+        expect(fake.running()).toBe(true);
+        expect(listHostedRuns()).toContain(first.id);
+        removed.resolve();
+        await waitUntil("the run let go", async () => !listHostedRuns().includes(first.id));
+      } finally {
+        removed.resolve();
+      }
     });
 
     it("remote: is told as partly there while its api_call is held", async () => {
@@ -1026,7 +1089,7 @@ describe("the integrations of an assistant's list in a message", () => {
       await giveLocal();
       const { requests } = script(async () => {
         ready = true;
-        await Bun.sleep(1_500);
+        await waitUntil("the listing", async () => (await db.$count(integrationToolSnapshots)) > 0);
         return "Vu.";
       });
       expect((await wakeWaiting(50)).status).toBe("success");
@@ -1170,7 +1233,8 @@ describe("the integrations of an assistant's list in a message", () => {
       expect(fake.starts).toHaveLength(1);
     });
 
-    it("starts for nothing when only its api_call is selected", async () => {
+    /** Connected and off the list: an `api_call` beside a server that declares no tool. */
+    async function seedApiAndServer() {
       const auths = { primary: bearerApiKeyAuth(["https://api.example.com/**"]) };
       const { _meta } = apiIntegrationManifest({
         name: SHELL,
@@ -1181,13 +1245,46 @@ describe("the integrations of an assistant's list in a message", () => {
         ...localIntegrationManifest({ name: SHELL, auths }),
         _meta,
       } as IntegrationManifest);
-      await giveIntegration(ctx, SHELL, { tools: ["api_call"] });
       await connected(SHELL);
+    }
+
+    it("starts for nothing when it is asked for its api_call alone, or for a blocked tool beside", async () => {
+      await seedApiAndServer();
       const fake = useSandbox();
-      for (const text of ["un", "deux"]) {
-        expect(held(await said(fake, text))).toEqual(["acme_shell__api_call"]);
-        expect(fake.starts).toHaveLength(1);
-      }
+      const expectApiCallAlone = async (tools: string[]) => {
+        await giveIntegration(ctx, SHELL, { tools });
+        const request = await said(fake, tools.join());
+        expect(held(request)).toEqual(["acme_shell__api_call"]);
+        expect(told(request)).toBeUndefined();
+        expect(missingOf(request)).not.toContain(SHELL);
+      };
+      await expectApiCallAlone(["api_call"]);
+      await db
+        .insert(integrationToolBlocks)
+        .values({ orgId: ctx.orgId, packageId: SHELL, toolName: "exec", spaceId: null });
+      await expectApiCallAlone(["api_call", "exec"]);
+      expect(fake.starts).toEqual([]);
+
+      // Asked for a tool it may give, it is listed.
+      await db.delete(integrationToolBlocks);
+      expect(held(await said(fake, "exec")).sort()).toEqual([
+        "acme_shell__api_call",
+        "acme_shell__exec",
+      ]);
+      expect(fake.starts).toHaveLength(1);
+    });
+
+    it("starts at once for its api_call alone when the assistant requires it, and ends the message in failing", async () => {
+      await seedApiAndServer();
+      await giveIntegration(ctx, SHELL, { tools: ["api_call"], required: true });
+      const fake = useSandbox({ state: () => ({ state: "failed", error: "boom" }) });
+      const { requests } = script(() => "Vu.");
+      const run = await chat.say(id, "un");
+      expect(run.status).toBe("failed");
+      expect(run.error).toContain(SHELL);
+      expect(requests).toEqual([]);
+      expect(fake.starts).toHaveLength(1);
+      await closed(fake);
     });
   });
 
@@ -1346,6 +1443,7 @@ describe("the integrations of an assistant's list in a message", () => {
       expect(fake.starts).toHaveLength(1);
       fake.starts.length = 0;
       fake.stops.length = 0;
+      fake.requests.length = 0;
       return fake;
     }
 
@@ -1356,7 +1454,9 @@ describe("the integrations of an assistant's list in a message", () => {
       expect(toolNames(requests[0]!)).toEqual(
         expect.arrayContaining(["acme_shell__exec", "acme_files__list"]),
       );
+      await waitForRunPipelineSettled();
       expect(fake.starts).toEqual([]);
+      expect(fake.requests).toEqual([]);
     });
 
     it("starts once for two calls at the same time, and ends with the message", async () => {
@@ -1386,6 +1486,64 @@ describe("the integrations of an assistant's list in a message", () => {
       await runEnded(runId);
       await closed(fake);
     });
+
+    it("hands over the calls it holds before the message ends", async () => {
+      const statuses: string[] = [];
+      const fake = await known({
+        intercept: async (_req, url) => {
+          if (url.pathname !== "/calls/flush") return undefined;
+          // As long as a slow drain: a message that does not wait for it is over by then.
+          await Bun.sleep(300);
+          const head = (await chat.row(id))!.headRunId!;
+          const [run] = await db.select().from(runs).where(eq(runs.id, head));
+          statuses.push(run!.status);
+          return undefined;
+        },
+      });
+      statuses.length = 0;
+      calling(["acme_shell__exec"], () => "Fait.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      expect(statuses[0]).toBe("running");
+      await closed(fake);
+      // The other is its stop's own.
+      expect(statuses).toHaveLength(2);
+    });
+
+    it.each(["while it answers", "while its sandbox hands its calls over"])(
+      "holds no message the person stops %s",
+      async (moment) => {
+        const asked = Promise.withResolvers<void>();
+        const handedOver = Promise.withResolvers<void>();
+        let holding = false;
+        const fake = await known({
+          intercept: async (_req, url) => {
+            if (!holding || url.pathname !== "/calls/flush") return undefined;
+            asked.resolve();
+            await handedOver.promise;
+            return undefined;
+          },
+        });
+        holding = true;
+        const called = Promise.withResolvers<void>();
+        const answering = moment === "while it answers";
+        calling(["acme_shell__exec"], async (signal) => {
+          called.resolve();
+          if (answering) await hang(signal);
+          return "Fait.";
+        });
+        try {
+          const runId = await chat.accepted(id, "un");
+          await (answering ? called : asked).promise;
+          const stoppedAt = Date.now();
+          expect((await chat.request(`/sessions/${id}/stop`, "POST")).ok).toBe(true);
+          await runEnded(runId);
+          expect(Date.now() - stoppedAt).toBeLessThan(CALL_JOURNAL_FLUSH_TIMEOUT_MS / 2);
+        } finally {
+          handedOver.resolve();
+        }
+        await closed(fake);
+      },
+    );
 
     it("starts at once for one the assistant requires", async () => {
       const fake = await known();

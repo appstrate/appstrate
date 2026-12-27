@@ -16,6 +16,7 @@ import {
   PLATFORM_MODEL_TRANSPORT,
   resolveSummaryCheckpoint,
   settledWithin,
+  untilAborted,
   type ExtensionFactory,
   type LoopEnding,
   type PiCodingAgentSdk,
@@ -322,9 +323,26 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     };
   };
 
+  let closing: Promise<void> | undefined;
+  /** Bounded: a close that never settles holds neither the message nor its seat. */
+  const closeTools = (): Promise<void> =>
+    (closing ??= (async () => {
+      if (!opened || (await settledWithin(opened.close(), windDownGraceMs))) return;
+      logger.warn("chat MCP close did not settle — tearing the message down anyway", {
+        chatSessionId,
+        graceMs: windDownGraceMs,
+      });
+    })());
+
   /** Every entry handed is stored before the message ends: its end frees the conversation. */
   const endMessage = async (data: Record<string, unknown>): Promise<void> => {
     await append.settled();
+    // The calls its sandbox still holds are refused once the run is over. A stop waits for none.
+    if (opened && !abortSignal.aborted) {
+      await untilAborted(opened.flushCalls(), abortSignal).catch(() => {});
+    }
+    // Before the run ends: what is still starting would be refused for a run that is over.
+    void closeTools();
     // The message's links go with it, and a tool still finishing past this point keeps none.
     largeResults.dispose(owner);
     clearTimeout(deadline);
@@ -671,13 +689,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     mcpSurfaceCached: opened?.surfaceCached ?? null,
     ...timings,
   });
-  const closing = opened?.close();
-  if (closing && !(await settledWithin(closing, windDownGraceMs))) {
-    logger.warn("chat MCP close did not settle — tearing the message down anyway", {
-      chatSessionId,
-      graceMs: windDownGraceMs,
-    });
-  }
+  await closeTools();
   return {
     finishReason: ending?.finishReason ?? "error",
     answerText: answerText || [...shownAnswers.values()].join("\n\n"),

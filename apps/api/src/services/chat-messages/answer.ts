@@ -56,7 +56,9 @@ export interface HostedMessage {
   beat(): void;
   /** Resolves once no heartbeat is being written. */
   quiet(): Promise<void>;
-  /** Everything it held is released. Idempotent. */
+  /** The run stays held past its {@link release} until `work`, which never rejects, settles. */
+  holdUntil(work: Promise<void>): void;
+  /** Everything the message held is released. Idempotent. */
   release(): void;
 }
 
@@ -64,14 +66,20 @@ export function hostMessage(runId: string): HostedMessage {
   const { signal } = trackRun(runId);
   const unregister = registerHostedRun(runId);
   let heartbeat: RunHeartbeatHandle | undefined;
+  let held: Promise<void> | undefined;
   return {
     signal,
+    holdUntil: (work) => void (held = work),
     beat: () => void (heartbeat ??= startRunHeartbeat(runId)),
     quiet: async () => heartbeat?.stop(),
     release: () => {
       void heartbeat?.stop();
-      untrackRun(runId);
-      unregister();
+      const letGo = () => {
+        untrackRun(runId);
+        unregister();
+      };
+      if (held) void held.then(letGo);
+      else letGo();
     },
   };
 }
@@ -167,6 +175,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
         requiredIntegrationIds: tools.requiredIntegrationIds,
         servedWithoutConnection: tools.servedWithoutConnection,
         sandboxWorkspace: tools.sandboxWorkspace,
+        onSandbox: hosted.holdUntil,
         launchesRuns: tools.names.has(START_RUN_TOOL),
         organization: input.turnSpaces,
         surfaceKey: platformMcpSurfaceKey(access.url, reach.permissions, reach.spaces),
