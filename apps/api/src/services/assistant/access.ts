@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What a definition gives an unattended run of the assistant: integrations, tools, accounts. */
+/** What a definition gives the assistant, in a message or a scheduled run: integrations, tools, accounts. */
 
 import { API_METHODS, apiMethodAllowed, type ApiAccess } from "@appstrate/core/api-access";
 import {
@@ -13,6 +13,7 @@ import {
   resolveEffectiveToolSelection,
   type ConnectionOverrides,
   type ConnectionResolutionError,
+  type ConnectionResolutionWarning,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import { isLookupTool } from "@appstrate/core/mcp-presentation";
@@ -81,6 +82,7 @@ export interface AssistantAccess {
   /** Every tool each integration could give, selected or not. */
   usable: Map<string, Map<string, boolean>>;
   errors: ConnectionResolutionError[];
+  warnings: ConnectionResolutionWarning[];
 }
 
 /** What a run of `agent` would hold, launched now with `connections` over the saved choices. */
@@ -100,7 +102,7 @@ export async function readAccess(
   const entries = parseManifestIntegrations(agentManifest).filter(
     ({ id }) => id !== PLATFORM_INTEGRATION_ID,
   );
-  const [{ resolved, errors }, identities] = await Promise.all([
+  const [{ resolved, errors, warnings }, identities] = await Promise.all([
     resolveConnectionsForRun({
       agentManifest,
       packageId: agent.id,
@@ -147,5 +149,5 @@ export async function readAccess(
       })),
     });
   }
-  return { integrations, usable, errors };
+  return { integrations, usable, errors, warnings };
 }

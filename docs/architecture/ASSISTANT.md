@@ -150,10 +150,14 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   the agent's draft, so it asks for `agents:write`.
 - **An integration need not be on yet.** The card may name any integration the person could switch on
   in their personal space (`services/addable-integrations.ts`). It pins the published version, says it
-  will switch the integration on (`switches_on`), and never makes it `required`. One with no account
-  to serve it, or whose tools wait for approval or are not declared, is refused with the next step; a
-  remote server never listed is listed for the proposal, through that account. `@appstrate/platform`
-  itself is changed on the page alone.
+  will switch the integration on (`switches_on`), and never makes it `required`. One whose tools are
+  known is proposed even with no account to serve it: the person connects one before or after. One no
+  tool of which is known is refused with the next step: an account to connect, tools waiting for
+  approval or not declared. A remote server never listed is listed for the proposal, through the
+  account it would use. `@appstrate/platform` itself is changed on the page alone.
+- **A choice of account is settled by the proposal.** It is refused, with the accounts to name one of
+  in `connection_id`, when several could serve the integration and none is chosen, when the one chosen
+  gives none of the tools named, or when the person set the integration to use none and has one.
 - `planChanges` (`changes.ts`) turns the request into what the ordinary services would write **and**
   into the card, from the same stored facts. The model's own words appear once, as its `reason`.
 - A schedule's card also describes the run it makes: its model, which the organization must serve, its
@@ -163,8 +167,10 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   each right again, and compares the card with the one stored. The same card is written by the ordinary
   services in one transaction, behind a lock on the proposal's row, what it switches on included; any
   difference makes the whole card `out_of_date` and writes nothing, except an integration switched on
-  meanwhile. A missing right answers 403 and leaves the card open. An applied card can open the
-  conversation's next message ([CHAT.md](CHAT.md#a-message-the-platform-opens)).
+  meanwhile. When something moved between the plan and its write, another card applied at the same
+  moment for one, it is planned and compared once more. A missing right answers 403 and leaves the
+  card open. An applied card can open the conversation's next message
+  ([CHAT.md](CHAT.md#a-message-the-platform-opens)).
 - A proposal names the message that made it and nothing else: whose it is, its conversation and its
   assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the
   conversation is on another path is refused (`chat_head_moved`), and it is open again on return

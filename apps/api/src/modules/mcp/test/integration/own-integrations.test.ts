@@ -9,7 +9,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { desc, eq } from "drizzle-orm";
-import { packages, runs } from "@appstrate/db/schema";
+import { integrationConnections, packages, runs } from "@appstrate/db/schema";
 import { assistantOf, runHeaders } from "../../../../../test/helpers/assistant.ts";
 import {
   createTestContext,
@@ -117,14 +117,33 @@ describe("integrations, for an agent", () => {
     await seedSpacePackage(spaceId, manifest.name, { enabled });
   }
 
-  const connect = (id: string) =>
-    seedProxyConnection({ ...member, defaultSpaceId: personal }, id, "api", { token: "t" });
+  const connect = (id: string, accountId?: string) =>
+    seedProxyConnection(
+      { ...member, defaultSpaceId: personal },
+      id,
+      "api",
+      { token: "t" },
+      accountId,
+    );
 
-  /** The headers of a message of `member`, its assistant holding `list` and the platform's `tools`. */
+  /** What a loop holds: every tool of each of `ids`, and the platform's `tools`. */
+  const holding = (ids: readonly string[], tools: readonly string[] = []) => ({
+    tools: new Map<string, "*" | Set<string>>([
+      ...ids.map((id) => [id, "*"] as const),
+      [PLATFORM_INTEGRATION_ID, new Set(tools)] as const,
+    ]),
+    apiAccess: new Map(),
+  });
+
+  /**
+   * The headers of a message of `member`: `list` is its assistant's, which holds the platform's
+   * `tools` and those of `held`.
+   */
   async function message(
     list: readonly string[] = [],
     limit: { spaceIds?: string[]; permissions?: string[]; originSpaceId?: string } = {},
     tools = ["propose_settings", "invoke_operation"],
+    held: readonly string[] = list,
   ) {
     const { packageId } = await assistantOf(member);
     const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
@@ -152,12 +171,7 @@ describe("integrations, for an agent", () => {
         chatSessionId,
       },
     });
-    releases.push(
-      holdRunTreeScope(run.id, {
-        tools: new Map([[PLATFORM_INTEGRATION_ID, new Set(tools)]]),
-        apiAccess: new Map(),
-      }),
-    );
+    releases.push(holdRunTreeScope(run.id, holding(held, tools)));
     return messageHeaders(member, member.orgId, {
       permissions: everyPermission(),
       ...limit,
@@ -165,8 +179,8 @@ describe("integrations, for an agent", () => {
     });
   }
 
-  /** The headers of a run of a saved agent `member` launched, holding `list`. */
-  async function run(list: readonly string[] = []) {
+  /** The headers of a run of a saved agent `member` launched, on `list`; `held`: hosted here. */
+  async function run(list: readonly string[] = [], held?: readonly string[]) {
     const agent = await seedAgent({
       id: "@acme/report",
       orgId: member.orgId,
@@ -182,6 +196,7 @@ describe("integrations, for an agent", () => {
         list.map((id) => [id, { version: "1.0.0", source: "version" as const }]),
       ),
     });
+    if (held) releases.push(holdRunTreeScope(id, holding(held)));
     const { Authorization, "X-Org-Id": org } = await runHeaders(member, id);
     return { Authorization: Authorization!, "X-Org-Id": org! };
   }
@@ -683,6 +698,72 @@ describe("integrations, for an agent", () => {
       expect(box.tools).toEqual([]);
       expect(box.next_step).toContain("the page of their assistant");
       expect(box.next_step).not.toContain("propose_settings");
+    });
+
+    it("sends the assistant to its tools of an integration of the list only when it holds them", async () => {
+      for (const [name, on] of [
+        ["held", true],
+        ["off", false],
+        ["missing", true],
+      ] as const) {
+        await seedIntegration(api(`@acme/${name}`, name), personal, on);
+        await connect(`@acme/${name}`);
+      }
+      const ids = ["@acme/held", "@acme/off", "@acme/missing"];
+      const told = async (tools: string[]) => {
+        const items = await search(await message(ids, {}, tools, ["@acme/held"]));
+        return ids.map((id) => find(items, id)!.next_step);
+      };
+      const [held, off, missing] = await told(["propose_settings", "invoke_operation"]);
+      expect(held).toContain("call its tools");
+      expect(off).toContain("switched off in the personal space: propose it with");
+      expect(missing).toContain("you hold no tool of it in this message");
+      expect([off, missing].join()).not.toContain("call its tools");
+      const [, byThePerson] = await told(["invoke_operation"]);
+      expect(byThePerson).toContain("tell the person to switch it on");
+      expect(byThePerson).not.toContain("propose_settings");
+    });
+
+    it("says both when one of the list is off and has no account", async () => {
+      await seedIntegration(api("@acme/listed", "Listed"), personal, false);
+      expect(
+        await step(await message(["@acme/listed"], {}, undefined, []), "@acme/listed"),
+      ).toMatch(
+        /switched off.*no account to serve it: offer to connect one.*, then propose it with/,
+      );
+    });
+
+    it("lists the accounts to choose from when there are several, to the assistant alone", async () => {
+      await seedIntegration(api("@acme/crm", "CRM"), personal);
+      await connect("@acme/crm", "sales@acme.test");
+      expect(find(await search(await message()), "@acme/crm")).not.toHaveProperty("accounts");
+      await connect("@acme/crm", "support@acme.test");
+      const rows = await db.select().from(integrationConnections);
+      const headers = await message();
+      const { data } = await call(headers, "describe", {
+        kind: "integration_tool",
+        id: "@acme/crm",
+      });
+      for (const crm of [find(await search(headers), "@acme/crm")!, data]) {
+        const { accounts, next_step } = crm as { accounts: object[]; next_step: string };
+        expect(accounts).toHaveLength(2);
+        expect(accounts).toEqual(
+          expect.arrayContaining(rows.map(({ id, label }) => ({ id, label }))),
+        );
+        expect(next_step).toContain("the `connection_id` of one of its `accounts`");
+      }
+      expect(find(await search(await run()), "@acme/crm")).not.toHaveProperty("accounts");
+    });
+
+    it("tells another agent what it holds, whatever the personal space has", async () => {
+      await seedIntegration(api("@acme/held", "Held"), personal, false);
+      await seedIntegration(api("@acme/missing", "Missing"), personal);
+      await connect("@acme/missing");
+      const items = await search(await run(["@acme/held", "@acme/missing"], ["@acme/held"]));
+      expect(find(items, "@acme/held")!.next_step).toContain("call its tools");
+      expect(find(items, "@acme/missing")!.next_step).toContain(
+        "If you hold none, say in your answer",
+      );
     });
 
     it("has another agent say it in its answer, and names it no tool of the assistant's", async () => {

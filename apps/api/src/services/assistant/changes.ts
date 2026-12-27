@@ -212,6 +212,9 @@ export async function planChanges(
       readAfter(),
     ]);
     let after = planned;
+    for (const change of integrationChanges) {
+      if (change.action === "set") assertAccountChosen(change, planned, integrations.reachable);
+    }
     const unread = [...integrations.facts].filter(
       ([id, { source, account, pendingTools }]) =>
         source === "remote" &&
@@ -332,7 +335,7 @@ async function planIntegrations(
   const activating = new Set<string>();
   /** Of each integration to put on the list, or to change there. */
   const facts = new Map<string, AddableFacts>();
-  if (changes.length === 0) return { manifest, accounts, activating, facts };
+  if (changes.length === 0) return { manifest, accounts, activating, facts, reachable: [] };
   const ids = changes.flatMap(({ action, id }) => (action === "set" ? [id] : []));
   const [addable, reachable] = await Promise.all([
     readAddableFacts(assistant.scope, assistant.userId, sight, ids),
@@ -390,7 +393,52 @@ async function planIntegrations(
   }
   const next = structuredClone(manifest);
   writeManifestIntegrations(next, [...entries.values()]);
-  return { manifest: next, accounts, activating, facts };
+  return { manifest: next, accounts, activating, facts, reachable };
+}
+
+/**
+ * Refuses what would leave the integration without a tool for want of a choice of account that
+ * another `connection_id` makes. An account to connect or to renew is left to the person, once the
+ * integration is on the list.
+ */
+function assertAccountChosen(
+  { id, connection_id }: RequestOf<"integration">,
+  { errors, warnings }: AssistantAccess,
+  reachable: Awaited<ReturnType<typeof listReachableConnections>>,
+): void {
+  const verdict = [...errors, ...warnings].find((item) => item.integrationId === id);
+  const refuse = (
+    why: string,
+    accounts: readonly { id: string; label: string; needsReconnection: boolean }[],
+  ) =>
+    invalidRequest(
+      `${why}. ` +
+        (accounts.length > 0
+          ? "Pass as `connection_id` the one account to use, asking the person when their request " +
+            `does not tell which: ${accounts.map((row) => `'${row.id}' (${row.label}${row.needsReconnection ? ", to reconnect first" : ""})`).join(", ")}`
+          : "Leave `connection_id` out, or name other tools"),
+      "connection_id",
+    );
+  const own = reachable.filter((row) => row.integrationId === id);
+  switch (verdict?.code) {
+    case "must_choose_connection":
+      throw refuse(
+        `Several accounts could serve '${id}' and none is chosen`,
+        verdict.candidateConnections ?? own,
+      );
+    case "auth_serves_no_selected_tool":
+    case "override_connection_unavailable": {
+      const chosen = verdict.connectionId ?? connection_id;
+      throw refuse(
+        `The account chosen for '${id}' gives none of these tools`,
+        own.filter((row) => row.id !== chosen),
+      );
+    }
+    case "integration_unbound":
+      // Imposed on the space, it is no choice of an account.
+      if (verdict.source !== "member_pin" && verdict.source !== "org_default") return;
+      if (own.length > 0) throw refuse(`'${id}' is set to use no account`, own);
+  }
 }
 
 /** Each tool named exists and may be used; under `read`, none can change anything. */

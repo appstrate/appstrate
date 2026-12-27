@@ -41,7 +41,7 @@ import {
   resolveEffectiveToolCatalog,
 } from "./integration-tool-catalog.ts";
 import { activeHereSql, placedSql } from "./package-activation.ts";
-import { loopHoldsPlatformTool } from "./run-tree.ts";
+import { loopHoldsIntegration, loopHoldsPlatformTool } from "./run-tree.ts";
 import { integrationIdentity, type IntegrationIdentity } from "./tool-presentation.ts";
 
 /** The tool of `@appstrate/platform` by which a personal assistant proposes a change of itself. */
@@ -57,6 +57,8 @@ export interface AddableFacts extends IntegrationIdentity {
   active: boolean;
   /** `connected`: an account of the person serves it there; `not_needed`: it is used without one. */
   account: "connected" | "none" | "not_needed";
+  /** The accounts of the person that serve it there. */
+  accounts: { id: string; label: string }[];
   /** The personal space, where an account is connected to serve it; absent: out of the credential's reach. */
   connectIn?: string;
   /** The tools an agent may use, as far as they are known. */
@@ -68,6 +70,8 @@ export interface AddableFacts extends IntegrationIdentity {
 export interface AddableIntegration extends AddableFacts {
   /** On the list of the agent whose run asks. */
   onList: boolean;
+  /** That run holds a tool of it. */
+  held: boolean;
 }
 
 export interface AddableIntegrations {
@@ -117,6 +121,7 @@ export async function readAddableIntegrations(
     integrations: facts.map((integration) => ({
       ...integration,
       onList: agent.list.has(integration.integration_package_id),
+      held: runId !== undefined && loopHoldsIntegration(runId, integration.integration_package_id),
     })),
   };
 }
@@ -187,7 +192,7 @@ export async function readAddableFacts(
       !row.needsReconnection &&
       Object.hasOwn(manifests.get(row.integrationId)?.auths ?? {}, row.authKey),
   );
-  const connected = new Set(connections.map((row) => row.integrationId));
+  const accountsOf = Map.groupBy(connections, (row) => row.integrationId);
   const catalogs = await readToolCatalogs(
     { orgId, spaceId },
     new Map(rows.map((row) => [row.id, row.manifest])),
@@ -197,17 +202,20 @@ export async function readAddableFacts(
   const reached = sight.spaces.some((space) => space.id === spaceId);
   return rows.map(({ id, active, manifest }) => {
     const catalog = catalogs.get(id)!;
+    const accounts = accountsOf.get(id) ?? [];
     return {
       ...integrationIdentity(id, manifest),
       manifest,
       description: typeof manifest.description === "string" ? manifest.description : "",
       source: sourceKindOrNone(manifest),
       active,
-      account: connected.has(id)
-        ? "connected"
-        : isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest)
-          ? "not_needed"
-          : "none",
+      account:
+        accounts.length > 0
+          ? "connected"
+          : isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest)
+            ? "not_needed"
+            : "none",
+      accounts: accounts.map((row) => ({ id: row.id, label: row.label })),
       ...(reached ? { connectIn: spaceId } : {}),
       tools: catalog.flatMap(({ name, description, status }) =>
         status === "available" ? [{ name, ...(description ? { description } : {}) }] : [],
@@ -241,11 +249,12 @@ export function howToConnect(
 export function howToAdd(
   {
     account,
+    accounts,
     connectIn,
     source,
     tools,
     pendingTools,
-  }: Pick<AddableFacts, "account" | "connectIn" | "source" | "tools" | "pendingTools">,
+  }: Pick<AddableFacts, "account" | "accounts" | "connectIn" | "source" | "tools" | "pendingTools">,
   means: AssistantMeans,
 ): string {
   if (tools.length === 0 && pendingTools > 0) {
@@ -259,12 +268,18 @@ export function howToAdd(
     return `No account serves it: tell the person to add it ${ON_ASSISTANT_PAGE} and connect one there, and what you will do with it.`;
   }
   const add = proposes
-    ? `propose adding it with \`${PROPOSE_TOOL}\`: once the person accepts, its tools are yours from the next message.`
+    ? `propose adding it with \`${PROPOSE_TOOL}\`${accounts.length > 1 ? " and the `connection_id` of one of its `accounts`" : ""}: once the person accepts, its tools are yours from the next message.`
     : `tell the person to add it ${ON_ASSISTANT_PAGE}, and what you will do with it.`;
   return account === "none"
     ? `No account serves it: ${howToConnect({ connectIn }, means)}, then ${add}`
     : add.charAt(0).toUpperCase() + add.slice(1);
 }
+
+/** How an assistant gets an integration of its list switched on. */
+export const howToSwitchOn = ({ proposes }: AssistantMeans): string =>
+  proposes
+    ? `propose it with \`${PROPOSE_TOOL}\`: accepting switches it on, and its tools are yours from the next message`
+    : "tell the person to switch it on, on the integration's page in their personal space";
 
 /** The integrations the agent of `runId` is given, and whether it is its person's assistant. */
 async function readAgentList(orgId: string, runId: string | undefined) {

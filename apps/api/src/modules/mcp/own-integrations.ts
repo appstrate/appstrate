@@ -10,6 +10,7 @@ import type { PresentationSubject } from "@appstrate/core/mcp-presentation";
 import {
   howToAdd,
   howToConnect,
+  howToSwitchOn,
   type AddableIntegration,
   type AddableIntegrations,
   type AssistantMeans,
@@ -36,7 +37,8 @@ export const OWN_INTEGRATIONS_DESCRIPTION =
   "`integration_tools` lists the integrations your person could give you, one item each: " +
   "`display_name`, the names of its `tools` as far as they are known, `on_list` (already on your " +
   "list), `active` (switched on in their personal space), `account` (`connected`, `none`, or " +
-  "`not_needed`) and `next_step`, which says how to get it. `space_id` does not apply to it.";
+  "`not_needed`), `accounts` when several could serve it, and `next_step`, which says how to get " +
+  "it. `space_id` does not apply to it.";
 
 /** What `describe` says of the kind, for its description. */
 export const OWN_INTEGRATION_DESCRIBED =
@@ -45,12 +47,27 @@ export const OWN_INTEGRATION_DESCRIBED =
 
 /** What the agent does about an integration, in one line. */
 function nextStep(integration: AddableIntegration, assistant: AssistantMeans | null): string {
-  if (integration.onList) {
-    if (integration.account !== "none")
-      return "It is on your list: call its tools, which are tools of yours.";
-    return assistant
-      ? `It is on your list, with no account to serve it: ${howToConnect(integration, assistant)}.`
-      : "It is on your list, with no account to serve it: say in your answer that one must be connected.";
+  const { onList, held, active, account } = integration;
+  if (onList) {
+    // The switch and the account are the personal space's: another agent may run elsewhere.
+    if (held && (!assistant || (active && account !== "none"))) {
+      return "It is on your list: call its tools, which are tools of yours, unless you were told that it did not start.";
+    }
+    if (!assistant) {
+      return "It is on your list: act with the tools you hold of it. If you hold none, say in your answer that you need it and what for.";
+    }
+    const missing = [
+      ...(active ? [] : ["switched off in the personal space"]),
+      ...(account === "none" ? ["with no account to serve it"] : []),
+    ];
+    if (missing.length === 0) {
+      return "It is on your list, but you hold no tool of it in this message. Why, and what puts it back, is what you were told of it; if you were told nothing, it was added since, and the next message has it.";
+    }
+    const steps = [
+      ...(account === "none" ? [howToConnect(integration, assistant)] : []),
+      ...(active ? [] : [howToSwitchOn(assistant)]),
+    ];
+    return `It is on your list, ${missing.join(" and ")}: ${steps.join(", then ")}.`;
   }
   if (!assistant) {
     return "Say in your answer that you need it and what for: the person adds it to your list.";
@@ -66,6 +83,7 @@ function item(integration: AddableIntegration, assistant: AssistantMeans | null)
     onList,
     active,
     account,
+    accounts,
     pendingTools,
   } = integration;
   return {
@@ -75,6 +93,8 @@ function item(integration: AddableIntegration, assistant: AssistantMeans | null)
     on_list: onList,
     active,
     account,
+    // Another agent's run is read by others than the person, whose accounts these are.
+    ...(assistant && accounts.length > 1 ? { accounts } : {}),
     ...(pendingTools > 0 ? { pending_approval: pendingTools } : {}),
     next_step: nextStep(integration, assistant),
   };
