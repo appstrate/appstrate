@@ -186,7 +186,7 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
   });
   for (const dropped of spawned.dropped) {
     const { integrationId: id, reason } = dropped;
-    if (required.has(id) && reason !== "no_tools_selected") {
+    if (required.has(id)) {
       naming(id, () => {
         throw new ApiError({
           status: 422,

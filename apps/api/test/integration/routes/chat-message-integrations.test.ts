@@ -493,6 +493,12 @@ describe("the integrations of an assistant's list in a message", () => {
       await expectRefused("dependency_unresolved", DOCS, {}, 422);
     });
 
+    it("refuses the send when none of its tools is selected", async () => {
+      useSandbox();
+      await giveLocal(SHELL, { required: true, tools: [] });
+      await expectRefused("dependency_unresolved", SHELL, {}, 422);
+    });
+
     it("refuses the send when its account can no longer be delivered", async () => {
       await giveRemote(serve().url, { required: true });
       const connectionId = await connected(DOCS);
