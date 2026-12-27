@@ -19,6 +19,7 @@ import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { QUESTION_REPLY_FORMS } from "@appstrate/core/question";
 import { runs } from "@appstrate/db/schema";
 import { openingAnswer } from "../../../src/services/run-question.ts";
+import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { responsesSuite, seedServedAgent } from "../../helpers/responses-api.ts";
@@ -179,6 +180,15 @@ describe("a question of an agent on the Responses API", () => {
       const other = await postJson(api.ctx, `/api/runs/${asked.id}/answer`, { skipped: true });
       expect(await other.json()).toMatchObject({ code: "run_already_answered" });
 
+      // The question keeps the answer it was given.
+      const [painted] = given;
+      for (const other of [[output("call_q", "Canada")], [says("France")]]) {
+        expect(await refusal(goOn(asked, painted!, ...other))).toMatchObject({
+          status: 409,
+          code: "run_already_answered",
+        });
+      }
+
       last = await goOn(asked, ...given);
       expect(last).toMatchObject({ output_text: "Done.", previous_response_id: asked.id });
       expect(results(bodies.at(-1)!)).toEqual([
@@ -186,6 +196,20 @@ describe("a question of an agent on the Responses API", () => {
         ["call_q", expect.stringContaining("Written: France")],
       ]);
     }
+  });
+
+  it("answered by a message, is answered again by the same one", async () => {
+    serve({ calls: [asks(COUNTRY)] });
+    const asked = await create();
+    const failed = await goOn(asked, says("France."));
+    await db.update(runs).set({ status: "failed" }).where(eq(runs.id, failed.id));
+    for (const other of [says("Canada."), output("call_q", "France.")]) {
+      expect(await refusal(goOn(asked, other))).toMatchObject({
+        status: 409,
+        code: "run_already_answered",
+      });
+    }
+    expect(await goOn(asked, says("France."))).toMatchObject({ status: "completed" });
   });
 
   it("is owed beside the calls of the application's tools, or left to a message", async () => {
@@ -221,6 +245,18 @@ describe("a question of an agent on the Responses API", () => {
       expect(next.output_text).toBe("Done.");
       expect(results(bodies.at(-1)!)).toEqual([["call_p", "Blue."], question]);
       expect((await runEnded(next.id)).input).toEqual(said ? { message: said } : null);
+      // Who reads the run that asked is told the answer, after the results or not.
+      const read = await getTestApp().request(`/api/runs/${asked.id}`, {
+        headers: authHeaders(api.ctx),
+      });
+      expect(await read.json()).toMatchObject({
+        answered_by_run_id: next.id,
+        question: {
+          answer: input.some((item) => item === france)
+            ? { answers: [{ text: "France" }] }
+            : { in_message: true },
+        },
+      });
       if (said) expect(bodies.at(-1)).toContain(said);
     }
   });

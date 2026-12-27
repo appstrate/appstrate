@@ -6,7 +6,7 @@
  * continues it opens on the response.
  */
 
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { transcriptEntries } from "@appstrate/db/schema";
@@ -245,18 +245,28 @@ export function recordedOutcome(
 }
 
 /**
- * How the run `runId` answered the one it continued, by its first entry: one that also opened on an
- * application's results, which come before, is not replayed.
+ * How the run `runId` answered the one it continued: the first response to a question of its
+ * transcript, which an application's results of its own calls may come before. A run answers none
+ * of the questions it asks itself.
  */
 export async function openingAnswer(
   { orgId }: OrgScope,
   runId: string,
+  executor: DbOrTx = db,
 ): Promise<QuestionOutcome | undefined> {
-  const [first] = await db
+  const [response] = await executor
     .select({ entry: transcriptEntries.entry })
     .from(transcriptEntries)
-    .where(and(eq(transcriptEntries.runId, runId), eq(transcriptEntries.orgId, orgId)))
+    .where(
+      and(
+        eq(transcriptEntries.runId, runId),
+        eq(transcriptEntries.orgId, orgId),
+        eq(transcriptEntries.kind, "message"),
+        sql`${transcriptEntries.entry} ->> 'role' = 'tool'`,
+        sql`${transcriptEntries.entry} -> 'parts' -> 0 ->> 'name' = ${ASK_USER_TOOL_NAME}`,
+      ),
+    )
     .orderBy(asc(transcriptEntries.id))
     .limit(1);
-  return recordedOutcome(first?.entry);
+  return recordedOutcome(response?.entry);
 }

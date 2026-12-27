@@ -24,14 +24,16 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { actorFilter, actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { runNamed, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../lib/errors.ts";
-import type { SpaceScope } from "../lib/scope.ts";
+import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
+import { openingAnswer, recordedOutcome } from "./run-question.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
 /**
@@ -75,8 +77,8 @@ export interface AnswerDoor {
    */
   again?: SQL | undefined;
   /**
-   * A run that continues it, did not succeed and leads nowhere is no answer: the application sends it
-   * again.
+   * A run that continues it, did not succeed and leads nowhere settles nothing: the application sends
+   * its answer again, the same one ({@link assertSameAnswer}).
    */
   resends?: boolean | undefined;
 }
@@ -217,12 +219,40 @@ export async function answerRefusal(
   if (!answered) return undefined;
   return isChatMessage(answered)
     ? conflict("run_already_answered", `Run '${run.id}' was answered already, in a conversation`)
-    : conflict(
-        "run_already_answered",
-        `Run '${run.id}' was answered already, by '${answered.id}': continue that one instead, with ` +
-          "its id in `previous_response_id`",
-        { answered_by_run_id: answered.id },
-      );
+    : answeredBy(run.id, answered.id);
+}
+
+const answeredBy = (runId: string, by: string) =>
+  conflict(
+    "run_already_answered",
+    `Run '${runId}' was answered already, by '${by}': continue that one instead, with its id in ` +
+      "`previous_response_id`",
+    { answered_by_run_id: by },
+  );
+
+/**
+ * Refuse, once a run that asked is held, an answer sent again that is not the one given first: a
+ * failure does not take an answer back. `sent` is what this one opens on and the message it brings.
+ */
+export async function assertSameAnswer(
+  tx: Tx,
+  scope: OrgScope,
+  runId: string,
+  sent: { entries: readonly TranscriptEntryBody[]; input: unknown },
+): Promise<void> {
+  const [first] = await tx
+    .select({ id: runs.id, input: runs.input })
+    .from(runs)
+    .where(and(eq(runs.previousRunId, runId), eq(runs.orgId, scope.orgId)))
+    .orderBy(asc(runs.startedAt), asc(runs.id))
+    .limit(1);
+  if (!first) return;
+  const given = await openingAnswer(scope, first.id, tx);
+  const answer = sent.entries.map(recordedOutcome).find((outcome) => outcome !== undefined);
+  const inMessage = answer !== undefined && "in_message" in answer;
+  const same =
+    Bun.deepEquals(given, answer) && (!inMessage || Bun.deepEquals(first.input, sent.input));
+  if (!same) throw answeredBy(runId, first.id);
 }
 
 /**
