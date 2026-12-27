@@ -91,6 +91,7 @@ import {
   RequiredIntegrationUnavailableError,
   requireIntegrations,
   unsupportedIntegrations,
+  type UnavailableIntegration,
 } from "./run/required-integrations.ts";
 import type { IntegrationApiCallResolver } from "@appstrate/afps-runtime/resolvers";
 import { DRAFT_SELECTOR, PackageSpecError, PUBLISHED_SELECTOR } from "../lib/package-spec.ts";
@@ -314,7 +315,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // Refused before a run is registered on the instance, which would record it failed. The task
   // does not depend on which integrations get wired.
   renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set()));
-  // `--integrations none` is the caller's choice to run without them, the required ones included.
+  // `--integrations none` is the caller's choice to run without them: a required one does not stop
+  // the run, and one the CLI never serves is not warned about.
   const enforceRequired = mode !== "none";
   if (enforceRequired) requireIntegrations(bundle, unsupportedIntegrations(bundle));
   // `--verbose` / `--quiet` are mutually exclusive (commander does not
@@ -352,6 +354,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     bundle,
     unavailable.map((entry) => entry.id),
   );
+  // What the CLI never serves of the others: the instance's reason stands for the ones above.
+  const unsupported = unsupportedIntegrations(boundBundle);
 
   // ─── 7. Temp workspace + extension prep ────────────────────────────
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "appstrate-run-"));
@@ -514,10 +518,15 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       if (remoteMcp.factories.length > 0) {
         process.stderr.write(`→ wired ${remoteMcp.factories.length} remote MCP tool(s)\n`);
       }
-      process.stderr.write(unavailableIntegrationLines(remoteMcp.unavailable));
+      process.stderr.write(
+        unavailableIntegrationLines(
+          [...(enforceRequired ? unsupported : []), ...remoteMcp.unavailable],
+          apiCall.integrationIds,
+        ),
+      );
     }
     await emitToolReports(sink, emittedRunId, remoteMcp);
-    const notStarted = [...unavailable, ...remoteMcp.unavailable];
+    const notStarted = [...unavailable, ...unsupported, ...remoteMcp.unavailable];
     // A shutdown aborts the connections in flight: it owns how the run ends.
     if (enforceRequired && !shutdownSignal.aborted) requireIntegrations(bundle, notStarted);
     // The catalog lists only integrations the agent can call.
@@ -842,14 +851,21 @@ export async function buildIntegrationTools(
   return { apiCall, remoteMcp, factories: [...apiCall.factories, ...remoteMcp.factories] };
 }
 
-/** The stderr warning of each integration the run starts without, its cause indented below. */
-export function unavailableIntegrationLines(entries: RemoteMcpExtensions["unavailable"]): string {
+/**
+ * The stderr warning of each integration the run starts without, or with its `api_call` alone
+ * (`apiCallIds`), its cause indented below.
+ */
+export function unavailableIntegrationLines(
+  entries: readonly UnavailableIntegration[],
+  apiCallIds: ReadonlySet<string>,
+): string {
   return entries
-    .map(
-      (entry) =>
-        `warn: integration ${entry.id} unavailable: ${entry.reason}\n` +
-        (entry.detail ? `  ${entry.detail}\n` : ""),
-    )
+    .map(({ id, reason, detail }) => {
+      const extent = apiCallIds.has(id)
+        ? "partly unavailable, only its api_call works"
+        : "unavailable";
+      return `warn: integration ${id} ${extent}: ${reason}\n` + (detail ? `  ${detail}\n` : "");
+    })
     .join("");
 }
 
@@ -913,7 +929,8 @@ export async function emitToolReports(
  * Prompt inputs of a local run. The integrations catalog lists only the ones
  * the run wired tools for, plus the ones it serves with Pi's own tools
  * (`localRunIntegrations`), so the agent is never pointed at the doc of an
- * integration it cannot call.
+ * integration it cannot call. One of `unavailable` that is wired all the same has
+ * its `api_call` and not its server's tools: it stays in the catalog, which says so.
  */
 export function cliPromptInputs(
   bundle: Bundle,
@@ -921,12 +938,19 @@ export function cliPromptInputs(
   unavailable: ReadonlyArray<{ id: string; reason: string }>,
   wiredIntegrationIds: ReadonlySet<string>,
 ): PlatformPromptOptions {
-  return buildPlatformPromptInputs(bundle, context, {
+  const withoutServer = new Set(unavailable.map(({ id }) => id));
+  const inputs = buildPlatformPromptInputs(bundle, context, {
     platformName: "Appstrate CLI",
     resourceReadTool: READ_RESOURCE_TOOL,
-    ...(unavailable.length > 0 ? { unavailableIntegrations: unavailable } : {}),
+    unavailableIntegrations: unavailable.filter(({ id }) => !wiredIntegrationIds.has(id)),
     availableIntegrationIds: wiredIntegrationIds,
   });
+  return {
+    ...inputs,
+    integrations: inputs.integrations?.map((entry) =>
+      withoutServer.has(entry.id) ? { ...entry, withoutServerTools: true } : entry,
+    ),
+  };
 }
 
 /** `read_resource` over the bundle's integration docs (`integration://…`), when it ships one. */
