@@ -162,7 +162,7 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   await expect(page).toHaveURL(new RegExp(`${studio("runs")}$`));
 });
 
-test("a thread opens on its run alone, and each side comes with the line between the two in the middle", async ({
+test("a thread opens on its run alone, and each side comes without moving what is in view", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -173,24 +173,27 @@ test("a thread opens on its run alone, and each side comes with the line between
   await expect(shown(page)).toHaveCount(1);
   expect((await standing(page, "variante")).scrolled).toBe(0);
 
-  /** How far the line of a run is from the middle of the thread. */
-  const offMiddle = (id: string) =>
-    page.locator(`#line-${id}`).evaluate((el) => {
-      const middle = (of: Element) => {
-        const { top, height } = of.getBoundingClientRect();
-        return top + height / 2;
-      };
-      return Math.abs(middle(el) - middle(el.closest("[role=log]")!));
-    });
+  const top = async (of: Locator) => (await of.boundingBox())!.y;
+  const line = (id: string) => page.locator(`#line-${id}`);
+  // Its line is there from the start, and stands where it was once the run before it is read.
+  const stood = await top(line("variante"));
   await more(page, "Afficher le run précédent").click();
   await expect(part(page, "premier").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
-  await expect.poll(() => offMiddle("variante")).toBeLessThanOrEqual(1);
+  await expect
+    .poll(async () => Math.abs((await top(line("variante"))) - stood))
+    .toBeLessThanOrEqual(1);
   await expect(part(page, "variante")).toBeFocused();
 
-  await more(page, "Afficher les 2 runs suivants").click();
+  // The next run takes the place of the button.
+  const next = more(page, "Afficher les 2 runs suivants");
+  await next.scrollIntoViewIfNeeded();
+  const pressed = await top(next);
+  await next.click();
   await expect(shown(page)).toHaveCount(4);
   await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
-  await expect.poll(() => offMiddle("quatrieme")).toBeLessThanOrEqual(1);
+  await expect
+    .poll(async () => Math.abs((await top(line("quatrieme"))) - pressed))
+    .toBeLessThanOrEqual(1);
   await expect(part(page, "quatrieme")).toBeFocused();
 
   // A run gone to stands on its head.

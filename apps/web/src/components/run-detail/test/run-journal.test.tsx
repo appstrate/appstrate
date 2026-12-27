@@ -183,11 +183,11 @@ describe("RunExecutionView", () => {
 
   it("says a run with no transcript has none, and holds its lines' place while they load", async () => {
     const none = await opened([]);
-    expect(none.said()).toBe("Aucun transcript n’est conservé pour ce run.");
+    expect(none.said()).toMatch(/^Run #1.*Aucun transcript n’est conservé pour ce run\.$/);
     const loading = await view([message(1, null)], {
       transcripts: { run_1: () => new Promise(() => {}) },
     });
-    expect(loading.said()).toBe("Question 1");
+    expect(loading.said()).toMatch(/^Run #1Ce run.*Question 1$/);
     expect(loading.skeletons()).toBeGreaterThan(0);
     expect(none.skeletons()).toBe(0);
   });

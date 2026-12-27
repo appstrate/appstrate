@@ -86,6 +86,15 @@ describe("handleSSEMessage", () => {
     );
   });
 
+  it("forgets the detail of a run that ended while nobody read it, whose results it lacks", () => {
+    const { qc, broad } = harness();
+    const [held, other] = ["run_1", "run_2"].map((id) => runKeys.detail(ORG, "spc_b", id));
+    for (const key of [held!, other!]) qc.setQueryData(key, { status: "running" });
+    handleSSEMessage(qc, broad, ORG, frame({ status: "success" }));
+    expect(qc.getQueryData(held!)).toBeUndefined();
+    expect(qc.getQueryData<EnrichedRun>(other!)?.status).toBe("running");
+  });
+
   it("schedules the frame's space and the lists spanning spaces, never another space", () => {
     const { qc, broad, scheduled } = harness();
 

@@ -172,11 +172,19 @@ export function createThreadScroll() {
       place(standOf("question", runId));
       settle();
     },
-    /** To the line of run `runId`, now that runs are drawn on its other side: the end of one and the start of the other in view. */
-    reveal(runId: string) {
-      place({ find: byId(threadLineId(runId)), at: "center" });
+    /**
+     * Has `draw` put runs on a side of the thread, what is in view staying where it is: `runId` is the
+     * run under the button pressed, whose line keeps its place, or takes the button's when it is new.
+     */
+    extend(runId: string, draw: () => void) {
+      const find = byId(threadLineId(runId));
+      const line = find();
+      const at = line && top(line);
+      draw();
+      const drawn = find();
+      if (drawn) place({ find, at: at ?? top(drawn) });
       settle();
-      // The button pressed went away with the focus.
+      // The button went away with the focus.
       byId(threadPartId(runId))()?.focus({ preventScroll: true });
     },
     /** Before run `to` takes the place of run `from`: its switch will stand where the other's is, the focus on `step`. */

@@ -925,7 +925,7 @@ picks a model uses this component.
   - A part opens on its run's line, a rule across the column (`ThreadRule`) with its words in the
     middle, breaking between two of them: « Run #42 » (the one link to that run), status, duration. The
     page's own run is not linked: it is marked « Ce run », its rule thicker and `primary`. A run alone
-    has no line, the page's header says it.
+    has its line too, so that nothing comes over it when others are drawn.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
@@ -953,9 +953,10 @@ picks a model uses this component.
     on (its title at the top when it is taller than the view), else at its end when its run goes on,
     else at the head of its run, or at the top when that run is the first drawn; the reader's own
     scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
-    come with the line between them and the others in the middle of the view. The focus of a link that
-    goes away once followed lands on the run opened, on its question first. Until a part comes near the
-    screen its run's line is drawn over the skeletons of its two sides.
+    move nothing in view: the line of the run under the button keeps its place, or takes the button's
+    when it is new. The focus of a link that goes away once followed lands on the run opened, on its
+    question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
+    two sides.
   - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
     the thread, which stays under them, in the same `ThreadScroller`: followed, and opened on an entry,
     alike.

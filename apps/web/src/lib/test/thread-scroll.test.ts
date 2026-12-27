@@ -276,18 +276,22 @@ describe("a thread opened on a run", () => {
 });
 
 describe("runs drawn on a side of those that were", () => {
-  it("have the line between the two in the middle, held there, and the focus under it", () => {
-    const scroll = attached({ b: 1000 });
+  it("move nothing in view, before nor after they are read, and have the focus under the line", () => {
+    const scroll = attached({ button: 60, "-b": 20, b: 1000 });
     scroll.open("b", null, "top");
-    heights = { a: 300, "-b": 20, b: 1000 };
-    scroll.reveal("b");
-    expect([scrollTop, focused]).toEqual([60, "b"]);
+    scroll.extend("b", () => (heights = { a: 300, "-b": 20, b: 1000, button: 60 }));
+    expect([scrollTop, focused]).toEqual([240, "b"]);
     grow("a", 1000);
-    expect(scrollTop).toBe(760);
+    expect(scrollTop).toBe(940);
 
-    heights = { a: 1000, "-b": 20, b: 1000, "-c": 20, c: 900 };
-    scroll.reveal("c");
-    expect([scrollTop, focused]).toEqual([1780, "c"]);
+    // At the end, where the button is.
+    scrollTo(1580);
+    scroll.extend("c", () => (heights = { a: 1000, "-b": 20, b: 1000, "-c": 20, c: 100 }));
+    expect([scrollTop, focused]).toEqual([1580, "c"]);
+    grow("c", 900);
+    expect(scrollTop).toBe(1580);
+    grow("b", 1200);
+    expect(scrollTop).toBe(1780);
   });
 });
 

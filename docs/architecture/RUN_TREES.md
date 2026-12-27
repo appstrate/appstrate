@@ -163,7 +163,8 @@ conversation (`RunThread`).
   `apps/web/src/pages/run-detail.tsx`).
 - **A run drawn beside the page's own is read once it is settled, and never again** (`onceSettled` of
   `useRun`): the end of a run re-reads every run on screen, and the settled ones did not move. A frame
-  that says one ended has it read again before it is patched (`handleSSEMessage`).
+  that says one ended says little of what it came to: it is read again before it is patched, or
+  forgotten when nothing on screen reads it (`handleSSEMessage`).
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
 - **The answer to a question is drawn by the run it opens**, as what the person gave it: off that run's
   own transcript, under the questions, which the run that asked holds and the thread reads once. The

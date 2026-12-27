@@ -27,6 +27,7 @@ import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
+import { ThreadRule } from "./run-thread/thread-rule";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -347,12 +348,23 @@ export function ThreadAnswerSkeleton() {
   return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
 }
 
+/** The line of a run in its thread, on its way. */
+function ThreadLineSkeleton() {
+  return (
+    <ThreadRule className="mb-2">
+      <SkeletonLine className="w-12 text-xs" />
+      <SkeletonBadge className="w-14 px-1.5 py-0" />
+    </ThreadRule>
+  );
+}
+
 /** A run that continues others, while they are being read: the way to them, then it alone. */
 export function ThreadSkeleton() {
   return (
     <Waiting className="flex flex-col gap-8">
       <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
       <div className="flex flex-col gap-1">
+        <ThreadLineSkeleton />
         <UserTurn>
           <UserTurnSkeleton width="w-2/5" />
         </UserTurn>
@@ -371,7 +383,10 @@ function JournalTabBlocks() {
       <ToolbarBlocks action />
       <Card className="overflow-hidden">
         <ThreadColumn>
-          <ThreadAnswerSkeleton />
+          <div className="flex flex-col gap-1">
+            <ThreadLineSkeleton />
+            <ThreadAnswerSkeleton />
+          </div>
         </ThreadColumn>
       </Card>
     </>

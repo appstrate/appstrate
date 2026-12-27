@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useRef, type ComponentProps, type ReactNode } from "react";
+import { useContext, useRef, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
@@ -47,6 +47,7 @@ import { TranscriptReadError } from "../transcript-read-error";
 import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
+import { ThreadRule } from "./thread-rule";
 
 /** What the page's own run adds to its part. */
 export interface CurrentPart {
@@ -67,7 +68,6 @@ export function ThreadPart({
   turn,
   answers,
   first,
-  alone,
   current,
   following,
   onChoose,
@@ -77,8 +77,6 @@ export function ThreadPart({
   answers: boolean;
   /** It is the first one drawn. */
   first: boolean;
-  /** It is the only one drawn: the page says of its run what its line would. */
-  alone: boolean;
   /** Set on the page's own run. */
   current: CurrentPart | undefined;
   /** The runs that continue it, shown or not; `undefined` until they are known. */
@@ -169,7 +167,7 @@ export function ThreadPart({
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
-      {!alone && <PartRunLine run={run} current={!!current} />}
+      <PartRunLine run={run} current={!!current} />
       <UserTurn className="empty:hidden">
         {given ? (
           <PersonSide
@@ -251,23 +249,6 @@ export function ThreadPart({
   );
 }
 
-/** A rule across the thread, with what it says in its middle. */
-function ThreadRule({ className, children, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      {...props}
-      className={cn(
-        "text-muted-foreground before:bg-border after:bg-border flex items-center gap-3 text-xs before:h-px before:min-w-4 before:flex-1 after:h-px after:min-w-4 after:flex-1",
-        className,
-      )}
-    >
-      <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center">
-        {children}
-      </div>
-    </div>
-  );
-}
-
 /** Where a run starts in the thread, and which: `current` is the page's own. */
 function PartRunLine({ run, current }: { run: MessageRun; current: boolean }) {
   const { t } = useTranslation(["agents", "chat"]);
@@ -292,7 +273,11 @@ function PartRunLine({ run, current }: { run: MessageRun; current: boolean }) {
       ) : (
         number !== null && <span>{t("run.breadcrumb", { number })}</span>
       )}
-      {current && <Badge className="px-1.5 py-0">{t("run.thread.current")}</Badge>}
+      {current && (
+        <Badge className="bg-primary/10 text-primary hover:bg-primary/10 px-1.5 py-0">
+          {t("run.thread.current")}
+        </Badge>
+      )}
       <RunStatusBadge status={shownRunStatus(run)} />
       <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
     </ThreadRule>

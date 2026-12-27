@@ -360,9 +360,13 @@ export function handleSSEMessage(
   const { status, scheduleId, spaceId } = evt;
   publishRunUpdate(evt);
   const ended = TERMINAL_RUN_STATUSES.has(status);
-  // Before the patch, which settles the run held: `useRun` may read it no more, and a frame says little
-  // of what it came to.
-  if (ended) refreshEndedRun(qc, orgId, spaceId);
+  if (ended) {
+    // A frame says little of what the run came to, and the patch settles the detail held, which `useRun`
+    // may read no more: one on screen is read again first, any other forgotten.
+    refreshEndedRun(qc, orgId, spaceId);
+    const queryKey = runKeys.detail(orgId, spaceId, evt.id);
+    qc.removeQueries({ queryKey, exact: true, type: "inactive" });
+  }
   // Frame dropped as stale — nothing below may move on it either.
   if (!patchRunDetail(qc, orgId, spaceId, evt)) return;
 

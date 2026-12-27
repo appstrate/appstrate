@@ -64,19 +64,19 @@ export function RunThread({
   const drawn = turns.slice(first, end);
 
   const more = (side: "previous" | "next") => {
-    const [hidden, under, Icon] =
+    const [hidden, under, Icon, label] =
       side === "previous"
-        ? [turns.slice(0, first), turns[first], ChevronUp]
-        : [turns.slice(end), turns[end], ChevronDown];
+        ? ([turns.slice(0, first), turns[first], ChevronUp, "run.thread.previous"] as const)
+        : ([turns.slice(end), turns[end], ChevronDown, "run.thread.next"] as const);
     if (!under || hidden.length === 0) return null;
-    const show = () => {
-      flushSync(() => setSeen(new Set([...held, ...hidden.map(({ message }) => message.id)])));
-      scroll.reveal(under.message.id);
-    };
+    const show = () =>
+      scroll.extend(under.message.id, () =>
+        flushSync(() => setSeen(new Set([...held, ...hidden.map(({ message }) => message.id)]))),
+      );
     return (
       <Button variant="outline" size="sm" className="self-center max-sm:h-10" onClick={show}>
         <Icon />
-        {t(`run.thread.${side}`, { count: hidden.length })}
+        {t(label, { count: hidden.length })}
       </Button>
     );
   };
@@ -103,7 +103,6 @@ export function RunThread({
               turn={turn}
               answers={!turn.gap && turns[first + index - 1]?.message.status === "input_required"}
               first={index === 0}
-              alone={drawn.length === 1}
               current={id === run.id ? current : undefined}
               following={
                 exchange.known ? runs.filter((each) => each.previous_response_id === id) : undefined

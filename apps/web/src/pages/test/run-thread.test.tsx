@@ -63,7 +63,7 @@ describe("the parts of a thread", () => {
     const runs = [message(1, null), message(2, 1), message(3, 2), message(4, 3)];
     const page = await view(runs, { at: "run_3" });
     expect(page.said()).toBe(
-      "Afficher les 2 runs précédentsQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
+      "Afficher les 2 runs précédentsRun #3Ce run4,2 sQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
     );
     await page.press("Afficher les 2 runs précédents");
     await page.settle();
@@ -83,9 +83,9 @@ describe("the parts of a thread", () => {
     ]);
   });
 
-  it("are the agent's alone for a run on its own, without its line nor what it was given", async () => {
+  it("are the agent's alone for a run on its own, without what it was given", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toMatch(/^Message de l’agentRéponse 1$/);
+    expect(page.said()).toBe("Run #1Ce runsuccès4,2 sMessage de l’agentRéponse 1");
     expect(page.hrefs()).toEqual([]);
   });
 
@@ -263,7 +263,7 @@ describe("what a run came to", () => {
     expect(refused.said()).toContain("Indisponible");
     // A task agent's are on its overview.
     const task = await view([{ ...run, ...TASK }], { files });
-    expect(task.said()).toMatch(/^Message de l’agentRéponse 1.*rapport\.md/);
+    expect(task.said()).toMatch(/succès4,2 sMessage de l’agentRéponse 1.*rapport\.md/);
   });
 
   it("shows the files of a message in the order they were given", async () => {
@@ -398,8 +398,8 @@ describe("where a thread opens", () => {
     const page = await view([message(1, null, chat), message(2, 1, chat)]);
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
-    // Nothing is said of the one it continues, nor of itself but what its page's head says.
-    expect(page.said()).toBe("Message de l’agentRéponse 2");
+    // Nothing is said of the one it continues.
+    expect(page.said()).toBe("Run #2Ce runsuccès4,2 sMessage de l’agentRéponse 2");
     expect(page.hrefs()).toContain("/o/acme/s/all/chat/chs_1");
   });
 });
