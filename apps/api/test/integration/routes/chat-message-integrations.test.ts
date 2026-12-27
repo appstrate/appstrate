@@ -1123,6 +1123,74 @@ describe("the integrations of an assistant's list in a message", () => {
     });
   });
 
+  describe("a local one whose stored listing gives none of its tools", () => {
+    const told = (request: ModelRequest) =>
+      systemTextOf(request)
+        .split("\n")
+        .find((line) => line.startsWith(`The integration \`${SHELL}\``));
+    /** Says `text`, its sandbox closed after it; what the model was sent. */
+    async function said(fake: FakeSandbox, text: string) {
+      const { requests } = script(() => "Vu.");
+      expect((await chat.say(id, text)).status).toBe("success");
+      await waitUntil("the sandbox closed", async () => !fake.running());
+      return requests[0]!;
+    }
+
+    for (const [what, selection, first, why] of [
+      ["every tool, the first listing empty", "*", [], "did not start"],
+      ["a tool the first listing lacks", ["exec"], [{ name: "other" }], "no longer offers"],
+    ] as const) {
+      it(`${what}: is listed again until it gives one, then no more`, async () => {
+        const tools: Record<string, { name: string }[]> = { [SHELL]: [...first] };
+        const fake = useSandbox({ tools });
+        await giveLocal(SHELL, { tools: selection === "*" ? "*" : [...selection] });
+        const without = await said(fake, "un");
+        expect(held(without)).toEqual([]);
+        expect(told(without)).toContain(why);
+        tools[SHELL] = [{ name: "exec" }];
+        for (const text of ["deux", "trois"]) {
+          const request = await said(fake, text);
+          expect(held(request)).toEqual(["acme_shell__exec"]);
+          expect(told(request)).toBeUndefined();
+          expect(fake.starts).toHaveLength(2);
+        }
+      });
+    }
+
+    it("starts for nothing when each tool listed is blocked", async () => {
+      const fake = useSandbox();
+      await giveLocal();
+      expect(held(await said(fake, "un"))).toEqual(["acme_shell__exec"]);
+      await db
+        .insert(integrationToolBlocks)
+        .values({ orgId: ctx.orgId, packageId: SHELL, toolName: "exec", spaceId: null });
+      const request = await said(fake, "deux");
+      expect(held(request)).toEqual([]);
+      expect(told(request)).toContain("is blocked, by the organization");
+      expect(fake.starts).toHaveLength(1);
+    });
+
+    it("starts for nothing when only its api_call is selected", async () => {
+      const auths = { primary: bearerApiKeyAuth(["https://api.example.com/**"]) };
+      const { _meta } = apiIntegrationManifest({
+        name: SHELL,
+        auths,
+        apiCall: { authKey: "primary" },
+      }) as { _meta?: Record<string, unknown> };
+      await seedProxyIntegration(home, {
+        ...localIntegrationManifest({ name: SHELL, auths }),
+        _meta,
+      } as IntegrationManifest);
+      await giveIntegration(ctx, SHELL, { tools: ["api_call"] });
+      await connected(SHELL);
+      const fake = useSandbox();
+      for (const text of ["un", "deux"]) {
+        expect(held(await said(fake, text))).toEqual(["acme_shell__api_call"]);
+        expect(fake.starts).toHaveLength(1);
+      }
+    });
+  });
+
   describe("a local one that declares no tool, on a closed catalog", () => {
     it("is never reviewed: what a message lists asks for no approval and changes no run", async () => {
       const definitions = {

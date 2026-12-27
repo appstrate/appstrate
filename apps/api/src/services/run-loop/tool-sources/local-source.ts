@@ -4,7 +4,7 @@
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
  * platform allocated. The tools announced come from the definitions its manifest declares, else, in a
- * chat message, from the version's stored listing; its real definitions are the sidecar's
+ * chat message, from the version's stored listing when it gives any; its real definitions are the sidecar's
  * report (`GET /integrations`), which names every tool of the runner: the run's selection is
  * applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
  *
@@ -52,6 +52,16 @@ const REFUSED_NAMES_LOGGED = 20;
  * on its way down is in them.
  */
 export class LocalServerError extends Error {}
+
+/** Whether all `spec` asks of its server, which listed `tools`, is blocked: a start gives none of it. */
+function asksOnlyBlocked(
+  { toolAllowlist, hiddenTools = [], blockedTools = [] }: IntegrationSpawnSpec,
+  tools: readonly UpstreamTool[],
+): boolean {
+  if (toolAllowlist) return toolAllowlist.every((name) => blockedTools.includes(name));
+  const offered = tools.map(({ tool }) => tool.name).filter((name) => !hiddenTools.includes(name));
+  return offered.length > 0 && offered.every((name) => blockedTools.includes(name));
+}
 
 export function localToolSource(input: {
   /** The spec under the namespace the platform allocated. */
@@ -206,7 +216,14 @@ export function localToolSource(input: {
     : spec.declaredTools
       ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
       : null;
-  if (announcedTools) exposed = exposeSpecTools(spec, announcedTools, { from: "server" });
+  if (announcedTools) {
+    const known = exposeSpecTools(spec, announcedTools, { from: "server" });
+    // A stored listing that gives no tool counts for none: this start lists anew, where a manifest's
+    // declaration changes with its version alone.
+    if (!input.snapshot || known.definitions.length > 0 || asksOnlyBlocked(spec, announcedTools)) {
+      exposed = known;
+    }
+  }
   const announcedBeforeStart = exposed?.definitions ?? null;
 
   return {

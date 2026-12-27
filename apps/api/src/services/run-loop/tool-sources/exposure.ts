@@ -49,7 +49,7 @@ export interface SpecExposure {
 /** A source whose tools are its server's: known from a stored or declared listing, or its own first. */
 export interface ListedToolSource extends ToolSource {
   /**
-   * The definitions announced before it starts. `null`: no listing is known; the session waits for
+   * The definitions announced before it starts. `null`: none is known; the session waits for
    * {@link ToolSource.ready}.
    */
   readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
