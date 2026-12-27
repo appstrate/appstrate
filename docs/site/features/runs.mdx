@@ -221,7 +221,7 @@ Some things the platform cannot give a run, or finds about it, are not errors, s
 
 | `data.code`                  | What it means                                                                                                                                                                                             |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `integration_dropped`        | The agent declares an integration that could not be started, so its tools are unavailable to this run. One entry per drop.                                                                                |
+| `integration_dropped`        | The agent declares an integration that could not be started, so its tools are unavailable to this run. One entry per drop. If the agent marks the integration `required`, the run fails.                  |
 | `generation_setting_dropped` | A stored generation setting (`temperature` or `reasoning_level`, from the space's defaults or a schedule's override) is refused by the run's model, so the run goes on without it. One entry per setting. |
 | `model_fallback`             | The model chosen for the run is no longer usable, so the run uses the default model instead.                                                                                                              |
 | `skills_fill_context`        | The [skills loaded in the system prompt](/features/skills#using-a-skill-in-an-agent) take more than a quarter of the model's context window. Nothing is cut (Preview).                                    |

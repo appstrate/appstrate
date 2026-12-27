@@ -193,7 +193,7 @@ export function localSpecs(plan: AppstrateRunPlan) {
 }
 
 /** One entry per integration id, its causes joined (a set drops one entry per connection). */
-function unavailableIntegrationsOf(
+export function unavailableIntegrationsOf(
   dropped: readonly DroppedIntegration[],
 ): Array<{ id: string; reason: string }> {
   const reasons = new Map<string, Set<string>>();

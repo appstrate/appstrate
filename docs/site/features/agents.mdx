@@ -223,7 +223,7 @@ Attachment is **manifest-only**: edit the draft, then publish a version. There i
 
 An integration only works for an actor that holds a usable **connection** to it. Without one, the outcome depends on `required` in `integrations_configuration`:
 
-- `required: true`: the launch answers `409 missing_integration_connection`, with one error item per integration to fix;
+- `required: true`: the launch answers `409 missing_integration_connection`, with one error item per integration to fix. An integration that has its connection and still cannot start (its credential cannot be used, its server address is refused, its server does not answer) fails the run;
 - otherwise the run starts without the integration, the agent is told, and the launch answers a `warnings` item.
 
 Before launching, `GET /api/agents/{scope}/{name}/connection-readiness` returns one verdict covering every declared integration and whether the agent is active in the space. Which connection a run uses (pins, organization defaults, launch overrides) is covered in [Integrations](/integrations/how-integrations-work).

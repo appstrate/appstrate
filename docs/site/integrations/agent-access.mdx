@@ -27,7 +27,7 @@ An agent manifest keeps the version apart from the configuration. Excerpt:
 | `tools`    | The tools the agent may call. Left out: the integration's `default_tools`. An empty list selects nothing. |
 | `scopes`   | Extra OAuth scopes beyond the ones the tools need                                                         |
 | `auth_key` | Which auth to use, when the integration has several                                                       |
-| `required` | The run is refused when no connection can be bound                                                        |
+| `required` | The run is refused when no connection can be bound, and fails when the integration cannot start           |
 
 `tools: "*"`, every tool the server advertises, needs an integration with `allow_undeclared_tools: true`. Without it, a tool the server lists but the manifest does not declare is unavailable until the organization [approves it](/integrations/remote-tool-approvals).
 
