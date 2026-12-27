@@ -52,7 +52,7 @@ export function reachOf(
     personalSpaceId: author.reachable.find((space) => space.personal)?.id ?? null,
     callerPermissions,
     permissions,
-    capabilities: turnCapabilities((permission) => permissions.includes(permission), spaces),
+    capabilities: turnCapabilities((permission) => permissions.includes(permission)),
   };
 }
 

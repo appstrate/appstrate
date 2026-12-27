@@ -60,7 +60,6 @@ const LISTED = [
   "validate_package_file",
   "import_package_file",
   "get_runtime_capabilities",
-  "call_integration_tool",
   "get_me",
 ];
 

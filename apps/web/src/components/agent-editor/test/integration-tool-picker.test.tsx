@@ -441,6 +441,13 @@ describe("IntegrationToolPicker — the tools acting in Appstrate", () => {
     expect(other).toContain("Sélectionner search");
   });
 
+  it("do not include the direct call of an integration", () => {
+    const called = { ...CATALOG[0]!, name: "call_integration_tool" };
+    const [, group] = renderAt("spc_me", seeded([...CATALOG, called])).split(GROUP);
+    expect(boxTag(group!, "search")).not.toBe("");
+    expect(boxTag(group!, "call_integration_tool")).toBe("");
+  });
+
   it("cannot be added where they are blocked, and a kept one can be removed", () => {
     const blocked = CATALOG.map((tool) => ({ ...tool, status: "blocked", block_level: "space" }));
     expect(boxTag(renderAt("spc_me", seeded(blocked)), "search")).toContain(' disabled=""');

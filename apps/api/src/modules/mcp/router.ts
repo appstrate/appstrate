@@ -73,7 +73,7 @@ import {
   notFound,
 } from "../../lib/errors.ts";
 import { getActor } from "../../lib/actor.ts";
-import { bearerCaller, isBearerOnlyCaller } from "../../lib/bearer-only.ts";
+import { isBearerOnlyMethod } from "../../lib/bearer-only.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { enterSpaceById } from "../../middleware/space-context.ts";
 import { rateLimitMcp } from "../../middleware/rate-limit.ts";
@@ -491,12 +491,12 @@ export function unionSurface(spaces: readonly McpSpace[]): McpSurface {
 /**
  * How the credential this request carries uses integrations, read off the credential alone, never
  * off `renders_cards`, which any client may send. The credential proxy is bearer-only
- * (`isBearerOnlyCaller`) and the tools that reach it re-enter it with that same credential, so a
+ * (`isBearerOnlyMethod`) and the tools that reach it re-enter it with that same credential, so a
  * cookie session is offered none of them.
  */
 function integrationUse(c: Context<AppEnv>): IntegrationUse {
   if (calledByLoop(c)) return "own_list";
-  return isBearerOnlyCaller(bearerCaller(c), "credential-proxy") ? "proxy" : "none";
+  return isBearerOnlyMethod(c.get("authMethod")) ? "proxy" : "none";
 }
 
 /**

@@ -89,7 +89,6 @@ import { requestedScopesOf } from "../../helpers/connection-calls.ts";
 import { until } from "../../helpers/credential-death-spy.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
 import { messageHeaders } from "../../helpers/message-headers.ts";
-import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 
 const app = getTestApp();
 
@@ -1079,36 +1078,15 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     });
   });
 
-  /** What a message `ctx.user` sent calls with, and what names it. */
-  async function chatMessage() {
-    const chatSessionId = await seedConversation(ctx);
-    const { id } = await seedMessage(ctx, AGENT_ID, chatSessionId, { entries: [] });
+  it("refuses the bearer of a message, its call journaled nowhere", async () => {
     const { Authorization } = messageHeaders(ctx, ctx.orgId, {
       permissions: [...CALL, "credential-proxy:call-own"],
-      chatSessionId,
-      run: { id, injectedSkills: { skills: {} } },
     });
-    return { runId: id, chatSessionId, bearer: Authorization! };
-  }
-
-  it("journals a call issued by a chat message with it and its conversation", async () => {
-    const { bearer, runId, chatSessionId } = await chatMessage();
-    const res = await call({ Authorization: bearer, "X-Connection-Id": own1 });
-    expect(res.status).toBe(200);
-
-    const rows = await journaled();
-    expect(rows.map((row) => [row.authMethod, row.runId, row.chatSessionId])).toEqual([
-      ["run-tools", runId, chatSessionId],
-    ]);
-  });
-
-  it("journals a chat message's call naming a run with that run alone", async () => {
+    const sent = { Authorization: Authorization!, "X-Connection-Id": own1 };
+    expect((await call(sent)).status).toBe(403);
     const runId = await runBinding([shared]);
-    const res = await call({ Authorization: (await chatMessage()).bearer, "X-Run-Id": runId });
-    expect(res.status).toBe(200);
-
-    const rows = await journaled();
-    expect(rows.map((row) => [row.runId, row.chatSessionId])).toEqual([[runId, null]]);
+    expect((await call({ Authorization: Authorization!, "X-Run-Id": runId })).status).toBe(403);
+    expect(await journaled()).toEqual([]);
   });
 
   const limitedManifest = (limit: Record<string, unknown>) => ({

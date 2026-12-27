@@ -68,6 +68,8 @@ const CHAT_TOOLS: ReadonlySet<string> = new Set([
   "propose_settings",
   ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
+  // No agent is offered it: a stored conversation holds calls of it.
+  "call_integration_tool",
 ]);
 
 /** `call_integration_tool`'s tool, without its `{namespace}__` (no namespace holds `__`). */

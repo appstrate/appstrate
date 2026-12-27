@@ -163,7 +163,7 @@ describe("run MCP server", () => {
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
       const manifest = (await Bun.file(
         new URL(
-          "../../../../../scripts/system-packages/integration-platform-1.4.0/manifest.json",
+          "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json",
           import.meta.url,
         ).pathname,
       ).json()) as { tools_policy: Record<string, unknown>; default_tools: string[] };

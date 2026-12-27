@@ -27,7 +27,7 @@ import { assistantRules } from "../../../../src/services/chat-messages/rules.ts"
 const app = getTestApp();
 
 const PROMPT = assistantRules({
-  capabilities: turnCapabilities(() => true, []),
+  capabilities: turnCapabilities(() => true),
   tools: new Set(["start_run"]),
   memoryOff: false,
 });

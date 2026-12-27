@@ -11,10 +11,8 @@ import { and, eq, ne } from "drizzle-orm";
 import {
   APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID as PLATFORM,
-  type IntegrationManifest,
 } from "@appstrate/core/integration";
 import {
-  connectionCalls,
   organizationMembers,
   packages,
   runs,
@@ -41,20 +39,14 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import {
-  bearerApiKeyAuth,
-  seedProxyConnection,
-  seedProxyIntegration,
-} from "../../helpers/credential-proxy-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
-import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { mcpRpc, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
 import { seedPackageShare, seedSchedule, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
-import { warningSteps } from "../../helpers/transcript.ts";
+import { runTranscript, warningSteps } from "../../helpers/transcript.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -116,7 +108,6 @@ describe("Appstrate's tools in a run", () => {
     return launched.id;
   }
 
-  const journal = () => db.select().from(connectionCalls);
   const rowOf = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
   const actingTools = (turn: Turn) =>
     turn.offered.filter((name) => (APPSTRATE_TOOL_NAMES as readonly string[]).includes(name));
@@ -327,53 +318,48 @@ describe("Appstrate's tools in a run", () => {
     expect(JSON.parse(turns.alice!.at(-1)!.results[1]!)).toMatchObject({ status: 200 });
   });
 
-  it("calls an integration of the person's own, journaled as a call of the run", async () => {
-    const home = { ...person, defaultSpaceId: personal };
-    await seedProxyIntegration(home, {
-      ...localIntegrationManifest({
-        name: "@acting/crm",
-        auths: { api: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
-      }),
-      _meta: { "dev.appstrate/api": { auths: { api: {} } } },
-    } as IntegrationManifest);
-    const connection = await seedProxyConnection(home, "@acting/crm", "api", { token: "tok-1" });
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-      String(input instanceof Request ? input.url : input).startsWith("https://1.1.1.1/")
-        ? Promise.resolve(Response.json({ contacts: 3 }))
-        : realFetch(input, init)) as typeof fetch;
-    try {
-      serve({
-        alice: [
-          () => ({
-            name: "call_integration_tool",
-            arguments: {
-              tool: "acting_crm__api_call",
-              arguments: {
-                requests: [{ method: "GET", target: "https://1.1.1.1/contacts" }],
-              },
-              space_id: personal,
-            },
-          }),
-          () => "Trois contacts.",
-        ],
+  it("goes without a direct integration call, and says nothing of it, when its selection names one", async () => {
+    serve({ alice: [() => "Bonjour."] });
+    const tools = ["get_me", "log", "call_integration_tool"];
+    const id = await launch(await seedAssistant("alice", { tools }));
+    expect((await runEnded(id)).status).toBe("success");
+    const { offered, body } = turns.alice![0]!;
+    expect(offered).toEqual(expect.arrayContaining(["get_me", "log"]));
+    expect(offered).not.toContain("call_integration_tool");
+    expect(body).not.toContain("call_integration_tool");
+    const told = await runTranscript(id);
+    expect(told.filter((entry) => entry.kind === "step" && entry.type === "warning")).toEqual([]);
+  });
+
+  it("refuses to save a draft that names a direct integration call, as any unknown tool", async () => {
+    const id = await seedAssistant("alice", { tools: ["log", "call_integration_tool"] });
+    const headers = authHeaders({ ...person, defaultSpaceId: personal });
+    const save = async (tools?: string[]) => {
+      const read = await app.request(`/api/packages/agents/${id}`, { headers });
+      const { manifest } = (await read.json()) as { manifest: Record<string, unknown> };
+      return app.request(`/api/packages/agents/${id}`, {
+        method: "PATCH",
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+          "If-Match": read.headers.get("ETag")!,
+        },
+        body: JSON.stringify({
+          manifest: {
+            ...manifest,
+            schema_version: "0.3",
+            display_name: "Alice",
+            ...(tools && { integrations_configuration: { [PLATFORM]: { tools } } }),
+          },
+        }),
       });
-      const id = await launch(await seedAssistant("alice"));
-      expect((await runEnded(id)).status).toBe("success");
-      expect(turns.alice![1]!.results[0]).toContain('"contacts":3');
-      await waitUntil("the call journaled", async () => (await journal()).length > 0);
-      const journaled = await journal();
-      expect(journaled).toHaveLength(1);
-      expect(journaled[0]).toMatchObject({
-        connectionId: connection,
-        runId: id,
-        chatSessionId: null,
-        authMethod: "run-tools",
-        toolCallId: expect.any(String),
-      });
-    } finally {
-      globalThis.fetch = realFetch;
-    }
+    };
+    const refused = await save();
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { errors: unknown[] }).errors).toMatchObject([
+      { code: "unknown_tool", field: `integrations_configuration.${PLATFORM}.tools` },
+    ]);
+    expect((await save(["log"])).status).toBe(200);
   });
 
   describe("the person's rights, read at each call", () => {

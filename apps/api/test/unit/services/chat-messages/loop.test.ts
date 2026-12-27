@@ -207,7 +207,7 @@ function scriptedCalls(step: number): ScriptedCalls | undefined {
     call && {
       calls: [
         {
-          id: `call_connector_${step}`,
+          id: `call_read_${step}`,
           name: call.name,
           arguments: JSON.stringify(call.arguments),
         },
@@ -912,26 +912,18 @@ describe("runMessageLoop against a stub provider", () => {
     30_000,
   );
 
-  /** A connector call answered on step 1 with `resources` (plus a status line). */
-  function connectorSurface(resources: { mimeType: string; blob: string }[]): StubSurface {
-    const name = "call_integration_tool";
+  /** A `read` answered on step 1 with `resources` (plus a line of text). */
+  function readSurface(resources: { mimeType: string; blob: string }[]): StubSurface {
+    const name = "read";
     return {
-      tools: [
-        {
-          name,
-          inputSchema: {
-            type: "object",
-            properties: { tool: { type: "string" }, arguments: { type: "object" } },
-          },
-        },
-      ],
+      tools: [{ name, inputSchema: { type: "object", properties: { uri: { type: "string" } } } }],
       call: {
         name,
-        arguments: { tool: "crm__api_call", arguments: { read_as_file: true } },
+        arguments: { uri: "appfile://file_contract" },
         steps: 1,
         result: {
           content: [
-            { type: "text", text: '{"results":[{"status":200}]}' },
+            { type: "text", text: '{"name":"contract"}' },
             ...resources.map((resource, i) => ({
               type: "resource",
               resource: { uri: `urn:uuid:document-${i}`, ...resource },
@@ -1004,7 +996,7 @@ describe("runMessageLoop against a stub provider", () => {
 
     it("bands each provider call independently, including cached input", async () => {
       capture.bodies.length = 0;
-      mcpSurface = connectorSurface([]);
+      mcpSurface = readSurface([]);
       anthropicCompletion = (n) =>
         n === 1
           ? { input: 20_000, output: 1_000 }
@@ -1044,7 +1036,7 @@ describe("runMessageLoop against a stub provider", () => {
       "records only settled usage when request %i fails",
       async (failedAt) => {
         capture.bodies.length = 0;
-        mcpSurface = connectorSurface([]);
+        mcpSurface = readSurface([]);
         providerRefusal = (_body, n) => (n >= failedAt ? AUTH_REFUSAL : undefined);
         const { endings, entries } = await runTurn({
           binding: binding(),
@@ -1061,7 +1053,7 @@ describe("runMessageLoop against a stub provider", () => {
     it("renews a token the provider refuses mid-turn and goes on", async () => {
       capture.authHeaders.length = 0;
       capture.bodies.length = 0;
-      mcpSurface = connectorSurface([]);
+      mcpSurface = readSurface([]);
       // The shape pi-ai sends as a bearer.
       const token = (name: string) => ({
         accessToken: `sk-ant-oat-${name}`,
@@ -1164,7 +1156,7 @@ describe("runMessageLoop against a stub provider", () => {
 
     it("closes on the model's error when the turn deadline falls as it fails", async () => {
       capture.bodies.length = 0;
-      mcpSurface = connectorSurface([]);
+      mcpSurface = readSurface([]);
       providerRefusal = () => AUTH_REFUSAL;
       const deadlineMs = 1_000;
       const deadlineAt = Date.now() + deadlineMs;
@@ -1202,7 +1194,7 @@ describe("runMessageLoop against a stub provider", () => {
       // pi-ai merges the step's results into one user message of tool_result blocks.
       toolPart: (body: Body) =>
         (lastUser(body.messages) as { type: string; tool_use_id: string; content: unknown }[]).find(
-          (block) => block.type === "tool_result" && block.tool_use_id === "call_connector_1",
+          (block) => block.type === "tool_result" && block.tool_use_id === "call_read_1",
         ),
       expected: (part: unknown) =>
         expect(part).toMatchObject({
@@ -1222,7 +1214,7 @@ describe("runMessageLoop against a stub provider", () => {
       // Tool messages are text only: the PDF follows them in a user message.
       toolPart: (body: Body) => {
         const at = body.messages!.findIndex(
-          (item) => item.role === "tool" && JSON.stringify(item).includes("call_connector_1"),
+          (item) => item.role === "tool" && JSON.stringify(item).includes("call_read_1"),
         );
         expect(JSON.stringify(body.messages![at])).not.toContain(toolPdfData);
         return body.messages![at + 1];
@@ -1237,10 +1229,10 @@ describe("runMessageLoop against a stub provider", () => {
         }),
     },
   ] as const)(
-    "sends a connector PDF on the $apiShape wire in the next provider request",
+    "sends a PDF a tool read on the $apiShape wire in the next provider request",
     async ({ apiShape, piProvider, toolPart, expected }) => {
       capture.bodies.length = 0;
-      mcpSurface = connectorSurface([pdfResource]);
+      mcpSurface = readSurface([pdfResource]);
       const { entries } = await runTurn({
         model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
       });
@@ -1254,11 +1246,11 @@ describe("runMessageLoop against a stub provider", () => {
     30_000,
   );
 
-  it("adds a connector PDF to pi-ai's own tool image message on Chat Completions", async () => {
+  it("adds a PDF a tool read to pi-ai's own tool image message on Chat Completions", async () => {
     capture.bodies.length = 0;
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-    mcpSurface = connectorSurface([{ mimeType: "image/png", blob: png }, pdfResource]);
+    mcpSurface = readSurface([{ mimeType: "image/png", blob: png }, pdfResource]);
     await runTurn({
       model: { ...orgModel(), input: ["text", "image"] },
     });
@@ -1277,43 +1269,12 @@ describe("runMessageLoop against a stub provider", () => {
   }, 30_000);
 
   it.each([1, CHAT_TOOL_STEP_BUDGET])(
-    "sends a connector PDF received on tool step %i in the next provider request, with only its receipt in the transcript",
+    "sends a PDF a tool read on tool step %i in the next provider request, with only its receipt in the transcript",
     async (steps) => {
       capture.bodies.length = 0;
-      const name = "call_integration_tool";
-      const data = btoa("%PDF-1.7 connector-only file");
-      const args = {
-        tool: "crm__api_call",
-        arguments: {
-          read_as_file: true,
-          requests: [{ method: "GET", target: "https://example.test/contract" }],
-        },
-      };
-      mcpSurface = {
-        tools: [
-          {
-            name,
-            inputSchema: {
-              type: "object",
-              properties: { tool: { type: "string" }, arguments: { type: "object" } },
-            },
-          },
-        ],
-        call: {
-          name,
-          arguments: args,
-          steps,
-          result: {
-            content: [
-              { type: "text", text: '{"results":[{"status":200}]}' },
-              {
-                type: "resource",
-                resource: { uri: "urn:uuid:document", mimeType: "application/pdf", blob: data },
-              },
-            ],
-          },
-        },
-      };
+      const data = btoa("%PDF-1.7 file a tool read");
+      const surface = readSurface([{ mimeType: "application/pdf", blob: data }]);
+      mcpSurface = { ...surface, call: { ...surface.call!, steps } };
       const { entries } = await runTurn({
         model: { ...orgModel(), apiShape: "openai-responses", input: ["text", "image"] },
       });
@@ -1347,14 +1308,14 @@ describe("runMessageLoop against a stub provider", () => {
       }
       const output = last.input.find(
         (item: { type?: string; call_id?: string }) =>
-          item.type === "function_call_output" && item.call_id === `call_connector_${steps}`,
+          item.type === "function_call_output" && item.call_id === `call_read_${steps}`,
       );
       expect(output.output).toContainEqual({
         type: "input_file",
         filename: "document.pdf",
         file_data: `data:application/pdf;base64,${data}`,
       });
-      expect(toolCalls(entries)[0]).toMatchObject({ arguments: args });
+      expect(toolCalls(entries)[0]).toMatchObject({ arguments: surface.call!.arguments });
       const receipt = toolResponses(entries).at(-1);
       expect(JSON.stringify(receipt?.response)).toContain("application/pdf");
       expect(JSON.stringify(entries)).not.toContain(data);
@@ -1588,7 +1549,7 @@ describe("runMessageLoop against a stub provider", () => {
       "replays a $apiShape step refused for a tool's files without running the tool again",
       async ({ apiShape }) => {
         capture.bodies.length = 0;
-        mcpSurface = connectorSurface([{ mimeType: "image/png", blob: PNG }, pdfResource]);
+        mcpSurface = readSurface([{ mimeType: "image/png", blob: PNG }, pdfResource]);
         providerRefusal = refusing(toolPdfData, PNG);
         const { entries } = await runTurn({
           model: vision(apiShape),
@@ -1806,7 +1767,7 @@ describe("runMessageLoop against a stub provider", () => {
 
     it("keeps withholding the refused kind on the later steps of the turn", async () => {
       capture.bodies.length = 0;
-      const surface = connectorSurface([]);
+      const surface = readSurface([]);
       // The replay (request 2) calls the tool; request 3 answers.
       mcpSurface = { ...surface, call: { ...surface.call!, steps: 2 } };
       providerRefusal = refusing(pdfData);
@@ -2221,16 +2182,16 @@ describe("runMessageLoop against a stub provider", () => {
       it("puts a pointer in the place of an image, and keeps the texts around it", async () => {
         const png =
           "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-        mcpSurface = { tools: [tool("call_integration_tool")] };
+        const photo = "appfile://file_photo";
+        mcpSurface = { tools: [tool("read")] };
         mcpAnswer = () => ({
           content: [
             { type: "text", text: "avant" },
-            { type: "image", mimeType: "image/png", data: png },
             { type: "text", text: "après" },
+            { type: "resource", resource: { uri: photo, mimeType: "image/png", blob: png } },
           ],
-          _meta: { "dev.appstrate/relayed": true },
         });
-        script({ id: "call_1", name: "call_integration_tool", arguments: '{"tool":"photo"}' });
+        script({ id: "call_1", name: "read", arguments: JSON.stringify({ uri: photo }) });
         const { last, next } = await acrossTurns({
           model: liveModel({ input: ["text", "image"] }),
         });
@@ -2240,7 +2201,7 @@ describe("runMessageLoop against a stub provider", () => {
         const before = sent(last);
         const holder = before.findIndex((message) => message.includes("avant"));
         expect(sent(next).slice(0, holder)).toEqual(before.slice(0, holder));
-        const [result] = JSON.stringify(sent(next)[holder]).match(/avant.*après/)!;
+        const [result] = JSON.stringify(sent(next)[holder]).match(/avant.*après.*?bytes/)!;
         expect(result).toContain("[image image/png, 70 bytes");
       }, 30_000);
     },

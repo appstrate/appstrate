@@ -976,16 +976,6 @@ interface AuthResolutionBase {
   expiresAt?: Date;
   /** Strategy-specific metadata to attach via `c.set` under `extra` namespace. */
   extra?: Record<string, unknown>;
-  /**
-   * Declares the bearer this strategy verified a server-minted one: a token the
-   * server constructed for its own calls (process-local secret, never persisted,
-   * transmitted or handed to a browser). It carries no ambient-credential (CSRF)
-   * risk, which is the whole reason the credential proxy refuses a cookie, so the
-   * credential proxy accepts it like an allowlisted bearer — gating on THIS
-   * capability rather than on a specific module id. Only set it on a strategy whose
-   * token never leaves the process. Propagated to `c.get("serverMinted")`.
-   */
-  serverMinted?: boolean;
 }
 
 /** The strategy resolves the caller's authority itself; `permissions` carries its ceiling. */

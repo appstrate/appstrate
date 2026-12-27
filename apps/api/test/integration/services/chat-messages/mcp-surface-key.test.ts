@@ -181,16 +181,15 @@ describe("platform MCP surface key purity", () => {
     expect(instructions).toContain("the team spaces whose `can` holds");
   });
 
-  it("offers the integration tools, and withholds them under a different key where the space closes the proxy", async () => {
+  it("finds the integrations a message could be given and calls none, whatever the space's proxy switch", async () => {
     const closed = await seedSpace({ orgId: owner.orgId, name: "Closed" });
     await db.update(spaces).set({ credentialProxyOpen: false }).where(eq(spaces.id, closed.id));
     const opened = await handshake({ ctx: owner, spaceId: owner.defaultSpaceId });
     const shut = await handshake({ ctx: owner, spaceId: closed.id });
-    expect(opened.tools).toContain("call_integration_tool");
-    expect(shut.tools).not.toContain("call_integration_tool");
     expect(searchKinds(opened.tools)).toContain("integration_tool");
-    expect(searchKinds(shut.tools)).not.toContain("integration_tool");
-    expect(shut.key).not.toBe(opened.key);
+    expect(opened.instructions + opened.tools).not.toContain("call_integration_tool");
+    expect(shut.tools).toBe(opened.tools);
+    expect(shut.instructions).toBe(opened.instructions);
   });
 });
 

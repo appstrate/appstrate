@@ -132,12 +132,6 @@ export type AppEnv = {
      */
     authExtra?: Record<string, unknown>;
     /**
-     * Set by an auth strategy that declared `AuthResolution.serverMinted` — a
-     * server-minted, process-local bearer, carrying no CSRF risk. The credential
-     * proxy's bearer-only gate reads it. See `apps/api/src/lib/bearer-only.ts`.
-     */
-    serverMinted?: boolean;
-    /**
      * Realm captured from the BA session row (or user row) at auth time.
      * `"platform"` for platform audiences (default, dashboard, org/instance
      * OIDC clients); `"end_user:<spaceId>"` for end-users of an

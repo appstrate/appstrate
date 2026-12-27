@@ -232,7 +232,6 @@ export const APPSTRATE_TOOL_NAMES = [
   "search",
   "describe",
   "invoke_operation",
-  "call_integration_tool",
   "list_files",
   "read",
   "validate_package_file",

@@ -209,8 +209,8 @@ function presented(
 const NOT_SENT = { code: "not_sent", detail: "Not sent: the batch reached its deadline first." };
 
 /**
- * What the platform answers a `call_integration_tool` call (the shapes `apps/api/src/modules/mcp`
- * builds), the Pi result the chat's tool makes of it, and the call the transcript records.
+ * What the platform's server answers a call, the Pi result the chat's tool makes of it, and the
+ * call the transcript records.
  */
 const OUTCOMES: Record<
   string,
@@ -302,20 +302,20 @@ const OUTCOMES: Record<
   },
 };
 
-describe("a call_integration_tool call's outcome", () => {
+describe("the outcome of a call to the platform's server", () => {
   it("is failed exactly when the server says so, with its presentation, relayed or not", async () => {
     const mcp = stubPlatformMcp(
-      [{ name: "call_integration_tool", inputSchema: { type: "object" } }],
-      (params) => OUTCOMES[String(params.arguments?.tool)]!.answer,
+      [{ name: "invoke_operation", inputSchema: { type: "object" } }],
+      (params) => OUTCOMES[String(params.arguments?.operation_id)]!.answer,
     );
     const built = await platformToolsOf<Record<string, unknown>>(mcp);
-    const tool = built.tool("call_integration_tool");
+    const tool = built.tool("invoke_operation");
 
     // Each call executed by the chat's own tool, then reported as Pi reports it.
     const planned: PlannedCall[] = [];
     try {
       for (const [name, outcome] of Object.entries(OUTCOMES)) {
-        const args = { tool: name, arguments: { requests: [{}, {}] } };
+        const args = { operation_id: name };
         const result = await tool.execute(name, args);
         expect(result).toMatchObject(outcome.result);
         if (outcome.text) {
@@ -324,7 +324,7 @@ describe("a call_integration_tool call's outcome", () => {
         expect(result.isError).toBe(outcome.failed || undefined);
         planned.push({
           id: name,
-          name: "call_integration_tool",
+          name: "invoke_operation",
           args,
           result,
           isError: outcome.failed,

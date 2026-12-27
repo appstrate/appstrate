@@ -95,7 +95,7 @@ const contextText = (opts: Rendering) => rendered(opts).text;
 
 /** The message's capabilities, from the permission set a role actually grants. */
 function caps(permissions: readonly string[]) {
-  return turnCapabilities((permission) => permissions.includes(permission), []);
+  return turnCapabilities((permission) => permissions.includes(permission));
 }
 
 /** A builder: the MCP pair, the launch, run-read and authoring. */

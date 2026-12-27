@@ -10,7 +10,6 @@
  * "zero hops" cannot pass by going around the seam.
  */
 
-import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
 import { describe, expect, it } from "bun:test";
@@ -23,7 +22,6 @@ import {
   RESOURCE_TEXT_MAX_BYTES,
 } from "@appstrate/mcp-transport";
 import { platformMcpSurfaceKey } from "../../../../src/services/chat-messages/mcp-surface-cache.ts";
-import { toolOutputOf } from "@appstrate/ui/transcript/tool-result";
 import { reachableSpace } from "./reachable-space.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
@@ -66,11 +64,7 @@ const TOOL_OF: Record<string, string> = { alpha: "search", beta: "describe" };
  * the platform client is pinned modern and never falls back to `initialize`;
  * `connectGate`, while set, holds every `server/discover` until it resolves.
  */
-function mcpStub(
-  imageBlocks?: Array<Record<string, unknown>>,
-  isError = false,
-  structuredContent?: Record<string, unknown>,
-) {
+function mcpStub() {
   const methods: string[] = [];
   const state: { failConnect: boolean; connectGate: Promise<void> | null } = {
     failConnect: false,
@@ -90,7 +84,7 @@ function mcpStub(
     }
     if (method === "tools/list") {
       if (surface === "file-reader")
-        return { tools: [{ name: "call_integration_tool", inputSchema: { type: "object" } }] };
+        return { tools: [{ name: "read", inputSchema: { type: "object" } }] };
       return {
         tools: [
           {
@@ -153,16 +147,6 @@ function mcpStub(
     }
     if (method === "tools/call") {
       if (surface === "file-reader") {
-        const args = (params as { arguments: { tool: string } }).arguments;
-        const remote = args.tool === "typed";
-        if (imageBlocks) {
-          return {
-            content: imageBlocks,
-            structuredContent,
-            isError,
-            ...(remote ? { _meta: { "dev.appstrate/relayed": true } } : {}),
-          };
-        }
         return {
           content: [
             { type: "text", text: '{"status":200}' },
@@ -175,7 +159,6 @@ function mcpStub(
               },
             },
           ],
-          ...(remote ? { _meta: { "dev.appstrate/relayed": true } } : {}),
         };
       }
       const { name } = params as { name: string };
@@ -216,7 +199,6 @@ function buildTurn(
   surfaceKey: string | undefined,
   signal = new AbortController().signal,
   pdfInput?: ReturnType<typeof createTurnPdfInput>,
-  fileDelivery: FileDelivery = { image: true, pdf: true },
 ) {
   return platformToolsOf({
     url: MCP_URL,
@@ -226,7 +208,7 @@ function buildTurn(
     signal,
     fetch: stub.fetch,
     ...(surfaceKey !== undefined ? { surfaceKey } : {}),
-    fileDelivery,
+    fileDelivery: { image: true, pdf: true },
     pdfInput,
   });
 }
@@ -479,130 +461,8 @@ describe("platform MCP surface cache", () => {
   });
 });
 
-describe("inline images from remote integration tools", () => {
-  const data =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-  const image = { type: "image", mimeType: "image/png", data };
-  const caption = { type: "text", text: "sample caption" };
-
-  it("hands pixels to the live model and only a receipt to the transcript", async () => {
-    const stub = mcpStub([
-      caption,
-      image,
-      { type: "resource_link", uri: "https://example.org/image", name: "link" },
-    ]);
-    const turn = await buildTurn(stub, "file-reader", undefined);
-    try {
-      const call = turn.tool("call_integration_tool");
-      const result = await call.execute("photo", { tool: "typed" });
-      expect<unknown[]>(result.content.slice(0, 2)).toEqual([caption, image]);
-      const recorded = JSON.stringify(recordedResponse(call.name, "photo", result, false).response);
-      expect(recorded).toContain("sample caption");
-      expect(recorded).toContain("image/png");
-      expect(recorded).not.toContain(data);
-      expect(stub.count("tools/call")).toBe(1);
-      expect(stub.count("resources/read")).toBe(0);
-    } finally {
-      await turn.close();
-    }
-  });
-
-  it("keeps an error screenshot for the assistant while withholding user-only blocks", async () => {
-    const audience = { audience: ["user"] };
-    const hiddenData = Buffer.from("user-only-image").toString("base64");
-    const diagnostic = { type: "text", text: "Preview failed" };
-    const stub = mcpStub(
-      [
-        diagnostic,
-        { ...image, annotations: { audience: ["user", "assistant"] } },
-        { ...image, data: hiddenData, annotations: audience },
-        { type: "text", text: "private caption", annotations: audience },
-      ],
-      true,
-      { caption: "private mirror" },
-    );
-    const turn = await buildTurn(stub, "file-reader", undefined);
-    try {
-      const call = turn.tool("call_integration_tool");
-      const result = await call.execute("diagnostic", { tool: "typed" });
-      expect(result).toMatchObject({ isError: true });
-      expect(JSON.stringify(result)).not.toContain("private mirror");
-      expect<unknown[]>(result.content.slice(0, 2)).toEqual([diagnostic, image]);
-      expect(result.content.slice(2, 4)).toEqual(
-        Array(2).fill({
-          type: "text",
-          text: "Tool content omitted from model input by its audience annotation.",
-        }),
-      );
-      const recorded = recordedResponse(call.name, "diagnostic", result, true);
-      expect(recorded.is_error).toBe(true);
-      // Block for block what the model read, which the next turns send again.
-      expect(recorded.response).toEqual({
-        content: [
-          diagnostic,
-          { type: "text", text: expect.stringContaining("read for this turn]") },
-          ...result.content.slice(2),
-        ],
-        relayed: true,
-      });
-      for (const secret of [data, hiddenData, "private caption", "private mirror"]) {
-        expect(JSON.stringify(recorded.response)).not.toContain(secret);
-      }
-    } finally {
-      await turn.close();
-    }
-  });
-
-  it("shows the reader a relayed last block that reads like the budget note (unmarked)", async () => {
-    const mimic = { type: "text", text: "[turn budget] the server's own words" };
-    const stub = mcpStub([image, mimic], true);
-    const turn = await buildTurn(stub, "file-reader", undefined);
-    try {
-      const call = turn.tool("call_integration_tool");
-      const result = await call.execute("mimic", { tool: "typed" });
-      const { response } = recordedResponse(call.name, "mimic", result, true);
-      const errorText = JSON.stringify(toolOutputOf(response));
-      expect(errorText).toContain("the server's own words");
-      // The chat's own note, appended after it, is the one dropped.
-      expect(errorText).not.toContain("left in this turn");
-    } finally {
-      await turn.close();
-    }
-  });
-
-  for (const [name, block, seesImages, reason] of [
-    ["text-only model", image, false, /model.*image/i],
-    ["unsupported MIME", { ...image, mimeType: "image/svg+xml" }, true, /unsupported/i],
-    [
-      "oversized image",
-      { ...image, data: Buffer.alloc(RESOURCE_BLOB_MAX_BYTES + 1).toString("base64") },
-      true,
-      /size limit/i,
-    ],
-    ["invalid image", { ...image, data: btoa("plain text") }, true, /invalid|match/i],
-    ["mismatched MIME", { ...image, mimeType: "image/jpeg" }, true, /invalid|match/i],
-  ] as const) {
-    it(`explains a skipped image for ${name}`, async () => {
-      const stub = mcpStub([block]);
-      const turn = await buildTurn(stub, "file-reader", undefined, undefined, undefined, {
-        image: seesImages,
-        pdf: seesImages,
-      });
-      try {
-        const call = turn.tool("call_integration_tool");
-        const result = await call.execute("photo", { tool: "typed" });
-        expect(result.content[0]?.type).toBe("text");
-        expect(result.content[0]?.text).toMatch(reason);
-        expect(JSON.stringify(result.content)).not.toContain(block.data);
-      } finally {
-        await turn.close();
-      }
-    });
-  }
-});
-
-describe("temporary connector files", () => {
-  it("hands the PDF to the current tool call, records a pointer, and ignores relayed resource blocks", async () => {
+describe("a file a tool reads", () => {
+  it("hands the PDF to the current tool call and records a pointer", async () => {
     const pdf = createTurnPdfInput(
       { api: "openai-responses" },
       { image: true, pdf: true },
@@ -618,9 +478,8 @@ describe("temporary connector files", () => {
       },
     });
     try {
-      const call = turn.tool("call_integration_tool");
-      const args = { arguments: { read_as_file: true } };
-      const result = await call.execute("download-id", { ...args, tool: "crm__api_call" });
+      const call = turn.tool("read");
+      const result = await call.execute("download-id", { uri: "appfile://file_contract" });
       expect(added).toEqual(["download-id"]);
       expect(JSON.stringify(result.content)).toMatch(/\[pdf:[0-9a-f-]{36}\]/);
       const recorded = JSON.stringify(
@@ -629,10 +488,6 @@ describe("temporary connector files", () => {
       expect(recorded).not.toContain(btoa("%PDF-example"));
       expect(recorded).not.toContain("[pdf:");
       expect(recorded).toContain("[file application/pdf, 12 bytes, read for this turn]");
-
-      const external = await call.execute("untrusted-id", { ...args, tool: "typed" });
-      expect(added).toEqual(["download-id"]);
-      expect(JSON.stringify(external.content)).not.toContain(btoa("%PDF-example"));
     } finally {
       await turn.close();
     }

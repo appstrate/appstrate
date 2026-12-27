@@ -53,17 +53,12 @@ const named = (tool: string) => `\`${platformToolName(tool)}\``;
 
 /** The turn's capabilities, from a permission set a role can actually hold. */
 function caps(permissions: readonly string[]) {
-  return turnCapabilities((permission) => permissions.includes(permission), []);
+  return turnCapabilities((permission) => permissions.includes(permission));
 }
 
-/**
- * Build a persona from a permission set, so every one below is reachable; with `proxy`, in a space
- * that leaves the integration tools open.
- */
-function promptFor(permissions: readonly string[], { proxy = false } = {}): string {
-  const spaces = proxy ? [{ permissions: [...permissions], credentialProxyOpen: true }] : [];
-  const capabilities = turnCapabilities((permission) => permissions.includes(permission), spaces);
-  return assistantRules({ capabilities, tools: ALL_TOOLS, memoryOff: false });
+/** Build a persona from a permission set, so every one below is reachable. */
+function promptFor(permissions: readonly string[]): string {
+  return assistantRules({ capabilities: caps(permissions), tools: ALL_TOOLS, memoryOff: false });
 }
 
 /** The transport floor plus the dispatching tool — nothing acts without both. */
@@ -146,7 +141,7 @@ describe("full persona invariants", () => {
   });
 
   it("shows the task-specific identity in the example, the rule being the tool descriptions'", () => {
-    expect(FULL).toContain('"display_name": "Analyse des 3 derniers e-mails"');
+    expect(FULL).toContain('"display_name": "Tableau des factures reçues en 2026"');
     expect(FULL).not.toContain("manifest.display_name");
     expect(FULL).not.toContain(INLINE_MANIFEST_RULE);
   });
@@ -464,56 +459,69 @@ describe("the persona without inline composition", () => {
   });
 });
 
-describe("the integration tools", () => {
-  const PROXY = [...BUILDER, "credential-proxy:call-own"];
-  const space = (permissions: string[], credentialProxyOpen: boolean) => ({
-    permissions,
-    credentialProxyOpen,
-  });
-  const withTools = promptFor(PROXY, { proxy: true });
+describe("the integrations of the assistant's list", () => {
+  const rules = (without: string[] = [], permissions = BUILDER) =>
+    assistantRules({
+      capabilities: caps(permissions),
+      tools: new Set([...ALL_TOOLS].filter((tool) => !without.includes(tool))),
+      memoryOff: false,
+    });
+  const PAGE = "add it on their **My assistant** page";
+  const PROPOSES = `propose adding it with ${named("propose_settings")}`;
 
-  it("explains temporary file reads and requires a reproducible source to retain an exact revision", () => {
-    expect(withTools).toContain("read_as_file: true");
-    expect(withTools).toContain("same strong ETag using If-Match");
-    expect(withTools).toContain("ask before saving another version");
-    expect(withTools).toContain("Use a run for Office formats");
-    expect(FULL).not.toContain("read_as_file: true");
-  });
-
-  it("are offered only where a turn space holds `mcp:invoke` and a proxy grant and leaves the proxy open", () => {
-    const offered = (turn: string[], spaces: ReturnType<typeof space>[]) =>
-      turnCapabilities((p) => turn.includes(p), spaces).callsIntegrationTools;
-    expect(offered(PROXY, [space(PROXY, true)])).toBe(true);
-    expect(offered(PROXY, [space(PROXY, false)])).toBe(false);
-    expect(offered(PROXY, [space(BUILDER, true)])).toBe(false);
-    // The turn's set is a ceiling over each space's.
-    expect(offered(BUILDER, [space(PROXY, true)])).toBe(false);
-    expect(offered(PROXY, [space(BUILDER, true), space(PROXY, true)])).toBe(true);
-    expect(offered(PROXY, [])).toBe(false);
+  it("are used with the tools held of them, whatever else the message may do", () => {
+    for (const text of [rules(), rules([...ALL_TOOLS], []), REDUCED]) {
+      expect(text).toContain("You use an integration only with the tools you hold of it.");
+      expect(text).not.toContain("call_integration_tool");
+    }
   });
 
-  it("are preferred over a run when offered, the inline guidance kept for a run", () => {
-    expect(withTools).toContain(
-      `found with ${named("search")} and called with ${named("call_integration_tool")}`,
-    );
-    expect(withTools).toContain("its `integration_tool` kind");
-    expect(withTools).toContain(
-      `call it with ${named("call_integration_tool")}, and answer from its result`,
-    );
-    expect(withTools).toContain("Run an agent instead when the task needs a runtime");
-    expect(withTools).not.toContain("MUST be carried out by running an agent");
-    expect(withTools).not.toContain("use any integration or MCP directly");
-    expect(withTools).toContain('kind:"inline"');
+  it("are preferred to a run for a few calls, the run kept for what needs one", () => {
+    expect(rules()).toContain("do not launch a run for one or a few calls");
+    expect(rules()).toContain("Run an agent when the task needs a runtime");
+    expect(rules()).toContain('kind:"inline"');
+    expect(rules()).not.toContain("MUST be carried out by running an agent");
+    expect(rules(["start_run"])).not.toContain("do not launch a run");
   });
 
-  it("are absent when not offered, the run rule unchanged", () => {
-    expect(FULL).not.toContain("integration_tool");
-    expect(FULL).not.toContain("call_integration_tool");
-    expect(FULL).toContain("MUST be carried out by running an agent");
-    expect(FULL).toContain(
-      "- If the request needs an integration, an MCP, or any external action, run an agent:",
-    );
-    expect(FULL).toContain('kind:"inline"');
+  it("are found, connected, then proposed, and the conversation goes on by itself", () => {
+    const text = rules();
+    const steps = [
+      `Find it with ${named("search")} and \`kinds: ["integration_tool"]\``,
+      "follow the item's `next_step`: with no account, connecting one comes first",
+      PROPOSES,
+      "the conversation then goes on by itself, with the new tools",
+    ].map((step) => text.indexOf(step));
+    expect(steps).not.toContain(-1);
+    expect(steps).toEqual(steps.toSorted((a, b) => a - b));
+    expect(text).not.toContain(PAGE);
+  });
+
+  it("are added by the person when the message cannot propose a change of settings", () => {
+    const text = rules(["propose_settings"]);
+    expect(text).toContain(PAGE);
+    expect(text).not.toContain(PROPOSES);
+  });
+
+  it("are connected as the search says, the way depending on the conversation", () => {
+    expect(rules()).not.toContain("initiateIntegrationConnect");
+    expect(rules(["search"])).not.toContain("next_step");
+  });
+
+  it("are all an inline run may declare, the sandbox apart", () => {
+    expect(FULL).toContain("It declares only integrations on your list");
+    expect(FULL).toContain("`@appstrate/sandbox` needs no adding");
+    expect(FULL).toContain("with Gmail on your list");
+    expect(FULL).toContain("and the integrations, from your list");
+    expect(REDUCED).not.toContain("It declares only integrations on your list");
+  });
+
+  it("serve a file to read, and a run a copy to keep, from a reproducible source", () => {
+    expect(rules()).toContain("use the `read_as_file` option of its API tool");
+    expect(rules()).toContain("same strong ETag using If-Match");
+    expect(rules()).toContain("ask before saving another version");
+    expect(rules()).toContain("Use a run for Office formats");
+    expect(REDUCED).not.toContain("same strong ETag using If-Match");
   });
 });
 
@@ -633,10 +641,10 @@ describe("the persona of a turn that can look but not act", () => {
   });
 
   it("still teaches discovery and direct file reading", () => {
-    expect(DISCOVERY).toContain("You can look things up, you cannot act");
+    expect(DISCOVERY).toContain("you can look things up, you cannot act");
     expect(DISCOVERY).toContain(`call ${named("read")} first`);
     // The tools' own names and the operation lookup are the server instructions'.
-    expect(FULL).not.toContain("You can look things up, you cannot act");
+    expect(FULL).not.toContain("you can look things up, you cannot act");
   });
 
   it("still carries the permission list, without promising an attempt", () => {
@@ -806,7 +814,7 @@ describe("the chat layer holds no common-layer rule", () => {
 
   for (const [mix, permissions] of Object.entries(MIXES)) {
     it(`states none of them: ${mix}`, () => {
-      const persona = promptFor(permissions, { proxy: true });
+      const persona = promptFor(permissions);
       const block = contextText({
         origin: { id: "spc_b", name: "Beta" },
         restricted: true,
@@ -817,19 +825,6 @@ describe("the chat layer holds no common-layer rule", () => {
       }
     });
   }
-});
-
-describe("connecting an integration", () => {
-  const PROXY = [...BUILDER, "credential-proxy:call-own"];
-
-  it("names the connect kickoff only to a turn that holds `integrations:connect`", () => {
-    const connects = promptFor([...PROXY, "integrations:connect"], { proxy: true });
-    expect(connects).toContain("initiateIntegrationConnect");
-    const without = promptFor(PROXY, { proxy: true });
-    expect(without).not.toContain("initiateIntegrationConnect");
-    // The control: the sentence it ends is still there.
-    expect(without).toContain("one to reconnect comes back with a connect card).");
-  });
 });
 
 describe("the system prompt", () => {
@@ -895,10 +890,7 @@ describe("the system prompt", () => {
 });
 
 describe("the rules and the tools the message holds", () => {
-  const EVERY_RIGHT = turnCapabilities(
-    () => true,
-    [{ permissions: ["mcp:invoke", "credential-proxy:call"], credentialProxyOpen: true }],
-  );
+  const EVERY_RIGHT = turnCapabilities(() => true);
   const RIGHTS = { every: EVERY_RIGHT, builder: caps(BUILDER), discovery: caps(["mcp:read"]) };
   const rules = (tools: Iterable<string>, capabilities = EVERY_RIGHT, memoryOff = false) =>
     assistantRules({ capabilities, tools: new Set(tools), memoryOff });
@@ -948,7 +940,6 @@ describe("the rules and the tools the message holds", () => {
     search: "What a section leaves out",
     describe: "reading its schema with",
     invoke_operation: "If the request is a pure Appstrate operation",
-    call_integration_tool: "If the request needs a connected integration's data or action",
     read: named("read"),
     import_package_file: "importing an `.afps` archive",
     start_run: "Run an existing agent when one matches the intent",

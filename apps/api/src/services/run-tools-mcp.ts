@@ -650,14 +650,17 @@ const RUN_TOOLS: RunTool[] = [
     assistantOnly: true,
     description:
       "Propose a change of your own settings: your instructions, the skills you always load, your " +
-      "model, your memory, and the integrations and schedules of the runs you make while the person " +
-      "is away. Call it when the person asks for such a change, or for work to be done regularly. " +
+      "model, your memory, your integrations, in this conversation and in your runs, and the " +
+      "schedules of the runs you make while the person is away. Call it when the person asks for " +
+      "such a change, for work to be done regularly, or when the work needs an integration you lack. " +
       "The person gets a card with the old and new values and decides: nothing changes before they " +
       "accept, and their answer comes with their next message. After the call, say in one sentence " +
       "what you proposed, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
       "the schedule. A tool that can change something needs " +
-      '`access: "write"`: ask for it only when the work needs it.\n\n' +
+      '`access: "write"`: ask for it only when the work needs it. An account comes first: when ' +
+      "none serves an integration, follow the `next_step` that `search` gives of it, then propose. " +
+      "Accepting also switches the integration on in the person's space when it is off.\n\n" +
       "A scheduled run has your instructions, your skills, your memory and the integrations of your " +
       "list with the tools named there, and nothing else you have in this conversation: it cannot " +
       "look anything up on Appstrate, neither runs, files, agents nor schedules, nor change it, and a " +
@@ -694,11 +697,10 @@ const RUN_TOOLS: RunTool[] = [
  */
 const APPSTRATE_TOOL_DESCRIPTIONS: Record<AppstrateToolName, string> = {
   get_me: "Read who the run acts for: their role, their spaces and their connections.",
-  search: "Find an agent, a skill, an integration tool or an operation of Appstrate.",
+  search:
+    "Find an agent, a skill, an operation of Appstrate, or an integration the agent could be given.",
   describe: "Read how to use what `search` found; an operation is described before it is invoked.",
   invoke_operation: "Perform an operation of the Appstrate API that the person may perform.",
-  call_integration_tool:
-    "Call a tool of the person's connected integrations, the agent's own dependencies or not.",
   list_files: "List the files the person can see, those that runs produced included.",
   read: "Read one of these files, or a file of a skill.",
   validate_package_file: "Check the archive of an agent, a skill or an integration.",
