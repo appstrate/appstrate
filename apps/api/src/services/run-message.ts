@@ -4,24 +4,23 @@
 
 import type { Context } from "hono";
 import type { SchemaWrapper } from "@appstrate/core/form";
-import {
-  resolvedInputDefaults,
-  takesWords,
-  type AgentInputSettings,
-} from "@appstrate/core/input-resolution";
+import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
 import { actorOwns, getActor } from "../lib/actor.ts";
 import { ApiError } from "../lib/errors.ts";
 import { agentExecutionBlock, assertDraftSelectorAllowed } from "../lib/package-access.ts";
-import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
-import { getPackage } from "./package-catalog.ts";
-import { getPackageSettingsInForce } from "./package-settings.ts";
+import { continuesRun } from "../lib/run-visibility.ts";
+import { recordedAgentManifest } from "./agent-version-resolver.ts";
+import { otherRequiredFields, textField, type AgentInput } from "./chat-messages/agent-input.ts";
+import { inputInForce, readSettingLevels } from "./package-settings.ts";
+import { readTurns } from "./run-continuation.ts";
 
 /**
- * Who may, and with what: never when, so that it does not move while a message is sent, a run ends or
- * a question is answered. The run is judged first, for most reads to cost nothing; then its agent, by
- * the rules a launch at the version that ran would refuse it under.
+ * Who may, and with what: never when, so that it does not move while a message is sent, a run ends
+ * normally or a question is answered. The run is judged first, for most reads to cost nothing; then,
+ * by the rules a launch at the version that ran would refuse it under, its agent and, once it ended,
+ * the exchange it would give back.
  */
 export async function canMessage(
   c: Context<AppEnv>,
@@ -30,6 +29,7 @@ export async function canMessage(
   permissions: ReadonlySet<string>,
 ): Promise<boolean> {
   const { message_field: field, packageId: agentId } = run;
+  const actor = getActor(c);
   if (
     field === null ||
     agentId === null ||
@@ -41,7 +41,7 @@ export async function canMessage(
     run.origin_chat_session_id !== null ||
     run.message_session_id !== null ||
     !permissions.has("agents:run") ||
-    !actorOwns(getActor(c), run)
+    !actorOwns(actor, run)
   ) {
     return false;
   }
@@ -49,32 +49,37 @@ export async function canMessage(
   if (run.status === "input_required" && !run.answered && !question?.can_answer) return false;
 
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
-  const [block, agent, settings] = await Promise.all([
-    agentExecutionBlock(scope, agentId),
-    getPackage(agentId, run.orgId),
-    getPackageSettingsInForce(scope, agentId),
-  ]);
-  if (block !== null || !agent) return false;
+  const exchange = { id: run.id, conversationId: run.conversation_id };
   try {
-    await assertDraftSelectorAllowed(c, agentId, run.version_ref, run.spaceId);
-    const { manifest } = (await resolveAgentRunManifest(agent, run.version_ref)).agent;
-    const input = { values: settings.values, locked_fields: settings.locked };
-    return takesTextAlone(manifest.input as SchemaWrapper | undefined, input, field);
+    const [block, manifest, settings, turns] = await Promise.all([
+      agentExecutionBlock(scope, agentId),
+      recordedAgentManifest(run.orgId, agentId, run.version_ref),
+      readSettingLevels(scope, agentId),
+      // One in progress may not have opened yet, and its launch judged what it continues.
+      TERMINAL_RUN_STATUSES.has(run.status)
+        ? readTurns(scope, exchange, (turn) => continuesRun(permissions, actor, turn))
+        : [],
+      assertDraftSelectorAllowed(c, agentId, run.version_ref, run.spaceId),
+    ]);
+    if (block !== null || !manifest || !turns) return false;
+    const input: AgentInput = {
+      ...((manifest.input as SchemaWrapper | undefined) ?? {
+        schema: { type: "object", properties: {} },
+      }),
+      message_field: field,
+      locked_fields: settings.space.locked,
+      in_force: inputInForce(settings.space, settings.organization),
+    };
+    return takesRawText(input, field) && otherRequiredFields(input, field).length === 0;
   } catch (err) {
     if (err instanceof ApiError && err.status < 500) return false;
     throw err;
   }
 }
 
-/** Whether a launch needs no more than a text in `field`: every other required field has its value. */
-function takesTextAlone(
-  input: SchemaWrapper | undefined,
-  settings: AgentInputSettings,
-  field: string,
-): boolean {
-  const schema = input?.schema;
-  if (schema?.properties?.[field]?.type !== "string") return false;
-  if (!takesWords(input!, settings, field)) return false;
-  const values = resolvedInputDefaults(input, settings);
-  return (schema.required ?? []).every((name) => name === field || values[name] !== undefined);
+/** The chat reads the JSON a text holds for such a field; a message box sends the text as it is. */
+function takesRawText(input: AgentInput, field: string): boolean {
+  if (textField(input) === undefined) return false;
+  const types = [input.schema.properties[field]?.type].flat();
+  return !types.every((type) => type === "object" || type === "array");
 }

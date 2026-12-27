@@ -152,6 +152,8 @@ On every run, `previous_response_id` is the run it continues, and `conversation_
 
 A run read by its id also says `can_message` (Preview): whether you may go on with it by a text alone, sent in its `message_field` with `previous_response_id` and `version` set to its `version_ref`. It stays the same while the run is in progress and once another run has continued it, so wait for the end of the run before you send. The launch is still judged when you make it.
 
+Two cases to know. A run that asked a question is answered once: send the next message to the run that answered it, `answered_by_run_id`. A run that failed before it started has nothing to go on from, and cannot be continued: `can_message` is then `false`, as it is once an earlier run of the conversation was deleted.
+
 An agent that selects the [`run_context`](/features/tools#run-context) tool gets the same `conversation_id`, with the run's own id on a first run, and the person the current run acts for, when one is known: they may not be the one who started the conversation (Preview).
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).

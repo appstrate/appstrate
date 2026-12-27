@@ -20,7 +20,22 @@ interface PlanNode {
 
 const nodesOf = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
 
-const sessionOf = (database: object) => (database as { _: { session: PgSession } })._.session;
+/** What every statement of `database` goes through. */
+export const sessionOf = (database: object) =>
+  (database as { _: { session: PgSession } })._.session;
+
+/** The statements `run` prepares on the root client, in order. */
+export async function statementsOf(
+  run: () => Promise<unknown>,
+): Promise<{ sql: string; params: unknown[] }[]> {
+  const prepared = spyOn(sessionOf(db), "prepareQuery");
+  try {
+    await run();
+    return prepared.mock.calls.map(([query]) => query);
+  } finally {
+    prepared.mockRestore();
+  }
+}
 
 /**
  * The rows of `table` read by the SELECTs `run` executes on the root client, run once more each.
@@ -29,14 +44,7 @@ const sessionOf = (database: object) => (database as { _: { session: PgSession }
  */
 export async function rowsRead(table: string, run: () => Promise<unknown>): Promise<number> {
   await db.execute(sql`ANALYZE`);
-  const prepared = spyOn(sessionOf(db), "prepareQuery");
-  let queries: { sql: string; params: unknown[] }[];
-  try {
-    await run();
-    queries = prepared.mock.calls.map(([query]) => query);
-  } finally {
-    prepared.mockRestore();
-  }
+  const queries = await statementsOf(run);
   return db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL enable_seqscan = off`);
     let read = 0;

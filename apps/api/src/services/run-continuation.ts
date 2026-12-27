@@ -145,9 +145,8 @@ export async function resolveRunContinuation(
   }
 
   const conversationId = previous.conversationId ?? previousRunId;
-  const turns = await readTurns(scope, previousRunId, mayContinue);
-  // Complete when the walk reaches the run that opened the conversation.
-  if (turns?.[0].runId !== conversationId) throw previousContextUnavailable(previousRunId);
+  const turns = await readTurns(scope, { id: previousRunId, conversationId }, mayContinue);
+  if (!turns) throw previousContextUnavailable(previousRunId);
   return { conversationId, turns, again, resends };
 }
 
@@ -168,11 +167,12 @@ async function launchesVersion(
 /**
  * The run and those it continues, oldest first, in one query: the walk follows primary keys, so it
  * costs the length of the chain and not the conversation's other forks. `null` when one of them
- * cannot give its context back. A run deleted from the chain ends the walk early.
+ * cannot give its context back, or is gone: the walk then ends before the run that opened the
+ * conversation.
  */
-async function readTurns(
+export async function readTurns(
   { orgId, spaceId }: SpaceScope,
-  runId: string,
+  { id: runId, conversationId }: { id: string; conversationId: string | null },
   mayContinue: MayContinue,
 ): Promise<[ConversationTurn, ...ConversationTurn[]] | null> {
   const chain = sql`(
@@ -221,5 +221,6 @@ async function readTurns(
     turns.push(row.turn);
     next = row.previousRunId;
   }
-  return turns.reverse() as [ConversationTurn, ...ConversationTurn[]];
+  const [opening, ...rest] = turns.reverse();
+  return opening?.runId === (conversationId ?? runId) ? [opening, ...rest] : null;
 }

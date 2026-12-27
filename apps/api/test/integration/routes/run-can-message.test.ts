@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** `can_message` of a run's read: who may go on with its exchange by a text alone, and with what. */
+/**
+ * `can_message` of a run's read: who may go on with its exchange by a text alone, and with what. Each
+ * case is held against what the launch it speaks of answers.
+ */
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { orgPackageSettings } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { orgPackageSettings, runs } from "@appstrate/db/schema";
+import { prefixedId } from "@appstrate/db/ids";
+import { internalError } from "../../../src/lib/errors.ts";
+import { dispatchEnv } from "../../../src/lib/internal-dispatch.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
+import { createFailedRun } from "../../../src/services/state/runs.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
   authHeaders,
@@ -17,7 +26,10 @@ import {
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { enteringSpace, everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
+import { sessionOf, statementsOf } from "../../helpers/query-plans.ts";
 import { inlineAgentManifest } from "../../helpers/run-connection-fixtures.ts";
+import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -63,9 +75,19 @@ async function publish(properties?: Record<string, unknown>, homeSpaceId = ctx.d
 }
 
 type TurnOverrides = NonNullable<Parameters<typeof seedTurn>[2]>;
+interface Arranged {
+  id: string;
+  headers?: Record<string, string>;
+  /** What an in-process caller states of itself. */
+  env?: object;
+  /** What the person writes, when the field takes no other text. */
+  message?: string;
+}
 type Case = [
   name: string,
-  arrange: () => Promise<{ id: string; headers?: Record<string, string> }>,
+  arrange: () => Promise<Arranged>,
+  /** What the launch answers: the code of its refusal, or 201. */
+  launch: string | 201,
 ];
 
 const TALKED = { messageField: "message" };
@@ -108,16 +130,26 @@ const byMemberHolding = (permissions: string[], overrides?: TurnOverrides) => as
 };
 
 const MAY: Case[] = [
-  ["ended", ran()],
-  ["that failed", ran({ status: "failed" })],
-  ["not started yet", ran({ status: "pending" })],
-  ["in progress", ran({ status: "running" })],
+  ["ended", ran(), 201],
+  ["that failed", ran({ status: "failed" }), 201],
+  // Who may, not when: the launch waits for the end of the run.
+  ["not opened yet", ran({ status: "pending", taskStored: false }), "previous_run_not_finished"],
+  ["in progress", ran({ status: "running" }), "previous_run_not_finished"],
   [
     "that waits on the caller's own question",
     async () => {
       await publish();
       return asking();
     },
+    201,
+  ],
+  [
+    "that continues another",
+    async () => {
+      await publish();
+      return turn({ previous: await turn() });
+    },
+    201,
   ],
   [
     "that a run the caller reads continued",
@@ -127,6 +159,7 @@ const MAY: Case[] = [
       await turn({ previous });
       return previous;
     },
+    201,
   ],
   [
     "whose question a run the caller reads answered",
@@ -136,29 +169,33 @@ const MAY: Case[] = [
       await turn({ previous });
       return previous;
     },
+    // A question is answered once: the exchange goes on from the run that answered it.
+    "run_already_answered",
   ],
-  ["of a member who runs agents and reads none", byMemberHolding(["runs:read", "agents:run"])],
-  [
-    "of the draft, by its author",
-    async () => {
-      await publish();
-      await seedSpacePackage(ctx.defaultSpaceId, AGENT, {
-        inputSettings: { values: { topic: "news" }, locked: [] },
-      });
-      return turn({ versionRef: "draft" });
-    },
-  ],
+  ["of a member who runs agents and reads none", byMemberHolding(["runs:read", "agents:run"]), 201],
+  ["of the draft, by its author", draftTurn, 201],
   [
     "whose other field has an author's default",
     taking({ topic: { type: "string", default: "news" } }),
+    201,
   ],
   [
     "whose other field the organization fills",
     taking(NEEDS_TOPIC, { organization: { topic: "news" } }),
+    201,
   ],
   [
     "whose other field the space fills and locks",
     taking(NEEDS_TOPIC, { space: { values: { topic: "news" }, locked: ["topic"] } }),
+    201,
+  ],
+  ["whose agent has a required file", taking({ report: FILE }), 201],
+  ["whose message field may be null", taking({ message: { type: ["string", "null"] } }), 201],
+  ["whose message field has no type", taking({ message: {} }), 201],
+  [
+    "whose message field takes a text that is a number",
+    async () => ({ ...(await taking({ message: { type: "number" } })()), message: "42" }),
+    201,
   ],
   [
     "launched by the API key that reads it",
@@ -171,6 +208,7 @@ const MAY: Case[] = [
       });
       return { ...(await turn()), headers: { Authorization: `Bearer ${rawKey}` } };
     },
+    201,
   ],
   [
     "of the end-user the request acts as",
@@ -178,8 +216,18 @@ const MAY: Case[] = [
       const { headers, endUserId } = await asEndUser();
       return { ...(await turn({ userId: null, endUserId })), headers };
     },
+    201,
   ],
 ];
+
+/** A run of the draft, whose topic the space gives. */
+async function draftTurn(overrides?: TurnOverrides) {
+  await publish();
+  await seedSpacePackage(ctx.defaultSpaceId, AGENT, {
+    inputSettings: { values: { topic: "news" }, locked: [] },
+  });
+  return turn({ versionRef: "draft", ...overrides });
+}
 
 /** The headers of a request acting as a new end-user, on the published agent. */
 async function asEndUser() {
@@ -196,7 +244,10 @@ async function asEndUser() {
   };
 }
 
-/** Told by the run alone: nothing is read of its agent. */
+/**
+ * Told by the run alone. The launch takes more of them than the message box: whoever reads a run may
+ * continue it, but an exchange that is someone else's, or held elsewhere, is not gone on with here.
+ */
 const RUN_SAYS_NO: Case[] = [
   [
     "of someone else",
@@ -204,6 +255,7 @@ const RUN_SAYS_NO: Case[] = [
       await publish();
       return turn({ userId: (await memberContext(ctx, "member")).user.id });
     },
+    201,
   ],
   [
     "of an end-user, for the member who reads it",
@@ -211,23 +263,38 @@ const RUN_SAYS_NO: Case[] = [
       const { endUserId } = await asEndUser();
       return turn({ userId: null, endUserId });
     },
+    201,
   ],
-  ["of a reader who may not run agents", byMemberHolding(["runs:read", "agents:read"])],
-  ["that names no message field", ran({ messageField: null })],
-  ["of a deleted agent", () => seedTurn(ctx, null as never, { ...TALKED, agentName: "Gone" })],
+  [
+    "of a reader who may not run agents",
+    byMemberHolding(["runs:read", "agents:read"]),
+    "forbidden",
+  ],
+  ["that names no message field", ran({ messageField: null }), 201],
+  [
+    "of a deleted agent",
+    () => seedTurn(ctx, null as never, { ...TALKED, agentName: "Gone" }),
+    "agent_not_found",
+  ],
   [
     "of an inline definition",
     async () => {
+      await publish();
       const agent = await seedInlineAgent({
         orgId: ctx.orgId,
         createdBy: ctx.user.id,
         manifest: manifestWith() as never,
         prompt: "Answer.",
       });
-      return seedTurn(ctx, agent, { ...TALKED, versionRef: "draft" });
+      return seedTurn(ctx, agent, TALKED);
     },
+    "previous_run_agent_mismatch",
   ],
-  ["executed outside the platform", ran({ runOrigin: "remote" })],
+  [
+    "executed outside the platform",
+    ran({ runOrigin: "remote" }),
+    "previous_run_context_unavailable",
+  ],
   [
     "launched by a run",
     async () => {
@@ -235,6 +302,7 @@ const RUN_SAYS_NO: Case[] = [
       const root = await turn();
       return turn({ originRunId: root.id, rootRunId: root.id });
     },
+    201,
   ],
   [
     "launched by a conversation",
@@ -242,6 +310,7 @@ const RUN_SAYS_NO: Case[] = [
       await publish();
       return turn({ originChatSessionId: await seedConversation(ctx) });
     },
+    201,
   ],
   [
     "that is a message of the chat",
@@ -252,15 +321,26 @@ const RUN_SAYS_NO: Case[] = [
         ofAssistant: false,
       });
     },
+    "not_found",
   ],
-  ["given an application's own tools", ran({ clientTools: [] })],
-  ["of a personal assistant", ran({ ofAssistant: true })],
+  ["given an application's own tools", ran({ clientTools: [] }), 201],
+  ["of a personal assistant", ran({ ofAssistant: true }), 201],
   [
-    "that waits on a question nobody can answer any more",
+    "that asked, and whose transcript is gone",
+    ran({ status: "input_required", taskStored: false }),
+    "previous_run_context_unavailable",
+  ],
+  [
+    "that waits for its person, read by another of their runs",
     async () => {
       await publish();
-      return turn({ status: "input_required" });
+      const reader = await turn();
+      return {
+        ...(await asking()),
+        env: dispatchEnv({ origin: { runId: reader.id, toolCallId: null } }),
+      };
     },
+    "run_answer_not_yours",
   ],
   [
     "answered by a run the caller may not read",
@@ -271,95 +351,191 @@ const RUN_SAYS_NO: Case[] = [
       await turn({ previous });
       return { id: previous.id, headers: authHeaders(member) };
     },
+    "run_already_answered",
   ],
 ];
 
-const AGENT_SAYS_NO: Case[] = [
+const REFUSED: Case[] = [
   [
-    "switched off in the space",
+    "that failed before it opened",
+    async () => {
+      await publish();
+      const id = prefixedId("run");
+      const actor = { type: "user", id: ctx.user.id } as const;
+      await createFailedRun(scope(), id, AGENT, actor, "Input refused", undefined, {
+        scope: "@messaging",
+        name: "Agent",
+        messageField: "message",
+      });
+      await db.update(runs).set({ versionRef: "1.0.0" }).where(eq(runs.id, id));
+      return { id };
+    },
+    "previous_run_context_unavailable",
+  ],
+  [
+    "whose exchange lost a run",
+    async () => {
+      await publish();
+      const first = await turn();
+      const second = await turn({ previous: first });
+      const third = await turn({ previous: second });
+      await db.delete(runs).where(eq(runs.id, second.id));
+      return third;
+    },
+    "previous_run_context_unavailable",
+  ],
+  [
+    "whose exchange holds a run the caller may not read",
+    async () => {
+      await publish();
+      const member = await memberHolding(ctx, ["runs:read", "agents:run"]);
+      const { id } = await turn({ previous: await turn(), userId: member.user.id });
+      return { id, headers: authHeaders(member) };
+    },
+    "previous_run_context_unavailable",
+  ],
+  [
+    "of an agent switched off in the space",
     async () => {
       await publish();
       await deactivatePackage(scope(), AGENT);
       return turn();
     },
+    "agent_not_active_in_space",
   ],
   [
-    "no longer placed in the space",
+    "of an agent no longer placed in the space",
     async () => {
       await publish({}, (await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" })).id);
       return turn();
     },
+    "agent_not_found",
   ],
-  ["whose version is gone", ran({ versionRef: "0.9.0" })],
+  ["whose version is gone", ran({ versionRef: "0.9.0" }), "not_found"],
   [
-    "run at its draft by someone who may not write it",
+    "of the draft, by someone who may not write it",
     async () => {
-      await publish();
-      await seedSpacePackage(ctx.defaultSpaceId, AGENT, {
-        inputSettings: { values: { topic: "news" }, locked: [] },
-      });
       const member = await memberHolding(ctx, ["runs:read", "agents:read", "agents:run"]);
-      const { id } = await turn({ userId: member.user.id, versionRef: "draft" });
+      const { id } = await draftTurn({ userId: member.user.id });
       return { id, headers: authHeaders(member) };
     },
+    "draft_not_writable",
   ],
-  ["whose message field is no text", taking({ message: { type: "number" } })],
-  ["whose message field is a file", taking({ message: FILE })],
+  [
+    "whose message field takes no text",
+    taking({ message: { type: "object" } }),
+    "validation_failed",
+  ],
+  ["whose message field is a list", taking({ message: { type: "array" } }), "validation_failed"],
+  ["whose message field is a file", taking({ message: FILE }), "invalid_request"],
   [
     "whose message field the space locks",
     taking({}, { space: { values: { message: "Hello" }, locked: ["message"] } }),
+    "locked_input_field",
   ],
-  ["that needs another value", taking(NEEDS_TOPIC)],
-  ["that needs a file", taking({ report: FILE })],
+  ["whose agent needs another value", taking(NEEDS_TOPIC), "validation_failed"],
   [
-    "that needs a value its space locks and does not give",
+    "whose other field the space locks and does not give",
     taking(NEEDS_TOPIC, { space: { values: {}, locked: ["topic"] } }),
+    "validation_failed",
+  ],
+  [
+    "whose other field the space locks empty",
+    taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: ["topic"] } }),
+    "validation_failed",
+  ],
+  [
+    "whose other field the space leaves empty",
+    taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: [] } }),
+    "validation_failed",
+  ],
+  [
+    "whose other field the organization sets to null",
+    taking(NEEDS_TOPIC, { organization: { topic: null } }),
+    "validation_failed",
+  ],
+  [
+    "whose other field has an empty author's default",
+    taking({ topic: { type: "string", default: "" } }),
+    "validation_failed",
   ],
 ];
 
+const pathOf = (id: string) => `/api/runs/${id}`;
+
+/** What the read at `path` says, and the statements it takes once its caches are warm. */
+async function read(path: string, { headers = authHeaders(ctx), env }: Omit<Arranged, "id"> = {}) {
+  const request = () => app.request(path, { headers }, env);
+  await request();
+  let response!: Response;
+  const statements = await statementsOf(async () => {
+    response = await request();
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { can_message } = (await response.json()) as { can_message: unknown };
+  return { can_message, statements };
+}
+
+/** The same read of a run that names no message field, which nothing more is read to judge. */
+async function readUnnamed({ id, ...by }: Arranged) {
+  await db.update(runs).set({ messageField: null }).where(eq(runs.id, id));
+  return read(pathOf(id), by);
+}
+
+/** What the launch `can_message` speaks of answers. */
+async function launch({ id, headers = authHeaders(ctx), env, message = "Go on" }: Arranged) {
+  const [run] = await db.select().from(runs).where(eq(runs.id, id));
+  const response = await app.request(
+    `/api/agents/${AGENT}/run?version=${run!.versionRef}`,
+    {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ input: { message }, previous_response_id: id }),
+    },
+    env,
+  );
+  return response.status === 201 ? 201 : ((await response.json()) as { code: string }).code;
+}
+
 describe("a run's can_message", () => {
+  scriptedRuns();
+
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "messaging" });
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    scriptModel(async () => "Done.");
   });
 
-  /** What the read says, and whether it read the settings of the agent to say it. */
-  async function read(arrange: Case[1]) {
-    const { id, headers = authHeaders(ctx) } = await arrange();
-    const selects = spyOn(db, "select");
-    try {
-      const response = await app.request(`/api/runs/${id}`, { headers });
-      expect(response.status, await response.clone().text()).toBe(200);
-      const { can_message } = (await response.json()) as { can_message: unknown };
-      const agentRead = selects.mock.calls.some(([fields]) => fields && "organization" in fields);
-      return { can_message, agentRead };
-    } finally {
-      selects.mockRestore();
-    }
-  }
-
-  describe("is true for a run", () => {
-    for (const [name, arrange] of MAY) {
-      it(name, async () => {
-        expect(await read(arrange)).toEqual({ can_message: true, agentRead: true });
-      });
-    }
+  describe.each([
+    ["is true", MAY, true],
+    ["is false, the run alone being read,", RUN_SAYS_NO, false],
+    ["is false", REFUSED, false],
+  ])("%s for a run", (_, cases, says) => {
+    it.each(cases)("%s", async (_name, arrange, answers) => {
+      const arranged = await arrange();
+      const { can_message, statements } = await read(pathOf(arranged.id), arranged);
+      expect(can_message).toBe(says);
+      const unnamed = await readUnnamed(arranged);
+      if (cases === RUN_SAYS_NO) expect(statements).toHaveLength(unnamed.statements.length);
+      else expect(statements.length).toBeGreaterThan(unnamed.statements.length);
+      expect(await launch(arranged)).toBe(answers);
+      // The suite waits for every run to end.
+      await db.update(runs).set({ status: "failed" }).where(eq(runs.id, arranged.id));
+    });
   });
 
-  describe("is false, whatever its agent is, for a run", () => {
-    for (const [name, arrange] of RUN_SAYS_NO) {
-      it(name, async () => {
-        expect(await read(arrange)).toEqual({ can_message: false, agentRead: false });
-      });
-    }
-  });
-
-  describe("is false for a run of an agent", () => {
-    for (const [name, arrange] of AGENT_SAYS_NO) {
-      it(name, async () => {
-        expect(await read(arrange)).toEqual({ can_message: false, agentRead: true });
-      });
-    }
+  it.each([
+    ["the version that ran", ran(), 5],
+    ["the draft", draftTurn, 7],
+  ])("costs few statements at %s, and never reads the prompt", async (_, arrange, more) => {
+    const { id } = await arrange();
+    const { statements } = await read(pathOf(id));
+    expect(statements.filter(({ sql }) => sql.includes("draft_content"))).toEqual([]);
+    const drafts = statements.filter(({ sql }) => sql.includes("draft_manifest"));
+    expect(drafts).toHaveLength(arrange === draftTurn ? 1 : 0);
+    const unnamed = await readUnnamed({ id });
+    expect(statements.length - unnamed.statements.length).toBeLessThanOrEqual(more);
   });
 
   it("is judged in the run's space on the read across spaces, and left out of the lists", async () => {
@@ -371,6 +547,40 @@ describe("a run's can_message", () => {
     const list = await app.request("/api/runs", { headers: authHeaders(ctx) });
     const { data } = (await list.json()) as { data: object[] };
     expect(data[0]).not.toHaveProperty("can_message");
+  });
+
+  it("is judged there for the draft too, by a credential bound to a set of spaces", async () => {
+    const { id } = await draftTurn();
+    const headers = messageHeaders(ctx, ctx.orgId, {
+      permissions: everyPermission(),
+      spaceIds: [ctx.defaultSpaceId],
+    });
+    const across = await read(`/api/orgs/${ctx.orgId}/runs/${id}`, {
+      headers,
+      env: enteringSpace(ctx.defaultSpaceId),
+    });
+    expect(across.can_message).toBe(true);
+  });
+
+  it.each([
+    ["an unexpected error", new Error("The database is gone")],
+    ["an error of the platform", internalError()],
+  ])("is not false on %s: the read fails", async (_, error) => {
+    const { id } = await ran()();
+    const { prepareQuery } = sessionOf(db);
+    const session = spyOn(sessionOf(db), "prepareQuery").mockImplementation(function (
+      this: unknown,
+      ...args
+    ) {
+      if (args[0].sql.includes('from "package_versions"')) throw error;
+      return prepareQuery.apply(this as never, args) as never;
+    });
+    try {
+      const response = await app.request(pathOf(id), { headers: authHeaders(ctx) });
+      expect(response.status).toBe(500);
+    } finally {
+      session.mockRestore();
+    }
   });
 
   it("is on the answer of a cancellation", async () => {

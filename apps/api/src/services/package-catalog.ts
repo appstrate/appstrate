@@ -148,6 +148,27 @@ export async function resolveDeclaredSkills(
   });
 }
 
+/** The saved package `id`, the organization's or the system's; an inline run's shadow only on request. */
+const packageNamed = (id: string, orgId: string, includeEphemeral = false) =>
+  and(
+    eq(packages.id, id),
+    orgOrSystemFilter(orgId),
+    includeEphemeral ? undefined : notEphemeralFilter(),
+  );
+
+/** {@link getPackage}'s manifest alone, for a caller that has no use for the prompt beside it. */
+export async function getDraftManifest(
+  id: string,
+  orgId: string,
+): Promise<Record<string, unknown> | null> {
+  const [row] = await db
+    .select({ manifest: packages.draftManifest })
+    .from(packages)
+    .where(packageNamed(id, orgId))
+    .limit(1);
+  return row ? asRecord(row.manifest) : null;
+}
+
 /**
  * Get a single package by ID. Filters orgId (includes system packages via
  * orgId: null) AND excludes ephemeral shadow packages by default.
@@ -161,9 +182,6 @@ export async function getPackage(
   orgId: string,
   opts: { includeEphemeral?: boolean; executor?: DbOrTx } = {},
 ): Promise<LoadedPackage | null> {
-  const conditions = [eq(packages.id, id), orgOrSystemFilter(orgId)];
-  if (!opts.includeEphemeral) conditions.push(notEphemeralFilter());
-
   const pkgRows = await (opts.executor ?? db)
     .select({
       id: packages.id,
@@ -173,7 +191,7 @@ export async function getPackage(
       updatedAt: packages.updatedAt,
     })
     .from(packages)
-    .where(and(...conditions))
+    .where(packageNamed(id, orgId, opts.includeEphemeral))
     .limit(1);
 
   const pkgRow = pkgRows[0];

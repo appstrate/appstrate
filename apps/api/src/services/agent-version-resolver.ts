@@ -55,7 +55,9 @@ import { db } from "@appstrate/db/client";
 import { packageDistTags, packages, packageVersions } from "@appstrate/db/schema";
 import { ApiError, notFound } from "../lib/errors.ts";
 import { assistantHasNoVersion, assistantOwner } from "./assistant/lock.ts";
+import { getDraftManifest } from "./package-catalog.ts";
 import {
+  getExactVersionManifest,
   getLatestVersionInfo,
   getVersionManifests,
   getVersionRow,
@@ -234,6 +236,20 @@ export async function resolveAgentRunManifest(
     agent: { ...agent, manifest: readVersionAgentManifest(agent.id, row.version, row.manifest) },
     overrideVersionLabel: row.version,
   };
+}
+
+/**
+ * What the definition a run recorded as `versionRef` declares, `null` when it is gone: one read, as the
+ * reference names the draft or an exact version and is never a selector to resolve.
+ */
+export async function recordedAgentManifest(
+  orgId: string,
+  packageId: string,
+  versionRef: string,
+): Promise<Pick<AgentManifest, "input"> | null> {
+  if (versionRef === VERSION_SELECTOR_DRAFT) return getDraftManifest(packageId, orgId);
+  const manifest = await getExactVersionManifest(packageId, versionRef);
+  return manifest && readVersionAgentManifest(packageId, versionRef, manifest);
 }
 
 /**
