@@ -102,10 +102,19 @@ export const leftOutOnVersion = (versionSpec: string): string =>
   `no published version of it answers \`${versionSpec}\`. ${ON_THE_PAGE}`;
 
 /** Left with no tool, each one it is set to use being unavailable. */
-export const leftOutOnTools = (reason: UnavailableToolReason): string =>
-  reason === "blocked_in_space"
-    ? "each of its tools you were given is blocked, by the organization or in the user's personal space. An administrator of the organization lifts its blocks, the user those of their personal space, on the integration's page."
-    : `it no longer offers the tools you were given of it. ${ON_THE_PAGE}`;
+export function leftOutOnTools(reason: UnavailableToolReason): string {
+  switch (reason) {
+    case "blocked_in_space":
+      return "each of its tools you were given is blocked, by the organization or in the user's personal space. An administrator of the organization lifts its blocks, the user those of their personal space, on the integration's page.";
+    case "definition_not_approved":
+      return "the tools you were given of it wait for the approval of someone who manages the organization's integrations, on the integration's page.";
+    case "not_listed":
+    case "hidden_tools":
+      return `it no longer offers the tools you were given of it. ${ON_THE_PAGE}`;
+    default:
+      return `its server lists the tools you were given of it in a form that cannot be used. ${ON_THE_PAGE}`;
+  }
+}
 
 export const WITHOUT_SANDBOX =
   "it runs in a sandbox, and this Appstrate instance has none. An administrator of the instance enables one.";
@@ -143,4 +152,17 @@ export function notStartedText(
         : `The integration \`${id}\` is still starting: ${without}, and the next one has them if it has started by then. If it keeps missing, it starts too slowly for a conversation: an agent's run, which waits longer, may still use it.`;
     })
     .join("\n");
+}
+
+/**
+ * What started and gives the message no tool, on the line {@link notStartedText} gives one that did
+ * not. `reasons`: why each selected tool is missing, the one somebody can lift first.
+ */
+export function noToolText(id: string, reasons: readonly UnavailableToolReason[]): string {
+  const reason =
+    reasons.find((why) => why === "definition_not_approved") ??
+    reasons.find((why) => why !== "blocked_in_space") ??
+    reasons[0] ??
+    "not_listed";
+  return `The integration \`${id}\` gives you no tool in this message: ${leftOutOnTools(reason)}`;
 }

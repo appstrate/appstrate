@@ -8,11 +8,13 @@
  * throws ECONNREFUSED out of `execute` instead of reaching a live server.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
 import { toolResultFailed, unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
+import * as toolSources from "../../../../src/services/run-loop/tool-sources/index.ts";
+import type { RunToolSources } from "../../../../src/services/run-loop/tool-sources/index.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { platformToolsOf } from "./pi-turn.ts";
@@ -279,6 +281,25 @@ describe("the transport of a message's tools", () => {
       expect(transport.cancelled).toEqual(["get_me"]);
     } finally {
       await built.close();
+    }
+  });
+
+  it("closes the sources it opened when something fails after them", async () => {
+    const closed = mock(async () => {});
+    const open = spyOn(toolSources, "openRunToolSources").mockResolvedValue({
+      get announced(): never {
+        throw new Error("failed after opening");
+      },
+      close: closed,
+    } as unknown as RunToolSources);
+    try {
+      await buildTurn(seamFetch()).then(
+        () => expect.unreachable(),
+        (error: Error) => expect(error.message).toBe("failed after opening"),
+      );
+      expect(closed).toHaveBeenCalledTimes(1);
+    } finally {
+      open.mockRestore();
     }
   });
 });

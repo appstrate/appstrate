@@ -6,7 +6,7 @@
  * in the run's sandbox), hosted as Pi tools by `toolSourceFactories` (`@appstrate/runner-pi`).
  */
 
-import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateManual } from "@appstrate/afps-runtime/bundle";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
@@ -39,7 +39,7 @@ import {
   type ToolSpacePolicy,
 } from "../../integration-tool-catalog.ts";
 import type { ServedWithoutConnection } from "../../integration-connection-resolver.ts";
-import { readToolSnapshots } from "../../integration-tool-snapshot-reads.ts";
+import { latestVersionSince, readToolSnapshots } from "../../integration-tool-snapshot-reads.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
 import { runGoesWithout } from "../../run-tools-mcp.ts";
 import {
@@ -58,7 +58,12 @@ import {
 import { platformToolSource } from "./platform-source.ts";
 import { remoteMcpToolSource } from "./remote-mcp-source.ts";
 import { localToolSource } from "./local-source.ts";
-import { nativeUpstreamSpec, noToolExposedError, type StartRefusal } from "./exposure.ts";
+import {
+  nativeUpstreamSpec,
+  noToolExposedError,
+  type ListedToolSource,
+  type StartRefusal,
+} from "./exposure.ts";
 import { presentedSource, readIntegrationIdentities } from "./presentation.ts";
 import type { SandboxSession } from "../sandbox-session.ts";
 
@@ -141,6 +146,8 @@ export interface RunToolSources {
    * and may have other tools in `announced`: its `api_call`, another account's.
    */
   absent: ReadonlyArray<{ integrationId: string; error: unknown }>;
+  /** Why the listings announced from leave out tools the specs select. */
+  unavailable: ReadonlyArray<{ integrationId: string; reason: UnavailableToolReason }>;
   /** The remote servers whose first listing outlasted a message's wait, until it settles. */
   unlisted: ReadonlySet<IntegrationSpawnSpec>;
   /** What the system prompt says of the Appstrate tools; absent when the run has none. */
@@ -187,6 +194,7 @@ const APPSTRATE_TOOLS_UNAVAILABLE =
 interface OpenedSpec {
   hosted: Array<{ spec: IntegrationSpawnSpec; source: ToolSource }>;
   failed?: { error: unknown };
+  unavailable?: ListedToolSource["unavailable"];
   /** Its tools were still unknown at the end of a message's wait. */
   late?: true;
 }
@@ -289,9 +297,10 @@ async function openSources(
   const hostListed = async (
     opened: OpenedSpec,
     spec: IntegrationSpawnSpec,
-    source: ToolSource & { announcedBeforeStart: readonly ToolSourceDefinition[] | null },
+    source: ListedToolSource,
   ): Promise<OpenedSpec> => {
     if (source.announcedBeforeStart !== null) {
+      opened.unavailable = source.unavailable;
       opened.hosted.push({ spec, source });
       return opened;
     }
@@ -307,6 +316,7 @@ async function openSources(
           source.ready.then(settled, settled);
         }
       }
+      opened.unavailable = source.unavailable;
       // A late one is hosted without a tool: a required one still holds every call of the loop.
       opened.hosted.push({
         spec,
@@ -338,17 +348,23 @@ async function openSources(
     }
     if (spec.sourceKind === "local" && input.startSandbox) {
       // Each version serves its own tools, and only a message lists for the next: any other run waits
-      // for its sandbox's report, as for a listing older than the version.
-      const listsForNext = input.message !== undefined && !spec.declaredTools;
-      const [snapshot] = listsForNext
+      // for its sandbox's report, as a message on another version than the latest.
+      const listsVersion =
+        input.message && !spec.declaredTools
+          ? // A system package froze none: it has the one its manifest names.
+            (host.resolvedIntegrationVersions?.[spec.integrationId]?.version ??
+            spec.manifest.version)
+          : undefined;
+      const since =
+        listsVersion === undefined
+          ? null
+          : await latestVersionSince(spec.integrationId, listsVersion);
+      const [snapshot] = since
         ? await readToolSnapshots({
             orgId: host.orgId,
             packageId: spec.integrationId,
             connectionIds: [spec.connection?.id ?? null],
-            // A system package froze none: it has the one its manifest names.
-            sinceVersion:
-              host.resolvedIntegrationVersions?.[spec.integrationId]?.version ??
-              spec.manifest.version,
+            since,
           })
         : [];
       const source = localToolSource({
@@ -356,7 +372,7 @@ async function openSources(
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
         session: sandbox.promise,
         snapshot: snapshot ?? null,
-        keepsListing: listsForNext,
+        ...(listsVersion === undefined ? {} : { listsVersion }),
         readinessDeadlineMs: input.sandboxReadinessMs ?? input.connectDeadlineMs,
         onLost: (error) => input.onRequiredFailure(spec.integrationId, error),
       });
@@ -456,6 +472,7 @@ async function openSources(
     }
   };
   const hosted: Array<{ spec: IntegrationSpawnSpec; source: ToolSource }> = [];
+  const unavailable: Array<{ integrationId: string; reason: UnavailableToolReason }> = [];
   settled.forEach((result, index) => {
     const spec = specs[index]!;
     const opened = (result as PromiseFulfilledResult<OpenedSpec>).value;
@@ -465,6 +482,9 @@ async function openSources(
         spec: entry.spec,
         source: presentedSource(entry.source, kind, identities.get(entry.spec.integrationId)),
       });
+    }
+    for (const { reason } of opened.unavailable ?? []) {
+      unavailable.push({ integrationId: spec.integrationId, reason });
     }
     if (opened.late) absent.push({ integrationId: spec.integrationId, error: null });
     if (opened.failed) failedToStart(spec, opened.failed.error);
@@ -510,6 +530,7 @@ async function openSources(
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
     absent,
+    unavailable,
     unlisted,
     ...(appstrate?.manual ? { appstrateManual: appstrate.manual } : {}),
     required,
@@ -586,6 +607,10 @@ function catalogVerdict(
     const judged = await context();
     const name = readToolIntegration(definition.descriptor)?.tool;
     if (!judged || !name) return "pending";
+    // Nobody reviews a local server's listing, and the spec held it to the approvals it carries.
+    if (judged.manifest.source?.kind === "local") {
+      return judged.policy.blocks.includes(name) ? "pending" : "approved";
+    }
     const entry = resolveEffectiveToolCatalog({
       integration: judged.manifest,
       policy: judged.policy,

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   leftOutOnConnection,
+  noToolText,
   notStartedText,
 } from "../../../../src/services/chat-messages/left-out.ts";
 import { LocalServerError } from "../../../../src/services/run-loop/tool-sources/local-source.ts";
@@ -54,6 +55,24 @@ describe("the integrations that did not start for a message", () => {
     expect(text).not.toContain("\n");
     expect(text).not.toContain(secret);
     expect(text.length).toBeLessThan(900);
+  });
+});
+
+describe("an integration that starts and gives no tool", () => {
+  it("is told with the reason somebody can lift first, and never as not on the list", () => {
+    const waits = "wait for the approval of someone who manages the organization's integrations";
+    const gone = "it no longer offers the tools you were given of it";
+    for (const [reasons, why] of [
+      [["not_listed", "definition_not_approved"], waits],
+      [["blocked_in_space", "not_listed"], gone],
+      [["blocked_in_space"], "each of its tools you were given is blocked"],
+      [["invalid_definition"], "in a form that cannot be used"],
+      [[], gone],
+    ] as const) {
+      const text = noToolText(DOCS, reasons);
+      expect(text).toStartWith(`The integration \`${DOCS}\` gives you no tool in this message: `);
+      expect(text).toContain(why);
+    }
   });
 });
 

@@ -21,7 +21,7 @@ import {
   toolExclusion,
   withToolIntegration,
 } from "@appstrate/mcp-transport";
-import type { ToolSourceDefinition } from "@appstrate/runner-pi";
+import type { ToolSource, ToolSourceDefinition } from "@appstrate/runner-pi";
 
 /** An upstream tool with the fingerprint of the definition it was listed with. */
 export interface UpstreamTool {
@@ -44,6 +44,17 @@ export interface SpecExposure {
   /** Exposed name → upstream name. */
   upstreamNames: Map<string, string>;
   unavailable: { name: string; reason: UnavailableToolReason }[];
+}
+
+/** A source whose tools are its server's: known from a stored or declared listing, or its own first. */
+export interface ListedToolSource extends ToolSource {
+  /**
+   * The definitions announced before it starts. `null`: no listing is known; the session waits for
+   * {@link ToolSource.ready}.
+   */
+  readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
+  /** The tools the listing it announced from leaves out, empty until one is known. */
+  readonly unavailable: SpecExposure["unavailable"];
 }
 
 /** The platform's own tools of `spec`: each `api_call`, and the `api_upload` of one that uploads. */

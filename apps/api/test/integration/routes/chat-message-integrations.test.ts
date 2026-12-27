@@ -14,6 +14,7 @@ import {
   integrationConnections,
   integrationToolBlocks,
   integrationToolSnapshots,
+  notifications,
   organizations,
   runs,
 } from "@appstrate/db/schema";
@@ -23,6 +24,7 @@ import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { _resetCacheForTesting } from "@appstrate/env";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { logger } from "../../../src/lib/logger.ts";
+import { drainAudits } from "../../../src/services/audit.ts";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { LEFT_OUT_HEADING } from "../../../src/services/chat-messages/left-out.ts";
 import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
@@ -83,6 +85,7 @@ import {
   seedRefreshConnection,
 } from "../../helpers/refresh-fixtures.ts";
 import { seedPublishedVersion, seedSpacePackage } from "../../helpers/seed.ts";
+import { insertToolApprovals } from "../../helpers/tool-policy.ts";
 import { hang, PDF, runEnded } from "../../helpers/scripted-model.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
@@ -160,12 +163,16 @@ describe("the integrations of an assistant's list in a message", () => {
     await giveIntegration(ctx, DOCS, { tools: "*", ...given });
   }
 
-  /** A local integration on the list, needing no account. */
-  async function giveLocal(name = SHELL, given: Parameters<typeof giveIntegration>[2] = {}) {
+  /** A local integration on the list, needing no account; `open`: to tools it does not declare. */
+  async function giveLocal(
+    name = SHELL,
+    given: Parameters<typeof giveIntegration>[2] = {},
+    open = true,
+  ) {
     const { auths: _none, ...manifest } = localIntegrationManifest({
       name,
       auths: {},
-      allow_undeclared_tools: true,
+      ...(open ? { allow_undeclared_tools: true } : {}),
     });
     await seedProxyIntegration(home, manifest as IntegrationManifest);
     await giveIntegration(ctx, name, { tools: "*", ...given });
@@ -1031,15 +1038,141 @@ describe("the integrations of an assistant's list in a message", () => {
     });
   });
 
+  /** The tools of the local {@link SHELL} a request holds. */
+  const held = (request: ModelRequest) =>
+    toolNames(request).filter((name) => name.startsWith("acme_shell__"));
+
+  /** The tools of an agent's run that selects `selection`, launched in the person's space. */
+  async function ofRun(selection: "*" | string[]) {
+    const { requests } = script(() => "Vu.");
+    const response = await getTestApp().request("/api/runs/inline", {
+      method: "POST",
+      headers: { ...authHeaders(home), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: "Va.",
+        manifest: {
+          name: "@inline/x",
+          version: "0.0.0",
+          type: "agent",
+          schema_version: "0.2",
+          dependencies: { integrations: { [SHELL]: "^1.0.0" } },
+          integrations_configuration: { [SHELL]: { tools: selection } },
+        },
+      }),
+    });
+    expect(response.status).toBe(201);
+    await waitForRunPipelineSettled();
+    return held(requests[0]!);
+  }
+
+  describe("one that starts and gives no tool", () => {
+    const told = (request: ModelRequest) =>
+      systemTextOf(request)
+        .split("\n")
+        .find((line) => line.startsWith(`The integration \`${DOCS}\` gives you no tool`));
+
+    it("is told as offering its tools no longer, at its first listing and from the stored one", async () => {
+      await giveRemote(serve().url, { tools: ["gone"] });
+      await connected(DOCS);
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "un");
+      await chat.say(id, "deux");
+      for (const request of requests) {
+        expect(told(request)).toContain("it no longer offers the tools you were given of it");
+      }
+      expect(requests).toHaveLength(2);
+    });
+
+    it("is told as waiting for the organization's approval", async () => {
+      const { url } = serve();
+      await seedProxyIntegration(
+        home,
+        remoteIntegrationManifest({
+          name: DOCS,
+          url,
+          auths: { primary: bearerApiKeyAuth([`${new URL(url).origin}/**`]) },
+        }),
+      );
+      await giveIntegration(ctx, DOCS, { tools: ["search"] });
+      await connected(DOCS);
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "un");
+      expect(told(requests[0]!)).toContain("wait for the approval of someone who manages");
+      const [stored] = await db.select().from(integrationToolSnapshots);
+      await insertToolApprovals(
+        { orgId: ctx.orgId, packageId: DOCS },
+        stored!.tools.map(({ name, fingerprint }) => ({ toolName: name, fingerprint })),
+      );
+      await chat.say(id, "deux");
+      expect(toolNames(requests[1]!)).toContain("acme_docs__search");
+      expect(told(requests[1]!)).toBeUndefined();
+    });
+  });
+
+  describe("a local one that declares no tool, on a closed catalog", () => {
+    it("is never reviewed: what a message lists asks for no approval and changes no run", async () => {
+      const definitions = {
+        [SHELL]: { exec: { description: "v1", inputSchema: { type: "object" as const } } },
+      };
+      const fake = useSandbox({ definitions });
+      await giveLocal(SHELL, { tools: ["exec"] }, false);
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "zéro");
+      await closed(fake);
+      await drainAudits(5_000);
+      const [stored] = await db.select().from(integrationToolSnapshots);
+      expect(stored!.tools.map(({ name }) => name)).toEqual(["exec"]);
+      expect(await db.select().from(notifications)).toEqual([]);
+
+      const policy = `/api/org-integrations/${SHELL}/tool-policy`;
+      const headers = { ...authHeaders(ctx), "Content-Type": "application/json" };
+      const read = await getTestApp().request(policy, { headers });
+      expect(await read.json()).toMatchObject({ listed: [], tools: [] });
+      const { name, fingerprint } = stored!.tools[0]!;
+      const approved = await getTestApp().request(`${policy}/approvals`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ tools: [{ name, fingerprint }] }),
+      });
+      expect(approved.status).toBe(409);
+
+      // Its definition moves with no version of its own: said once, then a call goes through.
+      definitions[SHELL].exec.description = "v2";
+      const { requests: moved } = script(({ messages }) =>
+        messages.filter(({ role }) => role === "tool").length === 2
+          ? "Vu."
+          : [{ name: "acme_shell__exec", arguments: {} }],
+      );
+      await chat.say(id, "un");
+      expect(held(moved[0]!)).toEqual(["acme_shell__exec"]);
+      expect(fake.calls).toHaveLength(1);
+      expect(held(requests[0]!)).toEqual(["acme_shell__exec"]);
+
+      await seedPublishedVersion(SHELL, "1.1.0");
+      expect(await ofRun(["exec"])).toEqual(["acme_shell__exec"]);
+    });
+  });
+
   describe("a local one whose new version serves one more tool", () => {
     let fake: FakeSandbox;
     /** Its tools in the sandbox, as the version published last serves them. */
     const tools: Record<string, { name: string }[]> = {};
+    /** Done once, before the sandbox reports its tools. */
+    let overtake: (() => Promise<void>) | undefined;
 
     /** The message before has listed `1.0.0`, whose sandbox is closed; `1.1.0` adds `deploy`. */
     beforeEach(async () => {
       tools[SHELL] = [{ name: "exec" }];
-      fake = useSandbox({ tools });
+      fake = useSandbox({
+        tools,
+        intercept: async (_request, { pathname }) => {
+          if (pathname !== "/integrations") return undefined;
+          const publish = overtake;
+          overtake = undefined;
+          await publish?.();
+          return undefined;
+        },
+      });
       await giveLocal();
       script(() => "Vu.");
       await chat.say(id, "zéro");
@@ -1049,32 +1182,6 @@ describe("the integrations of an assistant's list in a message", () => {
       await seedPublishedVersion(SHELL, "1.1.0");
       tools[SHELL] = [{ name: "exec" }, { name: "deploy" }];
     });
-
-    const held = (request: ModelRequest) =>
-      toolNames(request).filter((name) => name.startsWith("acme_shell__"));
-
-    /** The tools of an agent's run that selects `selection`, launched in the person's space. */
-    async function ofRun(selection: "*" | string[]) {
-      const { requests } = script(() => "Vu.");
-      const response = await getTestApp().request("/api/runs/inline", {
-        method: "POST",
-        headers: { ...authHeaders(home), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: "Va.",
-          manifest: {
-            name: "@inline/x",
-            version: "0.0.0",
-            type: "agent",
-            schema_version: "0.2",
-            dependencies: { integrations: { [SHELL]: "^1.0.0" } },
-            integrations_configuration: { [SHELL]: { tools: selection } },
-          },
-        }),
-      });
-      expect(response.status).toBe(201);
-      await waitForRunPipelineSettled();
-      return held(requests[0]!);
-    }
 
     it("a run waits for its sandbox's report, whatever a message listed", async () => {
       expect((await ofRun("*")).sort()).toEqual(["acme_shell__deploy", "acme_shell__exec"]);
@@ -1093,6 +1200,40 @@ describe("the integrations of an assistant's list in a message", () => {
       await chat.say(id, "trois");
       expect(held(requests[1]!)).toHaveLength(2);
       expect(fake.starts).toHaveLength(2);
+    });
+
+    it("a message on the version before starts its own sandbox, and lists for nobody", async () => {
+      const on = async (version: string) => {
+        await giveIntegration(ctx, SHELL, { tools: "*", version });
+        const { requests } = script(() => "Vu.");
+        await chat.say(id, version);
+        await waitUntil("the sandbox closed", async () => !fake.running());
+        return held(requests[0]!).sort();
+      };
+      const both = ["acme_shell__deploy", "acme_shell__exec"];
+      const older = [{ name: "exec" }];
+      const latest = tools[SHELL]!;
+      // The listing stored is the version before's, whoever reads it.
+      expect(await on("^1.0.0")).toEqual(both);
+      expect(fake.starts).toHaveLength(2);
+      tools[SHELL] = older;
+      expect(await on("1.0.0")).toEqual(["acme_shell__exec"]);
+      expect(fake.starts).toHaveLength(3);
+      tools[SHELL] = latest;
+      expect(await on("^1.0.0")).toEqual(both);
+      expect(fake.starts).toHaveLength(3);
+    });
+
+    it("a listing overtaken by a version published while it was made is not stored", async () => {
+      await db.delete(integrationToolSnapshots);
+      tools[SHELL] = [{ name: "exec" }];
+      overtake = async () => {
+        await seedPublishedVersion(SHELL, "1.2.0");
+      };
+      script(() => "Vu.");
+      await chat.say(id, "deux");
+      await waitUntil("the sandbox closed", async () => !fake.running());
+      expect(await db.select().from(integrationToolSnapshots)).toEqual([]);
     });
 
     it("a message that selects the new tool alone holds it", async () => {

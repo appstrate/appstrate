@@ -305,6 +305,19 @@ describe("resolveEffectiveToolCatalog — open catalog and ordering", () => {
     expect(one(closed, "d", none, listed)).toMatchObject({ status: "available", modified: true });
     expect(one(closed, "u", none, listed)).toMatchObject({ status: "pending", modified: false });
   });
+  it("a local integration is judged on what it declares, whatever a listing holds", () => {
+    const m = manifest({ declared: ["d", "gone"] });
+    const local = { ...m, source: { kind: "local" } } as unknown as IntegrationManifest;
+    const catalog = resolveEffectiveToolCatalog({
+      integration: local,
+      policy: policy([["d", FP_B]]),
+      snapshots: [snap({ d: { changed: true }, u: {} })],
+    });
+    expect(catalog.map(({ name, status, modified }) => [name, status, modified])).toEqual([
+      ["d", "available", false],
+      ["gone", "available", false],
+    ]);
+  });
   it("blocking applies on an open catalog", () => {
     expect(one(manifest({ open: true }), "u", policy([], ["u"]), [snap({ u: {} })]).status).toBe(
       "blocked",

@@ -141,7 +141,10 @@ export async function changePlatformTools(
 export async function giveIntegration(
   ctx: TestContext,
   id: string,
-  configuration: { tools?: string[] | "*"; required?: boolean } = {},
+  {
+    version = "^1.0.0",
+    ...configuration
+  }: { tools?: string[] | "*"; required?: boolean; version?: string } = {},
 ): Promise<void> {
   const { packageId } = await assistantOf(ctx);
   const ofAssistant = eq(packages.id, packageId);
@@ -150,7 +153,7 @@ export async function giveIntegration(
     dependencies: { integrations: Record<string, string> };
     integrations_configuration: Record<string, unknown>;
   };
-  manifest.dependencies.integrations[id] = "^1.0.0";
+  manifest.dependencies.integrations[id] = version;
   manifest.integrations_configuration[id] = configuration;
   await db
     .update(packages)

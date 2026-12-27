@@ -273,6 +273,15 @@ export const isClosedRemoteCatalog = (manifest: IntegrationManifest): boolean =>
   manifest.source?.kind === "remote" && !allowsUndeclaredTools(manifest);
 
 /**
+ * Those of `snapshots` the tools of `manifest` are judged and reviewed on: a remote server's. A
+ * local one's serves messages alone (`openRunToolSources`).
+ */
+export const judgedSnapshots = <T>(
+  manifest: IntegrationManifest,
+  snapshots: readonly T[],
+): readonly T[] => (manifest.source?.kind === "remote" ? snapshots : []);
+
+/**
  * The tool names an agent's selection names. A wildcard on a closed remote catalog names what the
  * manifest declares plus what the organization approved and the space does not block, less the
  * platform's own tools; elsewhere none. Those that act in Appstrate, and the one that asks the
@@ -407,7 +416,8 @@ interface ResolveEffectiveToolCatalogInput {
 export function resolveEffectiveToolCatalog(
   input: ResolveEffectiveToolCatalogInput,
 ): EffectiveToolEntry[] {
-  const { integration, policy, snapshots } = input;
+  const { integration, policy } = input;
+  const snapshots = judgedSnapshots(integration, input.snapshots);
   const declared = resolveIntegrationToolCatalog({ integration });
   const open = allowsUndeclaredTools(integration);
   const blocked = new Set(policy.blocks);
@@ -518,12 +528,13 @@ export async function loadEffectiveToolCatalog(input: {
 }): Promise<{
   catalog: EffectiveToolEntry[];
   policy: ToolSpacePolicy;
-  snapshots: ToolSnapshot[];
+  snapshots: readonly ToolSnapshot[];
 }> {
-  const [policy, snapshots] = await Promise.all([
+  const [policy, stored] = await Promise.all([
     loadToolPolicy({ orgId: input.orgId, spaceId: input.spaceId }, input.packageId, input.manifest),
     readToolSnapshots(input),
   ]);
+  const snapshots = judgedSnapshots(input.manifest, stored);
   const catalog = resolveEffectiveToolCatalog({ integration: input.manifest, policy, snapshots });
   return { catalog, policy, snapshots };
 }

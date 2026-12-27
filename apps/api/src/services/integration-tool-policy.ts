@@ -27,6 +27,7 @@ import {
 import {
   atLevel,
   declaredToolNames,
+  judgedSnapshots,
   planToolAdmission,
   policyOfRows,
   readToolPolicyRows,
@@ -91,6 +92,7 @@ async function loadListedTools(target: ToolPolicyTarget) {
       connectionIds: toolSnapshotConnectionIds(manifest, connections),
     });
   }
+  snapshots = judgedSnapshots(manifest, snapshots);
   const listed = new Map<string, ListedDefinition>();
   for (const snapshot of snapshots) {
     for (const { name, fingerprint, definition } of snapshot.tools) {

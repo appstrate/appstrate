@@ -17,7 +17,7 @@ import type { IntegrationSpawnSpec, SidecarIntegrationReport } from "@appstrate/
 import { SIDECAR_LONG_POLL_MAX_MS } from "@appstrate/core/sidecar-types";
 import { CONNECTION_PARAM, isMcpProtocolError } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
+import { untilAborted } from "@appstrate/runner-pi";
 import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import { logger } from "../../../lib/logger.ts";
@@ -32,6 +32,8 @@ import {
   exposeReportedTools,
   exposeSpecTools,
   upstreamTool,
+  type ListedToolSource,
+  type SpecExposure,
   type StartRefusal,
   type UpstreamTool,
 } from "./exposure.ts";
@@ -51,14 +53,6 @@ const REFUSED_NAMES_LOGGED = 20;
  */
 export class LocalServerError extends Error {}
 
-export interface LocalToolSource extends ToolSource {
-  /**
-   * The definitions announced before the sandbox starts: the stored listing's, or those the
-   * manifest declares. `null`: neither exists; the session waits for {@link ToolSource.ready}.
-   */
-  readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
-}
-
 export function localToolSource(input: {
   /** The spec under the namespace the platform allocated. */
   spec: IntegrationSpawnSpec;
@@ -69,8 +63,8 @@ export function localToolSource(input: {
   session: Promise<SandboxSession>;
   /** The listing a message stored of this version, on its connection if it binds one. */
   snapshot: ToolSnapshot | null;
-  /** Its report becomes the stored listing. */
-  keepsListing?: boolean;
+  /** The version whose stored listing its report becomes; absent, it is kept for nobody. */
+  listsVersion?: string;
   signal: AbortSignal;
   /**
    * The source's own bound on its start: the sidecar reports this integration started or failed
@@ -79,11 +73,13 @@ export function localToolSource(input: {
   readinessDeadlineMs: number;
   /** A required source whose sandbox stopped answering mid-run: the caller stops the run. */
   onLost: (error: Error) => void;
-}): LocalToolSource {
+}): ListedToolSource {
   const { spec } = input;
   const integrationId = spec.integrationId;
   /** Its connection's label in the sandbox, once opened. */
   let label: string | null = null;
+  /** What the listing it announces from gives of the spec. */
+  let exposed: Pick<SpecExposure, "definitions" | "unavailable"> | undefined;
   /** Exposed name → the sidecar's. */
   let servedNames: ReadonlyMap<string, string> = new Map();
 
@@ -158,14 +154,16 @@ export function localToolSource(input: {
       if (early > 0) await Bun.sleep(Math.min(early, deadline - Date.now()));
     }
     const exposure = exposeReportedTools(spec, runner.namespace, entry);
+    exposed ??= exposure;
     await recordRunObservedTools({
       run: input.run,
       integrationId,
       connectionId: spec.connection?.id ?? null,
       unavailable: exposure.unavailable,
-      ...(input.keepsListing
+      ...(input.listsVersion !== undefined
         ? {
             listing: {
+              version: input.listsVersion,
               tools: exposure.listed.map(({ tool }) => withoutSelector(tool, label)),
               fingerprints: new Map(
                 exposure.listed.map(({ tool, fingerprint }) => [tool.name, fingerprint]),
@@ -208,9 +206,8 @@ export function localToolSource(input: {
     : spec.declaredTools
       ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
       : null;
-  const announcedBeforeStart = announcedTools
-    ? exposeSpecTools(spec, announcedTools, { from: "server" }).definitions
-    : null;
+  if (announcedTools) exposed = exposeSpecTools(spec, announcedTools, { from: "server" });
+  const announcedBeforeStart = exposed?.definitions ?? null;
 
   return {
     integrationId,
@@ -218,6 +215,9 @@ export function localToolSource(input: {
     ...connectionOf(spec),
     announced: announcedBeforeStart ?? [],
     announcedBeforeStart,
+    get unavailable() {
+      return exposed?.unavailable ?? [];
+    },
     ready,
     call: async (name, args, signal) => {
       await ready;

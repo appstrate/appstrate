@@ -42,12 +42,13 @@ import {
   openRunToolSources,
   RequiredIntegrationUnavailableError,
   type RunToolHost,
+  type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
 import { listForNextMessage } from "./late-listing.ts";
 import { finishServerResult, messageResultOptions, type SentResult } from "./message-results.ts";
 import { openMessageConnection, type PlatformMcpAccess } from "./platform-connection.ts";
-import { notStartedText } from "./left-out.ts";
+import { noToolText, notStartedText } from "./left-out.ts";
 import { messageReadResource, type MessageLargeResults } from "./read-resource.ts";
 import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
 import type { PiTurnBudget } from "./tool-result.ts";
@@ -106,7 +107,7 @@ export interface OpenedMessageTools {
   extensionFactories: ExtensionFactory[];
   /** What the platform's server says of its tools; absent when the message holds none. */
   manual?: AppstrateManual;
-  /** What the message goes without for want of a start, as its model is told. */
+  /** What the message goes without once its integrations are opened, as its model is told. */
   notStarted?: string;
   /** The tools whose calls only look things up (`isLookupTool`), by the name the model calls. */
   lookupTools: ReadonlySet<string>;
@@ -128,6 +129,7 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
   const closing = new AbortController();
   const signal = AbortSignal.any([input.signal, closing.signal]);
   let releaseSandboxOf: (() => Promise<void>) | undefined;
+  let opened: RunToolSources | undefined;
 
   // What the server sent for each call, by the call's own arguments: a source's result reaches its
   // finisher projected for the model.
@@ -157,7 +159,7 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
 
   const options = messageResultOptions(input);
   try {
-    const sources = await openRunToolSources({
+    const sources = (opened = await openRunToolSources({
       host,
       specs: input.specs,
       requiredIntegrationIds: input.requiredIntegrationIds,
@@ -208,7 +210,23 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
         return opening;
       },
       sandboxReadinessMs: platformTimeoutBootGraceMs(),
-    });
+    }));
+    const held = new Set(sources.announced.map(({ integrationId }) => integrationId));
+    const told = new Set([
+      PLATFORM_INTEGRATION_ID,
+      ...held,
+      ...sources.absent.map(({ integrationId }) => integrationId),
+    ]);
+    const silent = new Set(input.specs.map(({ integrationId }) => integrationId)).difference(told);
+    const notStarted = [
+      ...(sources.absent.length > 0 ? [notStartedText(sources.absent, held)] : []),
+      ...[...silent].map((id) =>
+        noToolText(
+          id,
+          sources.unavailable.flatMap((tool) => (tool.integrationId === id ? [tool.reason] : [])),
+        ),
+      ),
+    ].join("\n");
     const announced = sources.announced.map(({ definition }) => definition.descriptor);
     const listed = new Set(connection.tools.map(({ name }) => name));
     const callPresentations = createCallPresentations(
@@ -243,14 +261,7 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
         messageReadResource({ ...input, client: connection.client }),
       ],
       ...(sources.appstrateManual ? { manual: sources.appstrateManual } : {}),
-      ...(sources.absent.length > 0
-        ? {
-            notStarted: notStartedText(
-              sources.absent,
-              new Set(sources.announced.map(({ integrationId }) => integrationId)),
-            ),
-          }
-        : {}),
+      ...(notStarted ? { notStarted } : {}),
       // `read_resource` is the chat's own, and only reads.
       lookupTools: new Set([
         ...announced.filter(isLookupTool).map(({ name }) => name),
@@ -269,7 +280,7 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
     };
   } catch (err) {
     closing.abort(err);
-    await Promise.all([connection.close(), releaseSandboxOf?.()]);
+    await Promise.all([opened?.close(), connection.close(), releaseSandboxOf?.()]);
     throw err;
   }
 }

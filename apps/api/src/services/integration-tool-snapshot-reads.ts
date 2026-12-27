@@ -10,6 +10,7 @@ import { db } from "@appstrate/db/client";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import {
   integrationToolSnapshots,
+  packageDistTags,
   packageVersions,
   type ToolSnapshotEntry,
 } from "@appstrate/db/schema";
@@ -19,6 +20,25 @@ export interface ToolSnapshot {
   listedAt: Date;
   truncated: boolean;
   tools: ToolSnapshotEntry[];
+}
+
+/**
+ * Since when `version` is the integration's latest published one; `null` when another is. A stored
+ * listing does not say its version: a local server's is that of the latest, recorded since then.
+ */
+export async function latestVersionSince(packageId: string, version: string): Promise<Date | null> {
+  const [tag] = await db
+    .select({ since: packageDistTags.updatedAt })
+    .from(packageDistTags)
+    .innerJoin(packageVersions, eq(packageVersions.id, packageDistTags.versionId))
+    .where(
+      and(
+        eq(packageDistTags.packageId, packageId),
+        eq(packageDistTags.tag, "latest"),
+        eq(packageVersions.version, version),
+      ),
+    );
+  return tag?.since ?? null;
 }
 
 /**
@@ -34,8 +54,8 @@ export async function readToolSnapshots(
      * target stands in for them only when none of them has a snapshot.
      */
     connectionIds?: readonly (string | null)[];
-    /** Leaves out a listing older than the publication of this version, or of none when unknown. */
-    sinceVersion?: string;
+    /** Leaves out a listing made before it. */
+    since?: Date;
   },
   executor: DbOrTx = db,
 ): Promise<ToolSnapshot[]> {
@@ -64,20 +84,7 @@ export async function readToolSnapshots(
         eq(integrationToolSnapshots.orgId, input.orgId),
         eq(integrationToolSnapshots.packageId, input.packageId),
         targets,
-        input.sinceVersion === undefined
-          ? undefined
-          : gte(
-              integrationToolSnapshots.listedAt,
-              executor
-                .select({ publishedAt: packageVersions.createdAt })
-                .from(packageVersions)
-                .where(
-                  and(
-                    eq(packageVersions.packageId, input.packageId),
-                    eq(packageVersions.version, input.sinceVersion),
-                  ),
-                ),
-            ),
+        input.since && gte(integrationToolSnapshots.listedAt, input.since),
       ),
     );
   if (connectionIds === undefined) return snapshots;

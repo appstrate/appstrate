@@ -20,7 +20,7 @@ import {
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
 import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
-import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
+import { untilAborted } from "@appstrate/runner-pi";
 import { ApiError } from "../../../lib/errors.ts";
 import { logger } from "../../../lib/logger.ts";
 import { assertIntegrationActive } from "../../integration-connections.ts";
@@ -48,6 +48,7 @@ import { connectionOf, RUN_LOOP_AUTH_METHOD, type ApiCallRun } from "./api-sourc
 import {
   exposeSpecTools,
   upstreamTool,
+  type ListedToolSource,
   type SpecExposure,
   type StartRefusal,
   type UpstreamTool,
@@ -97,9 +98,7 @@ interface RemoteMcpRun extends ApiCallRun {
   runOrigin: string;
 }
 
-export interface RemoteMcpToolSource extends ToolSource {
-  /** `null`: no snapshot to announce from; the session waits for {@link ToolSource.ready}. */
-  readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
+export interface RemoteMcpToolSource extends ListedToolSource {
   close(): Promise<void>;
 }
 
@@ -391,9 +390,8 @@ export function remoteMcpToolSource(input: {
           : [],
       )
     : null;
-  const announcedBeforeStart = snapshotTools
-    ? exposeSpecTools(spec, snapshotTools, { from: "server" }).definitions
-    : null;
+  const stored = snapshotTools && exposeSpecTools(spec, snapshotTools, { from: "server" });
+  const announcedBeforeStart = stored?.definitions ?? null;
 
   return {
     integrationId,
@@ -401,6 +399,9 @@ export function remoteMcpToolSource(input: {
     ...connectionOf(spec),
     announced: announcedBeforeStart ?? [],
     announcedBeforeStart,
+    get unavailable() {
+      return (stored ?? listed)?.unavailable ?? [];
+    },
     ready,
     call: async (name, args, signal, toolCallId) => {
       await ready;
