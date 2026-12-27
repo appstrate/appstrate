@@ -88,8 +88,6 @@ export interface ApiCallRun extends RunIntegrationAccessRun {
   actor: Actor | null;
   apiKeyId: string | null;
   resolvedConnections: ResolvedConnectionMap | null;
-  /** The conversation the run answers a message of, which the journal of its calls names. */
-  messageSessionId: string | null;
 }
 
 /** The connection a source of `spec` acts on, as {@link ToolSource.connection} names it. */
@@ -397,7 +395,7 @@ async function callApi(
           authMethod: RUN_LOOP_AUTH_METHOD,
           runId: run.id,
           toolCallId,
-          chatSessionId: run.messageSessionId,
+          chatSessionId: null,
           requestId: null,
           method,
           host: templateHost(args.target),

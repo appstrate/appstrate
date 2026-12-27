@@ -119,6 +119,7 @@ export async function owedOpening(
               })),
             }
           : { reason: PROPOSAL_ACCEPTED_REASON }),
+        ...(cards.length > 0 ? { accepted: true } : {}),
       },
     }).entry as Extract<ReturnType<typeof fitTranscriptEntry>["entry"], { kind: "step" }>,
     toldRunIds: ended.map((run) => run.id),
@@ -138,8 +139,9 @@ async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<Last
   const entryOf = (predicate: ReturnType<typeof sql>) =>
     sql`EXISTS (SELECT 1 FROM transcript_entries e
       WHERE e.run_id = chain.id AND e.org_id = ${orgId} AND ${predicate})`;
-  const reprompted = (reason: string) => sql`(e.kind = 'step' AND e.entry ->> 'type' = 'reprompt'
-    AND e.entry -> 'data' ->> 'reason' = ${reason})`;
+  const reprompted = (said: ReturnType<typeof sql>) =>
+    sql`(e.kind = 'step' AND e.entry ->> 'type' = 'reprompt' AND ${said})`;
+  const reason = sql`e.entry -> 'data' ->> 'reason'`;
   const rows = toRows<{
     choices: RunMessageChoices | null;
     ceiling: RunPlatformCeiling | null;
@@ -158,9 +160,9 @@ async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<Last
       )
       SELECT chain.message_choices AS choices, chain.platform_ceiling AS ceiling,
         ${entryOf(sql`((e.kind = 'message' AND e.entry ->> 'role' = 'user')
-          OR ${reprompted(QUESTION_ANSWERED_REASON)}
-          OR ${reprompted(PROPOSAL_ACCEPTED_REASON)})`)} AS by_person,
-        ${entryOf(reprompted(RUNS_ENDED_REASON))} AS by_platform
+          OR ${reprompted(sql`(${reason} = ${QUESTION_ANSWERED_REASON}
+            OR e.entry -> 'data' ->> 'accepted' = 'true')`)})`)} AS by_person,
+        ${entryOf(reprompted(sql`${reason} = ${RUNS_ENDED_REASON}`))} AS by_platform
       FROM chain ORDER BY chain.position`),
   );
   const person = rows.findIndex((row) => row.by_person);

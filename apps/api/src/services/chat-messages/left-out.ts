@@ -18,7 +18,7 @@ import { LocalServerError } from "../run-loop/tool-sources/local-source.ts";
 /** Why each integration is left out, by its id. */
 export type LeftOutIntegrations = Map<string, string>;
 
-export const LEFT_OUT_HEADING = "## Integrations missing from your list";
+export const LEFT_OUT_HEADING = "## Integrations of your list you do not hold now";
 
 /** Why a message holds no integration, whatever the list. */
 const NONE_HELD = {

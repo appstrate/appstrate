@@ -65,7 +65,7 @@ export interface RunTreeScope {
 
 /** What a loop this process hosts, a run's or a chat message's, holds. */
 interface LoopHoldings extends RunTreeScope {
-  /** Its manifest's `integrations_configuration`; a message has none to give. */
+  /** Its manifest's `integrations_configuration`, whose `scopes` a child takes too; a message gives none. */
   configuration?: Record<string, unknown>;
 }
 

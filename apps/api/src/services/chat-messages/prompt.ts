@@ -7,7 +7,7 @@
  *   skills shown whole. The same bytes from message to message while none of these changes, since
  *   every provider bills again all that follows the first byte it did not read last time.
  * - the platform part ({@link platformPart}), before the person's words: the date, and each section
- *   (their role, the spaces, the catalogue, the integrations missing, the notes in view) when it
+ *   (their role, the spaces, the catalogue, the integrations left out, the notes in view) when it
  *   differs from the one the conversation still holds. It says what is, and names no tool a message
  *   may lack: how to go further is the rules' to say, by the tools held.
  */

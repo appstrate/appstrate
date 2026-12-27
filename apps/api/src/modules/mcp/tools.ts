@@ -965,8 +965,8 @@ function integrationKindRefusal(ctx: McpToolContext): Refusal | undefined {
 }
 
 /**
- * The integration tools section, of the caller's own list or of what it may call directly. In the
- * second case remote catalogs are read from their servers only when `kinds`
+ * The integration tools section: what the caller's person could add to its list, or what it may
+ * call directly. In the second case remote catalogs are read from their servers only when `kinds`
  * lists the kind, from the cache otherwise; across spaces, in those that allow it.
  */
 async function searchIntegrationKind({

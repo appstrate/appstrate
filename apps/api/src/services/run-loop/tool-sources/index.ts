@@ -85,6 +85,8 @@ export interface RunToolHost extends ApiCallRun {
   endUserId: string | null;
   /** `RunSinkContext.ofAssistant`. */
   ofAssistant: boolean;
+  /** The conversation the run answers a message of: it goes without some platform tools. */
+  messageSessionId: string | null;
   runOrigin: "platform" | "remote";
   resolvedIntegrationVersions: Record<string, ResolvedIntegrationVersion> | null;
   /** What the run's Appstrate tools act under; `null`: it has none. */

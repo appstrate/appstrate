@@ -455,9 +455,13 @@ describe("a card accepted that gives the assistant more on an integration", () =
     await nothingOpens();
   });
 
-  it("restarts the count of the messages opened in a row", async () => {
+  it("restarts the count of the messages opened in a row, told with a run's end or alone", async () => {
     const card = await propose([give()]);
     const another = await propose([give({ id: BOOKS })]);
+    const endRun = async () => {
+      await seedLaunchedRun(ctx, id, { status: "success", completedAt: new Date() });
+      await wakeConversation(ref());
+    };
     let previousRunId = await head();
     for (let i = 0; i < MAX_OPENED_IN_A_ROW; i++) {
       const data = { reason: "runs_ended", text: "", runs: [] };
@@ -469,16 +473,22 @@ describe("a card accepted that gives the assistant more on an integration", () =
       previousRunId = message.id;
     }
     const { requests } = script(() => "Vu.");
-    await accept(card);
+    await acceptAndDie(card);
+    await endRun();
     await next(previousRunId);
-    expect(requests).toHaveLength(1);
-    // Those opened on a card count too.
-    const steps = opened(await chat.transcript(id));
-    expect(steps.at(-1)!.data.reason).toBe("proposal_accepted");
-    const before = await head();
+    const both = await head();
+    await endRun();
+    await next(both);
+    const alone = await head();
     await accept(another);
-    await next(before);
-    expect(requests).toHaveLength(2);
+    await next(alone);
+    expect(requests).toHaveLength(3);
+    const steps = opened(await chat.transcript(id));
+    expect(steps.slice(-3).map(({ data }) => data.reason)).toEqual([
+      "runs_ended",
+      "runs_ended",
+      "proposal_accepted",
+    ]);
     await nothingOpens();
   });
 
