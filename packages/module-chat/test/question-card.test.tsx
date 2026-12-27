@@ -146,6 +146,7 @@ const answerSent = (over: Partial<PendingTurn> = {}): PendingTurn => ({
       reply: { answers: [{ choices: ["Word"] }] },
     },
   ],
+  after: "0",
   userEntryId: null,
   ...over,
 });
@@ -529,6 +530,7 @@ describe("the person's own message", () => {
       parts: [{ type: "text", content: "bonjour" }],
       again: true,
       replaces: "trn_1",
+      after: "0",
       userEntryId: null,
       refusal: { status: 409, code: "chat_head_moved" },
     };

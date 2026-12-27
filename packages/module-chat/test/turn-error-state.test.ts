@@ -46,6 +46,7 @@ const failed = (error: unknown) =>
         {
           localId: "l1",
           parts: [{ type: "text", content: "x" }],
+          after: "0",
           userEntryId: null,
           refusal: error,
         },

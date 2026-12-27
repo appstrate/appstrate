@@ -51,6 +51,7 @@ import {
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import { shownRunOf } from "./run-events.ts";
 import { isNoticeTurn, parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
+import { storedEntryOfTurn } from "./turn-retry.ts";
 
 /** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
@@ -114,6 +115,8 @@ export interface PendingTurn {
   again?: true;
   /** The message as the composer sent it: an edit the server refused is taken up from it. */
   append?: AppendMessage;
+  /** The last entry held when it first went out, "0" for none: a stored copy of it comes after. */
+  after: string;
   /** The stored user entry, once the send was accepted. */
   userEntryId: string | null;
   /** The send was refused: the error it was refused with. */
@@ -149,6 +152,18 @@ export function headTurnOf(entries: readonly PublicTranscriptEntry[]): string | 
 export function isStored(turn: PendingTurn, entries: readonly PublicTranscriptEntry[]): boolean {
   return turn.userEntryId !== null && entries.some((entry) => entry.id === turn.userEntryId);
 }
+
+/** The transcript brought `turn`, a message on its way, before the answer to its send that says so. */
+const cameFirst = (
+  { after, userEntryId, parts }: PendingTurn,
+  entries: readonly PublicTranscriptEntry[],
+) =>
+  userEntryId === null &&
+  storedEntryOfTurn(
+    entries.filter(({ id }) => Number(id) > Number(after)),
+    parts,
+    new Set(),
+  ) !== null;
 
 /** The question `entries`, of one message, end on: one refused in the same message was never asked. */
 function askedCall(
@@ -381,6 +396,7 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
     }
     // The path already moved: the transcript brings what this one sent.
     if (turn.replaces && cut === -1) continue;
+    if (!refused && cameFirst(turn, entries)) continue;
     // What is sent answers: a card's question, or a plain message the one the assistant waits on.
     const given = answerIn(turn.parts);
     const answers = given?.runId ?? (refused ? undefined : openQuestion(messages)?.turnId);

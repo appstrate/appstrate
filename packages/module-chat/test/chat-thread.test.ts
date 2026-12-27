@@ -110,18 +110,31 @@ describe("createChatThread", () => {
   });
 
   it("shows a sent message until its stored entry arrives, then the entry alone", () => {
-    const pending = [
-      { localId: "local_1", parts: [{ type: "text" as const, content: "x" }], userEntryId: "7" },
-    ];
-    expect(threadOf([], { pending }).map(({ id }) => id)).toEqual(["local_1"]);
-    expect(threadOf([userEntry("7", "x")], { pending }).map(({ id }) => id)).toEqual(["7"]);
+    const sent = { localId: "local_1", parts: [{ type: "text" as const, content: "x" }] };
+    const held = [userEntry("5", "x"), turnEndEntry("6")];
+    const shown = (userEntryId: string | null, entries: typeof held) =>
+      threadOf([...held, ...entries], { pending: [{ ...sent, after: "6", userEntryId }] })
+        .filter(({ role }) => role === "user")
+        .map(({ id }) => id);
+    expect(shown("7", [])).toEqual(["5", "local_1"]);
+    expect(shown("7", [userEntry("7", "x")])).toEqual(["5", "7"]);
+    // The entry comes before the answer to the send, or another one does.
+    expect(shown(null, [])).toEqual(["5", "local_1"]);
+    expect(shown(null, [userEntry("7", "x")])).toEqual(["5", "7"]);
+    expect(shown(null, [userEntry("7", "y")])).toEqual(["5", "7", "local_1"]);
   });
 
   it("answers a refused send with a reply that carries its refusal and runs no more", () => {
     const refusal = { status: 429, code: "rate_limited" };
     const messages = threadOf([], {
       pending: [
-        { localId: "l1", parts: [{ type: "text", content: "x" }], userEntryId: null, refusal },
+        {
+          localId: "l1",
+          parts: [{ type: "text", content: "x" }],
+          after: "0",
+          userEntryId: null,
+          refusal,
+        },
       ],
       running: true,
     });
@@ -139,6 +152,7 @@ describe("createChatThread", () => {
         {
           localId: "l1",
           parts: [{ type: "text", content: "x" }],
+          after: "0",
           userEntryId: null,
           refusal: { status: 429 },
         },
@@ -349,6 +363,7 @@ describe("a question asked by a run that is no message", () => {
         reply: outcome,
       },
     ],
+    after: "0",
     userEntryId: null,
   };
   const questions = (messages: readonly ChatThreadMessage[]) =>
@@ -476,7 +491,7 @@ describe("a question of an agent the assistant launched", () => {
     const parts = [{ ...part, runId: "run_1" }];
     const messages = threadOf([...asking(), ...replying("run_1")]);
     const sending = threadOf(asking(), {
-      pending: [{ localId: "l1", parts, userEntryId: null }],
+      pending: [{ localId: "l1", parts, after: "0", userEntryId: null }],
       running: true,
     });
     for (const shown of [sending, messages]) {

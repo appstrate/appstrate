@@ -87,8 +87,6 @@ const IN_FLIGHT_WAIT_MS = 1_000;
 /** What was sent from this page, with what sends it again. */
 interface SentTurn extends PendingTurn {
   content: TurnContent;
-  /** The last entry held when it first went out, "0" for none: a stored copy of it comes after. */
-  after: string;
   /** The transcript held it: gone from another path since, it is not shown for want of its entry. */
   seen?: true;
 }
