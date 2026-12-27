@@ -2,15 +2,16 @@
 
 /**
  * The reader's own assistant, from the browser: its page, what a conversation shows of its memory
- * and of a change it proposes, and the conversation that continues a run it made alone. Its states
- * are covered by `assistant-page.test.tsx` and `proposal-card.test.tsx`.
+ * and of a change it proposes, an integration it proposed and then uses, and the conversation that
+ * continues a run it made alone. Its states are covered by `assistant-page.test.tsx` and
+ * `proposal-card.test.tsx`.
  */
 
 import type { Page } from "@playwright/test";
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, runRest } from "../../helpers/addresses.ts";
 import { memoryRow, stubAssistant } from "../../helpers/assistant.ts";
-import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { offeredTool, pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
 import {
   assistantText,
   mockTranscript,
@@ -19,6 +20,7 @@ import {
   turnEnd,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
+import { withRemoteIntegration } from "../../helpers/remote-integration.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
 
 const NOTED = "C'est noté.";
@@ -146,6 +148,8 @@ test("the page waits in the shape it then takes", async ({ authedPage: page, bro
   const waiting = await height();
   answer();
   await expect(page.getByText("Travaille le lundi.").first()).toBeVisible();
+  await expect(page.getByText("Aucune intégration")).toBeVisible();
+  await expect(page.getByText("Aucune planification")).toBeVisible();
   // A row more or less, a hint over one more line.
   await expect.poll(async () => Math.abs((await height()) - waiting)).toBeLessThan(200);
 });
@@ -249,6 +253,86 @@ test("a conversation offers to delete a memory just written and to apply a propo
   await expect(card.getByRole("status")).toBeFocused();
 
   expect(writes).toEqual(["DELETE /memories/1", "POST /proposals/prp_1/accept"]);
+});
+
+test("an integration added from its card is on My assistant, and the next message calls its tool", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  test.slow();
+  const { orgId, orgSlug } = browserCtx.org;
+  const integration = `@${orgSlug}/agenda`;
+  const ASK = "Qu'ai-je demain ?";
+  const AGAIN = "C'est accepté, regarde.";
+  const PROPOSED = "Je regarderai dès que vous aurez accepté.";
+  const ANSWER = "Un rendez-vous à 9 h.";
+  let calls = 0;
+  const reply: Parameters<typeof withLocalChatModel>[1]["reply"] = (body) => {
+    const messages = JSON.stringify(body.messages);
+    if (messages.includes(AGAIN)) {
+      const step = toolStep(body, "list_events");
+      return step ?? (messages.includes("Dentiste") ? ANSWER : "Missing tool result");
+    }
+    if (offeredTool(body, "list_events")) return "Tool offered before the card";
+    const proposal = {
+      changes: [
+        {
+          kind: "integration",
+          action: "set",
+          id: integration,
+          tools: ["list_events"],
+          // The server has not been listed yet: nothing says that the tool only reads.
+          access: "write",
+        },
+      ],
+      reason: "Pour lire votre agenda.",
+    };
+    return toolStep(body, "propose_settings", proposal) ?? PROPOSED;
+  };
+  const agenda = {
+    name: integration,
+    display_name: "Agenda",
+    description: "Lists the day's events",
+    tools: [
+      {
+        descriptor: { name: "list_events", inputSchema: { type: "object" as const } },
+        handler: async () => {
+          calls++;
+          return { content: [{ type: "text" as const, text: "9:00 Dentiste" }] };
+        },
+      },
+    ],
+  };
+  await withRemoteIntegration(apiClient, orgId, agenda, () =>
+    withLocalChatModel(
+      apiClient,
+      { modelId: "local-agenda", input: ["text"], reply },
+      async ({ modelId }) => {
+        const send = async (text: string) => {
+          await page.getByRole("textbox", { name: "Message Appstrate…", exact: true }).fill(text);
+          await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+        };
+        await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
+        await pickModel(page, modelId);
+        await send(ASK);
+        const card = page.getByTestId("proposal-card");
+        await expect(card.getByText("Ajouter l’intégration « Agenda »")).toBeVisible();
+        await expect(page.getByText(PROPOSED, { exact: true })).toBeVisible();
+        await card.getByRole("button", { name: "Appliquer", exact: true }).click();
+        await expect(card.getByText("Appliquée", { exact: true })).toBeVisible();
+        const conversation = page.url();
+
+        await page.goto(assistantPage(browserCtx.org));
+        await expect(page.getByRole("link", { name: "Agenda" })).toBeVisible();
+
+        await page.goto(conversation);
+        await send(AGAIN);
+        await expect(page.getByText(ANSWER, { exact: true })).toBeVisible();
+        expect(calls).toBe(1);
+      },
+    ),
+  );
 });
 
 test("a model is picked for one conversation, not for the others", async ({

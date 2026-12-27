@@ -2,8 +2,7 @@
 
 /**
  * A local MCP server the instance reaches over loopback and, for the chat specs, that server
- * published as an integration of the org, whose tools the chat finds with `search` and calls with
- * `call_integration_tool`.
+ * published as an integration, whose tools a message calls once it is on the assistant's list.
  */
 
 import { createServer } from "node:http";
@@ -14,7 +13,6 @@ import {
   type McpHandler,
 } from "@appstrate/mcp-transport/testing";
 import type { ApiClient } from "./api-client.ts";
-import type { CompletionAnswer } from "./completion-stream.ts";
 
 type RemoteTools = NonNullable<LegacyServerOptions["tools"]>;
 
@@ -51,22 +49,35 @@ export async function withMcpServer<T>(
   }
 }
 
-/** Runs `run` with the integration `name` published; its server is closed afterwards. */
+interface RemoteIntegration {
+  name: string;
+  display_name: string;
+  description: string;
+  tools: RemoteTools;
+}
+
+/**
+ * Runs `run` with the integration published in the personal space of the signed-in person, where
+ * their assistant lives; its server is closed afterwards.
+ */
 export async function withRemoteIntegration<T>(
-  apiClient: Pick<ApiClient, "post">,
-  options: { name: string; display_name: string; description: string; tools: RemoteTools },
-  run: () => Promise<T>,
+  apiClient: ApiClient,
+  orgId: string,
+  { tools, ...identity }: RemoteIntegration,
+  run: (assistant: { id: string; client: ApiClient }) => Promise<T>,
 ): Promise<T> {
-  return withMcpServer(legacyMcpHandler({ tools: options.tools }), async (url) => {
-    const names = options.tools.map((tool) => tool.descriptor.name);
-    const created = await apiClient.post("/packages/integrations", {
+  return withMcpServer(legacyMcpHandler({ tools }), async (url) => {
+    const opened = await apiClient.post(`/orgs/${orgId}/assistant`);
+    expect(opened.ok(), await opened.text()).toBe(true);
+    const { id, spaceId } = (await opened.json()) as { id: string; spaceId: string };
+    const client = apiClient.withSpace(spaceId);
+    const names = tools.map((tool) => tool.descriptor.name);
+    const created = await client.post("/packages/integrations", {
       manifest: {
         schema_version: "0.3",
         type: "integration",
-        name: options.name,
         version: "1.0.0",
-        display_name: options.display_name,
-        description: options.description,
+        ...identity,
         source: {
           kind: "remote",
           remote: { url, transport: "streamable-http" },
@@ -76,36 +87,26 @@ export async function withRemoteIntegration<T>(
       },
     });
     expect(created.ok(), await created.text()).toBe(true);
-    return run();
+    return run({ id, client });
   });
 }
 
-/**
- * The scripted model's step toward one call of `tool` of `integration` in `spaceId`: the search
- * that lists it, then the call, from the tool `results` the turn holds so far. `undefined` once
- * the call has answered.
- */
-export function remoteToolStep(
-  results: Array<{ content: unknown }>,
-  call: { integration: string; tool: string; spaceId: string },
-): CompletionAnswer | undefined {
-  if (!results.length) {
-    return {
-      name: "search",
-      arguments: {
-        kinds: ["integration_tool"],
-        integration: call.integration,
-        space_id: call.spaceId,
-      },
+/** {@link withRemoteIntegration}, the integration being on the assistant's list, with its default tools. */
+export async function withAssistantIntegration<T>(
+  apiClient: ApiClient,
+  orgId: string,
+  integration: RemoteIntegration,
+  run: () => Promise<T>,
+): Promise<T> {
+  return withRemoteIntegration(apiClient, orgId, integration, async ({ id, client }) => {
+    const path = `/packages/agents/${id}`;
+    const read = await client.get(path);
+    const { manifest } = (await read.json()) as {
+      manifest: { dependencies: { integrations: Record<string, string> } };
     };
-  }
-  if (results.length > 1) return undefined;
-  const listed = JSON.stringify(results[0]?.content).match(
-    new RegExp(`[a-z0-9_]+__${call.tool}`),
-  )?.[0];
-  if (!listed) return "Missing remote tool";
-  return {
-    name: "call_integration_tool",
-    arguments: { tool: listed, space_id: call.spaceId, arguments: {} },
-  };
+    manifest.dependencies.integrations[integration.name] = "^1.0.0";
+    const listed = await client.patch(path, { manifest }, { "If-Match": read.headers()["etag"]! });
+    expect(listed.ok(), await listed.text()).toBe(true);
+    return run();
+  });
 }
