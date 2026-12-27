@@ -121,6 +121,10 @@ export function retryLaunch<L extends Pick<RunLaunch, "connectionOverrides">>(
   return { ...launch, connectionOverrides: Object.keys(picks).length > 0 ? picks : undefined };
 }
 
+/** Whether `run` answered a question: launched again, it gives the same answer, never another. */
+export const gaveAnswer = (run: Pick<EnrichedRun, "previous_run">): boolean =>
+  run.previous_run?.status === "input_required";
+
 /**
  * « Relancer »: the definition `run` executed, as far as this caller may replay it, after the run it
  * continued. `input`: what the reader reviewed; `null` when they may not, and the server replays the

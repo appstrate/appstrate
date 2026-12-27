@@ -95,6 +95,7 @@ describe("runAncestors", () => {
   const named = (id: string): RelatedRun => ({
     id,
     runNumber: 1,
+    status: "success",
     spaceId: "spc_a",
     packageId: `@acme/${id}`,
     agent_name: id,

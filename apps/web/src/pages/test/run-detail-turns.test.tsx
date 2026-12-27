@@ -258,6 +258,27 @@ describe("« Relancer » on a run that continues another", () => {
     ]);
   });
 
+  it("gives the same answer again when it answered a question, whatever its reader may do", async () => {
+    const previous = { id: "run_1", status: "input_required" } as const;
+    const sent: unknown[] = [];
+    const mounted = await page(run({ ...TURN, ...continuing(previous) }), {
+      post: (_path, { body }) => {
+        sent.push(body);
+        return new Promise(() => {});
+      },
+    });
+    await mounted.press("Relancer");
+    expect(sent).toEqual([{ rerun_from: "run_2" }]);
+    // One that asked nothing, or whose question was abandoned, has an input to review.
+    for (const status of ["success", "cancelled"] as const) {
+      const ordinary = await page(run({ ...TURN, ...continuing({ ...previous, status }) }), {
+        post: (_path, { body }) => void sent.push(body),
+      });
+      await ordinary.press("Relancer");
+    }
+    expect(sent).toHaveLength(1);
+  });
+
   it("is refused before the press once that run was deleted, and says why", async () => {
     const mounted = await page(run({ conversation_id: "run_1" }));
     expect(rerun(mounted).hasAttribute("disabled")).toBe(true);

@@ -242,6 +242,7 @@ export interface RunWireDto {
 export interface RelatedRun {
   id: string;
   runNumber: number | null;
+  status: _RunStatus;
   spaceId: string;
   packageId: string | null;
   agent_name: string | null;

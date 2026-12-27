@@ -23,6 +23,7 @@ export async function readRelatedRuns(
     .select({
       id: runs.id,
       runNumber: runs.runNumber,
+      status: runs.status,
       spaceId: runs.spaceId,
       packageId: runs.packageId,
       agent_name: runs.agentName,
