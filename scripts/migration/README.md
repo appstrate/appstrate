@@ -27,6 +27,7 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0076`](#0076-a-personal-space-for-every-member)                    | A personal space for every member            | Release after `beta.77`, after migrations | Yes               |
 | [`0077`](#0077-run_and_wait-calls-renamed-start_run)                 | `run_and_wait` calls renamed `start_run`     | Release after `beta.77`, app serving      | No                |
 | [`0078`](#0078-chat-messages-as-runs)                                | Every chat message becomes a run             | Release after `beta.77`, after `0076`     | Yes               |
+| [`0079`](#0079-the-direct-call-out-of-agent-drafts)                  | Drafts lose `call_integration_tool`          | Release after `beta.77`, after `0078`     | Yes               |
 
 ## The upgrade floor
 
@@ -126,7 +127,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
    stored as `pending`.
 3. With the app still stopped, run [`0076`](#0076-a-personal-space-for-every-member), then
    [`0078`](#0078-chat-messages-as-runs), each dry run then `--apply`. The release refuses to boot,
-   naming the script, while either has work left.
+   naming the script, while either has work left. An instance that ran a build of `main` since
+   `v1.0.0-beta.77` runs [`0079`](#0079-the-direct-call-out-of-agent-drafts) next; elsewhere it has
+   nothing to do.
 4. Start the release. From here on, going back to `v1.0.0-beta.77` means restoring the dump of step 1:
    no older release reads a conversation `0078` converted, or that a new message was added to.
 5. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
@@ -873,6 +876,25 @@ on PostgreSQL 17 on a laptop, under 270 MB of memory. A conversation of 100,000 
 would answer with no memory of it. Restore the dump taken before the migrations, which loses what was
 written since.
 
+## `0079`: the direct call out of agent drafts
+
+**Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after `0078`: the release
+refuses to boot while a draft names the tool (the `0079` entry of `PENDING_DATA_SCRIPTS`). An instance
+that goes from one release to the next has nothing pending: no release offered an agent that tool.**
+Staging applies it unattended.
+
+An agent uses an integration through its own list, so `@appstrate/platform` offers it no
+`call_integration_tool`. The script takes that name out of every agent draft that selects it, a
+personal assistant's included. A draft that selected nothing else of `@appstrate/platform` no longer
+declares it. Published versions keep the name, and their runs go without the tool.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0079-direct-call-out-of-drafts.ts [--apply]`;
+under PGlite, the database named (`lib/database-target.ts`). The dry run lists the drafts, each with
+its organization. `--apply` runs in one transaction, prints `0079: APPLIED — committed.` and exits 1
+while a draft is left; run again, it writes nothing.
+
+Rollback: select the tool again in the agent's editor, on a build that offers it.
+
 ## Drizzle `0132` to `0134` (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
@@ -1012,3 +1034,4 @@ rows.
 | 0076 | not yet             | a personal space for every member; boot guard ([section](#0076-a-personal-space-for-every-member))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0077 | not yet             | stored `run_and_wait` calls renamed `start_run`; display only ([section](#0077-run_and_wait-calls-renamed-start_run))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0079 | not yet             | `call_integration_tool` taken out of agent drafts; boot guard ([section](#0079-the-direct-call-out-of-agent-drafts))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |

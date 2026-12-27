@@ -39,9 +39,10 @@ import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
-import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import type { NoMessageReason, RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { appendNotices, lockIdle, type ConversationRef } from "./conversation.ts";
 import { endsTold } from "./ended-runs.ts";
+import { owedCards } from "./owed-cards.ts";
 import { entryOnPath, headOf, onPath, pathTo } from "./path.ts";
 import { awaitsAnswer } from "./question.ts";
 
@@ -54,7 +55,10 @@ export interface OwedRun {
   status: string;
 }
 
-/** How long an end waits for a message before its notice: past the longest one can hold it. */
+/**
+ * How long an end, or an accepted card, waits for a message before its notice: past the longest one
+ * can hold it.
+ */
 export const MESSAGE_WAIT_MS = 3 * (CHAT_TURN_DEADLINE_MS + 60_000);
 
 const OWED_RUNS_PER_LOOK = 50;
@@ -330,7 +334,7 @@ export async function runNotices(
   orgId: string,
   ended: readonly OwedRun[],
   client: Reader,
-  reason?: RunNotice["reason"],
+  why: NoMessageReason = {},
 ): Promise<RunNotice[]> {
   if (ended.length === 0) return [];
   const published = await client
@@ -355,19 +359,19 @@ export async function runNotices(
     files: published
       .filter((file) => file.runId === run.id)
       .map(({ id, name, size }) => ({ id, name, size })),
-    ...(reason ? { reason } : {}),
+    ...why,
   }));
 }
 
 /**
- * Post the notices of the runs a conversation is owed, with why no message could be opened on them,
- * unless a message holds it or it waits for an answer. Behind the lock of its row, which a starting
- * message's claim contends on: nobody else tells what is read as owed before this commits. Returns
- * how many.
+ * Post the notices of the runs a conversation is owed, and one for its accepted cards, with why no
+ * message could be opened on them, unless a message holds it or it waits for an answer. Behind the
+ * lock of its row, which a starting message's claim contends on: nobody else tells what is read as
+ * owed before this commits. Returns how many.
  */
 export async function postOwedNotices(
   conversation: ConversationRef,
-  { endedBefore, reason }: { endedBefore?: Date; reason?: RunNotice["reason"] } = {},
+  { endedBefore, ...why }: { endedBefore?: Date } & NoMessageReason = {},
 ): Promise<number> {
   const { orgId, sessionId } = conversation;
   const posted = await db.transaction(async (tx) => {
@@ -375,9 +379,16 @@ export async function postOwedNotices(
     if (!locked?.idle) return null;
     const { headRunId, userId } = locked;
     const owed = await owedRuns(conversation, endedBefore, tx);
-    if (owed.length === 0 || (await awaitsAnswer(orgId, headRunId, tx))) return null;
-    await appendNotices(tx, conversation, headRunId, await runNotices(orgId, owed, tx, reason));
-    return { count: owed.length, userId };
+    const cards = await owedCards(conversation, endedBefore, tx);
+    if (owed.length + cards.length === 0 || (await awaitsAnswer(orgId, headRunId, tx))) return null;
+    await appendNotices(
+      tx,
+      conversation,
+      headRunId,
+      await runNotices(orgId, owed, tx, why),
+      cards.length > 0 ? { proposal_ids: cards, ...why } : undefined,
+    );
+    return { count: owed.length + Math.min(cards.length, 1), userId };
   });
   if (!posted) return 0;
   notifySessionUpdate(sessionId, orgId, posted.userId);

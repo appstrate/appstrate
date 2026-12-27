@@ -92,7 +92,7 @@ import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
 import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.4.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json";
 
 getTestApp();
 
@@ -160,6 +160,8 @@ describe("run trees", () => {
     launchedAt: Date.now(),
     deadlineAt: Date.now() + 600_000,
     payerUserId: null,
+    integrationVersions: {},
+    connections: null,
     skills: new Set(),
     agentSkills: new Map(),
     tools: new Map(),
@@ -187,9 +189,14 @@ describe("run trees", () => {
     };
     const children = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat, options);
     watches.set(parent.id, children);
-    releases.push(holdRunTreeScope(parent.id, hostedScope({ seat, children, ...scope })), () =>
-      children.close(),
-    );
+    const held = hostedScope({
+      seat,
+      children,
+      integrationVersions: overrides.resolvedIntegrationVersions ?? {},
+      connections: overrides.resolvedConnections ?? null,
+      ...scope,
+    });
+    releases.push(holdRunTreeScope(parent.id, held), () => children.close());
     return parent;
   }
 
@@ -2483,16 +2490,20 @@ describe("an inline child's `api_call` limit", () => {
   ) {
     const agentId = `@${ctx.org.slug}/reader`;
     await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
+    const held = {
+      integrationVersions: { [CRM]: { version: "1.0.0", source: "version" as const } },
+      connections: {
+        [CRM]: [{ connectionId, source: "run_override" as const, label: "CRM", accountId: "a" }],
+      },
+    };
     const parent = await seedRun({
       packageId: agentId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "running",
-      resolvedIntegrationVersions: { [CRM]: { version: "1.0.0", source: "version" } },
-      resolvedConnections: {
-        [CRM]: [{ connectionId, source: "run_override", label: "CRM", accountId: "a" }],
-      },
+      resolvedIntegrationVersions: held.integrationVersions,
+      resolvedConnections: held.connections,
     });
     parentId = parent.id;
     const apiCall = { toolName: "api_call", apiAccess };
@@ -2500,6 +2511,7 @@ describe("an inline child's `api_call` limit", () => {
       { integrationId: CRM, toolAllowlist: ["api_call"], apiCalls: [apiCall] },
     ] as unknown as IntegrationSpawnSpec[];
     release = holdRunTreeScope(parentId, {
+      ...held,
       launchedAt: Date.now(),
       deadlineAt: Date.now() + 600_000,
       payerUserId: null,

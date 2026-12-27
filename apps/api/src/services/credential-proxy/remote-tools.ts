@@ -43,6 +43,7 @@ import { trackAudit } from "../audit.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
 import {
   assertIntegrationActive,
+  assertPlacedInOwnSpace,
   selectConnection,
   type ConnectionSelection,
   type ProxyReach,
@@ -152,7 +153,11 @@ export interface RemoteToolsCaller {
   connectOffers: ConnectOfferPolicy | null;
 }
 
-type RemoteToolsInput = RemoteToolsCaller & { integrationId: string };
+type RemoteToolsInput = Omit<RemoteToolsCaller, "caller"> & {
+  integrationId: string;
+  /** A run that acts for itself answers no request. */
+  caller: Omit<ProxyCaller, "requestId"> & { requestId: string | null };
+};
 
 export function streamableRemote(integrationId: string, manifest: IntegrationManifest) {
   const source = manifest.source;
@@ -344,6 +349,8 @@ export async function withMcpSession<T>(
     timeoutMs: number;
     signal: AbortSignal | null;
     version?: ResolvedIntegrationVersion;
+    /** `ProxyCallPath.beforeActivation` */
+    beforeActivation?: boolean;
   },
   url: string,
   use: (client: AppstrateMcpClient, signal: AbortSignal) => Promise<T>,
@@ -362,13 +369,20 @@ export async function withMcpSession<T>(
       ? directMcpOperation({
           ...base,
           // The activation check `proxyCall` makes on each exchange: switched off since, nothing is sent.
-          beforeExchange: () => assertIntegrationActive(input.integrationId, input.scope.spaceId),
+          beforeExchange: () =>
+            input.beforeActivation
+              ? assertPlacedInOwnSpace(input.integrationId, {
+                  spaceId: input.scope.spaceId,
+                  actor: input.actor,
+                })
+              : assertIntegrationActive(input.integrationId, input.scope.spaceId),
         })
       : proxiedMcpOperation({
           ...base,
           connectionId: input.connectionId,
           reach: input.reach,
           ...(input.version ? { version: input.version } : {}),
+          beforeActivation: input.beforeActivation,
         });
   let client: AppstrateMcpClient | undefined;
   try {
@@ -537,6 +551,8 @@ export async function listRemoteTools(
     resolved?: ResolvedRemote;
     /** `IntegrationRequirement.serverRead` */
     serverRead?: boolean;
+    /** `ProxyCallPath.beforeActivation` */
+    beforeActivation?: boolean;
   },
 ): Promise<RemoteToolCatalog> {
   const manifest = streamableRemote(input.integrationId, input.manifest);
@@ -769,6 +785,7 @@ export async function callRemoteTool(
         failed: "did not answer the tool call",
         tooLarge: "the tool ran, but its result is too large to relay; ask it for less",
         toolCall: calling,
+        signal: input.signal,
         ...(receivedStatus !== undefined ? { receivedStatus } : {}),
       }),
   ).catch(async (err: unknown) => {

@@ -29,6 +29,7 @@ import { Waiting } from "../loading-skeletons";
 import { TableRowActions } from "../table-row-actions";
 import { useOrgPinEditor, useSpacePinEditor } from "../integration-detail/use-pin-editor";
 import { InheritedBadge } from "../integration-detail/inherited-badge";
+import { RequiredBadge } from "../integration-detail/required-badge";
 import { isInherited, pinRowActions } from "./pin-row-actions";
 import {
   OrganizationPinNote,
@@ -36,9 +37,9 @@ import {
   OrganizationPinSummary,
 } from "./organization-pin";
 import { usePackageList } from "../../hooks/use-packages";
+import { IntegrationStatusBadge } from "../integration-connect/integration-status-badge";
 import { IntegrationConnectionPicker } from "../integration-connect/integration-connection-picker";
 import {
-  connectionStatus,
   describeResolution,
   requiredNoneLabel,
   unboundLabel,
@@ -583,7 +584,6 @@ function IntegrationIdentity({
   /** Absent across spaces: the access methods are read from the working space. */
   state?: DetailState;
 }) {
-  const { t } = useTranslation("agents");
   return (
     <div className="min-w-0 flex-1">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -594,15 +594,7 @@ function IntegrationIdentity({
             {displayName}
           </span>
         </span>
-        {required && (
-          <Badge
-            variant="secondary"
-            className="shrink-0 text-[0.6rem]"
-            data-testid={`integration-required-${packageId}`}
-          >
-            {t("detail.integrationRequiredBadge")}
-          </Badge>
-        )}
+        {required && <RequiredBadge testId={`integration-required-${packageId}`} />}
         {apiAccess && <ApiAccessBadge packageId={packageId} access={apiAccess} />}
       </div>
       <div className="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 text-xs">
@@ -679,10 +671,6 @@ function IntegrationAccessCell({ state }: { state: DetailState }) {
   );
 }
 
-/**
- * Ready, to configure (the run is refused), or unbound (the run starts without it,
- * the picker's note says why).
- */
 function IntegrationStatusCell({
   packageId,
   spaceActive,
@@ -692,24 +680,6 @@ function IntegrationStatusCell({
   spaceActive: boolean;
   agentPackageId: string;
 }) {
-  const { t } = useTranslation("agents");
   const { data: entry, isLoading } = useIntegrationReadinessEntry(packageId, agentPackageId);
-  if (!spaceActive) {
-    return <Badge variant="pending">{t("detail.connectionsTable.inactive")}</Badge>;
-  }
-  if (isLoading) {
-    return <Badge variant="pending">{t("detail.connectionsTable.checking")}</Badge>;
-  }
-  // Settled without a verdict (a failed read, or none for this integration): no status to give,
-  // and "checking" would never end.
-  if (!entry) return <span className="text-muted-foreground text-xs">—</span>;
-  const status = connectionStatus(entry);
-  if (status === "ready") {
-    return <Badge variant="success">{t("detail.connectionsTable.ready")}</Badge>;
-  }
-  return status === "required" ? (
-    <Badge variant="warning">{t("detail.connectionsTable.required")}</Badge>
-  ) : (
-    <Badge variant="secondary">{t("detail.connectionsTable.unbound")}</Badge>
-  );
+  return <IntegrationStatusBadge active={spaceActive} loading={isLoading} entry={entry} />;
 }

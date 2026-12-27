@@ -21,6 +21,7 @@ import {
 } from "@appstrate/shared-types/chat/conversation-spaces";
 import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import { ianaTimeZone } from "../../lib/time-zone.ts";
+import { connectOfferPolicyFromRequest } from "../../lib/connect-offer-policy.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { trackAudit } from "../audit.ts";
 import { authorOfRequest } from "./author.ts";
@@ -74,6 +75,10 @@ export async function sendMessage(
       ...(body.generation !== undefined ? { generation: body.generation } : {}),
     },
     requestId: c.get("requestId"),
+    connectOffers: connectOfferPolicyFromRequest(
+      c,
+      new Set(reachable.find((space) => space.personal)?.permissions),
+    ),
     opening: {
       message: body.message,
       answer: body.answer,

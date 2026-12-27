@@ -91,10 +91,9 @@ export function createLargeResultStore(options: {
 const MIB = 1024 * 1024;
 
 /**
- * What each surface keeps: `run`, one run, and all of them; `chat`, one turn, and every turn. A
- * result of Appstrate's own tools is 2 MiB at most for either (`LOOP_RESULT_MAX_BYTES`): 32 of
- * them for a run, eight for a turn. Past its own bound an owner loses its oldest links, and a
- * result over it, or over its surface's, is cut.
+ * What each surface keeps: `run`, one run, and all of them; `chat`, one turn, and every turn. Past
+ * its own bound an owner loses its oldest links, and a result over it, or over its surface's, is
+ * cut.
  */
 const shares: Record<LargeResultOwner["kind"], LargeResultStore> = {
   run: createLargeResultStore({ maxBytesPerOwner: 64 * MIB, maxTotalBytes: 512 * MIB }),

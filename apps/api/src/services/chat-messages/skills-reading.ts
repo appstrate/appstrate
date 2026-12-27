@@ -26,14 +26,11 @@ import type { ContextSpace } from "./space-acts.ts";
 import { readSpaceDetails, type DetailSpace, type SpaceDetail } from "./space-details.ts";
 
 // How to load a listed skill, told once, ahead of the listing it applies to. A skill is listed only
-// when the turn `readsSkills`, which implies the transport, so `read_resource` and `read` are
-// both declared.
+// when the turn `readsSkills`, which implies the transport, so `read_resource` is declared.
 const SKILLS_LISTED_LEAD =
-  "Each skill is listed once, by the path of its `SKILL.md`, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource` or `read`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf/SKILL.md` is `@acme/pdf`. A load serves the rest of the conversation; only the user pins a skill, in the skills panel of the composer, to have it shown on every message.";
-const SKILLS_SHORTENED_NOTE =
-  'Descriptions are shortened for room: `search` with `kinds: ["skill"]` gives them whole.';
-const SKILLS_UNDESCRIBED_NOTE =
-  'Descriptions are left out for room: `search` with `kinds: ["skill"]` gives them whole.';
+  "Each skill is listed once, by the path of its `SKILL.md`, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf/SKILL.md` is `@acme/pdf`. A load serves the rest of the conversation; only the user pins a skill, in the skills panel of the composer, to have it shown on every message.";
+const SKILLS_SHORTENED_NOTE = "Descriptions are shortened for room.";
+const SKILLS_UNDESCRIBED_NOTE = "Descriptions are left out for room.";
 /** A skill of the catalogue: an entry of `skills/list`, loaded by its `uri`. */
 export interface CatalogueSkill {
   packageId: string;

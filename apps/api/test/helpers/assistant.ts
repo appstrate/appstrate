@@ -4,6 +4,12 @@
 
 import { eq } from "drizzle-orm";
 import {
+  parseManifestIntegrations,
+  writeManifestIntegrations,
+  type ManifestIntegrationEntry,
+} from "@appstrate/core/dependencies";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import {
   integrationPins,
   orgPackageSettings,
   packagePersistence,
@@ -117,6 +123,41 @@ export async function changeAssistant(
     body: JSON.stringify(change),
   });
   if (!response.ok) throw new Error(await response.text());
+}
+
+/** Ticks and unticks the platform's tools of the assistant of `ctx`'s user: `change` makes the list. */
+export async function changePlatformTools(
+  ctx: TestContext,
+  change: (tools: string[]) => string[],
+): Promise<Assistant> {
+  const assistant = await assistantOf(ctx);
+  const ofAssistant = eq(packages.id, assistant.packageId);
+  const [row] = await db.select().from(packages).where(ofAssistant);
+  const manifest = structuredClone(row!.draftManifest) as {
+    integrations_configuration: Record<string, { tools: string[] }>;
+  };
+  const platform = manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!;
+  platform.tools = change(platform.tools);
+  await db.update(packages).set({ draftManifest: manifest }).where(ofAssistant);
+  return assistant;
+}
+
+/** Puts the integration `id` on the list of the assistant of `ctx`'s user, as its page does. */
+export async function giveIntegration(
+  ctx: TestContext,
+  id: string,
+  { version = "^1.0.0", ...entry }: Partial<Omit<ManifestIntegrationEntry, "id">> = {},
+): Promise<void> {
+  const { packageId } = await assistantOf(ctx);
+  const ofAssistant = eq(packages.id, packageId);
+  const [row] = await db.select().from(packages).where(ofAssistant);
+  const draftManifest = structuredClone(row!.draftManifest) as Record<string, unknown>;
+  const others = parseManifestIntegrations(draftManifest).filter((other) => other.id !== id);
+  writeManifestIntegrations(draftManifest, [...others, { id, version, ...entry }]);
+  await db
+    .update(packages)
+    .set({ draftManifest, lockVersion: row!.lockVersion! + 1 })
+    .where(ofAssistant);
 }
 
 /** A skill written by `ctx`'s user in `spaceId`, created in version 1.0.0; its package id. */

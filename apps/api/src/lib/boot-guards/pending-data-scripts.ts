@@ -169,6 +169,23 @@ export const CONVERSION_AWAITED: SQL = sql`(sp.created_at <= s.updated_at
   OR NOT EXISTS (SELECT 1 FROM runs WHERE message_session_id IS NOT NULL))`;
 
 /**
+ * What `scripts/migration/0079-direct-call-out-of-drafts.ts` takes out and selects, which it
+ * imports: the `0079` entry counts exactly the drafts the script rewrites. Deleted with that entry.
+ */
+export const DIRECT_CALL_SELECTION = {
+  integration: "@appstrate/platform",
+  tool: "call_integration_tool",
+  /**
+   * Over `packages p`: an agent's draft that selects the tool. An inline run's shadow
+   * (`ephemeral`) is no draft anyone edits. `@>` between arrays: a selection that is no list
+   * (`"*"`) never matches.
+   */
+  drafts: sql`(p.type = 'agent' AND NOT p.ephemeral AND COALESCE(
+    p.draft_manifest #> '{integrations_configuration,@appstrate/platform,tools}'
+      @> '["call_integration_tool"]'::jsonb, false))`,
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
  * reaches the release that shipped it (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire").
@@ -302,6 +319,24 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "conversations still holding a `trn_` turn without a run whose author has no personal space, " +
       "then drops " +
       "`chat_sessions.active_stream_id`, `turn_choices` and `skill_status`.",
+  },
+  {
+    script: "scripts/migration/0079-direct-call-out-of-drafts.ts",
+    opens: "upgrade",
+    // The drafts `0079` rewrites (`DIRECT_CALL_SELECTION`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM packages p WHERE ${DIRECT_CALL_SELECTION.drafts}`,
+      ),
+    consequence:
+      "Agent drafts select `call_integration_tool`, which `@appstrate/platform` does not offer an " +
+      "agent. Their runs go without it, and every save of such a draft is refused until the name " +
+      "is taken out of it.",
+    removeWhen:
+      "the upgrade floor reaches the release that ships `0079`: delete this entry, " +
+      "`DIRECT_CALL_SELECTION`, the script, `scripts/test/0079-direct-call-out-of-drafts.test.ts` " +
+      "and the `0079` section of `scripts/migration/README.md`.",
   },
 ];
 

@@ -163,7 +163,7 @@ async function turn(
     return position;
   };
   const outcome = await runMessageLoop(
-    messageLoopInput({
+    await messageLoopInput({
       modelBinding: binding,
       chatSessionId,
       history,
@@ -175,7 +175,7 @@ async function turn(
         },
         live: NOT_STREAMED,
       },
-      platformMcp: PLATFORM_MCP,
+      tools: PLATFORM_MCP,
       readAttachment: readAttachment ?? (async () => null),
       createSession: async (options) => {
         onSession?.(options!.sessionManager as ReturnType<SessionManagerOf["inMemory"]>);

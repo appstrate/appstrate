@@ -23,7 +23,11 @@ import {
   type AppendMessage,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { RUNS_ENDED_REASON, type PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  PROPOSAL_ACCEPTED_REASON,
+  RUNS_ENDED_REASON,
+  type PublicTranscriptEntry,
+} from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
@@ -37,7 +41,7 @@ import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { askedQuestions, questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import { shownAnswerOf } from "./run-events.ts";
-import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
+import { isNoticeTurn, parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
 /** How far the assistant's question to the person is. */
 export interface QuestionState {
@@ -116,9 +120,8 @@ function isTurnEnd(entry: PublicTranscriptEntry): entry is StepEntry {
   return entry.kind === "step" && entry.type === "turn_end";
 }
 
-/** A run's notice: posted after a message, it is none itself. */
 function isNotice(entry: PublicTranscriptEntry): boolean {
-  return isTurnEnd(entry) && parseTurnEnd(entry.data).runNotice !== undefined;
+  return isTurnEnd(entry) && isNoticeTurn(parseTurnEnd(entry.data));
 }
 
 /** The last message `entries` hold, `null` when they hold none. */
@@ -221,7 +224,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): ChatThreadMe
     };
     messages.push(message);
     // A notice posted since leaves the question open.
-    if (!reply.end?.runNotice) asking = message.question ? message : undefined;
+    if (!reply.end || !isNoticeTurn(reply.end)) asking = message.question ? message : undefined;
     reply = null;
   };
   const settle = (state: Partial<QuestionState>) => {
@@ -397,9 +400,15 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
   return source?.role === "assistant" ? source.end : null;
 }
 
+const OPENED_BY_PLATFORM: ReadonlySet<unknown> = new Set([
+  RUNS_ENDED_REASON,
+  PROPOSAL_ACCEPTED_REASON,
+]);
+
 /**
- * Whether the reply behind `message` answers no user message above it: ended runs started it
- * (`chat-messages/wake.ts` of the API), or an answer given on a question's card.
+ * Whether the reply behind `message` answers no user message above it: ended runs or an accepted
+ * change of settings started it (`chat-messages/wake.ts` of the API), or an answer given on a
+ * question's card.
  */
 export function startedUnwritten(message: unknown): boolean {
   const source = chatSourceOf(message);
@@ -409,7 +418,8 @@ export function startedUnwritten(message: unknown): boolean {
       (entry) =>
         entry.kind === "step" &&
         (opensOnAnswer(entry) ||
-          (entry.type === "reprompt" && asRecordOrNull(entry.data)?.reason === RUNS_ENDED_REASON)),
+          (entry.type === "reprompt" &&
+            OPENED_BY_PLATFORM.has(asRecordOrNull(entry.data)?.reason))),
     )
   );
 }

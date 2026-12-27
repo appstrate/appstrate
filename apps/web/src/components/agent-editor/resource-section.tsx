@@ -35,6 +35,7 @@ import type { ResourceEntry } from "./types";
 import { caretRange, isPlatformEntry } from "./utils";
 import { useSkillLoadingColumns } from "./skill-loading-columns";
 import { IntegrationToolPicker } from "./integration-tool-picker";
+import { toolsSummary } from "./tool-selection";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
 import {
   API_ACCESS_LABEL_KEYS,
@@ -187,15 +188,6 @@ export function ResourceSection({
     );
   };
 
-  const toolsSummary = (entry: ResourceEntry) =>
-    entry.tools === undefined
-      ? t("editor.toolsDefault")
-      : entry.tools === "*"
-        ? t("editor.toolsAll")
-        : entry.tools.length === 0
-          ? t("editor.toolsNone")
-          : entry.tools.join(", ");
-
   // Unlisted because it is inactive or absent here, not because the catalogue is unreadable.
   const isFlagged = (entry: ResourceEntry) => canReadCatalog && missing.has(entry.id);
   const platformLacksLog = selectedEntries.some(
@@ -209,7 +201,7 @@ export function ResourceSection({
     elastic: true,
     cell: (entry) => {
       if (missing.has(entry.id)) return <CellEmpty />;
-      const summary = toolsSummary(entry);
+      const summary = toolsSummary(entry.tools, t);
       return (
         <div className="min-w-0">
           <CellText title={summary}>{summary}</CellText>

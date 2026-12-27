@@ -532,7 +532,12 @@ export async function readIntegrationManifestForProxy(
 
 type RunIntegrationVersionsResult =
   | { ok: true; versions: ResolvedIntegrationVersionMap }
-  | { ok: false; unresolved: Array<{ name: string; versionSpec: string }> };
+  /** `versions`: the pins that did resolve. */
+  | {
+      ok: false;
+      unresolved: Array<{ name: string; versionSpec: string }>;
+      versions: ResolvedIntegrationVersionMap;
+    };
 
 /**
  * Resolve EVERY declared integration to a concrete manifest version for a run,
@@ -614,7 +619,7 @@ export async function resolveRunIntegrationVersions(params: {
   // still in flight.
   await Promise.all(seeded);
 
-  if (unresolved.length > 0) return { ok: false, unresolved };
+  if (unresolved.length > 0) return { ok: false, unresolved, versions };
   return { ok: true, versions };
 }
 

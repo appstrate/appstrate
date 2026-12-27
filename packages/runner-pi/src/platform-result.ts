@@ -23,6 +23,7 @@ import {
 } from "@appstrate/core/connect-offer";
 import { formatTurnBudgetNote, turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { FILE_NAME_META_KEY } from "@appstrate/core/file-uri";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   memoryChangeSchema,
   readToolPresentation,
@@ -33,12 +34,14 @@ import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
 import {
   isRelayedResult,
+  markRelayedResult,
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
   RESOURCE_TEXT_MAX_BYTES,
   type AppstrateMcpClient,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
+import { withApiCallStatusLine } from "./api-call-files.ts";
 import { headBoundary } from "./large-result/tool-output-spill.ts";
 import { mcpContentToPi } from "./mcp-forward.ts";
 import type { TurnPdfInput } from "./pdf-input.ts";
@@ -72,7 +75,7 @@ export interface PlatformToolResult {
    */
   connectOffers?: ConnectOffer[];
   /**
-   * The platform marked the result relayed (`_meta["dev.appstrate/relayed"]`): a third party
+   * The result was marked relayed (`_meta["dev.appstrate/relayed"]`): a third party
    * wrote it whole, so it was passed on verbatim. Persisted beside `connectOffers` (same
    * contract), so a replay walks the stored text under the scope the live call had.
    */
@@ -136,8 +139,9 @@ export interface PlatformResultOptions {
 }
 
 /**
- * Finish a platform tool's result, projected for the model (`assistantVisibleMcpResult`). A failed
- * result is RETURNED (`isError`), never thrown, so its offers and details survive.
+ * Finish a tool's result, projected for the model (`assistantVisibleMcpResult`): a platform tool's,
+ * or an integration's own ({@link finishIntegrationResult}). A failed result is RETURNED
+ * (`isError`), never thrown, so its offers and details survive.
  */
 export async function finishPlatformResult(
   result: CallToolResult,
@@ -148,12 +152,30 @@ export async function finishPlatformResult(
   return options.budget ? withTurnBudgetNote(finished, options.budget) : finished;
 }
 
+/**
+ * Finish the result of an integration's own tool, marked relayed: nothing in it speaks for the
+ * platform, but the status line of its `api_call` and the file that one was asked to read.
+ */
+export function finishIntegrationResult(
+  result: CallToolResult,
+  call: ToolSourceFinishContext,
+  options: PlatformResultOptions,
+): Promise<PlatformToolResult> {
+  const given = readsGovernedFile(call) ? result : markRelayedResult(result);
+  if (!call.servesApiCalls) return finishPlatformResult(given, call, options);
+  const link: PlatformResultOptions["link"] = async (received, source, toolCallId) => {
+    const kept = await options.link(received, source, toolCallId);
+    return { ...kept, result: withApiCallStatusLine(kept.result) };
+  };
+  return finishPlatformResult(given, call, { ...options, link });
+}
+
 async function deliver(
   received: CallToolResult,
   call: ToolSourceFinishContext,
   options: PlatformResultOptions,
 ): Promise<PlatformToolResult> {
-  if (call.toolName === "call_integration_tool" && isRelayedResult(received)) {
+  if (isRelayedResult(received)) {
     const { redacted, delivered, shown } = await linkedDelivery(received, call, options);
     return { ...(await relayedToolResult(redacted, delivered, options.images)), ...shown };
   }
@@ -199,17 +221,16 @@ function isShownFile(resource: EmbeddedResource): boolean {
   return "blob" in resource && (mimeType === PDF_MIME || isRasterImageMime(mimeType));
 }
 
-/** Whether the call reads a platform file: only then is an embedded resource a governed one. */
-function readsGovernedFile({ toolName, args }: ToolSourceFinishContext): boolean {
-  if (toolName === "read") return true;
-  const sent = args.arguments;
-  return (
-    toolName === "call_integration_tool" &&
-    typeof sent === "object" &&
-    sent !== null &&
-    "read_as_file" in sent &&
-    sent.read_as_file === true
-  );
+/** Whether the call reads a file the platform governs: only then is an embedded resource one. */
+function readsGovernedFile({
+  toolName,
+  args,
+  integrationId,
+  servesApiCalls,
+}: ToolSourceFinishContext): boolean {
+  return integrationId === PLATFORM_INTEGRATION_ID
+    ? toolName === "read"
+    : servesApiCalls === true && args.read_as_file === true;
 }
 
 /**
@@ -354,8 +375,8 @@ function resultNoteOf(received: CallToolResult): string | undefined {
  * A result redacted, then through the loop's budget step. When the step kept text behind a link, the
  * model reads a notice in its place: the platform's sentence on what that text left out
  * ({@link RESULT_NOTE_META_KEY}, already in the text when it stays inline) follows the notice, or
- * ends the result when the notice names no link. A `call_integration_tool` result is kept under the
- * integration tool's name, for the store's logs. `shown`: what the loop's screen shows beside the result.
+ * ends the result when the notice names no link. `shown`: what the loop's screen shows beside the
+ * result.
  */
 async function linkedDelivery(
   received: CallToolResult,
@@ -370,9 +391,7 @@ async function linkedDelivery(
   const placeholder = screen ? REDACTED_CONNECT_LINK : RUN_REDACTED_CONNECT_LINK;
   const redacted = redactMcpResult(received, scope, placeholder);
   const offers = screen ? offersOf(redacted) : {};
-  const source =
-    toolName === "call_integration_tool" && typeof args.tool === "string" ? args.tool : toolName;
-  const { result, links } = await link(redacted.result, source, toolCallId);
+  const { result, links } = await link(redacted.result, toolName, toolCallId);
   if (links.length === 0) return { redacted, delivered: result, shown: offers };
   const note = resultNoteOf(received);
   const at = result.content.findIndex(

@@ -246,6 +246,8 @@ function ChangeDetail({
           })}
         >
           <AccessFields before={change.before} after={change.after} />
+          {change.switches_on && <Effect>{t("proposal.switchesOn")}</Effect>}
+          {!change.before && <Effect>{t("proposal.schedulesToo")}</Effect>}
         </Detail>
       );
     }
@@ -261,6 +263,11 @@ function Detail({ title, children }: { title: string; children?: ReactNode }) {
       {children}
     </div>
   );
+}
+
+/** What accepting a change does beside the values it shows. */
+function Effect({ children }: { children: ReactNode }) {
+  return <p className="text-muted-foreground">{children}</p>;
 }
 
 const LINE_CLASS: Record<TextLine["state"], string> = {

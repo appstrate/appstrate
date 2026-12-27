@@ -11,7 +11,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, notFoundTitle } from "../../helpers/addresses.ts";
-import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
 import { createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
 
@@ -154,12 +154,8 @@ test("a conversation that leaves the address's space while open follows to « To
       modelId: "local-chat-leave",
       input: ["text"],
       reply: (body) =>
-        body.messages.some((message) => message.role === "tool")
-          ? answer
-          : {
-              name: "invoke_operation",
-              arguments: { operation_id: "listFiles", space_id: there.id },
-            },
+        toolStep(body, "invoke_operation", { operation_id: "listFiles", space_id: there.id }) ??
+        answer,
     },
     async ({ modelId }) => {
       await page.goto(a.chat(here.id, session.id));

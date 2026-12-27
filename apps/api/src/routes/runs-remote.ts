@@ -89,6 +89,7 @@ import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form"
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";
 import { assertNoRemoteAssistant } from "../services/assistant/launch.ts";
+import { loopRunId } from "../services/request-run-launch.ts";
 
 /** Under `SANDBOX_EGRESS=closed`, a sandbox integration run on the caller's machine is refused. */
 async function assertSandboxEgressEnforceable(
@@ -416,6 +417,12 @@ export function createRunsRemoteRouter() {
         // Composing: `agents:write` on top of the route's `agents:run` —
         // mirror of `canComposeInline` (@appstrate/core/permissions).
         await assertCanComposeInline(c);
+        // Nothing holds a run executing elsewhere to its launcher's tools.
+        if (loopRunId(c) !== undefined) {
+          throw forbidden(
+            "A run or a conversation launches its inline runs on the platform: launch this one with `runInline`.",
+          );
+        }
         // Inline path — the runner ships a manifest+prompt blob. Validate
         // structurally, then create a shadow LoadedPackage. All inline
         // runs land on a shadow ephemeral package ("Inline" badge in UI);

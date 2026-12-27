@@ -87,23 +87,26 @@ export function turnErrorLogIds(
 
 /**
  * Why a send was refused before any turn started: the RFC 9457 answer of `POST /chat`, read off
- * the error the host's request threw (`status`, `code`, `requestId`, structurally: the module
- * does not know the host's error class). `undefined` for an error that carries no status.
+ * the error the host's request threw (structurally: the module does not know the host's error
+ * class). `undefined` for an error that carries no status.
  */
 export interface TurnRefusal {
   status: number;
   code?: string;
   requestId?: string;
+  /** RFC 9457 `errors`, unread: they name what the refusal is about, and may link its fix. */
+  errors?: readonly unknown[];
 }
 
 export function turnRefusalOf(error: unknown): TurnRefusal | undefined {
   if (!error || typeof error !== "object") return undefined;
-  const { status, code, requestId } = error as Record<string, unknown>;
+  const { status, code, requestId, errors } = error as Record<string, unknown>;
   if (typeof status !== "number") return undefined;
   return {
     status,
     ...(typeof code === "string" && code ? { code } : {}),
     ...(typeof requestId === "string" && REQUEST_ID.test(requestId) ? { requestId } : {}),
+    ...(Array.isArray(errors) ? { errors } : {}),
   };
 }
 

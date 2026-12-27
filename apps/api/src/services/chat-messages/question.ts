@@ -13,8 +13,6 @@ import { db } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs } from "@appstrate/db/schema";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import { parseManifestIntegrations } from "@appstrate/core/dependencies";
-import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   ASK_USER_TOOL_NAME,
   askedQuestions,
@@ -96,13 +94,6 @@ export const ASK_USER_TOOL: ClientTool = {
   description: ASK_USER_DESCRIPTION,
   parameters: askUserParameters,
 };
-
-/** Whether an agent selects the tool: by its name, neither `"*"` nor the default selection holds it. */
-export const selectsAskUser = (manifest: Record<string, unknown>): boolean =>
-  parseManifestIntegrations(manifest).some(
-    ({ id, tools }) =>
-      id === PLATFORM_INTEGRATION_ID && Array.isArray(tools) && tools.includes(ASK_USER_TOOL_NAME),
-  );
 
 export interface Question {
   /** The message that asked. */

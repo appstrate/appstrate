@@ -64,7 +64,8 @@ describe("resolveAgentLaunch failures", () => {
       { type: "text", text: "for Q3" },
       { type: "data-agent-prompt", data: { name: "run-report", title: "Weekly report" } },
     ];
-    expect(await statusOf(resolveAgentLaunch(parts, open))).toBe(502);
+    const holding = Promise.resolve({ names: new Set(["start_run"]) });
+    expect(await statusOf(resolveAgentLaunch(parts, open, holding))).toBe(502);
   });
 });
 

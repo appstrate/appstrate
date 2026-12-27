@@ -14,6 +14,7 @@ import {
   summarizeGlobalRuns,
 } from "../services/state/runs.ts";
 import {
+  inlineScope,
   launchAgentRun,
   launchInlineRun,
   readRunInRequestSpace,
@@ -504,7 +505,7 @@ export function createRunsRouter() {
         orgId,
         spaceId,
         actor,
-        body,
+        body: inlineScope(c, body).body,
         mode: "accumulate",
         authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
       });

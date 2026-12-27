@@ -67,17 +67,12 @@ import {
   type OfferConnection,
 } from "./auth-offer.ts";
 import { createConnectWaiter, routeCompletion } from "./connect-waiter.ts";
+import { useIntegration } from "./use-integration.ts";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { ActivityLabel, ActivityLine, FailedGlyph } from "@appstrate/ui/transcript/activity-line";
 
 /** The line's one action: inside the line's height on touch and under a mouse. */
 const ACTION_CLASS = "desktop-pointer:h-7 shrink-0 gap-1.5 px-2.5 text-xs";
-
-/** What the card reads of `GET /api/integrations/{packageId}`. */
-interface IntegrationRead {
-  display_name: string;
-  icon: string | null;
-}
 
 type Phase = "idle" | "pending" | "connected" | "error";
 
@@ -166,7 +161,6 @@ export function OAuthConnectCard({
   // rebuilds the transport around it, so the completion listener does not reconnect then.
   const getHeaders = transport?.getHeaders;
   const { t } = useChatHost();
-  // Without `integrations:read` (in the call's space) the chip keeps the bare package id.
   const readsIntegration = useCanIn()(callSpaceId, "integrations:read");
   const [phase, setPhase] = useState<Phase>("idle");
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -174,37 +168,13 @@ export function OAuthConnectCard({
   const [expired, setExpired] = useState(() => isOfferExpired(expiresAt));
   const resumed = useRef(false);
 
-  // The integration's display name + icon, so the connect button and the resume chip show its
-  // brand instead of the bare `@scope/name` id. Under the shell's typed key for
-  // `GET /api/integrations/{packageId}`: its detail reads and this one are one cache entry. A
-  // failed read is not fatal: the chip falls back to the package id, no brand icon.
   const { orgId, spaceId: workingSpaceId } = orgSpaceFromHeaders(getHeaders?.());
   const spaceId = callSpaceId ?? workingSpaceId;
-  const integration = useQuery({
-    queryKey: [
-      "get",
-      "/api/integrations/{packageId}",
-      {
-        params: {
-          path: { packageId: packageId ?? "" },
-          header: { "X-Org-Id": orgId, "X-Space-Id": spaceId },
-        },
-      },
-    ],
-    queryFn: async (): Promise<IntegrationRead> =>
-      (
-        await requestInSpace(
-          transport!.request,
-          callSpaceId,
-        )(`/api/integrations/${encodePackageIdPath(packageId!)}`)
-      ).json(),
-    enabled: !!packageId && readsIntegration && !!transport && !!orgId && !!spaceId,
-  });
+  const integration = useIntegration(packageId, callSpaceId);
   const meta = useMemo<AppstrateResumeMetadata | null>(() => {
-    const read = integration.data;
-    if (!packageId || !read) return null;
-    return { packageId, name: read.display_name, icon: read.icon ?? undefined };
-  }, [packageId, integration.data]);
+    if (!packageId || !integration) return null;
+    return { packageId, name: integration.display_name, icon: integration.icon ?? undefined };
+  }, [packageId, integration]);
   const label = meta?.name ?? packageId ?? t("connect.integrationName");
   // Taken already (a reloaded conversation, or a card of the same package that appended the
   // resume): the connected state, not the button. No resume: it is the turn that follows.

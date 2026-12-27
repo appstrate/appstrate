@@ -15,18 +15,14 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
-import { chatOf } from "../../../apps/api/test/helpers/chat.ts";
+import { chatOf, useChatScript } from "../../../apps/api/test/helpers/chat.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import {
   said,
   seedConversation,
   seedMessage,
 } from "../../../apps/api/test/helpers/message-fixtures.ts";
-import {
-  scriptedRuns,
-  scriptModel,
-  seedScriptedModel,
-} from "../../../apps/api/test/helpers/scripted-model.ts";
+import { seedScriptedModel } from "../../../apps/api/test/helpers/scripted-model.ts";
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
 import { initRealtime } from "../../../apps/api/src/services/realtime.ts";
 import { readConnectOffers } from "@appstrate/core/connect-offer";
@@ -85,7 +81,7 @@ type ToolEntry = Extract<PublicTranscriptEntry, { role: "tool" }>;
 describe("a conversation holding a 300 KiB tool result", () => {
   let ctx: TestContext;
   let session: string;
-  scriptedRuns();
+  const script = useChatScript();
 
   beforeAll(async () => {
     await initRealtime();
@@ -147,15 +143,9 @@ describe("a conversation holding a 300 KiB tool result", () => {
   it("is given back whole to the model on the next message", async () => {
     await seedScriptedModel(ctx.orgId);
     await seedMessage(ctx, null, session, { entries: turn });
-    const requests: string[] = [];
-    scriptModel(async (body) => {
-      requests.push(body);
-      return "Oui.";
-    });
+    const { requests } = script(() => "Oui.");
     expect((await chatOf(ctx).say(session, "et alors ?")).status).toBe("success");
-    const { messages } = JSON.parse(requests[0]!) as {
-      messages: { role: string; content: unknown }[];
-    };
+    const { messages } = requests[0]!;
     expect(JSON.stringify(messages.find(({ role }) => role === "tool")!.content)).toContain(
       JSON.stringify(text).slice(1, -1),
     );

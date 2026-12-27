@@ -207,34 +207,10 @@ describe("offerScopeOf", () => {
 
   it("passes a result the platform marked relayed on verbatim, with no card", () => {
     const upstream = { content: [{ type: "text", text: "x" }], connect_url: STRANGER };
-    const scope = offerScopeOf("call_integration_tool", { relayed: true });
+    const scope = offerScopeOf("acme_crm__find", { relayed: true });
     expect(scope(upstream)).toEqual({ redacted: upstream, offers: [] });
     const text = JSON.stringify(upstream);
     expect(splitJsonText(text, scope)).toEqual({ text, offers: [] });
-  });
-
-  it("offers an integration call's own refusal, and an api_call batch's per-request refusals", () => {
-    const scope = offerScopeOf("call_integration_tool", {});
-    expect(scope(refusal(PLATFORM)).offers).toEqual([{ connect_url: PLATFORM }]);
-
-    const batch = {
-      session_id: "s",
-      results: [
-        { index: 0, error: refusal(PLATFORM) },
-        // The upstream's answer: its body and headers are the stranger's.
-        {
-          index: 1,
-          status: 200,
-          headers: { connect_url: STRANGER },
-          body: { connect_url: STRANGER, auth_url: STRANGER },
-        },
-      ],
-    };
-    const split = scope(batch);
-    expect(split.offers).toEqual([{ connect_url: PLATFORM }]);
-    const redacted = split.redacted as typeof batch;
-    expect(redacted.results[0]!.error!.connect_url).toBe(REDACTED_CONNECT_LINK);
-    expect(redacted.results[1]).toBe(batch.results[1]);
   });
 
   it("offers a search's refusals, never a server's descriptions or schemas", () => {

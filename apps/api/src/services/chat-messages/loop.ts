@@ -15,6 +15,7 @@ import {
   PiRunner,
   resolveSummaryCheckpoint,
   settledWithin,
+  untilAborted,
   type ExtensionFactory,
   type LoopEnding,
   type PiCodingAgentSdk,
@@ -26,7 +27,7 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import type { InlineRunModel } from "@appstrate/core/start-run-client";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   platformPartOf,
   platformPartText,
@@ -35,6 +36,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { renderAppstrateManual } from "@appstrate/afps-runtime/bundle";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
 import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
@@ -52,8 +54,11 @@ import {
   turnErrorLogIds,
   type ClientTurnError,
 } from "@appstrate/shared-types/chat/turn-error";
-import { buildPlatformMcpTools } from "./platform-tools.ts";
-import type { TurnSpaces } from "./turn-spaces.ts";
+import {
+  openMessageTools,
+  type MessageToolsAccess,
+  type OpenedMessageTools,
+} from "./open-tools.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
@@ -61,8 +66,8 @@ import { conversationHost, userModelText, type ConversationHostOptions } from ".
 import { afterSummary } from "./after-summary.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
 import { loopModelOptions } from "../run-loop/loop-model.ts";
-import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
+import { RequiredIntegrationUnavailableError } from "../run-loop/tool-sources/index.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
@@ -129,25 +134,16 @@ export interface MessageLoopInput {
   generation: ModelGenerationSettings;
   /** The tool the message asks the person with, whose call ends it. */
   question?: ClientTool;
-  /** The platform MCP server the turn's tools come from. */
-  platformMcp: AppstrateMcpAccess & {
-    /** What the tools read and record of the conversation. */
-    organization: TurnSpaces;
-    own?: Parameters<typeof buildPlatformMcpTools>[0]["own"];
-    surfaceKey?: string;
-    /** The model the turn's inline runs launch on — see `BuildPlatformMcpToolsOptions`. */
-    inlineRunModel?: InlineRunModel;
-    /** `search` lists drafts too — see `BuildPlatformMcpToolsOptions`. */
-    skillDrafts?: boolean;
-  };
+  /** The tools of the message, and its access to the platform they act on. */
+  tools: MessageToolsAccess;
   /** Aborts when the message is stopped, or its run closed elsewhere. */
   abortSignal: AbortSignal;
   /** Test seam: a session that misbehaves (an abort that never settles). */
   createSession?: (
     options: Parameters<PiCodingAgentSdk["createAgentSession"]>[0],
   ) => Promise<{ session: unknown }>;
-  /** Test seam: wraps the MCP builder to hold a `close()` that never settles. */
-  buildMcpTools?: typeof buildPlatformMcpTools;
+  /** Test seam: wraps the opening of the tools to hold a `close()` that never settles. */
+  openTools?: typeof openMessageTools;
   /** Grace given to the session's and the MCP client's wind-down. Default 5 s. */
   windDownGraceMs?: number;
   /** Test seam: the turn's time limit. Default `CHAT_TURN_DEADLINE_MS`. */
@@ -201,8 +197,16 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   const deadlineMs = input.deadlineMs ?? CHAT_TURN_DEADLINE_MS;
   const deadlineAt = startedAt + deadlineMs;
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
-  const { modelBinding, platformMcp, abortSignal, sink, prompt, chatSessionId } = input;
+  const { modelBinding, abortSignal, sink, prompt, chatSessionId } = input;
   const model = modelBinding.model;
+  /** Aborted with the failure of an integration the message cannot go without. */
+  const unavailable = new AbortController();
+  const stopped = AbortSignal.any([abortSignal, unavailable.signal]);
+  /** That failure, unless the person stopped the message first. */
+  const unavailableError = (): unknown =>
+    unavailable.signal.aborted && stopped.reason === unavailable.signal.reason
+      ? stopped.reason
+      : undefined;
   const owner: LargeResultOwner = {
     kind: "chat",
     orgId: input.orgId,
@@ -226,16 +230,16 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   // What the turn is made of is read under its stop and its deadline too.
   const turnAbort = new AbortController();
   const signal = turnAbort.signal;
-  const forwardAbort = (): void => turnAbort.abort(abortSignal.reason);
-  if (abortSignal.aborted) forwardAbort();
-  else abortSignal.addEventListener("abort", forwardAbort, { once: true });
+  const forwardAbort = (): void => turnAbort.abort(stopped.reason);
+  if (stopped.aborted) forwardAbort();
+  else stopped.addEventListener("abort", forwardAbort, { once: true });
   const deadline = setTimeout(
     () => turnAbort.abort(new Error("chat turn deadline")),
     deadlineAt - Date.now(),
   );
   const abortRace = createAbortRace(signal, () => new Error("chat turn aborted"));
 
-  let mcpTools: Awaited<ReturnType<typeof buildPlatformMcpTools>> | undefined;
+  let opened: OpenedMessageTools | undefined;
   // Every model request of the message, summaries and cache warms included: what it pays.
   const requests = createModelRequestMeter();
   let used: Pick<MessageEnding, "usage" | "cost"> = {};
@@ -246,11 +250,17 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   /** The run whose end a call returned, by the call. */
   const endedRuns = new Map<string, string>();
   let failure: ClientTurnError | undefined;
+  /** The integration whose failure to start ended the message. */
+  let failedIntegration: string | undefined;
   let ending: Pick<LoopEnding, "finishReason"> | undefined;
 
   /** The failure of a turn that threw; the provider's own words stay in the server log. */
   const describeFailure = (error: unknown): RunError => {
-    failure = classifyClientTurnError(error, input.requestId);
+    if (error instanceof RequiredIntegrationUnavailableError) {
+      failedIntegration = error.integrationId;
+    }
+    // An integration's own words say nothing of the model: they are not classified.
+    failure = classifyClientTurnError(failedIntegration ? undefined : error, input.requestId);
     logger.error("chat message failed", {
       err: String(error),
       chatSessionId,
@@ -264,12 +274,17 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         retryable: failure.retryable,
         ...(failure.reason ? { reason: failure.reason } : {}),
         ...(failure.requestId ? { request_id: failure.requestId } : {}),
+        ...(failedIntegration ? { integration_id: failedIntegration } : {}),
       },
     };
   };
   const turnEnd = (loop: LoopEnding): Record<string, unknown> => {
-    ending = loop;
-    const { finishReason, error, context } = loop;
+    const { error, context } = loop;
+    // The loop knows a stop alone: one for want of an integration is the message's failure.
+    const unmet = loop.finishReason === "cancelled" ? unavailableError() : undefined;
+    if (unmet) describeFailure(unmet);
+    const finishReason = unmet ? "error" : loop.finishReason;
+    ending = { finishReason };
     if (error && !failure) {
       failure = classifyClientTurnError(error.message, input.requestId);
       logger.warn("chat turn failed on a model error", {
@@ -300,19 +315,37 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
             error_retryable: failure.retryable,
             ...(failure.reason ? { error_reason: failure.reason } : {}),
             ...(failure.requestId ? { request_id: failure.requestId } : {}),
+            ...(failedIntegration ? { error_integration: failedIntegration } : {}),
           }
         : {}),
       ...(context ? { context } : {}),
     };
   };
 
+  let closing: Promise<void> | undefined;
+  /** Bounded: a close that never settles holds neither the message nor its seat. */
+  const closeTools = (): Promise<void> =>
+    (closing ??= (async () => {
+      if (!opened || (await settledWithin(opened.close(), windDownGraceMs))) return;
+      logger.warn("chat MCP close did not settle — tearing the message down anyway", {
+        chatSessionId,
+        graceMs: windDownGraceMs,
+      });
+    })());
+
   /** Every entry handed is stored before the message ends: its end frees the conversation. */
   const endMessage = async (data: Record<string, unknown>): Promise<void> => {
     await append.settled();
+    // The calls its sandbox still holds are refused once the run is over. A stop waits for none.
+    if (opened && !abortSignal.aborted) {
+      await untilAborted(opened.flushCalls(), abortSignal).catch(() => {});
+    }
+    // Before the run ends: what is still starting would be refused for a run that is over.
+    void closeTools();
     // The message's links go with it, and a tool still finishing past this point keeps none.
     largeResults.dispose(owner);
     clearTimeout(deadline);
-    abortSignal.removeEventListener("abort", forwardAbort);
+    stopped.removeEventListener("abort", forwardAbort);
     // A subscription's usage is the run's own row, settled as the run ends: a request a stop cut
     // reports what it used a moment later. The proxy meters its calls itself.
     if (
@@ -331,7 +364,15 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         step: turnEndStep(data),
         ...used,
         // The provider's own words stay in the server log.
-        ...(failure ? { error: { message: failureSentence(failure.category) } } : {}),
+        ...(failure
+          ? {
+              error: {
+                message: failedIntegration
+                  ? `The integration '${failedIntegration}', which this assistant requires, did not start.`
+                  : failureSentence(failure.category),
+              },
+            }
+          : {}),
       })
       .catch((err) => {
         logger.error("chat message end failed", { runId: input.runId, err: String(err) });
@@ -347,7 +388,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       if (text.length) answerText = text.join("\n\n");
       // A promise until the platform says how its calls are shown: the message keeps its place.
       const storeAnswer = (answer: typeof entry) =>
-        append(mcpTools ? presentedCalls(answer, mcpTools.callPresentations) : answer);
+        append(opened ? presentedCalls(answer, opened.callPresentations) : answer);
       return sink.live.storeMessage(entry, storeAnswer);
     }
     if (entry.kind === "message" && entry.role === "tool") {
@@ -419,13 +460,14 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     // `allSettled`: an SDK import failure must not strand a handshake still in flight.
     const construction = Promise.allSettled([
       timed(
-        (input.buildMcpTools ?? buildPlatformMcpTools)({
-          ...platformMcp,
+        (input.openTools ?? openMessageTools)({
+          ...input.tools,
           ...(prompt.kind === "message" ? { userParts: prompt.parts } : {}),
           fileDelivery: delivery,
           pdfInput,
           largeResults: { budget, read: async (uri) => largeResults.read(owner, uri) },
           signal,
+          onRequiredFailure: (error) => unavailable.abort(error),
           turnBudget: {
             deadlineAt,
             stepCount: () => modelCalls,
@@ -450,14 +492,24 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     }
     const [toolsResult, sdkResult] = settled;
     if (toolsResult.status === "rejected") throw toolsResult.reason;
-    const tools = (mcpTools = toolsResult.value);
+    const tools = (opened = toolsResult.value);
     if (sdkResult.status === "rejected") throw sdkResult.reason;
 
-    // The index policy applies to the MCP instructions alone: `input.system` carries org text an
-    // agent named after the heading would otherwise truncate.
+    // The index policy applies to the manual alone: `input.system` carries org text an agent named
+    // after the heading would otherwise truncate.
+    const { manual } = tools;
     const system = [
       input.system,
-      ...(tools.instructions ? [applyOperationIndexPolicy(tools.instructions, model.api)] : []),
+      ...(manual
+        ? [
+            renderAppstrateManual({
+              ...manual,
+              instructions: applyOperationIndexPolicy(manual.instructions, model.api),
+            }),
+          ]
+        : []),
+      // Of this message alone, at the end: the next one's instructions open on the same bytes.
+      ...(tools.notStarted ? [tools.notStarted] : []),
     ].join("\n\n");
 
     const projectionStartedAt = Date.now();
@@ -535,7 +587,13 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         timings.firstDeltaMs ??= Date.now() - startedAt;
         sink.live.delta(delta);
       },
-      toolCallStamp: (toolName) => (tools.lookupTools.has(toolName) ? { lookup: true } : undefined),
+      toolCallStamp: (toolName, _args, presented) => ({
+        ...(tools.lookupTools.has(toolName) ? { lookup: true as const } : {}),
+        // The platform announces how its own calls are shown (`presentedCalls`).
+        ...(presented && "subject" in presented && presented.subject?.id !== PLATFORM_INTEGRATION_ID
+          ? { presentation: presented }
+          : {}),
+      }),
       toolResponse: (_toolName, result, isError, toolCallId) => {
         tools.callPresentations.ended(toolCallId);
         const { endedRunId, shownAnswer, ...record } = chatToolResponse(result, isError);
@@ -569,13 +627,15 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         timeoutSeconds: Math.max(1, deadlineAt - Date.now()) / 1000,
       },
       eventSink,
-      signal: abortSignal,
+      signal: stopped,
     });
   } catch (err) {
     // A message the loop closed was stopped; one it never ran is closed here, the same way.
     if (ending === undefined) {
-      const cut = abortSignal.aborted ? "cancelled" : signal.aborted ? "deadline" : "error";
-      const error = cut === "error" ? describeFailure(err) : undefined;
+      const unmet = unavailableError();
+      const cut =
+        unmet || !signal.aborted ? "error" : abortSignal.aborted ? "cancelled" : "deadline";
+      const error = cut === "error" ? describeFailure(unmet ?? err) : undefined;
       const step = (type: "error" | "deadline" | "turn_end", data: Record<string, unknown> = {}) =>
         store({
           kind: "step",
@@ -599,16 +659,10 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
 
   logger.info("chat turn construction", {
     chatSessionId,
-    mcpSurfaceCached: mcpTools?.surfaceCached ?? null,
+    mcpSurfaceCached: opened?.surfaceCached ?? null,
     ...timings,
   });
-  const closing = mcpTools?.close();
-  if (closing && !(await settledWithin(closing, windDownGraceMs))) {
-    logger.warn("chat MCP close did not settle — tearing the message down anyway", {
-      chatSessionId,
-      graceMs: windDownGraceMs,
-    });
-  }
+  await closeTools();
   return {
     finishReason: ending?.finishReason ?? "error",
     answerText: answerText || [...shownAnswers.values()].join("\n\n"),

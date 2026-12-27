@@ -204,7 +204,7 @@ An integration fails to start only when it gives the run no tool to call, `api_c
 
 ### Calling a tool directly
 
-A call outside a run, through `POST /api/credential-proxy/tools/call` or the MCP server's `call_integration_tool` (and `describe`, which names a tool the same way), applies the same approvals to a remote server's tool, whoever calls: an MCP client or the dashboard's chat. A tool holding an approval that the server's listing does not offer at an approved definition is refused with `409 tool_definition_not_approved`, and nothing is sent. `detail` says which case applies:
+A call outside a run, through `POST /api/credential-proxy/tools/call` or the MCP server's `call_integration_tool` (and `describe`, which names a tool the same way), applies the same approvals to a remote server's tool. A tool holding an approval that the server's listing does not offer at an approved definition is refused with `409 tool_definition_not_approved`, and nothing is sent. `detail` says which case applies:
 
 | Reason                                                               | `detail` says                                                                                               |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |

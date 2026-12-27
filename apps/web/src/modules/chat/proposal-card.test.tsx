@@ -106,7 +106,7 @@ beforeEach(() => {
 });
 
 const CHAT = ["chat:write", "chat:read", "mcp:read"];
-const OWNER = [...CHAT, "agents:write", "integrations:connect", "schedules:write"];
+const OWNER = [...CHAT, "agents:run", "integrations:connect", "schedules:write"];
 async function open(permissions = OWNER) {
   const mine = { ...testSpace("spc_me", permissions, "Mon espace"), personal: true };
   const drawn = await mount(<ProposalCard proposalId="prp_1" />, [mine]);
@@ -166,6 +166,23 @@ describe("the card of a proposed change", () => {
     const reading = { ...GMAIL, tools: GMAIL.tools.slice(0, 1) };
     stored = proposal({ changes: [integration, runGets(reading)] });
     expect(count((await open()).text(), "pro@example.test")).toBe(2);
+  });
+
+  it("says that an integration is switched on, and that schedules get one added", async () => {
+    const [change] = EVERY_CHANGE.slice(3, 4) as [Changes[number]];
+    const said = async (over: object) => {
+      stored = proposal({ changes: [{ ...change, ...over }] as Changes });
+      const text = (await open()).text();
+      unmount();
+      return [
+        "sera activée dans votre espace",
+        "Les planifications de votre assistant y auront accès",
+      ].map((line) => text.includes(line));
+    };
+    expect(await said({ before: null, switches_on: true })).toEqual([true, true]);
+    expect(await said({ before: null })).toEqual([false, true]);
+    expect(await said({ switches_on: true })).toEqual([true, false]);
+    expect(await said({ after: null })).toEqual([false, false]);
   });
 
   it("writes a temperature as the reader's language does", async () => {
@@ -236,8 +253,8 @@ describe("the card of a proposed change", () => {
   });
 
   it("lets a role that may not apply it refuse it, and says why", async () => {
-    stored = proposal({ required_permissions: ["agents:write", "schedules:write"] });
-    const card = await open([...CHAT, "agents:write"]);
+    stored = proposal({ required_permissions: ["agents:run", "schedules:write"] });
+    const card = await open([...CHAT, "agents:run"]);
     expect(card.names()).toEqual(["Refuser"]);
     expect(card.text()).toMatch(/Votre rôle|Indisponible/);
   });

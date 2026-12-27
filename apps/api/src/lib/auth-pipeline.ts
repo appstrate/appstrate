@@ -248,9 +248,6 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       if (resolution.deferOrgResolution) {
         c.set("deferOrgResolution", true);
       }
-      // Declared capability of a server-minted bearer, which the credential proxy's bearer-only
-      // gate reads instead of matching a strategy's id. See lib/bearer-only.ts.
-      if (resolution.serverMinted) c.set("serverMinted", true);
       if (resolution.extra && Object.keys(resolution.extra).length > 0) {
         // Strategy-specific opaque metadata. Consumers cast to the
         // shape they expect — keeping it untyped here avoids dragging

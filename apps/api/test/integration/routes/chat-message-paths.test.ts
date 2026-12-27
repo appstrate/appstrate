@@ -6,7 +6,7 @@
  * chooses it. The platform is the real one; only the model provider is scripted.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import {
   assistantProposals,
@@ -55,7 +55,6 @@ import {
   seedLaunchedRun,
   seedMessage,
 } from "../../helpers/message-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
 
 /** What a request holds of the conversation: who said what, in order. */
@@ -70,7 +69,6 @@ describe("a conversation that goes back", () => {
   let chat: ReturnType<typeof chatOf>;
   let id: string;
   let requests: ModelRequest[];
-  let uninstall: () => void;
 
   const script = useChatScript();
   /** Answers each message with its own words. */
@@ -81,11 +79,9 @@ describe("a conversation that goes back", () => {
   beforeEach(async () => {
     let modelId: string;
     ({ ctx, chat, id, modelId } = await seedChat());
-    uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
     echo();
   });
-  afterEach(() => uninstall());
 
   const headOf = async () => (await chat.row(id))!.headRunId!;
   const conversation = () => ({ orgId: ctx.orgId, sessionId: id });

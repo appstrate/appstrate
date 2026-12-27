@@ -8,6 +8,7 @@
  * JSONL is written.
  */
 
+import { platformOwnName } from "@appstrate/core/integration";
 import { platformPartText, type TranscriptEntry } from "@appstrate/core/transcript";
 import { isImageMime, isRasterImageMime } from "@appstrate/core/mime";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
@@ -51,11 +52,11 @@ function absentImageNote(
     return "only a model that views images can read it, and you now run as one that cannot. What your earlier answers say of it was read from the image and stands: repeat it as such. For the rest, say you cannot view it rather than guess";
   }
   if (sent.get(key)?.has(part.uri)) return undefined;
-  // What a request may carry, `read` returns too: the image was sent and has expired, or its own
-  // message had no room for it. A model told only that it is absent takes back what it answered
-  // when it saw it.
+  // What a request may carry, `read_resource` returns too: the image was sent and has expired, or
+  // its own message had no room for it. A model told only that it is absent takes back what it
+  // answered when it saw it.
   if (isRasterImageMime(part.mime_type) && (part.size ?? 0) <= RESOURCE_BLOB_MAX_BYTES) {
-    return "not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read` with this URI";
+    return "not in this request, which holds only the latest images: your earlier answers about it stand. To see it, call `read_resource` with this URI";
   }
   return "never sent to you: too large or an unsupported format. Say so rather than guess its content";
 }
@@ -135,7 +136,10 @@ function droppedLaunches(entries: readonly TranscriptEntry[]): Map<string, strin
 /** A stored response without the connect offers it carries: each turn makes its own. */
 const withoutOffers: NonNullable<TranscriptHost["toolResponse"]> = (call, response) => {
   const { content, relayed } = (response ?? {}) as { content?: unknown; relayed?: unknown };
-  const scope = offerScopeOf(call.name, { arguments: call.arguments, relayed: relayed === true });
+  const scope = offerScopeOf(platformOwnName(call.name), {
+    arguments: call.arguments,
+    relayed: relayed === true,
+  });
   if (!Array.isArray(content)) return scope(response).redacted;
   return {
     content: content.map((block) =>
@@ -158,7 +162,8 @@ export function conversationHost(
       texts: userModelText(entry, userText, launchTexts.get(entry.id)),
       images: [...(userText.sent.get(entry.id)?.values() ?? [])],
     }),
-    // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
+    // A run's notice is a turn no model wrote: the model reads it as its own earlier message. That
+    // of an accepted change says nothing here: the next message tells the change itself.
     ownWords: (step) => {
       if (step.type !== "turn_end") return undefined;
       const notice = runNoticeSchema.safeParse(step.data.run_notice);

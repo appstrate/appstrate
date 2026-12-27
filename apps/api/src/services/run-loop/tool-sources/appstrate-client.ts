@@ -42,7 +42,10 @@ export const connectAppstrateMcp = (
     fetch,
   });
 
-type CallOptions = NonNullable<Parameters<AppstrateMcpClient["callTool"]>[1]>;
+export type AppstrateCallOptions = Pick<
+  NonNullable<Parameters<AppstrateMcpClient["callTool"]>[1]>,
+  "signal" | "meta" | "onProgress"
+>;
 
 /** `callTool` for a loop: the result as the server sent it. */
 export async function callAppstrateTool(
@@ -58,7 +61,7 @@ export async function callAppstrateTool(
   toolCallId: string | undefined,
   // Asking for progress keeps a long call from its idle timeout, and has the platform announce how
   // the call is shown.
-  { onProgress = () => {}, ...options }: Pick<CallOptions, "signal" | "meta" | "onProgress">,
+  { onProgress = () => {}, ...options }: AppstrateCallOptions,
 ): Promise<CallToolResult> {
   const signal = options.signal ? AbortSignal.any([options.signal, loop.signal]) : loop.signal;
   await untilAborted(loop.requireInFlight(), signal);

@@ -577,7 +577,7 @@ the path, `X-Space-Id` ignored, the dashboard's own session alone served
    `apps/api/src/modules/mcp/call-space.ts`), in this order:
    1. one reachable space (a limited conversation);
    2. a space the user names;
-   3. for an inline run, a new package or a direct integration tool call, the caller's **personal**
+   3. for an inline run, a new package or an MCP client's direct integration tool call, the caller's **personal**
       space, whatever their role there;
    4. any other act needing a request space: the origin space;
    5. with no origin, a new connection (`initiateIntegrationConnect`, `initiateIntegrationOAuth` or
@@ -937,7 +937,7 @@ unauthenticated integration's tools, are reachable directly in S outside a run:
 Closed, they answer `403 credential_proxy_closed` naming S, for every role, owners and admins
 included (`reachOutsideRun`, `services/credential-proxy/access.ts`). The MCP tool
 `call_integration_tool` and the `integration_tool` kind of `search` / `describe` are not declared for
-S (`deriveMcpSurface`). On the organization URL, those with `space_id` naming S are refused with the
+S to an external client (`deriveMcpSurface`). On the organization URL, those with `space_id` naming S are refused with the
 same code (`spaceActRefusal`), while a `search` naming no kind leaves the kind out.
 
 Runs keep their connections: a platform run reaches them through the credential proxy core or, for a

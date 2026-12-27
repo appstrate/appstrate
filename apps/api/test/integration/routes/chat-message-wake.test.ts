@@ -25,7 +25,7 @@ import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
 import { MESSAGE_WAIT_MS } from "../../../src/services/chat-messages/owed-runs.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import {
-  endedRunsOpening,
+  owedOpening,
   MAX_OPENED_IN_A_ROW,
   startWakes,
   sweepOwedConversations,
@@ -58,7 +58,6 @@ import {
 } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { seedSpace } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
@@ -90,18 +89,14 @@ describe("the messages the platform opens", () => {
   let chat: ReturnType<typeof chatOf>;
   let id: string;
   let modelId: string;
-  let uninstall: () => void;
   const script = useChatScript();
 
   beforeEach(async () => {
     ({ ctx, chat, modelId } = await seedChat());
-    // An inline agent is given Appstrate's tools.
-    uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
     id = await answered();
     script(() => "D'accord.");
   });
-  afterEach(() => uninstall());
 
   /**
    * A conversation whose one message is answered. Stored, not sent: the end of a sent one tells the
@@ -264,7 +259,7 @@ describe("the messages the platform opens", () => {
         });
         resultOf.set(run, "é".repeat(size / 2));
       }
-      const { entry } = await endedRunsOpening(ref(), {
+      const { entry } = await owedOpening(ref(), {
         origin: "http://localhost",
         headers: {},
         fetch: (async (url: string) => {
@@ -280,7 +275,7 @@ describe("the messages the platform opens", () => {
       expect(text).toContain("Carry on with what the user asked");
       return [...resultOf.keys()].map((runId) => {
         const line = text.split("\n").find((candidate) => candidate.startsWith(`{"id":"${runId}"`));
-        return !line!.includes("Read it with `getRun`.");
+        return !line!.includes("Its result is not given here.");
       });
     }
 
@@ -301,10 +296,10 @@ describe("the messages the platform opens", () => {
     ] as const) {
       it(`bare when their read ${name}`, async () => {
         const runId = await ended();
-        const { entry, toldRunIds } = await endedRunsOpening(
+        const { entry, toldRunIds } = await owedOpening(
           ref(),
           { origin: "http://localhost", headers: {}, fetch: read as unknown as typeof fetch },
-          timeoutMs,
+          { readsTimeoutMs: timeoutMs },
         );
         expect(toldRunIds).toEqual([runId]);
         expect(String(entry.data.text)).toContain(
@@ -961,11 +956,14 @@ describe("the messages the platform opens", () => {
       });
     }
 
-    it("but are for one a list named, or whose cancel was refused", async () => {
+    it("but are for one a list named", async () => {
       const listed = await ended();
       expect(await reading(invoke("listRuns"))).toEqual([listed]);
+    });
+
+    it("but are for one whose cancel was refused", async () => {
       const refused = await ended({ status: "cancelled" });
-      expect(await reading(invoke("cancelRun", refused))).toEqual([listed, refused].toSorted());
+      expect(await reading(invoke("cancelRun", refused))).toEqual([refused]);
     });
 
     it("and leave it owed to the conversation that launched it when another reads it", async () => {

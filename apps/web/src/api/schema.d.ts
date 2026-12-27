@@ -2828,7 +2828,7 @@ export interface paths {
          *     - `list_files`: whatever guards the `listFiles` operation's own route.
          *     - `import_package_file`, and `get_runtime_capabilities` (the grants of an inline run).
          *     - `validate_package_file`: the grants of `import_package_file` or of an inline run.
-         *     - `call_integration_tool`, with the `integration_tool` kind of `search` and `describe`: `mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts.
+         *     - `call_integration_tool`, with the `integration_tool` kind of `search` and `describe`: `mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts, that of a run or of a chat message excepted. For these the kind lists the integrations their agent could be given.
          *
          *     Together they let an MCP client discover and call platform API operations, launch agent runs and follow them, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. Beside the tools, the server serves published skills (`skills/list`, `skills/get`, `resources/read` of `skill://`), file bytes (`resources/read` of `appfile://`), and one prompt per agent the caller may run (`prompts/list`, `prompts/get`).
          *
@@ -2873,7 +2873,7 @@ export interface paths {
          *     - `list_files`: whatever guards the `listFiles` operation's own route.
          *     - `import_package_file`, and `get_runtime_capabilities` (the grants of an inline run).
          *     - `validate_package_file`: the grants of `import_package_file` or of an inline run.
-         *     - `call_integration_tool`, with the `integration_tool` kind of `search` and `describe`: `mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts.
+         *     - `call_integration_tool`, with the `integration_tool` kind of `search` and `describe`: `mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts, that of a run or of a chat message excepted. For these the kind lists the integrations their agent could be given.
          *
          *     Together they let an MCP client discover and call platform API operations, launch agent runs and follow them, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. Beside the tools, the server serves published skills (`skills/list`, `skills/get`, `resources/read` of `skill://`), file bytes (`resources/read` of `appfile://`), and one prompt per agent the caller may run (`prompts/list`, `prompts/get`).
          *
@@ -4922,7 +4922,9 @@ export interface paths {
         put?: never;
         /**
          * Apply a change the caller's assistant proposed
-         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned.
+         *
+         *     When an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, or posts a notice in it when none can be opened. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
          */
         post: operations["acceptAssistantProposal"];
         delete?: never;
@@ -4972,7 +4974,7 @@ export interface paths {
          *
          *     **Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.
          *
-         *     **Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run, a new package or a direct integration tool call, the caller's personal space; else the conversation's origin space.
+         *     **Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run or a new package, the caller's personal space; else the conversation's origin space.
          *
          *     With no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.
          *
@@ -7244,7 +7246,7 @@ export interface paths {
         put?: never;
         /**
          * Validate an inline manifest without firing a run
-         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.
+         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.
          *
          *     Returns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.
          *
@@ -8952,7 +8954,7 @@ export interface components {
             generation: components["schemas"]["ModelGenerationSettings"] | null;
             memory_enabled: boolean;
         };
-        /** @description What a scheduled run of the assistant may do with an integration, worked out by the platform. */
+        /** @description What the assistant may do with an integration, in a conversation and in its scheduled runs alike, worked out by the platform. */
         AssistantIntegrationAccess: {
             id: string;
             display_name: string;
@@ -9037,6 +9039,11 @@ export interface components {
                 id: string;
                 before: components["schemas"]["AssistantIntegrationAccess"] | null;
                 after: components["schemas"]["AssistantIntegrationAccess"] | null;
+                /**
+                 * @description The integration is off in the person's personal space, and accepting switches it on there. Absent when it is already on.
+                 * @enum {boolean}
+                 */
+                switches_on?: true;
             } | {
                 /** @enum {string} */
                 kind: "schedule";
@@ -13008,6 +13015,7 @@ export interface components {
          *     - `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.
          *     - `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.
          *     - `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.
+         *     - `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.
          */
         RunAdmissionConflict: {
             headers: {
@@ -13210,7 +13218,7 @@ export interface components {
          *     - `400 idempotency_not_supported`: the operation does not declare this header (see “Idempotency” in the API description).
          */
         IdempotencyKey: string;
-        /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
+        /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
         ConnectOffers: "1";
         /** @description Space ID. Required for cookie auth (SSE cannot send X-Space-Id header). Not needed for API key auth (space resolved from key). */
         SseSpaceId: string;
@@ -14508,7 +14516,7 @@ export interface operations {
                  *     - `400 idempotency_not_supported`: the operation does not declare this header (see “Idempotency” in the API description).
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
+                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
                 "X-Appstrate-Connect-Offers"?: components["parameters"]["ConnectOffers"];
             };
             path: {
@@ -18540,7 +18548,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
+                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
                 "X-Appstrate-Connect-Offers"?: components["parameters"]["ConnectOffers"];
             };
             path?: never;
@@ -18760,7 +18768,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
+                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
                 "X-Appstrate-Connect-Offers"?: components["parameters"]["ConnectOffers"];
             };
             path?: never;
@@ -32773,6 +32781,8 @@ export interface operations {
                 "X-Chat-Locale"?: string;
                 /** @description The person's time zone, as an IANA name such as `Europe/Paris`: the assistant is told it beside the date, and proposes schedules in it. Absent or malformed, the assistant asks when it needs one. */
                 "X-Chat-Time-Zone"?: string;
+                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
+                "X-Appstrate-Connect-Offers"?: components["parameters"]["ConnectOffers"];
             };
             path: {
                 /** @description Organization ID. */
@@ -32938,9 +32948,20 @@ export interface operations {
              *
              *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
              *
+             *     Or `missing_integration_connection`: an integration the assistant requires has no account that serves it, is switched off in the person's personal space or cannot be loaded; the body is the one a run launch answers (`errors[]` names each integration, with a `connect_url` when the request asked for one with `X-Appstrate-Connect-Offers: 1`). Or `sandbox_backend_missing`: one it requires runs in a sandbox, and the instance has none. Or `agent_launch_not_held`: the message launches an agent (`data-agent-prompt`) and the assistant's page does not give it the `start_run` tool. Nothing was written.
+             *
              *     Or `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the message that asked was stopped or failed. Nothing was written.
              */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `dependency_unresolved` — an integration the assistant requires is pinned to a version that is not published, or its server cannot be used (its address, its package). `errors[]` names it. Nothing was written. RFC 9457 problem+json. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40132,7 +40153,7 @@ export interface operations {
                  *     - `400 idempotency_not_supported`: the operation does not declare this header (see “Idempotency” in the API description).
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
+                /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
                 "X-Appstrate-Connect-Offers"?: components["parameters"]["ConnectOffers"];
             };
             path?: never;
@@ -40320,7 +40341,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write. */
+            /**
+             * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
+             *     - `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.
+             *
+             *     Any other 403 is an insufficient permission or a draft the caller cannot write.
+             */
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -40447,7 +40473,12 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write. */
+            /**
+             * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
+             *     - `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.
+             *
+             *     Any other 403 is an insufficient permission or a draft the caller cannot write.
+             */
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -40458,7 +40489,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer. */
+            /** @description As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -40644,7 +40675,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `inline_run_not_allowed_in_space` when a `kind: "inline"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). Otherwise insufficient permissions — including `draft_not_writable` when `stage: "draft"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and "not yours" and "not there" must read the same. The 403 therefore only concerns a package the caller can already reach. */
+            /**
+             * @description `inline_run_not_allowed_in_space` when a `kind: "inline"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). A plain `forbidden` when a run or a message of a conversation posts one: its inline runs are launched on the platform, with `POST /api/runs/inline`.
+             *
+             *     Otherwise insufficient permissions — including `draft_not_writable` when `stage: "draft"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and "not yours" and "not there" must read the same. The 403 therefore only concerns a package the caller can already reach.
+             */
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

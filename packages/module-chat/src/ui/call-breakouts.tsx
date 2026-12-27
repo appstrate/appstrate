@@ -11,9 +11,9 @@
 import * as React from "react";
 import { ArrowUpRightIcon } from "lucide-react";
 import { ActivityId, ActivityLine } from "@appstrate/ui/transcript/activity-line";
-import { platformOwnName } from "@appstrate/ui/transcript/tool-presentation";
 import { unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { platformOwnName } from "@appstrate/core/integration";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { useChatHost } from "./runtime-context.ts";
 import { OAuthConnectCard } from "./oauth-connect-card.tsx";

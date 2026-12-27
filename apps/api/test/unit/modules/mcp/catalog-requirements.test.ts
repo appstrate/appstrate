@@ -914,17 +914,12 @@ describe("hand-written predicates agree with the guards they stand for", () => {
     },
     {
       name: "turnCapabilities.authors ↔ invokes ∧ createAgent",
-      predicate: (set) => turnCapabilities((p) => set.has(p), []).authors,
+      predicate: (set) => turnCapabilities((p) => set.has(p)).authors,
       guards: (set) => invokes(set) && granted("createAgent", set),
     },
     {
-      name: "turnCapabilities.connectsIntegrations ↔ invokes ∧ initiateIntegrationConnect",
-      predicate: (set) => turnCapabilities((p) => set.has(p), []).connectsIntegrations,
-      guards: (set) => invokes(set) && granted("initiateIntegrationConnect", set),
-    },
-    {
       name: "turnCapabilities.transport ↔ the MCP endpoint's guard",
-      predicate: (set) => turnCapabilities((p) => set.has(p), []).transport,
+      predicate: (set) => turnCapabilities((p) => set.has(p)).transport,
       guards: transport,
     },
     {
@@ -932,22 +927,22 @@ describe("hand-written predicates agree with the guards they stand for", () => {
       // only MCP half; a skill the space does not enforce is served on
       // `getSkill`'s guard, and `listSkills` names the rest.
       name: "turnCapabilities.readsSkills ↔ mcp:read ∧ getSkill ∧ listSkills",
-      predicate: (set) => turnCapabilities((p) => set.has(p), []).readsSkills,
+      predicate: (set) => turnCapabilities((p) => set.has(p)).readsSkills,
       guards: (set) => transport(set) && granted("getSkill", set) && granted("listSkills", set),
     },
     {
       name: "turnCapabilities reaches read ↔ invokes ∧ getRun",
-      predicate: (set) => reaches(turnCapabilities((p) => set.has(p), []).runLevel, "read"),
+      predicate: (set) => reaches(turnCapabilities((p) => set.has(p)).runLevel, "read"),
       guards: (set) => invokes(set) && granted("getRun", set),
     },
     {
       name: "turnCapabilities reaches run ↔ invokes ∧ runAgent ∧ getRun",
-      predicate: (set) => reaches(turnCapabilities((p) => set.has(p), []).runLevel, "run"),
+      predicate: (set) => reaches(turnCapabilities((p) => set.has(p)).runLevel, "run"),
       guards: (set) => invokes(set) && granted("runAgent", set) && granted("getRun", set),
     },
     {
       name: "turnCapabilities reaches compose ↔ invokes ∧ runAgent ∧ getRun ∧ runInline",
-      predicate: (set) => reaches(turnCapabilities((p) => set.has(p), []).runLevel, "compose"),
+      predicate: (set) => reaches(turnCapabilities((p) => set.has(p)).runLevel, "compose"),
       guards: (set) =>
         invokes(set) &&
         granted("runAgent", set) &&
@@ -971,34 +966,27 @@ describe("hand-written predicates agree with the guards they stand for", () => {
 
   it("names the same acts per space in the chat's context block and in get_me", () => {
     // The chat derives a space's acts from the turn's grants there; the MCP server from the
-    // routes' guards (`deriveMcpSurface`). Both open and closed direct access are judged. Only a
+    // routes' guards (`deriveMcpSurface`), for a message's bearer. Only a
     // space the transport admits is listed on either side (`listReachableSpaces`, the chat's
     // acting set), so a set without it is no space of either.
     const disagreements: string[] = [];
     const seen = new Set<string>();
     for (const [label, set] of sets.filter(([, set]) => transport(set))) {
-      for (const credentialProxyOpen of [true, false]) {
-        const chat = spaceActsInTurn((p) => set.has(p), {
-          permissions: [...set],
-          credentialProxyOpen,
-        });
-        const mcp = mcpSpaceActs(
-          deriveMcpSurface(set, undefined, { type: "user", id: "user_1" }, true, {
-            credentialProxyOpen,
-          }),
-        );
-        if (chat.join() !== mcp.join()) {
-          disagreements.push(
-            `${label} (proxy ${credentialProxyOpen ? "open" : "closed"}): chat [${chat}] vs mcp [${mcp}]`,
-          );
-        }
-        for (const act of mcp) seen.add(act);
+      const chat = spaceActsInTurn((p) => set.has(p), { permissions: [...set] });
+      const mcp = mcpSpaceActs(
+        deriveMcpSurface(set, undefined, { type: "user", id: "user_1" }, "own_list", {
+          credentialProxyOpen: true,
+        }),
+      );
+      if (chat.join() !== mcp.join()) {
+        disagreements.push(`${label}: chat [${chat}] vs mcp [${mcp}]`);
       }
+      for (const act of mcp) seen.add(act);
     }
     expect(disagreements).toEqual([]);
-    // The control: every act was granted somewhere, so the comparison is not of empty lists.
+    // The control: every act an agent may hold was granted somewhere, so the comparison is not of
+    // empty lists.
     expect([...seen].sort()).toEqual([
-      "call_integration_tools",
       "create_packages",
       "inline_runs",
       "invoke_operations",

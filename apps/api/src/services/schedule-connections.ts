@@ -151,6 +151,8 @@ export async function withScheduleFallback(params: {
   caller: Actor;
   connectionOverrides: ConnectionOverrides | null;
   dependencyOverrides: Record<string, string> | null;
+  /** The resolver's `activating`. */
+  activating?: ReadonlySet<string>;
 }): Promise<ConnectionOverrides | null> {
   if (scheduleWriteFor(params.caller, params.actor) !== "self") return params.connectionOverrides;
   const manifestCache = await seedPinnedIntegrationManifests(params);
@@ -162,6 +164,7 @@ export async function withScheduleFallback(params: {
     scope: { orgId: params.orgId, spaceId: params.spaceId },
     ...(launchOverrides ? { launchOverrides } : {}),
     noFallback: false,
+    activating: params.activating,
     manifestCache,
   });
   const named = Object.entries(resolved).filter(
@@ -204,6 +207,8 @@ export async function assertScheduleConnectionsChosen(params: {
   /** The overrides this write stores — already judged by {@link assertScheduleOverridesReachable}. */
   connectionOverrides: ConnectionOverrides | null;
   dependencyOverrides: Record<string, string> | null;
+  /** The resolver's `activating`. */
+  activating?: ReadonlySet<string>;
 }): Promise<ResolutionFieldError[] | null> {
   const writeFor = scheduleWriteFor(params.caller, params.actor);
   const manifestCache = await seedPinnedIntegrationManifests(params);
@@ -214,6 +219,7 @@ export async function assertScheduleConnectionsChosen(params: {
     actor: params.actor,
     launchOverrides: toLaunchOverrides(params.connectionOverrides, "schedule_override"),
     noFallback: true,
+    activating: params.activating,
     manifestCache,
   });
   const unchosen = resolutionErrors.filter(

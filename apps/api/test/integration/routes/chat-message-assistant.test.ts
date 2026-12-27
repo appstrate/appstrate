@@ -5,6 +5,13 @@
  * memory, and nothing at all under a role preview.
  */
 
+import {
+  APPSTRATE_TOOL_NAMES,
+  platformOwnName,
+  platformToolName,
+} from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
+import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -16,6 +23,7 @@ import {
 } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import * as platformApp from "../../../src/lib/platform-app.ts";
 import { getPubSub } from "../../../src/infra/index.ts";
 import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
@@ -23,26 +31,47 @@ import { defaultModel } from "../../../src/services/org-models.ts";
 import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf, changeAssistant } from "../../helpers/assistant.ts";
+import { assistantOf, changeAssistant, changePlatformTools } from "../../helpers/assistant.ts";
 import { authHeaders, memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
   chatOf,
   lastUserText,
+  messageOf,
   platformTextOf,
   seedChat,
   systemTextOf,
   textOf,
   toolNames,
   useChatScript,
+  type ModelRequest,
 } from "../../helpers/chat.ts";
 import { db } from "../../helpers/db.ts";
 import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
-import { seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { completionResponse } from "../../../../../e2e/helpers/completion-stream.ts";
 import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const app = getTestApp();
+
+const MANUAL_HEADING = "## Tools of the Appstrate platform";
+
+/** The tools of a request to the model, by the name their server gives them. */
+const heldNames = (request: ModelRequest) => toolNames(request).map(platformOwnName);
+
+/** The tools of the platform's server, as it lists them to a message. */
+const LISTED = [
+  "search",
+  "describe",
+  "invoke_operation",
+  "list_files",
+  "read",
+  "validate_package_file",
+  "import_package_file",
+  "get_runtime_capabilities",
+  "get_me",
+];
 
 describe("a conversation and its author's assistant", () => {
   let ctx: TestContext;
@@ -412,14 +441,151 @@ describe("a conversation and its author's assistant", () => {
     });
   });
 
+  describe("and the platform's tools", () => {
+    const [untick, tick] = [
+      (...names: string[]) =>
+        changePlatformTools(ctx, (all) => all.filter((n) => !names.includes(n))),
+      (...names: string[]) => changePlatformTools(ctx, (all) => [...all, ...names]),
+    ];
+
+    it("are those it selects, in one order from a message to the next", async () => {
+      const { requests } = script(() => "Vu.");
+      const id = chat.newId();
+      await chat.say(id, "un");
+      const all = heldNames(requests[0]!);
+      expect(all).toEqual([
+        "note",
+        "edit_note",
+        "pin",
+        "recall_memory",
+        "run_history",
+        "run_context",
+        "propose_settings",
+        ...LISTED,
+        "start_run",
+        "continue_run",
+        READ_RESOURCE_TOOL,
+        ASK_USER_TOOL_NAME,
+      ]);
+      // The platform's under its prefix, the conversation's own under none.
+      expect(toolNames(requests[0]!)).toEqual(
+        all.map((name) =>
+          name === READ_RESOURCE_TOOL || name === ASK_USER_TOOL_NAME
+            ? name
+            : platformToolName(name),
+        ),
+      );
+      await chat.say(id, "deux");
+      expect(requests[1]!.tools).toEqual(requests[0]!.tools!);
+
+      for (const names of [
+        ["search"],
+        ["propose_settings"],
+        ["run_history", "run_context"],
+        ["pin"],
+      ]) {
+        await untick(...names);
+        await chat.say(id, "sans");
+        expect(heldNames(requests.at(-1)!)).toEqual(all.filter((name) => !names.includes(name)));
+        // Ticked again, wherever the settings write it.
+        await tick(...names);
+        await chat.say(id, "avec");
+        expect(requests.at(-1)!.tools).toEqual(requests[0]!.tools!);
+      }
+    });
+
+    it("lose both launches with `start_run`, and the runtimes with the import of a package", async () => {
+      const { requests } = script(() => "Vu.");
+      await untick("start_run", "import_package_file");
+      await chat.say(chat.newId(), "un");
+      const held = heldNames(requests[0]!);
+      for (const name of [
+        "start_run",
+        "continue_run",
+        "import_package_file",
+        "get_runtime_capabilities",
+      ]) {
+        expect(held).not.toContain(name);
+      }
+      const [rules] = systemTextOf(requests[0]!).split(MANUAL_HEADING);
+      expect(rules).not.toContain("start_run");
+      expect(rules).not.toContain("continue_run");
+    });
+
+    it("never hold a run's own, selected or not", async () => {
+      const { requests } = script(() => "Vu.");
+      await tick("log", "notify", "cancel_run");
+      await chat.say(chat.newId(), "un");
+      for (const name of ["log", "notify", "cancel_run"]) {
+        expect(heldNames(requests[0]!)).not.toContain(name);
+      }
+    });
+
+    it("answer a call under a bare name as one of no tool, and the message ends", async () => {
+      const { requests } = script(({ messages }) =>
+        messages.at(-1)!.role === "tool"
+          ? "Entendu."
+          : completionResponse([{ name: "search", arguments: { query: "rapport" } }]),
+      );
+      expect(await chat.say(chat.newId(), "cherche")).toMatchObject({ status: "success" });
+      expect(requests).toHaveLength(2);
+      expect(textOf(requests[1]!.messages.at(-1))).toContain("Tool search not found");
+    });
+
+    it("are listed once for the messages, and anew for a run launched by hand", async () => {
+      script(() => "Vu.");
+      await chat.say(chat.newId(), "un");
+      const dispatched = spyOn(platformApp, "dispatchInProcess");
+      const listings = () =>
+        dispatched.mock.calls.filter(
+          ([request]) => request.headers.get("mcp-method") === "tools/list",
+        ).length;
+      try {
+        await chat.say(chat.newId(), "deux");
+        expect(listings()).toBe(0);
+        const { packageId, scope } = await assistantOf(ctx);
+        const response = await app.request(`/api/agents/${packageId}/run`, {
+          method: "POST",
+          headers: {
+            ...authHeaders(ctx),
+            "X-Space-Id": scope.spaceId,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ input: { message: "Fais-le" } }),
+        });
+        expect(response.status).toBe(201);
+        const run = await runEnded(((await response.json()) as { id: string }).id);
+        expect(run).toMatchObject({ status: "success", messageSessionId: null });
+        expect(listings()).toBe(1);
+      } finally {
+        dispatched.mockRestore();
+      }
+    });
+
+    it("are said of by their server, unless none is held", async () => {
+      const { requests } = script(() => "Vu.");
+      await chat.say(chat.newId(), "un");
+      expect(systemTextOf(requests[0]!)).toContain(MANUAL_HEADING);
+      await untick(...APPSTRATE_TOOL_NAMES);
+      await chat.say(chat.newId(), "deux");
+      expect(systemTextOf(requests[1]!)).not.toContain(MANUAL_HEADING);
+    });
+  });
+
   describe("and its memory", () => {
     const notes = () => db.select().from(packagePersistence);
 
     it("writes, changes and deletes a note, whose facts are served beside what the model reads", async () => {
       const steps: ((noteId: number) => { name: string; arguments: Record<string, unknown> })[] = [
         () => ({ name: "note", arguments: { content: "Aime le thé vert." } }),
-        (id) => ({ name: "edit_note", arguments: { id, content: "Aime le café." } }),
-        () => ({ name: "pin", arguments: { key: "projets", content: "Refonte du site" } }),
+        (id) => ({
+          name: "edit_note",
+          arguments: { id, content: "Aime le café." },
+        }),
+        () => ({
+          name: "pin",
+          arguments: { key: "projets", content: "Refonte du site" },
+        }),
         (id) => ({ name: "edit_note", arguments: { id, delete: true } }),
       ];
       let done = 0;
@@ -456,25 +622,24 @@ describe("a conversation and its author's assistant", () => {
       let pins = true;
       const { requests } = script(({ messages }) =>
         pins && messages.at(-1)!.role === "user"
-          ? { name: "pin", arguments: { key: "projets", content: "Refonte du site" } }
+          ? {
+              name: "pin",
+              arguments: { key: "projets", content: "Refonte du site" },
+            }
           : "Vu.",
       );
       const id = chat.newId();
       await chat.say(id, "un");
       pins = false;
       await chat.say(id, "deux");
-      expect(toolNames(requests.at(-1)!)).toEqual(expect.arrayContaining(["note", "pin"]));
-      // What its manifest selects for the runs made without the person.
-      for (const name of ["log", "notify", "run_history", "run_context", "cancel_run"]) {
-        expect(toolNames(requests.at(-1)!)).not.toContain(name);
-      }
+      expect(heldNames(requests.at(-1)!)).toEqual(expect.arrayContaining(["note", "pin"]));
       expect(platformTextOf(requests.at(-1)!)).toContain("Refonte du site");
       await changeAssistant(ctx, { memory_enabled: false });
       const fresh = chat.newId();
       await chat.say(fresh, "trois");
       const without = requests.at(-1)!;
       for (const name of ["note", "edit_note", "pin", "recall_memory"]) {
-        expect(toolNames(without)).not.toContain(name);
+        expect(heldNames(without)).not.toContain(name);
       }
       expect(JSON.stringify(without)).not.toContain("Refonte du site");
       expect(systemTextOf(without)).not.toContain("recall_memory");
@@ -484,7 +649,7 @@ describe("a conversation and its author's assistant", () => {
       const { requests } = script(() => "Vu.");
       const id = chat.newId();
       await chat.say(id, "un", { spaceId: ctx.defaultSpaceId, restricted: true });
-      expect(toolNames(requests[0]!)).toEqual(expect.arrayContaining(["note", "recall_memory"]));
+      expect(heldNames(requests[0]!)).toEqual(expect.arrayContaining(["note", "recall_memory"]));
     });
   });
 
@@ -498,7 +663,10 @@ describe("a conversation and its author's assistant", () => {
       let pins = true;
       const { requests } = script(({ messages }) =>
         pins && messages.at(-1)!.role === "user"
-          ? { name: "pin", arguments: { key: "projets", content: "Refonte du site" } }
+          ? {
+              name: "pin",
+              arguments: { key: "projets", content: "Refonte du site" },
+            }
           : "Vu.",
       );
       const id = chat.newId();
@@ -508,12 +676,53 @@ describe("a conversation and its author's assistant", () => {
       const request = requests.at(-1)!;
       expect(systemTextOf(request)).not.toContain("Réponds en vers.");
       expect(JSON.stringify(request)).not.toContain("Refonte du site");
-      expect(toolNames(request)).not.toContain("note");
-      expect(toolNames(request)).not.toContain("propose_settings");
+      // What a new assistant selects, less what is the person's: their notes, their settings, a
+      // question to them.
+      expect(heldNames(request)).toEqual([
+        "run_history",
+        "run_context",
+        ...LISTED,
+        "start_run",
+        "continue_run",
+        READ_RESOURCE_TOOL,
+      ]);
       expect(previewed.platformCeiling).toMatchObject({ viewAs: persona()[VIEW_AS_HEADER] });
       await chat.say(id, "trois");
       expect(systemTextOf(requests.at(-1)!)).toContain("Réponds en vers.");
-      expect(toolNames(requests.at(-1)!)).toContain("propose_settings");
+      expect(heldNames(requests.at(-1)!)).toContain("propose_settings");
+    });
+
+    it("reads none of the runs of its assistant, which a message of its author reads", async () => {
+      const { packageId, scope } = await assistantOf(ctx);
+      const past = await seedRun({
+        packageId,
+        ofAssistant: true,
+        ...scope,
+        userId: ctx.user.id,
+        status: "success",
+      });
+      const { requests } = script(({ messages }) =>
+        messages.at(-1)!.role === "tool"
+          ? "Vu."
+          : [
+              { name: "run_history", arguments: {} },
+              { name: "run_context", arguments: {} },
+            ],
+      );
+      const read = async (from: typeof chat) => {
+        const message = await from.say(chat.newId(), "un");
+        expect(message.status).toBe("success");
+        const results = requests.at(-1)!.messages.filter(({ role }) => role === "tool");
+        return { message, results: results.map(textOf) };
+      };
+      const own = await read(chat);
+      expect(own.message.packageId).toBe(packageId);
+      expect(own.results[0]).toContain(past.id);
+      expect(own.results[1]).toContain(own.message.id);
+      const previewed = await read(chatOf(ctx, persona()));
+      expect(previewed.message.packageId).toBeNull();
+      expect(previewed.results[0]).not.toContain(past.id);
+      expect(previewed.results[1]).toContain(previewed.message.id);
     });
 
     it("leaves what the person decided meanwhile to be told by the next message of theirs", async () => {
@@ -602,5 +811,19 @@ describe("a conversation and its author's assistant", () => {
       expect(read).toContain(words);
     }
     expect(lastUserText(requests[0]!)).toEndWith("et le rapport ?");
+  });
+
+  it("refuses an agent chosen in the composer when the assistant launches none", async () => {
+    await changePlatformTools(ctx, (tools) => tools.filter((name) => name !== "start_run"));
+    const { requests } = script(() => "Vu.");
+    const message = messageOf("vas-y");
+    const chosen = { type: "data-agent-prompt", data: { name: "agent-prompt", title: "Rapport" } };
+    const response = await chat.post(chat.newId(), {
+      message: { ...message, parts: [...message.parts, chosen] },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "agent_launch_not_held" });
+    expect(requests).toEqual([]);
+    expect(await db.select().from(runs)).toEqual([]);
   });
 });

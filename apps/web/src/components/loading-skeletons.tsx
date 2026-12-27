@@ -1599,25 +1599,29 @@ export function ChatConversationSkeleton() {
   );
 }
 
-/** Two rows of an « away » card of My assistant. */
-function AssistantAwayRowBlocks() {
+/** Two rows of a list of My assistant; `integrations`: each between its icon and its status. */
+function AssistantRowBlocks({ integrations }: { integrations?: boolean }) {
   return (
     <div className="divide-border divide-y">
       {Array.from({ length: 2 }, (_, i) => (
-        <div key={i} className="flex min-h-14 flex-col justify-center gap-2 px-4">
-          <Skeleton className="h-3.5 w-32" />
-          <Skeleton className="h-3 w-48 max-w-full" />
+        <div key={i} className="flex min-h-14 items-center gap-3 px-4">
+          {integrations && <Skeleton className="size-7 shrink-0" />}
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <Skeleton className="h-3.5 w-32" />
+            <Skeleton className="h-3 w-48 max-w-full" />
+          </div>
+          {integrations && <Skeleton className="h-5 w-20 shrink-0 rounded-full" />}
         </div>
       ))}
     </div>
   );
 }
 
-/** An « away » card of My assistant while its rows load. */
-export function AssistantAwayRowsSkeleton() {
+/** A list of My assistant while its rows load. */
+export function AssistantRowsSkeleton({ integrations }: { integrations?: boolean }) {
   return (
     <Waiting>
-      <AssistantAwayRowBlocks />
+      <AssistantRowBlocks integrations={integrations} />
     </Waiting>
   );
 }
@@ -1639,12 +1643,32 @@ function AssistantFieldBlocks({ control, hints = 0 }: { control: string; hints?:
   );
 }
 
-/** A titled section of My assistant; `action`: its title has the height of a button beside it. */
-function AssistantSectionBlocks({ action, children }: { action?: boolean; children: ReactNode }) {
+/**
+ * A titled section of My assistant; `action`: its title has the height of a button beside it;
+ * `hints`: the lines of its description.
+ */
+function AssistantSectionBlocks({
+  action,
+  hints = 0,
+  children,
+}: {
+  action?: boolean;
+  hints?: number;
+  children: ReactNode;
+}) {
   return (
     <div className="mb-10">
-      <div className={cn("mb-4 flex items-center", action && "min-h-8")}>
-        <SkeletonLine className="w-32 text-base" />
+      <div className="mb-4">
+        <div className={cn("flex items-center", action && "min-h-8 max-sm:min-h-10")}>
+          <SkeletonLine className="w-32 text-base" />
+        </div>
+        {hints > 0 && (
+          <div className="mt-1 max-w-2xl text-sm leading-relaxed">
+            {Array.from({ length: hints }, (_, i) => (
+              <SkeletonLine key={i} className="w-full" />
+            ))}
+          </div>
+        )}
       </div>
       {children}
     </div>
@@ -1653,7 +1677,7 @@ function AssistantSectionBlocks({ action, children }: { action?: boolean; childr
 
 /**
  * My assistant under its title: the instructions, the model and its settings, then the skills, the
- * memory, and what the assistant works with while its reader is away.
+ * integrations, the memory, and the schedules.
  */
 export function AssistantBodySkeleton() {
   return (
@@ -1665,24 +1689,20 @@ export function AssistantBodySkeleton() {
       <AssistantSectionBlocks action>
         <TableBlocks framed />
       </AssistantSectionBlocks>
+      <AssistantSectionBlocks action hints={1}>
+        <Card>
+          <AssistantRowBlocks integrations />
+        </Card>
+      </AssistantSectionBlocks>
       <AssistantSectionBlocks>
         <Skeleton className="mb-4 h-6 w-72 max-w-full" />
         <ToolbarBlocks filters={false} action />
         <TableBlocks framed />
       </AssistantSectionBlocks>
-      <AssistantSectionBlocks>
-        <SkeletonLine className="w-full max-w-2xl text-sm leading-relaxed" />
-        <SkeletonLine className="mb-4 w-full max-w-2xl text-sm leading-relaxed" />
-        <div className="grid items-start gap-4 lg:grid-cols-2">
-          {Array.from({ length: 2 }, (_, i) => (
-            <Card key={i}>
-              <div className="border-border border-b px-4 py-3">
-                <SkeletonLine className="w-28 text-sm" />
-              </div>
-              <AssistantAwayRowBlocks />
-            </Card>
-          ))}
-        </div>
+      <AssistantSectionBlocks action hints={3}>
+        <Card>
+          <AssistantRowBlocks />
+        </Card>
       </AssistantSectionBlocks>
     </Waiting>
   );

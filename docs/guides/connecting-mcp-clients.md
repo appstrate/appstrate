@@ -899,13 +899,13 @@ stop the others. The result is `isError` only when no request succeeded.
 Pass a previous result's `session_id` to keep the cookies the
 upstream set; omit it to start a session.
 
-#### The platform's own chat
+#### An agent running on Appstrate
 
-These numbers are an MCP client's. The
-dashboard's chat, recognised by the bearer the platform mints for it and
-never by anything a client sends, receives larger results, which it keeps
-out of its model's context and reads in pieces: see
-`docs/site/using-appstrate/chat.mdx`, "Large tool results".
+A run and the dashboard's chat, recognised by the bearer the platform mints
+for them and never by anything a client sends, are not offered
+`call_integration_tool`: an agent uses the integrations of its own list, each
+as tools of its own. What `search` tells it instead:
+`docs/architecture/INTEGRATIONS_RUNTIME.md`, "Through MCP".
 
 #### Difference with a run's `api_call`
 
@@ -1011,7 +1011,8 @@ result's `content`; the schema is `toolPresentationSchema` in
   Nothing is fetched.
 - **Lookups.** A tool whose calls only look things up declares the standard
   `readOnlyHint: true`; `search` and `describe` declaring the `integration_tool`
-  kind add `openWorldHint: true` (they may read a third-party catalog).
+  kind to an external client add `openWorldHint: true` (they may read a
+  third-party catalog).
   `isLookupTool` reads `readOnlyHint` alone.
 - **Presentation.** A result carries `_meta["dev.appstrate/presentation"]`
   when the server knows more of the call than its tool's descriptor, a failed
@@ -1026,12 +1027,13 @@ result's `content`; the schema is `toolPresentationSchema` in
     `skills` or `integrations` segment (so a run or schedule operation under
     `/api/agents/{scope}/{name}` names that agent), whether the operation
     succeeds or fails: it is what the call aimed at;
-  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`):
-    `subject`, the integration it reached, its refusal of the arguments
+  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`, or an
+    agent's own tool of that name): `subject`, the integration it reached, its refusal of the arguments
     included; `method`, that of its one request (none for a batch of several);
     `requests`, the number of requests its arguments hold (absent when they
     carry no readable `requests` array);
-  - `remote_tool` (`call_integration_tool` of a remote server's tool): `title`,
+  - `remote_tool` (`call_integration_tool` of a remote server's tool, or an
+    agent's own `{ns}__{tool}` of one): `title`,
     the server's title for it, else its name there, never the call's
     arguments; `subject`, the integration;
   - `search`: `count`, the sum of its sections' `total`, what each kind matched

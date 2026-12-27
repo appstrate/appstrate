@@ -2,16 +2,14 @@
 
 // A composer agent launch, resolved into its instructions by `prompts/get`.
 
-import {
-  jsonRpcErrorOf,
-  ProtocolErrorCode,
-  type AppstrateMcpClient,
-} from "@appstrate/mcp-transport";
-import { badGateway, invalidRequest } from "@appstrate/core/api-errors";
+import { jsonRpcErrorOf, ProtocolErrorCode } from "@appstrate/mcp-transport";
+import { badGateway, conflict, invalidRequest } from "@appstrate/core/api-errors";
+import { platformToolName } from "@appstrate/core/integration";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { submittedText } from "@appstrate/shared-types/chat/message-text";
-import { withCallerClient } from "./platform-connection.ts";
 import { logger } from "../../lib/logger.ts";
+import { withCallerClient, type OpenCaller } from "./platform-connection.ts";
+import { START_RUN_TOOL } from "./run-tools.ts";
 
 const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
 
@@ -19,7 +17,7 @@ const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
  * Heads the instructions, whose `start_run` call is written for every MCP client: only the chat's
  * takes `answer_to`, and it refuses the call copied without it.
  */
-const CHAT_LAUNCH_NOTE = "Add `answer_to` to the `start_run` call below: this chat requires it.";
+const CHAT_LAUNCH_NOTE = `Add \`answer_to\` to the \`start_run\` call below, your tool \`${platformToolName("start_run")}\`: this chat requires it.`;
 
 /** Characters of earlier launch instructions replayed on a later turn, most recent first; older ones become a stub. */
 export const AGENT_LAUNCH_REPLAY_BUDGET_CHARS = 64_000;
@@ -33,15 +31,23 @@ export interface AgentLaunch {
 /**
  * The agent launch a submitted message carries, its instructions what `prompts/get` answers. An
  * unknown or unlaunchable name, or instructions over {@link AGENT_LAUNCH_MAX_BYTES} (counted as
- * rendered, request included), is a 400; a platform server that fails to answer is a 502.
+ * rendered, request included), is a 400; a message that holds no `start_run` to launch it with
+ * (`tools`), a 409; a platform server that fails to answer, a 502.
  */
 export async function resolveAgentLaunch(
   parts: readonly { type: string; text?: unknown; data?: unknown }[],
-  openCaller: (signal: AbortSignal) => Promise<AppstrateMcpClient>,
+  openCaller: OpenCaller,
+  tools: Promise<{ names: ReadonlySet<string> }>,
 ): Promise<AgentLaunch | null> {
   const part = parts.find(({ type }) => type === AGENT_PROMPT_PART_TYPE);
   const launch = agentPromptDataSchema.safeParse(part?.data);
   if (!launch.success) return null;
+  if (!(await tools).names.has(START_RUN_TOOL)) {
+    throw conflict(
+      "agent_launch_not_held",
+      "This assistant cannot launch agents: check the `start_run` tool of Appstrate on its page.",
+    );
+  }
   const { name, title } = launch.data;
   const instructions = await withCallerClient(
     openCaller,
@@ -60,7 +66,10 @@ export async function resolveAgentLaunch(
             "message",
           );
         }
-        logger.warn("prompts/get failed — agent launch refused", { name, err: String(err) });
+        logger.warn("prompts/get failed — agent launch refused", {
+          name,
+          err: String(err),
+        });
         throw badGateway("The platform's MCP server could not read the agent.");
       }
     },

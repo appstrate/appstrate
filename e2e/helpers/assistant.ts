@@ -90,8 +90,23 @@ export async function stubAssistant(
       json: { object: "list", data: memories, hasMore: false, full: false },
     });
   });
+  // What the page reads of its agent: no integration on its list.
+  const agent = {
+    id: created.id,
+    home_writable: true,
+    dependencies: { integrations: [] },
+    input: {
+      schema: {},
+      values: {},
+      locked_fields: [],
+      in_force: { values: {}, sources: {} },
+      organization: { values: {} },
+    },
+  } satisfies Partial<Schemas["AgentDetail"]>;
   await page.route(`**/api/packages/agents/${created.id}`, async (route) => {
-    if (route.request().method() !== "DELETE") return route.fallback();
+    const method = route.request().method();
+    if (method === "GET") return route.fulfill({ json: agent });
+    if (method !== "DELETE") return route.fallback();
     writes.push("DELETE agent");
     assistant = null;
     return route.fulfill({ status: 204 });

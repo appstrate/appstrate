@@ -130,7 +130,7 @@ export interface ResolvedChatCapability extends ChatCapability {
 export function resolveChatCapabilities(ctx: ChatAccessContext): ResolvedChatCapability[] {
   const judged = ctx.spaces.map((space) => {
     const can = (permission: string) => space.permissions.includes(permission);
-    return { id: space.id, inSpace: { can, space }, turn: turnCapabilities(can, []) };
+    return { id: space.id, inSpace: { can, space }, turn: turnCapabilities(can) };
   });
   return CHAT_CAPABILITIES.map((capability) => {
     const spaceIds = judged

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a remote integration's tool catalog looked like when last listed: one row per (organization,
- * integration, connection or none), written by every listing of the server and read by whoever
- * needs the tools a server offered, not only the ones it offers right now.
+ * What an integration's tool catalog looked like when last listed: one row per (organization,
+ * integration, connection or none), written by every listing of a remote server and by a chat
+ * message's of a local one, and read by whoever needs the tools a server offered, not only the
+ * ones it offers right now.
  */
 
 import { and, eq, isNull } from "drizzle-orm";
@@ -54,14 +55,19 @@ const targetMatches = ({ orgId, packageId, connectionId }: SnapshotTarget) =>
  * changed, the notices of a review with nothing left to decide are read.
  */
 export async function recordToolSnapshot(
-  input: SnapshotTarget & { tools: readonly AppstrateTool[]; truncated: boolean },
+  input: SnapshotTarget & {
+    tools: readonly AppstrateTool[];
+    truncated: boolean;
+    /** The identity of each tool by name, where `tools` are no longer what the server returned. */
+    fingerprints?: ReadonlyMap<string, string>;
+  },
 ): Promise<{ added: string[]; changed: string[] }> {
   const now = new Date();
   const listed = new Map<string, { fingerprint: string; definition: ToolDefinition }>();
   for (const tool of input.tools) {
     if (listed.has(tool.name)) continue;
     listed.set(tool.name, {
-      fingerprint: toolDefinitionFingerprint(tool),
+      fingerprint: input.fingerprints?.get(tool.name) ?? toolDefinitionFingerprint(tool),
       definition: sanitiseToolDescriptor(tool).tool as ToolDefinition,
     });
   }

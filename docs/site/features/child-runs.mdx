@@ -33,7 +33,7 @@ A file passed to a child must be one its member or end-user may read in this spa
 
 ### In another space
 
-The `start_run` of a run that holds the [tools that act in Appstrate](/features/tools#tools-that-act-in-appstrate) also takes `space_id`: the child then runs in that space. It has the rights the person has there, the connections that space gives them, and a sandbox of its own if it needs one. It stays in the tree of its parent, which waits for it and cancels it like any other child. Without `space_id`, the child runs in its parent's space.
+The `start_run` of a run that holds the [tools that act in Appstrate](/features/tools#tools-that-act-in-appstrate) also takes `space_id`: the child then runs in that space. It has the rights the person has there, and a sandbox of its own if it needs one. A saved agent uses the connections that space gives the person; an inline child [uses its parent's](#in-another-space-or-from-a-conversation). It stays in the tree of its parent, which waits for it and cancels it like any other child. Without `space_id`, the child runs in its parent's space.
 
 ## Get the result
 
@@ -95,6 +95,21 @@ An inline child never holds more than its parent:
 
 A child that asks for more is refused: `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_skill_not_held`, `run_tree_version_mismatch` or `run_tree_connection_not_held`.
 
+### In another space, or from a conversation
+
+The same limits on integrations, with the same refusals, hold for an inline child launched in another space, an inline run launched from a conversation, and one that a run launches by calling the API instead of `start_run`:
+
+- only the integrations of the run or conversation that launches it, with no other tool, no wider `api_call` limit and no other connection;
+- what the manifest leaves out (tools, `api_call` limit, connections) is taken from the run or conversation that launches it.
+
+Its skills, the versions of its packages and `@appstrate/sandbox` are free: they come from the space where it runs. A manifest that names no integration gets none.
+
+If the connection cannot be used in that space, the launch is refused with `missing_integration_connection`. No other connection replaces it.
+
+When a launch is refused, remove what the refusal names, or add the integration to the agent that launches (in the chat, [to your assistant](/using-appstrate/chat#your-assistants-integrations)). You can also launch a saved agent, which runs with its own configuration.
+
+An inline run that a person, an API key or an application launches holds what its manifest declares.
+
 ## Sandbox and files
 
 By default (`workspace: "shared"`) a child that needs a sandbox works in the one of the run that launched it: same files, same terminal, same size. Runs working there at the same time are not isolated from each other, and nothing locks a file.
@@ -112,7 +127,7 @@ In both cases, launch the child with `workspace: "separate"`. A child that needs
 
 ## Rights
 
-The member or end-user must hold `agents:run` in the space. An inline child needs nothing more, unlike the inline run endpoint: it can do nothing its parent could not.
+The member or end-user must hold `agents:run` in the space. In its parent's space, an inline child needs nothing more, unlike the inline run endpoint: it can do nothing its parent could not. In another space, the person must also be allowed to compose an inline run there.
 
 A run launched with an API key launches children with the rights the key has at that moment, scopes included, and they are recorded under that key. Once the key is revoked or expired, the launch is refused. Quotas, readiness checks and the audit log apply as for any launch.
 

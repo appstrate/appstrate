@@ -29,7 +29,7 @@ export function platformMcpSurfaceKey(
 ): string {
   const parsed = new URL(url);
   const grants = spaces.map((space) =>
-    JSON.stringify([[...space.permissions].sort(), space.credentialProxyOpen, space.personal]),
+    JSON.stringify([[...space.permissions].sort(), space.personal]),
   );
   const surface = JSON.stringify([
     parsed.origin,

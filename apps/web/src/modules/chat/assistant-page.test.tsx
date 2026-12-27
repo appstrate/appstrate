@@ -69,6 +69,12 @@ let full: boolean;
 let writes: [method: string, path: string, body?: unknown][];
 let refusal: Error | null;
 let reads: string[];
+/** The assistant's agent, and what its space answers of the integrations it is given. */
+let agent: { home_writable: boolean; dependencies: { integrations: object[] } };
+let placed: object[] | Error;
+let readiness: { integrations: object[] } | Error;
+/** Every space a read named. */
+let spacesRead: Set<string>;
 const { mount, unmount, spies } = inAcme(container);
 const ok = (data: unknown) => ({
   data,
@@ -82,9 +88,18 @@ beforeEach(() => {
   writes = [];
   reads = [];
   refusal = null;
+  agent = { home_writable: true, dependencies: { integrations: [] } };
+  placed = [];
+  spacesRead = new Set();
+  readiness = { integrations: [] };
   spies.push(
-    spyOn(client, "GET").mockImplementation((async (path: string) => {
+    spyOn(client, "GET").mockImplementation((async (
+      path: string,
+      init?: { params?: { header?: Record<string, string> } },
+    ) => {
       reads.push(path);
+      const space = init?.params?.header?.["X-Space-Id"];
+      if (space) spacesRead.add(space);
       if (path === ASSISTANT) {
         const now = (await assistant) ?? new ApiError("not_found", "none", 404);
         if (now instanceof Error) throw now;
@@ -92,11 +107,15 @@ beforeEach(() => {
       }
       if (path === `${ASSISTANT}/memories`) return ok({ data: memories, full });
       if (path.startsWith("/api/packages/agents/")) {
-        return ok({
-          id: "@acme/assistant-1",
-          home_writable: true,
-          dependencies: { integrations: [] },
-        });
+        return ok({ id: "@acme/assistant-1", input: { schema: {} }, ...agent });
+      }
+      if (path.endsWith("/connection-readiness")) {
+        if (readiness instanceof Error) throw readiness;
+        return ok(readiness);
+      }
+      if (path === "/api/integrations") {
+        if (placed instanceof Error) throw placed;
+        return ok({ data: placed });
       }
       return ok({ data: [] });
     }) as never),
@@ -225,9 +244,116 @@ describe("My assistant, opened", () => {
     const { text, names, elements } = await open(CHAT);
     expect(text()).toContain("Discuter");
     expect(text()).not.toContain("Sans vous");
+    expect(text()).not.toContain("Intégrations");
     const links = elements().map((node) => node.attributes.get("href") ?? "");
     expect(links.some((href) => href.includes("agents/@acme/assistant-1"))).toBe(false);
     expect(names().some((name) => name.startsWith("Supprimer"))).toBe(false);
+  });
+});
+
+describe("its integrations", () => {
+  const READER = [...OWNER, "agents:run", "integrations:read", "spaces:read"];
+  const GMAIL = "@appstrate/gmail";
+  /** One integration it is given, as each read of its space tells it. */
+  function give(over: { entry?: object; active?: boolean | null; ready?: object } = {}) {
+    agent.dependencies.integrations = [
+      { id: GMAIL, version: "^1.0.0", tools: ["read_mail", "send_mail"], ...over.entry },
+    ];
+    const manifest = { display_name: "Gmail" };
+    placed = over.active === null ? [] : [{ id: GMAIL, active: over.active ?? true, manifest }];
+    readiness = {
+      integrations: [
+        {
+          integration_package_id: GMAIL,
+          run_blocking: false,
+          connection_required: true,
+          resolution: { error_code: null, warning: null, resolved_connection_ids: ["con_1"] },
+          ...over.ready,
+        },
+      ],
+    };
+  }
+  const UNCONNECTED = {
+    resolution: { error_code: "not_connected", warning: null, resolved_connection_ids: [] },
+  };
+  const linksOf = (page: Awaited<ReturnType<typeof open>>) =>
+    page
+      .elements()
+      .filter((node) => node.attributes.has("href"))
+      .map((node) => [node.textContent, node.attributes.get("href")]);
+  const CONNECTIONS = "/o/acme/s/spc_me/agents/@acme/assistant-1?section=connections#configuration";
+
+  it("are one list, said to hold everywhere, apart from the schedules", async () => {
+    give();
+    const page = await open(READER);
+    expect(page.text()).toContain("dans le chat, dans ses planifications et quand vous le lancez");
+    expect(page.text().split("Gmail")).toHaveLength(2);
+    expect(page.text()).toContain("read_mail, send_mail");
+    expect(page.text()).toContain("les mêmes intégrations que dans le chat");
+    expect(linksOf(page)).toContainEqual(["Gmail", CONNECTIONS]);
+  });
+
+  it("are read in the reader's own space, whatever space the page is opened from", async () => {
+    give();
+    await open(READER);
+    expect(reads).toContain("/api/agents/{scope}/{name}/connection-readiness");
+    expect(new Set(reads).size).toBe(reads.length);
+    expect([...spacesRead]).toEqual(["spc_me"]);
+  });
+
+  it("say how a run finds each, as the agent's Connexions do", async () => {
+    for (const [state, said] of [
+      [{}, "Prête"],
+      [{ ready: UNCONNECTED }, "Non liée"],
+      [{ ready: { ...UNCONNECTED, run_blocking: true } }, "À configurer"],
+      [{ active: false }, "Inactive"],
+      [{ active: null }, "Inactive"],
+    ] as const) {
+      give(state);
+      expect((await open(READER)).text()).toContain(said);
+      unmount();
+    }
+  });
+
+  it("ask nothing of the server when there is none", async () => {
+    expect((await open(READER)).text()).toContain("Aucune intégration");
+    expect(reads.some((path) => path.endsWith("/connection-readiness"))).toBe(false);
+  });
+
+  it("say which the assistant does not answer without", async () => {
+    give();
+    expect((await open(READER)).text()).not.toContain("Requise");
+    unmount();
+    give({ entry: { required: true } });
+    expect((await open(READER)).text()).toContain("GmailRequise");
+  });
+
+  it("are edited by who may write the agent", async () => {
+    give();
+    const EDIT = "Modifier les intégrations";
+    const edit = linksOf(await open(READER)).find(([said]) => said === EDIT);
+    expect(edit?.[1]).toContain("?section=integrations#definition");
+    unmount();
+    agent.home_writable = false;
+    const page = await open([...CHAT, "agents:run", "integrations:read", "spaces:read"]);
+    expect(page.text()).toContain("Gmail");
+    expect(page.text()).not.toContain(EDIT);
+  });
+
+  it("stay when their state cannot be read", async () => {
+    give();
+    readiness = new ApiError("internal_error", "boom", 500);
+    const page = await open(READER);
+    expect(page.text()).toContain("Gmail");
+    expect(page.text()).toContain("—");
+  });
+
+  it("say why they cannot be read themselves", async () => {
+    give();
+    placed = new ApiError("internal_error", "boom", 500);
+    const page = await open(READER);
+    expect(page.text()).toContain("Une erreur interne est survenue.");
+    expect(page.text()).not.toContain("Gmail");
   });
 });
 

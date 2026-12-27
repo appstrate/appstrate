@@ -2,9 +2,9 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
-import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
 import { readTranscript } from "../../helpers/chat-transcript.ts";
-import { remoteToolStep, withRemoteIntegration } from "../../helpers/remote-integration.ts";
+import { withAssistantIntegration } from "../../helpers/remote-integration.ts";
 
 for (const [scenario, title] of [
   ["success", "reads a remote tool image for the current turn and reloads only its receipt"],
@@ -28,7 +28,6 @@ for (const [scenario, title] of [
     let refusals = 0;
     let reads = 0;
     const { orgSlug, defaultSpaceId, orgId } = browserCtx.org;
-    const integration = `@${orgSlug}/photo`;
     const modelId = "local-relay-vision";
     const answer =
       scenario === "corrupt" ? "Image illisible, réponse sans elle." : "Image du connecteur reçue.";
@@ -43,12 +42,7 @@ for (const [scenario, title] of [
           ? followup
           : "Unexpected replay";
       }
-      const results = body.messages.filter((m) => m.role === "tool");
-      const step = remoteToolStep(results, {
-        integration,
-        tool: "read_media_file",
-        spaceId: defaultSpaceId,
-      });
+      const step = toolStep(body, "read_media_file");
       if (step !== undefined) return step;
       const imageUrls = body.messages.flatMap((message) =>
         Array.isArray(message.content)
@@ -70,7 +64,7 @@ for (const [scenario, title] of [
       if (imageUrls.length !== 1 || imageUrls[0] !== `data:image/png;base64,${data}`) {
         return "Missing typed image input";
       }
-      if (scenario === "diagnostic" && !JSON.stringify(results).includes("Remote preview failed")) {
+      if (scenario === "diagnostic" && !messages.includes("Remote preview failed")) {
         return "Missing diagnostic text";
       }
       if (scenario === "corrupt") {
@@ -84,10 +78,11 @@ for (const [scenario, title] of [
       }
       return answer;
     };
-    await withRemoteIntegration(
+    await withAssistantIntegration(
       apiClient,
+      orgId,
       {
-        name: integration,
+        name: `@${orgSlug}/photo`,
         display_name: "Photo",
         description: "Returns a test PNG",
         tools: [

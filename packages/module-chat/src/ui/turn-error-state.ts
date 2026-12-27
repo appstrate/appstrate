@@ -16,6 +16,7 @@
  */
 
 import type { AssistantState } from "@assistant-ui/react";
+import { z } from "zod";
 
 import {
   clientTurnErrorFromRateLimit,
@@ -88,7 +89,7 @@ const DEAD_CREDENTIAL: Fixable = {
  * the wire code, loosely: a code we have no sentence for degrades to the
  * generic failure rather than rendering a missing i18n key.
  */
-const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
+const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assistantPage?: true }> = {
   quota_exceeded: { text: "turn.error.quotaExceeded", fix: "billing" },
   subscription_blocked: { text: "turn.error.subscriptionBlocked", fix: "billing" },
   // The dead subscription is the organization's or the caller's own, and the
@@ -112,7 +113,36 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
     orgProvidedText: "turn.error.modelCredentialRequiredOrg",
     fix: "personalModels",
   },
+  agent_launch_not_held: { text: "turn.error.agentLaunchNotHeld", assistantPage: true },
 };
+
+const INTEGRATION_FIELD = "integrations.";
+/** A refusal, whatever its code, for want of an integration the assistant requires. */
+const integrationRefusalSchema = z.object({
+  errors: z.tuple(
+    [
+      z.object({
+        field: z.string().startsWith(INTEGRATION_FIELD),
+        connect_url: z.url().optional(),
+      }),
+    ],
+    z.unknown(),
+  ),
+});
+
+/** What a required integration that could not start says: the link that connects it, else the assistant's page. */
+function missingIntegration(
+  integration: string,
+  connectUrl: string | undefined,
+  t: ChatTranslate,
+): Pick<TurnErrorState, "text" | "action" | "assistantPage"> {
+  return {
+    text: { sentence: "turn.error.integrationRequired", integration },
+    ...(connectUrl
+      ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
+      : { assistantPage: true }),
+  };
+}
 
 /** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
 const RETRYABLE_REFUSAL: Record<string, string> = {
@@ -123,11 +153,20 @@ const RETRYABLE_REFUSAL: Record<string, string> = {
 const ownOf = <T>(sentences: Record<string, T>, code: string | undefined): T | undefined =>
   code && Object.prototype.hasOwnProperty.call(sentences, code) ? sentences[code] : undefined;
 
+/** A sentence (its key) about an integration (its id), worded where its display name is read. */
+export interface IntegrationText {
+  sentence: string;
+  integration: string;
+}
+
 export interface TurnErrorState {
-  text: string;
+  text: string | IntegrationText;
   retryable: boolean;
   requestId: string | undefined;
-  action?: { label: string; href: string };
+  /** `newTab`: a page outside the dashboard, which the conversation stays open beside. */
+  action?: { label: string; href: string; newTab?: true };
+  /** The assistant's page fixes it: the host's own link to it (`ChatHost.assistantSettings`). */
+  assistantPage?: true;
 }
 
 function withFix(
@@ -221,14 +260,28 @@ export function refusalState(
       requestId: classified.requestId ?? requestId,
     };
   }
-  // A refusal names an action the user must take, so retrying cannot clear it.
+  // A refusal names an action the user must take: retrying clears it only after the one that is
+  // taken beside the conversation.
+  const { data } = integrationRefusalSchema.safeParse(err);
+  if (data) {
+    const [{ field, connect_url }] = data.errors;
+    return {
+      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t),
+      retryable: true,
+      requestId,
+    };
+  }
   const refusal = ownOf(REFUSAL, refusalCode(err));
   if (!refusal) return { text: t("turn.error.unknown"), retryable: true, requestId };
+  if (refusal.fix) {
+    const fixed = withFix(refusal, t, can, orgHref, membersProvide);
+    return { ...fixed, retryable: false, requestId };
+  }
+  const { text, assistantPage } = refusal;
   return {
-    ...(refusal.fix
-      ? withFix(refusal, t, can, orgHref, membersProvide)
-      : { text: t(refusal.text) }),
-    retryable: false,
+    text: t(text),
+    ...(assistantPage && { assistantPage }),
+    retryable: assistantPage === true,
     requestId,
   };
 }
@@ -255,14 +308,16 @@ export function turnErrorState(
   // with none adds nothing: nothing failed (`turnFailed`).
   if (turnFailed(turn)) {
     return {
-      ...classifiedState(
-        turn.errorCategory ?? "unknown",
-        turn.errorReason,
-        t,
-        can,
-        orgHref,
-        membersProvide,
-      ),
+      ...(turn.errorIntegration
+        ? missingIntegration(turn.errorIntegration, undefined, t)
+        : classifiedState(
+            turn.errorCategory ?? "unknown",
+            turn.errorReason,
+            t,
+            can,
+            orgHref,
+            membersProvide,
+          )),
       // Retry is a property of the cause, not of the ceiling.
       retryable: turn.errorRetryable !== false,
       requestId: turn.requestId,

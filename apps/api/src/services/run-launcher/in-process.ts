@@ -30,7 +30,6 @@ import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { getEnv } from "@appstrate/env";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
@@ -71,6 +70,7 @@ import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
 import { readRunStatus } from "../state/runs.ts";
 import {
   openRunToolSources,
+  RequiredIntegrationUnavailableError,
   type RunToolHost,
   type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
@@ -84,6 +84,7 @@ import {
   bundleManifestOf,
   deferredWorkspacePort,
   openSandboxSession,
+  platformTimeoutBootGraceMs,
   releaseSandbox,
   sandboxCallTimeoutMs,
   SandboxStoppedError,
@@ -99,16 +100,6 @@ import type { AppstrateRunPlan } from "./types.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
-
-/**
- * Grace added to `plan.timeout` before the platform's safety net aborts a loop that did not end
- * by itself (the runner enforces `plan.timeout` from the moment its loop starts, boot excluded).
- * Derived from `RUN_BOOT_DEADLINE_SECONDS`: that is the platform's answer to "how long may
- * provisioning take", a sandbox's start included.
- */
-function platformTimeoutBootGraceMs(): number {
-  return getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
-}
 
 /** How a loop ended, for its caller to name the run's terminal. */
 export interface InProcessRunResult {
@@ -140,17 +131,6 @@ function requiredFailure(integrationId: string, error: unknown): Error {
   return error instanceof SandboxStoppedError
     ? error
     : new RequiredIntegrationUnavailableError(integrationId, error);
-}
-
-/** A required integration that did not start: the run stops, naming it. */
-class RequiredIntegrationUnavailableError extends Error {
-  constructor(
-    readonly integrationId: string,
-    cause: unknown,
-  ) {
-    super(`Required integration '${integrationId}' failed to start: ${getErrorMessage(cause)}`);
-    this.name = "RequiredIntegrationUnavailableError";
-  }
 }
 
 /** What a test replaces; production leaves every field unset. */
@@ -256,6 +236,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
     platformCeiling: readPlatformCeiling(row.platformCeiling),
+    messageSessionId: null,
   };
   return { host, startedAt: row.startedAt, runSize, launchedBy };
 }
@@ -297,6 +278,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   // One controller for the loop: the run's own signal, the safety net, a required integration
   // that fails and a subscription token that cannot be resolved all end it.
   const loop = new AbortController();
+  // Its tools end with it, and before its terminal is written: a source still starting would be
+  // refused for a run that is over.
+  const toolsOver = new AbortController();
+  const toolsSignal = AbortSignal.any([loop.signal, toolsOver.signal]);
   const forward = () => loop.abort(input.signal.reason);
   if (input.signal.aborted) return stopped;
   input.signal.addEventListener("abort", forward, { once: true });
@@ -418,6 +403,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           await openedSandbox?.flushCalls();
           if (loop.signal.aborted) return;
           void hosted.quiet();
+          toolsOver.abort();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
         } finally {
           void hosted.quiet();
@@ -468,6 +454,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),
       agentSkills: agentSkills(plan.bundle),
+      integrationVersions: host?.resolvedIntegrationVersions ?? {},
+      connections: host?.resolvedConnections ?? null,
       tools,
       apiAccess: specApiAccess(specs),
       configuration: asRecord(rootManifest(plan).integrations_configuration),
@@ -508,7 +496,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             host,
             specs,
             requiredIntegrationIds: required,
-            signal: loop.signal,
+            signal: toolsSignal,
             emit: sink.emit,
             connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
             ...(plan.servedWithoutConnection
@@ -524,9 +512,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               }),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
-            // A source ended by the loop's own abort (a stop, the timeout) did not fail.
+            // A source ended with the loop (its end, a stop, the timeout) did not fail.
             onRequiredFailure: (integrationId, error) => {
-              if (!loop.signal.aborted) fail(requiredFailure(integrationId, error));
+              if (!toolsSignal.aborted) fail(requiredFailure(integrationId, error));
             },
             workspace,
             ...(backend
@@ -541,6 +529,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                       : openSandboxSession({
                           runId,
                           plan,
+                          workspace: workspace !== null,
                           specs: localSpecs,
                           signal: loop.signal,
                           backend,

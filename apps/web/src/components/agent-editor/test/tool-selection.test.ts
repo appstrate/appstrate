@@ -14,7 +14,18 @@ import {
   replaceNativeToolSelection,
   selectableNativeToolNames,
   toggleApiCallToolSelection,
+  toolsSummary,
 } from "../tool-selection.ts";
+
+describe("toolsSummary", () => {
+  it("tells the defaults, every tool and none apart, else lists the tools", () => {
+    const said = (tools?: string[] | "*") => toolsSummary(tools, (key) => key);
+    expect(said()).toBe("agents:editor.toolsDefault");
+    expect(said("*")).toBe("agents:editor.toolsAll");
+    expect(said([])).toBe("agents:editor.toolsNone");
+    expect(said(["find", "add"])).toBe("find, add");
+  });
+});
 
 describe("toggleApiCallToolSelection", () => {
   const SYNTHETIC_UPLOAD = new Set([API_UPLOAD_TOOL_NAME]);

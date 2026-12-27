@@ -15,7 +15,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq, sql } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
-import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
+import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import {
   WHOLE_ORG_ACCESS,
@@ -2394,18 +2394,16 @@ describe("integration OAuth clients by reach", () => {
 
   // PGlite runs one statement at a time: only separate PostgreSQL connections prove a lock.
   describeRequiresPostgres("one lock per org tier and auth serializes the client writes", () => {
-    /** Hold the tier's lock in an open transaction until `release`; resolves the holder's pid. */
-    function holdTierLock(release: Promise<void>) {
-      const held = Promise.withResolvers<number>();
-      const holder = db.transaction(async (tx) => {
-        await tx.execute(
+    const held = heldTransactions();
+    afterEach(held.releaseAll);
+
+    /** Takes the tier's lock, held once this resolves: a write started before it could pass first. */
+    const holdTierLock = () =>
+      held.holding((tx) =>
+        tx.execute(
           sql`SELECT pg_advisory_xact_lock(hashtext(${`integration-org-clients:${ctx.orgId}:${INTEGRATION}:${AUTH_KEY}`})::bigint)`,
-        );
-        held.resolve(await backendPid(tx));
-        await release;
-      });
-      return { pid: held.promise, holder };
-    }
+        ),
+      );
 
     const writers: Record<string, () => Promise<{ write: () => Promise<unknown> }>> = {
       "a first org client's create": async () => ({
@@ -2454,17 +2452,15 @@ describe("integration OAuth clients by reach", () => {
     for (const [name, setup] of Object.entries(writers)) {
       it(`${name} waits on the tier lock`, async () => {
         const { write } = await setup();
-        const release = Promise.withResolvers<void>();
-        const { pid, holder } = holdTierLock(release.promise);
+        const { pid, release } = await holdTierLock();
         const writing = write().then(
           () => null,
           (err: unknown) => err,
         );
         try {
-          await waitsOn(await pid);
+          await waitsOn(pid);
         } finally {
-          release.resolve();
-          await holder;
+          await release();
         }
         expect(await writing).toBeNull();
       });
@@ -2492,8 +2488,7 @@ describe("integration OAuth clients by reach", () => {
     it("a space set-default and the delete of the same client never leave a choice naming a deleted client", async () => {
       await seedOrgClient("org-d", true);
       const target = await seedOrgClient("org-o");
-      const release = Promise.withResolvers<void>();
-      const { pid, holder } = holdTierLock(release.promise);
+      const { pid, release } = await holdTierLock();
       const settle = (p: Promise<unknown>) =>
         p.then(
           () => null,
@@ -2512,10 +2507,9 @@ describe("integration OAuth clients by reach", () => {
         setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, target),
       );
       try {
-        await waitsOn(await pid);
+        await waitsOn(pid);
       } finally {
-        release.resolve();
-        await holder;
+        await release();
       }
       expect(await deleting).toBeNull();
       const chose = await choosing;

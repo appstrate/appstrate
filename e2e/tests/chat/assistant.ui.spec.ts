@@ -2,24 +2,33 @@
 
 /**
  * The reader's own assistant, from the browser: its page, what a conversation shows of its memory
- * and of a change it proposes, and the conversation that continues a run it made alone. Its states
- * are covered by `assistant-page.test.tsx` and `proposal-card.test.tsx`.
+ * and of a change it proposes, an integration it proposed and then uses, one it requires and lacks
+ * the account of, and the conversation that continues a run it made alone. Its states are covered by
+ * `assistant-page.test.tsx` and `proposal-card.test.tsx`.
  */
 
 import type { Page } from "@playwright/test";
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, runRest } from "../../helpers/addresses.ts";
 import { memoryRow, stubAssistant } from "../../helpers/assistant.ts";
-import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { offeredTool, pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
 import {
   assistantText,
   mockTranscript,
+  readTranscript,
   toolCallEntry,
   toolResultEntry,
   turnEnd,
   userEntry,
+  type TranscriptEntry,
 } from "../../helpers/chat-transcript.ts";
+import {
+  listIntegration,
+  openAssistant,
+  withRemoteIntegration,
+} from "../../helpers/remote-integration.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
+import { createIntegration } from "../../helpers/seed.ts";
 
 const NOTED = "C'est noté.";
 const assistantPage = (org: Parameters<typeof addressesOf>[0]) =>
@@ -146,6 +155,8 @@ test("the page waits in the shape it then takes", async ({ authedPage: page, bro
   const waiting = await height();
   answer();
   await expect(page.getByText("Travaille le lundi.").first()).toBeVisible();
+  await expect(page.getByText("Aucune intégration")).toBeVisible();
+  await expect(page.getByText("Aucune planification")).toBeVisible();
   // A row more or less, a hint over one more line.
   await expect.poll(async () => Math.abs((await height()) - waiting)).toBeLessThan(200);
 });
@@ -249,6 +260,128 @@ test("a conversation offers to delete a memory just written and to apply a propo
   await expect(card.getByRole("status")).toBeFocused();
 
   expect(writes).toEqual(["DELETE /memories/1", "POST /proposals/prp_1/accept"]);
+});
+
+test("accepting the card of an integration opens a message that calls its tool, and puts it on My assistant", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  test.slow();
+  const { orgId, orgSlug } = browserCtx.org;
+  const integration = `@${orgSlug}/agenda`;
+  const ASK = "Qu'ai-je demain ?";
+  // What the platform tells the model in the message it opens.
+  const ACCEPTED = "The user accepted a change of your settings";
+  const PROPOSED = "Je regarderai dès que vous aurez accepté.";
+  const ANSWER = "Un rendez-vous à 9 h.";
+  let calls = 0;
+  const reply: Parameters<typeof withLocalChatModel>[1]["reply"] = (body) => {
+    const messages = JSON.stringify(body.messages);
+    if (messages.includes(ACCEPTED)) {
+      const step = toolStep(body, "list_events");
+      return step ?? (messages.includes("Dentiste") ? ANSWER : "Missing tool result");
+    }
+    if (offeredTool(body, "list_events")) return "Tool offered before the card";
+    const proposal = {
+      changes: [
+        {
+          kind: "integration",
+          action: "set",
+          id: integration,
+          tools: ["list_events"],
+          // The server has not been listed yet: nothing says that the tool only reads.
+          access: "write",
+        },
+      ],
+      reason: "Pour lire votre agenda.",
+    };
+    return toolStep(body, "propose_settings", proposal) ?? PROPOSED;
+  };
+  const agenda = {
+    name: integration,
+    display_name: "Agenda",
+    description: "Lists the day's events",
+    tools: [
+      {
+        descriptor: { name: "list_events", inputSchema: { type: "object" as const } },
+        handler: async () => {
+          calls++;
+          return { content: [{ type: "text" as const, text: "9:00 Dentiste" }] };
+        },
+      },
+    ],
+  };
+  await withRemoteIntegration(apiClient, orgId, agenda, () =>
+    withLocalChatModel(
+      apiClient,
+      { modelId: "local-agenda", input: ["text"], reply },
+      async ({ modelId }) => {
+        await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
+        await pickModel(page, modelId);
+        await page.getByRole("textbox", { name: "Message Appstrate…", exact: true }).fill(ASK);
+        await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+        const card = page.getByTestId("proposal-card");
+        await expect(card.getByText("Ajouter l’intégration « Agenda »")).toBeVisible();
+        await expect(page.getByText(PROPOSED, { exact: true })).toBeVisible();
+        await card.getByRole("button", { name: "Appliquer", exact: true }).click();
+        await expect(card.getByText("Appliquée", { exact: true })).toBeVisible();
+        // Nobody writes anything more: the page follows the message the platform opens.
+        await expect(page.getByText(ANSWER, { exact: true })).toBeVisible();
+        expect(calls).toBe(1);
+
+        const sessionId = new URL(page.url()).pathname.split("/").at(-1)!;
+        const entries = () => readTranscript(apiClient, orgId, sessionId);
+        const endsOf = (read: TranscriptEntry[]) => read.filter(({ type }) => type === "turn_end");
+        await expect.poll(async () => endsOf(await entries()).length).toBe(2);
+
+        await page.goto(assistantPage(browserCtx.org));
+        await expect(page.getByRole("link", { name: "Agenda" })).toBeVisible();
+
+        const read = await entries();
+        expect(new Set(read.map((entry) => entry.turn_id)).size).toBe(2);
+        expect(read.filter(({ role }) => role === "user")).toHaveLength(1);
+        const [asked, opened] = endsOf(read).map((end) => end.turn_id);
+        expect(read.filter(({ type }) => type === "reprompt")).toMatchObject([
+          { turn_id: opened, data: { reason: "proposal_accepted" } },
+        ]);
+        expect(read.find(({ role }) => role === "user")!.turn_id).toBe(asked);
+        const called = read
+          .filter(({ turn_id }) => turn_id === opened)
+          .flatMap(({ parts = [] }) => parts.filter(({ type }) => type === "tool_call"));
+        expect(called).toMatchObject([{ name: expect.stringMatching(/__list_events$/) }]);
+      },
+    ),
+  );
+});
+
+test("a send is refused for want of the account of a required integration, with the page that fixes it", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  const { orgId, orgSlug } = browserCtx.org;
+  const assistant = await openAssistant(apiClient, orgId);
+  await createIntegration(assistant.client, `@${orgSlug}`, "factures", { serverless: true });
+  await listIntegration(assistant, `@${orgSlug}/factures`, { required: true });
+
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
+  await page.getByRole("textbox", { name: "Message Appstrate…", exact: true }).fill("Bonjour");
+  const answered = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/orgs/${orgId}/chat`),
+  );
+  await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+  expect((await answered).status()).toBe(409);
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText(
+    "Votre assistant exige l’intégration Test Integration factures,",
+  );
+  // Its account is a key to type: the assistant's page is where it is given.
+  await expect(alert.getByRole("link", { name: "Réglages de l’assistant" })).toHaveAttribute(
+    "href",
+    assistantPage(browserCtx.org),
+  );
 });
 
 test("a model is picked for one conversation, not for the others", async ({

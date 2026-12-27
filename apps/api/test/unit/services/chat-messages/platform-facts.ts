@@ -25,5 +25,6 @@ export const FACTS: PlatformFacts = {
     injected: [],
     pins: {},
   },
+  leftOut: new Map(),
   notes: [],
 };

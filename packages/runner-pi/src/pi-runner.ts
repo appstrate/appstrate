@@ -51,6 +51,7 @@ import {
   createTranscriptDriver,
   renameModel,
   type DrivableSession,
+  type ToolCallStamp,
   type TranscriptDriver,
   type TranscriptDelta,
   type TranscriptDriverOptions,
@@ -97,6 +98,7 @@ import {
 } from "./child-runs.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
 import type { ClientTool } from "@appstrate/core/client-tools";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
   anthropicThinkingBudgets,
@@ -426,10 +428,14 @@ export interface PiRunnerOptions {
    */
   onDelta?: (delta: TranscriptDelta) => void;
   /**
-   * What the transcript records of a call, in place of what its tool's definition says; the runner
-   * itself marks those it hands over.
+   * What the transcript records of a call, in place of `presented`, how its tool's definition shows
+   * it; the runner itself marks those it hands over.
    */
-  toolCallStamp?: TranscriptDriverOptions["toolCallStamp"];
+  toolCallStamp?: (
+    toolName: string,
+    args: unknown,
+    presented: ToolPresentation | undefined,
+  ) => ToolCallStamp | undefined;
   /** What the transcript records of a response. Default: what the model reads of it. */
   toolResponse?: TranscriptDriverOptions["toolResponse"];
   /**
@@ -1087,12 +1093,9 @@ export class PiRunner {
         ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
         toolCallStamp: (toolName, args) => {
           const { toolCallStamp: hostStamp } = this.opts;
-          const presentation = hostStamp
-            ? undefined
-            : presentationOf(session.getToolDefinition(toolName), args);
+          const presentation = presentationOf(session.getToolDefinition(toolName), args);
           return {
-            ...hostStamp?.(toolName, args),
-            ...(presentation ? { presentation } : {}),
+            ...(hostStamp ? hostStamp(toolName, args, presentation) : { presentation }),
             ...(clientToolNames.has(toolName) ? { client: true as const } : {}),
             ...(toolName === question?.name ? { question: true as const } : {}),
           };

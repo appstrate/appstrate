@@ -38,11 +38,15 @@ const changeRequestSchema = z.discriminatedUnion("kind", [
       .min(1)
       .max(200)
       .optional()
-      .describe("Every tool a scheduled run may use, by name; replaces the current list"),
+      .describe("Every tool of it you may use, by name; replaces the current list"),
     access: z
       .enum(["read", "write"])
       .optional()
-      .describe("read when absent; write only when the work changes something there"),
+      .describe(
+        "read: `api_call` sends GET and HEAD alone. write: when the work changes something there, " +
+          "or when the API reads through POST, as many search and scraping APIs do. When absent, an " +
+          "integration of your list keeps the access it has, and one you add gets read",
+      ),
     connection_id: z.uuid().optional().describe("The account to use, when the person has several"),
   }),
   z.strictObject({
@@ -86,8 +90,8 @@ export function requiredPermissions(requests: readonly ChangeRequest[]): Permiss
   const needed = requests.flatMap((change): Permission[] => {
     if (change.kind === "integration") {
       return change.action === "set" && change.connection_id
-        ? ["agents:write", "integrations:connect"]
-        : ["agents:write"];
+        ? ["agents:run", "integrations:connect"]
+        : ["agents:run"];
     }
     if (change.kind === "schedule") {
       return change.action === "remove" ? ["schedules:delete"] : ["schedules:write"];

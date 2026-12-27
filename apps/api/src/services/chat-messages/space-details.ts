@@ -79,9 +79,9 @@ const OPEN_STANDING = {
   usable: "usable",
   pending:
     "no tool offered until someone who configures integrations approves the ones its server lists",
-  unread: "its server never listed (`search` with `integration` reads it)",
+  unread: "its server never listed",
   empty: "its server lists no tool",
-  draft: "draft only (no tool to call outside a run)",
+  draft: "draft only",
 } as const;
 type OpenStanding = keyof typeof OPEN_STANDING;
 
@@ -405,9 +405,9 @@ const countedLine = (
 ): string[] =>
   counted.length
     ? [
-        `${what} are only counted where they outnumber what \`get_me\` lists: ${counted
+        `${what} are only counted where there are too many to list: ${counted
           .map(({ space, total }) => `${label(space.name)} (${total})`)
-          .join(", ")}; \`search\` with the space's \`space_id\` finds them, and ${elsewhere}.`,
+          .join(", ")}; ${elsewhere}.`,
       ]
     : [];
 
@@ -415,9 +415,7 @@ const countedLine = (
 function renderLists(details: readonly SpaceDetail[], level: "full" | "names"): string[] {
   const lines = [`As read at the start of this turn, for ${names(details.map((d) => d.space))}.`];
   if (level === "names") {
-    lines.push(
-      "Descriptions and connection labels are left out for room: `get_me` with a space's `space_id` gives them.",
-    );
+    lines.push("Descriptions and connection labels are left out for room.");
   }
   const readsIntegrations = details.filter((detail) => detail.integrations !== null);
   if (readsIntegrations.length > 0) {
@@ -430,7 +428,7 @@ function renderLists(details: readonly SpaceDetail[], level: "full" | "names"): 
       .map((detail) => ({ space: detail.space, total: detail.unauthenticatedTotal }));
     lines.push(
       "",
-      "Integrations:",
+      "Integrations, for the agents there (you use only those of your list):",
       ...(integrations.length || counted.length || countedOpen.length
         ? integrations
         : ["- none connected, to connect or usable without a connection"]),
@@ -471,7 +469,7 @@ function renderLists(details: readonly SpaceDetail[], level: "full" | "names"): 
 /** What `details` hold, counted space by space. */
 function renderCounts(details: readonly SpaceDetail[]): string[] {
   return [
-    "As read at the start of this turn, only counted for room: `get_me` with a space's `space_id` lists them.",
+    "As read at the start of this turn, only counted for room.",
     ...details.map((detail) => {
       const parts = [
         detail.integrations === null
@@ -506,12 +504,7 @@ export function formatSpaceDetails(
   budget = CHAT_CONTEXT_DETAILS_BUDGET_CHARS,
 ): string {
   if (details.length === 0 && unread === 0) return "";
-  const unreadLine =
-    unread > 0
-      ? [
-          `${unread} ${unread === 1 ? "space" : "spaces"} not read; call \`get_me\` with \`space_id\` for ${unread === 1 ? "it" : "one of them"}.`,
-        ]
-      : [];
+  const unreadLine = unread > 0 ? [`${unread} ${unread === 1 ? "space" : "spaces"} not read.`] : [];
   const spaces = [...details].sort(
     (a, b) => compare(a.space.name, b.space.name) || compare(a.space.id, b.space.id),
   );
@@ -527,10 +520,6 @@ export function formatSpaceDetails(
     ].join("\n");
     if (text.length <= budget) return text;
   }
-  const text = [
-    SPACE_DETAILS_HEADING,
-    "Not detailed here, for room: `get_me` with a space's `space_id` lists what it holds.",
-    ...unreadLine,
-  ].join("\n");
+  const text = [SPACE_DETAILS_HEADING, "Not detailed here, for room.", ...unreadLine].join("\n");
   return text.length <= budget ? text : "";
 }

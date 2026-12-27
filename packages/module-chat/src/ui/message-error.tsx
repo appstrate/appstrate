@@ -11,6 +11,7 @@ import { agentOfTurn, retryContent } from "./agent-prompt-part.ts";
 import { chatSourceOf } from "./chat-thread.ts";
 import { useConversationPath } from "./conversation-path.ts";
 import { useModelPicker } from "./model-picker.ts";
+import { IntegrationSentence } from "./required-integration.tsx";
 import { useChatHost } from "./runtime-context.ts";
 import {
   providedByMembers,
@@ -30,9 +31,13 @@ function useMembersProvide(id: string | null | undefined): boolean | undefined {
   );
 }
 
+/** Beside the conversation: a send the server refused is held by this page alone. */
+const NEW_TAB = { target: "_blank", rel: "noreferrer" };
+
 /** `onRetry`: absent where the reader sends again from what they were filling in. */
 function ErrorAlert({ state, onRetry }: { state: TurnErrorState; onRetry?: () => void }) {
-  const { t } = useChatHost();
+  const { t, assistantSettings } = useChatHost();
+  const assistantPage = state.assistantPage ? assistantSettings : null;
   const retry = state.retryable ? onRetry : undefined;
   return (
     <Alert
@@ -40,11 +45,20 @@ function ErrorAlert({ state, onRetry }: { state: TurnErrorState; onRetry?: () =>
       // A phone puts the buttons under the text, aligned on it: beside it they squeeze it to a column.
       className="mt-2 break-words max-md:flex-wrap max-md:[&>[data-slot=alert-action]]:my-0 max-md:[&>[data-slot=alert-action]]:basis-full max-md:[&>[data-slot=alert-action]]:pl-7"
       action={
-        state.action || retry ? (
-          <div className="flex gap-2">
+        state.action || assistantPage || retry ? (
+          <div className="flex gap-2 max-md:flex-wrap">
             {state.action ? (
-              <Button variant="outline" size="sm" render={<a href={state.action.href} />}>
+              <Button
+                variant="outline"
+                size="sm"
+                render={<a href={state.action.href} {...(state.action.newTab && NEW_TAB)} />}
+              >
                 {state.action.label}
+              </Button>
+            ) : null}
+            {assistantPage ? (
+              <Button variant="outline" size="sm" render={assistantPage} {...NEW_TAB}>
+                {t("composer.assistantSettings")}
               </Button>
             ) : null}
             {retry ? (
@@ -60,7 +74,7 @@ function ErrorAlert({ state, onRetry }: { state: TurnErrorState; onRetry?: () =>
       }
     >
       <AlertDescription>
-        {state.text}
+        {typeof state.text === "string" ? state.text : <IntegrationSentence {...state.text} />}
         {state.requestId ? (
           <span className="text-muted-foreground mt-1 block text-xs">
             {t("turn.error.requestId", { id: state.requestId })}

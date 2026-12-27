@@ -143,6 +143,20 @@ describe("toolSourceFactories", () => {
     expect(b.callIds).toEqual(["call_selected"]);
   });
 
+  it("starts a source that waited for its first call, before waiting for it", async () => {
+    const { source, ready } = fakeSource([def("docs__search")]);
+    let starts = 0;
+    source.start = () => {
+      starts += 1;
+      ready.resolve(source.announced);
+    };
+    const { tools } = host([source]);
+    await Bun.sleep(5);
+    expect(starts).toBe(0);
+    expect(textOf(await tools.get("docs__search")!.execute("c1", {}))).toBe("ran docs__search");
+    expect(starts).toBe(1);
+  });
+
   it("waits for readiness before calling, then calls the source", async () => {
     const { source, ready, calls } = fakeSource([def("docs__search")]);
     const { tools } = host([source]);

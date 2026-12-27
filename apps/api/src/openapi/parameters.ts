@@ -229,7 +229,7 @@ export const parameters = {
     required: false,
     description:
       "Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable " +
-      "item of a 409 `missing_integration_connection`, each such item of a " +
+      "item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a " +
       "launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` " +
       "connection-selection 409, and each such `refusal` of a `not_ready` entry of " +
       "`GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` " +
