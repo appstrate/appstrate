@@ -994,6 +994,33 @@ describe("a question settled from here", () => {
     expect(page.posted).toHaveLength(1);
   });
 
+  it("stays on screen above the run it launched, though that one ended before its page opened", async () => {
+    const runs = [asking({ question: question({ can_answer: true }) })];
+    const page = await view(runs, {
+      transcripts: { run_1: ASKS, run_2: ANSWERS },
+      post: () => {
+        Object.assign(runs[0]!, settled);
+        runs.push(message(2, 1, { input: null }));
+        return { ...runs[1]!, status: "running", warnings: [] };
+      },
+    });
+    const [card] = page.byTestId("run-question");
+    const { queryClient } = page;
+    const frame = JSON.stringify({ ...ENDED, id: "run_2", previousResponseId: "run_1" });
+    const stop = queryClient.getQueryCache().subscribe(({ type, query }) => {
+      if (type !== "added" || query.queryKey.at(-1) !== "run_2") return;
+      stop();
+      queueMicrotask(() =>
+        handleSSEMessage(queryClient, { schedule() {}, dispose() {} }, "org_1", frame),
+      );
+    });
+    await page.press("Passer");
+    await page.settle();
+    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.byTestId("run-question")[0] === card).toBe(true);
+    expect(page.parts()).toHaveLength(2);
+  });
+
   it("has the runs lists read again when they are next opened", async () => {
     for (const settles of [(page: Page) => page.press("Passer"), abandon]) {
       const runs = [asking({ question: question({ can_answer: true, can_abandon: true }) })];

@@ -44,6 +44,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
+import type { MessageRun } from "./use-run-conversation";
 import { useRunThreadLink } from "./use-run-page-href";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
@@ -344,13 +345,17 @@ function useOpenNextRun() {
   const navigate = useNavigate();
   const threadHref = useRunThreadLink();
   return (launched: EnrichedRun, sentFrom: string) => {
+    const exchange = runConversationKeys.of(orgId, conversationKey(launched));
     qc.setQueryData(runKeys.detail(orgId, launched.spaceId, launched.id), launched);
+    // The frame of its end may come before its page and forget that detail: listed, it is known to be
+    // of the exchange on screen, which waits for it.
+    qc.setQueryData<MessageRun[]>(exchange, (runs) =>
+      runs?.every(({ id }) => id !== launched.id) ? [launched, ...runs] : runs,
+    );
     const href = threadHref(launched);
     if (href && window.location.pathname === sentFrom) navigate(href, { replace: true });
     // The lists follow the run as it goes (`useGlobalRunSync`).
-    return qc.invalidateQueries({
-      queryKey: runConversationKeys.of(orgId, conversationKey(launched)),
-    });
+    return qc.invalidateQueries({ queryKey: exchange });
   };
 }
 
