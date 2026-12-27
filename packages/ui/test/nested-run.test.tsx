@@ -313,9 +313,7 @@ describe("a run among a transcript's blocks", () => {
         ],
       },
     ];
-    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: true }), {
-      fold: true,
-    });
+    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: true }));
     expect(blocks.map((block) => block.kind)).toEqual(["activity", "runs", "activity"]);
   });
 
@@ -455,7 +453,7 @@ describe("a run among a transcript's blocks", () => {
     );
     const runs = items.filter((item) => item.kind === "tool" && isRunCall(item));
     expect(runs.map((item) => (item as ToolCallItem).callId)).toEqual(["c1"]);
-    const blocks = transcriptBlocks(items, { fold: true });
+    const blocks = transcriptBlocks(items);
     expect(blocks.map((block) => block.kind)).toEqual(["runs", "activity"]);
   });
 });
@@ -751,7 +749,7 @@ describe("NestedRunBlock", () => {
     );
     const html = render(
       <TranscriptBlocks
-        blocks={transcriptBlocks(items, { fold: true })}
+        blocks={transcriptBlocks(items)}
         open={{ "tool:c1": true }}
         onOpenChange={() => {}}
         running={false}
@@ -800,7 +798,7 @@ describe("NestedRunBlock", () => {
     const view = (open: Record<string, boolean>, running: boolean) =>
       render(
         <TranscriptBlocks
-          blocks={transcriptBlocks(items, { fold: true })}
+          blocks={transcriptBlocks(items)}
           open={open}
           onOpenChange={() => {}}
           running={running}
@@ -862,7 +860,7 @@ describe("what an open run draws", () => {
     const rail = (
       <ActivityRail>
         <TranscriptBlocks
-          blocks={transcriptBlocks(items, { fold: true })}
+          blocks={transcriptBlocks(items)}
           open={{}}
           onOpenChange={() => {}}
           running={false}

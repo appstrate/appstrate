@@ -77,6 +77,12 @@ function open(questions: readonly AskedQuestion[], props: FormProps = {}) {
       all((node) => node.attributes.get("role") === "checkbox").map((node) =>
         node.attributes.get("aria-checked"),
       ),
+    /** Its checkboxes, then its radios. */
+    controls: () =>
+      all((node) => ["checkbox", "radio"].includes(node.attributes.get("role") ?? "")),
+    /** The words of its choices. */
+    titles: () =>
+      all((node) => node.tagName === "DIV" && node.attributes.get("data-slot") === "field-label"),
     alerts: () => all((node) => node.attributes.get("role") === "alert"),
     /** Presses the choice `label`; `detail` is 0 from the keyboard. */
     choose: (label: string, detail = 1) =>
@@ -160,6 +166,16 @@ describe("QuestionForm", () => {
     expect(form.checked()).toEqual(["true", "false"]);
     expect(form.fields().every(isDisabled)).toBe(true);
     expect([draftsOf({ skipped: true }), draftsOf(null)]).toEqual([[], []]);
+  });
+
+  it("settled, dims what was left out alone", () => {
+    const outcome = { answers: [{ choices: ["May"] }, { choices: ["Word"] }, { text: "x.pdf" }] };
+    const form = open([MONTHS, FORMAT, NAME], { disabled: true, drafts: draftsOf(outcome) });
+    const reads = (nodes: Drawn[]) =>
+      nodes.map((node) => !!node.attributes.get("class")?.includes("opacity-100"));
+    expect(reads(form.controls())).toEqual([true, false, false, true]);
+    expect(reads(form.titles())).toEqual([true, false, false, true]);
+    expect(reads(form.fields())).toEqual([false, false, true]);
   });
 
   it("draws what its owner adds after its own buttons, and never sends for it", () => {

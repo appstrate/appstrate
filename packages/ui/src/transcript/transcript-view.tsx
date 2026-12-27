@@ -11,7 +11,7 @@ import * as React from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import { blockRenderer, type BlockRendering } from "./transcript-blocks.tsx";
-import { blockIndexOfEntry, type TranscriptBlock } from "./transcript-rows.ts";
+import { blockHoldsItem, type TranscriptBlock } from "./transcript-rows.ts";
 import { TranscriptScrollContext } from "./transcript-scroll.ts";
 
 export function TranscriptBlocks({
@@ -28,7 +28,7 @@ export function TranscriptBlocks({
           blocks={blocks}
           render={render}
           scroller={scroll.element}
-          focusEntryId={state.focusEntryId}
+          focusItemId={state.focusItemId}
         />
       ) : (
         // Keyed by place: blocks only grow at the tail, and a block's id changes when its first
@@ -49,12 +49,12 @@ function WindowedBlocks({
   blocks,
   render,
   scroller,
-  focusEntryId,
+  focusItemId,
 }: {
   blocks: readonly TranscriptBlock[];
   render: (block: TranscriptBlock) => React.ReactNode;
   scroller: HTMLElement | null;
-  focusEntryId: BlockRendering["focusEntryId"];
+  focusItemId: BlockRendering["focusItemId"];
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
   // How far the list starts in what is scrolled: what stands before it moves it.
@@ -81,7 +81,7 @@ function WindowedBlocks({
   const kept = blocks.flatMap((block, index) =>
     block.kind === "tool" && block.question ? [index] : [],
   );
-  if (focusEntryId) kept.push(blockIndexOfEntry(blocks, focusEntryId));
+  if (focusItemId) kept.push(blocks.findIndex((block) => blockHoldsItem(block, focusItemId)));
 
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({

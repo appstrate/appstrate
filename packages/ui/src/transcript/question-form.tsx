@@ -144,6 +144,10 @@ const CHOICE_CLASS =
 const OWN_WORDS_CLASS =
   "min-h-9 rounded-none border-0 bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0 max-sm:min-h-10";
 
+/** An answer reads as text once its field is disabled; what was left out stays dimmed. */
+const ANSWERED_CLASS = "disabled:opacity-100";
+const ANSWERED_TITLE_CLASS = "group-data-[disabled=true]/field:opacity-100";
+
 function QuestionField({
   asked: { question, choices, multiple },
   draft,
@@ -160,40 +164,50 @@ function QuestionField({
 }) {
   const { t } = useTranscriptText();
   const legendId = React.useId();
-  const tiles = choices?.map(({ label, help }) => (
-    <FieldLabel
-      key={label}
-      className={CHOICE_CLASS}
-      onClick={(event) => {
-        // A key on the choice (`detail` 0) only takes it: the arrows go through all of them.
-        if (!onTake || disabled || event.detail === 0) return;
-        event.preventDefault();
-        onTake(label);
-      }}
-    >
-      <Field orientation="horizontal" data-disabled={disabled || undefined}>
-        {multiple ? (
-          <Checkbox
-            checked={draft.choices?.includes(label) ?? false}
-            disabled={disabled}
-            onCheckedChange={(checked) =>
-              onDraft({
-                choices: (choices ?? [])
-                  .map((choice) => choice.label)
-                  .filter((other) => (other === label ? checked : draft.choices?.includes(other))),
-              })
-            }
-          />
-        ) : (
-          <RadioGroupItem value={label} />
-        )}
-        <FieldContent className="gap-0.5">
-          <FieldTitle className="text-foreground break-words">{label}</FieldTitle>
-          {help && <FieldDescription>{help}</FieldDescription>}
-        </FieldContent>
-      </Field>
-    </FieldLabel>
-  ));
+  const tiles = choices?.map(({ label, help }) => {
+    const taken = draft.choices?.includes(label) ?? false;
+    return (
+      <FieldLabel
+        key={label}
+        className={CHOICE_CLASS}
+        onClick={(event) => {
+          // A key on the choice (`detail` 0) only takes it: the arrows go through all of them.
+          if (!onTake || disabled || event.detail === 0) return;
+          event.preventDefault();
+          onTake(label);
+        }}
+      >
+        <Field orientation="horizontal" data-disabled={disabled || undefined}>
+          {multiple ? (
+            <Checkbox
+              className={cn(taken && ANSWERED_CLASS)}
+              checked={taken}
+              disabled={disabled}
+              onCheckedChange={(checked) =>
+                onDraft({
+                  choices: (choices ?? [])
+                    .map((choice) => choice.label)
+                    .filter((other) =>
+                      other === label ? checked : draft.choices?.includes(other),
+                    ),
+                })
+              }
+            />
+          ) : (
+            <RadioGroupItem value={label} className={cn(taken && ANSWERED_CLASS)} />
+          )}
+          <FieldContent className="gap-0.5">
+            <FieldTitle
+              className={cn("text-foreground break-words", taken && ANSWERED_TITLE_CLASS)}
+            >
+              {label}
+            </FieldTitle>
+            {help && <FieldDescription>{help}</FieldDescription>}
+          </FieldContent>
+        </Field>
+      </FieldLabel>
+    );
+  });
   return (
     <FieldSet className="min-w-0 gap-0">
       <FieldLegend id={legendId} variant="label" className="break-words">
@@ -221,7 +235,11 @@ function QuestionField({
           aria-labelledby={tiles ? undefined : legendId}
           placeholder={tiles && t("question.other")}
           rows={tiles ? 1 : 2}
-          className={cn("field-sizing-content", tiles ? OWN_WORDS_CLASS : "min-h-16")}
+          className={cn(
+            "field-sizing-content",
+            tiles ? OWN_WORDS_CLASS : "min-h-16",
+            draft.text && ANSWERED_CLASS,
+          )}
           maxLength={ANSWER_TEXT_MAX_CHARS}
           disabled={disabled}
           value={draft.text ?? ""}

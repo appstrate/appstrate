@@ -9,8 +9,9 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
-  blockIndexOfEntry,
+  blockHoldsItem,
   openBlocks,
+  stepInHand,
   transcriptBlocks,
   transcriptItems,
   type TranscriptBlock,
@@ -54,7 +55,7 @@ const answer = (id: string, callId: string, response: unknown, is_error = false)
   }) satisfies PublicTranscriptEntry;
 
 const fold = (entries: PublicTranscriptEntry[], running = true) =>
-  transcriptBlocks(transcriptItems(entries, [], { running }), { fold: true });
+  transcriptBlocks(transcriptItems(entries, [], { running }));
 
 const shape = (blocks: TranscriptBlock[]) =>
   blocks.map((block) =>
@@ -117,12 +118,11 @@ describe("the runs a message launched", () => {
     expect(renderToStaticMarkup(tree(blocks))).not.toContain("transcript.runs.");
   });
 
-  it("are found by the entry a link names", () => {
-    const blocks = fold([
-      launching("1", [["s0", "search"], run("a"), run("b")]),
-      answer("2", "b", { id: "run_b", status: "success" }),
-    ]);
-    expect(blockIndexOfEntry(blocks, "2")).toBe(1);
+  it("are found by the item a link names", () => {
+    const blocks = fold([launching("1", [["s0", "search"], run("a"), run("b")])]);
+    const holding = (id: string) => blocks.map((block) => blockHoldsItem(block, id));
+    expect(holding("tool:b")).toEqual([false, true]);
+    expect(holding("nope")).toEqual([false, false]);
   });
 
   it("fold what their message did after them while the transcript waits on one of them", () => {
@@ -135,14 +135,6 @@ describe("the runs a message launched", () => {
     expect([...openBlocks(waiting, following)]).toEqual([]);
     const answered = fold([message, searched, launched, answer("4", "b", { id: "run_b" })]);
     expect([...openBlocks(answered, following)]).toEqual([answered[1]!.id]);
-  });
-
-  it("are left one line each by a filter or a search", () => {
-    const items = transcriptItems([launching("1", [run("a"), run("b")])], [], { running: true });
-    expect(transcriptBlocks(items, { fold: false }).map((block) => block.kind)).toEqual([
-      "tool",
-      "tool",
-    ]);
   });
 });
 
@@ -239,31 +231,38 @@ describe("their header", () => {
     expect(named()).toContain("transcript.runs.together:3");
     expect(named("runs")).toContain("transcript.runs.togetherAsRuns:3");
   });
+});
 
-  it("gives the transcript's wait to one run, the last whose call still runs, whatever follows it", () => {
-    const waitedOn = (entries: PublicTranscriptEntry[], running = true) => {
-      const waited: string[] = [];
-      const slots: TranscriptSlots = {
-        run: ({ item }, waits) => {
-          if (waits) waited.push(item.callId);
-          return null;
-        },
-        activity: (block, waits) => {
-          if (waits) waited.push(`activity ${block.items.length}`);
-          return {};
-        },
-      };
-      renderToStaticMarkup(tree(fold(entries, running), { slots, running }));
-      return waited;
+describe("the step a running transcript is on", () => {
+  const on = (entries: PublicTranscriptEntry[]) => stepInHand(fold(entries), t);
+  const between = launching("1", [run("a"), ["s", "search"], run("b")]);
+  const launched = answer("2", "a", { id: "run_a", status: "pending" });
+  const searched = answer("3", "s", { results: [] });
+
+  it("is the last run whose call still runs, by its name, whatever follows it", () => {
+    expect(on([between, launched, searched])).toBe("@acme/b");
+    const unnamed = launching("1", [run("a")]);
+    const [call] = (unnamed as { parts: { arguments: unknown }[] }).parts;
+    call!.arguments = {};
+    expect(on([unnamed])).toBe("run.fallbackLabel");
+  });
+
+  it("is its activity's, a call by its name", () => {
+    expect(on([launching("1", [["s", "search"]])])).toBe("tool.name.search");
+  });
+
+  it("is none while the model thinks, on an answered run, a text or nothing", () => {
+    const answered = [between, launched, searched, answer("4", "b", { id: "run_b" })];
+    expect(on(answered)).toBeUndefined();
+    expect(on([launching("1", [run("a")]), launched])).toBeUndefined();
+    const text: PublicTranscriptEntry = {
+      id: "1",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: "Here" }],
     };
-    const one = three.slice(0, 2);
-    expect(waitedOn(one)).toEqual(["c"]);
-    expect(waitedOn(one, false)).toEqual([]);
-    const between = launching("1", [run("a"), ["s", "search"], run("b")]);
-    const searched = answer("3", "s", { results: [] });
-    expect(waitedOn([between, three[1]!, searched])).toEqual(["b"]);
-    // Both answered: it is on what it did last.
-    expect(waitedOn([between, three[1]!, three[2]!, searched])).toEqual(["activity 1"]);
-    expect(waitedOn([...one, launching("5", [["s", "search"]])])).toEqual(["activity 1"]);
+    expect(on([text])).toBeUndefined();
+    expect(on([])).toBeUndefined();
   });
 });

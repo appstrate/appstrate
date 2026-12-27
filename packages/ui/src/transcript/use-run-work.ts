@@ -5,7 +5,7 @@ import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
 import { usePublishedFiles } from "./published-files.ts";
 import { handsOverCalls, isTerminalRunStatus } from "./run-call.ts";
 import { useRunTranscript } from "./run-transcript.ts";
-import { nestedRunItems, transcriptBlocks, transcriptItems } from "./transcript-rows.ts";
+import { nestedRunItems, transcriptBlocks } from "./transcript-rows.ts";
 
 async function noPage() {
   return null;
@@ -22,7 +22,6 @@ export function useRunWork({
   read,
   status,
   goes,
-  whole = false,
   onFilesPublished,
 }: {
   runId: string | null;
@@ -33,8 +32,6 @@ export function useRunWork({
   status: string | undefined;
   /** Something says the run goes; its own transcript's end stops it, whatever that says. */
   goes: boolean;
-  /** With its system instructions and its user-role messages, which are its own page's. */
-  whole?: boolean;
   /** Called each time its transcript, once read, announces a file not seen yet. */
   onFilesPublished?: (() => void) | undefined;
 }) {
@@ -56,13 +53,9 @@ export function useRunWork({
   const inFlight = goes && !ended;
   usePublishedFiles(reading, onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
-    () =>
-      (whole ? transcriptItems : nestedRunItems)(reading.entries, reading.live, {
-        running: inFlight,
-        handsOver,
-      }),
-    [reading.entries, reading.live, inFlight, handsOver, whole],
+    () => nestedRunItems(reading.entries, reading.live, { running: inFlight, handsOver }),
+    [reading.entries, reading.live, inFlight, handsOver],
   );
-  const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
+  const blocks = React.useMemo(() => transcriptBlocks(items), [items]);
   return { runId, spaceId, alreadyOpen, reading, items, blocks, ended, inFlight, open, setOpen };
 }

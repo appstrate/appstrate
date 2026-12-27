@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How each block of a transcript is drawn, wherever `TranscriptBlocks` lays it out: a run's Journal,
- * a chat reply inside assistant-ui's message, a nested run on its rail. One rule for all; what a
- * host adds goes through its {@link TranscriptSlots}, never a second renderer.
+ * How each block of a transcript is drawn, wherever `TranscriptBlocks` lays it out: a run's Journal
+ * or its Trace, a chat reply inside assistant-ui's message, a nested run on its rail. One rule for
+ * all; what a host adds goes through its {@link TranscriptSlots}, never a second renderer.
  */
 
 import * as React from "react";
-import { ActivityGroup, type ActivityGroupProps } from "./activity-group.tsx";
+import { ActivityGroup } from "./activity-group.tsx";
 import { ExternalToolBlock, type ExternalToolFacts } from "./external-tool-block.tsx";
 import { LogBlock, MessageBlock } from "./message-block.tsx";
 import { NestedRunBlock, type NestedRunBlockProps } from "./nested-run.tsx";
 import { ReasoningBlock, ReasoningText } from "./reasoning-block.tsx";
 import { runCallOf } from "./run-call.ts";
 import { RunsTogether } from "./runs-together.tsx";
-import { StepRow, StepsGroup } from "./step-row.tsx";
+import { StepRow } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
 import { InstructionsBlock } from "./instructions-block.tsx";
 import { PreparingCallsLine, ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
@@ -22,10 +22,7 @@ import {
   activityRunning,
   blockInHand,
   isAgentLog,
-  itemEntries,
-  itemHoldsEntry,
   openBlocks,
-  type ActivityBlock,
   type ClientResultItem,
   type MessageItem,
   type TranscriptBlock,
@@ -44,16 +41,13 @@ export interface TranscriptSlots {
   toolLine?: (props: ToolCallLineProps) => React.ReactNode;
   /** What a call keeps in view whatever its activity's fold (a connect card, a created package). */
   breakout?: (item: ToolCallItem) => React.ReactNode;
-  /** An activity's lead and what follows its label; `waitedOn`: {@link blockInHand}. */
-  activity?: (
-    block: ActivityBlock,
-    waitedOn: boolean,
-  ) => Pick<ActivityGroupProps, "lead" | "runningTrailing"> | undefined;
+  /** An activity leads with its icon, as the other lines of a rail do; else it starts on the column's edge. */
+  activityIcon?: boolean;
   /**
    * A call naming a run, given the props of the default block to pass on with what the host says
-   * of the run (its title, its link, its files); `waitedOn`: {@link blockInHand}.
+   * of the run (its title, its link, its files).
    */
-  run?: (props: NestedRunBlockProps, waitedOn: boolean) => React.ReactNode;
+  run?: (props: NestedRunBlockProps) => React.ReactNode;
   /** A question to the person, unless it was refused. Default: the line of a call. */
   question?: (item: ToolCallItem) => React.ReactNode;
 }
@@ -64,7 +58,8 @@ export interface BlockRendering {
   onOpenChange: (id: string, open: boolean) => void;
   /** The transcript still grows: it is on one of its blocks ({@link blockInHand}). */
   running: boolean;
-  focusEntryId?: string | null | undefined;
+  /** The item a link names: its line is marked, and open. */
+  focusItemId?: TranscriptItem["id"] | null | undefined;
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
   /** What the host knows of an external tool's call or result, or of an answer; without it, its block says none of it. */
   externalTool?: ((item: ToolCallItem | ClientResultItem) => ExternalToolFacts) | undefined;
@@ -81,31 +76,30 @@ export function blockRenderer(
   state: BlockRendering,
   autoOpen: boolean,
 ): (block: TranscriptBlock) => React.ReactNode {
-  const { open, onOpenChange, running, focusEntryId, itemActions, externalTool } = state;
+  const { open, onOpenChange, running, focusItemId, itemActions, externalTool } = state;
   const { agentGlyph, slots } = state;
-  const opened = openBlocks(blocks, { open, running, autoOpen, focusEntryId });
-  const inHand = running ? blockInHand(blocks) : undefined;
+  const opened = openBlocks(blocks, { open, running, autoOpen, focusItemId });
+  const inHand = running ? blockInHand(blocks).block : undefined;
 
-  const itemOpen = (item: TranscriptItem) =>
-    open[item.id] ??
-    (!!focusEntryId &&
-      (item.kind === "tool" || (item.kind === "message" && item.role !== "assistant")) &&
-      itemHoldsEntry(item, focusEntryId));
+  const itemOpen = (item: TranscriptItem) => open[item.id] ?? item.id === focusItemId;
 
-  const line = (item: TranscriptItem, body: React.ReactNode, actions = itemActions?.(item)) => (
-    <div
-      data-entry-id={itemEntries(item).join(" ") || undefined}
-      aria-current={(!!focusEntryId && itemHoldsEntry(item, focusEntryId)) || undefined}
-      className="group/line aria-[current]:bg-accent/60 flex min-w-0 items-start gap-2 rounded-md"
-    >
-      <div className="min-w-0 flex-1">{body}</div>
-      {actions ? (
-        <div className="desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center">
-          {actions}
-        </div>
-      ) : null}
-    </div>
-  );
+  const line = (item: TranscriptItem, body: React.ReactNode) => {
+    const actions = itemActions?.(item);
+    return (
+      <div
+        data-item-id={item.id}
+        aria-current={item.id === focusItemId || undefined}
+        className="group/line aria-[current]:bg-accent/60 flex min-w-0 items-start gap-2 rounded-md"
+      >
+        <div className="min-w-0 flex-1">{body}</div>
+        {actions ? (
+          <div className="desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center">
+            {actions}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   const toolLine = (item: ToolCallItem) => {
     const props: ToolCallLineProps = {
@@ -120,7 +114,7 @@ export function blockRenderer(
   const externalToolLine = (item: ToolCallItem | ClientResultItem) =>
     line(item, <ExternalToolBlock item={item} {...externalTool?.(item)} />);
 
-  const renderItem = (item: TranscriptItem, waitedOn = false): React.ReactNode => {
+  const renderItem = (item: TranscriptItem): React.ReactNode => {
     switch (item.kind) {
       case "message":
         if (item.role !== "assistant") {
@@ -148,7 +142,7 @@ export function blockRenderer(
       case "tool": {
         if (item.client) return externalToolLine(item);
         if (item.question && item.state !== "error" && slots?.question) {
-          return line(item, slots.question(item), null);
+          return line(item, slots.question(item));
         }
         const call = runCallOf(item);
         if (!call) return line(item, toolLine(item));
@@ -161,7 +155,7 @@ export function blockRenderer(
           breakout: slots?.breakout?.(item),
           agentGlyph,
         };
-        return line(item, slots?.run ? slots.run(props, waitedOn) : <NestedRunBlock {...props} />);
+        return line(item, slots?.run ? slots.run(props) : <NestedRunBlock {...props} />);
       }
       case "preparing":
         return line(item, <PreparingCallsLine item={item} />);
@@ -173,7 +167,6 @@ export function blockRenderer(
   return (block) => {
     switch (block.kind) {
       case "activity": {
-        const waitedOn = block === inHand?.block;
         const breakouts = slots?.breakout
           ? block.items.flatMap((item) => {
               if (item.kind !== "tool") return [];
@@ -193,29 +186,18 @@ export function blockRenderer(
                 ? line(item, <ReasoningText item={item} className="pb-2" />)
                 : renderItem(item)
             }
-            running={waitedOn || activityRunning(block.items)}
-            {...slots?.activity?.(block, waitedOn)}
+            running={block === inHand || activityRunning(block.items)}
+            icon={slots?.activityIcon}
             breakout={breakouts.length > 0 ? breakouts : null}
             agentGlyph={agentGlyph}
           />
         );
       }
-      case "steps":
-        return (
-          <StepsGroup
-            block={block}
-            open={opened.has(block.id)}
-            onOpenChange={(next) => onOpenChange(block.id, next)}
-            renderItem={(item) => renderItem(item)}
-          />
-        );
       case "runs":
         return (
           <RunsTogether block={block}>
             {block.items.map((item) => (
-              <React.Fragment key={item.id}>
-                {renderItem(item, item === inHand?.call)}
-              </React.Fragment>
+              <React.Fragment key={item.id}>{renderItem(item)}</React.Fragment>
             ))}
           </RunsTogether>
         );

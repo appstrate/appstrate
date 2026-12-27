@@ -12,6 +12,9 @@ import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
+import { NestedRunBlock } from "../src/transcript/nested-run.tsx";
+import { runCallOf } from "../src/transcript/run-call.ts";
+import { transcriptItems, type ToolCallItem } from "../src/transcript/transcript-rows.ts";
 import { useRunWork } from "../src/transcript/use-run-work.ts";
 import {
   createTranscriptHolder,
@@ -22,7 +25,7 @@ import {
   type TranscriptReading,
   type TranscriptSource,
 } from "../src/transcript/use-transcript.ts";
-import { installPlainDocument } from "./plain-document.ts";
+import { elementsOf, installPlainDocument } from "./plain-document.ts";
 
 const container = installPlainDocument();
 
@@ -510,5 +513,62 @@ describe("useRunWork's stream", () => {
     answer();
     await until(() => stream.opened() === 1);
     run.unmount();
+  });
+});
+
+describe("a run opened inside a transcript", () => {
+  const message = (id: string, name: string): PublicTranscriptEntry => ({
+    id,
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id, name, arguments: {} }],
+  });
+  const answer: PublicTranscriptEntry = {
+    id: "2",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "tool",
+    parts: [
+      {
+        type: "tool_call_response",
+        id: "1",
+        response: { id: "run_9", status: "success" },
+        is_error: false,
+      },
+    ],
+  };
+
+  it("draws its own work, its activities led by their icon", async () => {
+    const compaction = { kind: "step", type: "compaction", level: "info", data: {} } as const;
+    const stored = [ENTRY, { id: "2", turn_id: "trn_1", ...compaction }, message("3", "search")];
+    const host: NestedRunHost = {
+      orgId: "org_1",
+      spaceId: "spc_1",
+      readPage: async () => ({ data: stored, hasMore: false }),
+    };
+    const launch = [message("1", "start_run"), answer];
+    const [item] = transcriptItems(launch, [], { running: false }) as [ToolCallItem];
+    const at = container();
+    const root = createRoot(at);
+    act(() =>
+      root.render(
+        <NestedRunHostContext value={host}>
+          <NestedRunBlock
+            item={item}
+            call={runCallOf(item)!}
+            open
+            onOpenChange={() => {}}
+            aroundRunning={false}
+          />
+        </NestedRunHostContext>,
+      ),
+    );
+    await until(() => !!at.textContent?.includes("tool.actions.done"));
+    expect(at.textContent).not.toContain("Bonjour");
+    expect(at.textContent).not.toContain("transcript.step");
+    const icons = elementsOf(at).map((node) => node.attributes.get("class") ?? "");
+    expect(icons.some((name) => name.includes("lucide-sparkles"))).toBe(true);
+    act(() => root.unmount());
   });
 });

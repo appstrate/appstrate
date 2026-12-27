@@ -83,7 +83,7 @@ describe("a question in a transcript", () => {
       parts: [{ type: "tool_call", id: "c0", name: "search", arguments: {} }],
     };
     const items = transcriptItems(parseTranscriptEntries([lookup, asking]), [], { running: true });
-    expect(transcriptBlocks(items, { fold: true }).map(({ kind }) => kind)).toEqual([
+    expect(transcriptBlocks(items).map(({ kind }) => kind)).toEqual([
       "activity",
       "message",
       "tool",

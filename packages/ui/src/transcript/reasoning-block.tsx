@@ -50,8 +50,7 @@ export function ReasoningBlock({
       </ActivityLine>
     );
   }
-  const label =
-    reasoningTitle(item.content) || t(item.live ? "reasoning.running" : "reasoning.done");
+  const label = reasoningTitle(item.content) || t("reasoning.done");
   if (!reasoningSaysMore(item.content)) {
     return (
       <ActivityLine lead={lead}>

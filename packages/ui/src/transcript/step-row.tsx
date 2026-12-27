@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import * as React from "react";
 import {
   AlertTriangleIcon,
   BellRingIcon,
@@ -14,22 +13,11 @@ import {
   RefreshCwIcon,
   RepeatIcon,
   RocketIcon,
-  SettingsIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../cn.ts";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
-import {
-  ACTIVITY_BLOCK_CLASS,
-  ACTIVITY_CONTENT_CLASS,
-  ActivityChevron,
-  ActivityId,
-  ActivityLabel,
-  ActivityLine,
-  ActivityRail,
-  ActivityTrigger,
-} from "./activity-line.tsx";
-import { stepText, type StepItem, type StepsBlock } from "./transcript-rows.ts";
+import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
+import { stepText, type StepItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 const STEP_ICONS: Record<string, LucideIcon> = {
@@ -80,39 +68,5 @@ export function StepRow({ item }: { item: StepItem }) {
         </span>
       ) : null}
     </ActivityLine>
-  );
-}
-
-/** Consecutive system steps under one line, « 3 étapes système », their lines on a rail once open. */
-export function StepsGroup({
-  block,
-  open,
-  onOpenChange,
-  renderItem,
-}: {
-  block: StepsBlock;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  renderItem: (item: StepItem) => React.ReactNode;
-}) {
-  const { t } = useTranscriptText();
-  const types = [...new Set(block.items.map((item) => stepText(item.step, t).label))];
-  return (
-    <Collapsible open={open} onOpenChange={onOpenChange} className={ACTIVITY_BLOCK_CLASS}>
-      <ActivityLine lead={<SettingsIcon aria-hidden />}>
-        <CollapsibleTrigger render={<ActivityTrigger />}>
-          <ActivityLabel>{t("transcript.steps", { count: block.items.length })}</ActivityLabel>
-          <ActivityChevron />
-        </CollapsibleTrigger>
-        <ActivityId>{types.join(" · ")}</ActivityId>
-      </ActivityLine>
-      <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
-        <ActivityRail>
-          {block.items.map((item) => (
-            <React.Fragment key={item.id}>{renderItem(item)}</React.Fragment>
-          ))}
-        </ActivityRail>
-      </CollapsibleContent>
-    </Collapsible>
   );
 }

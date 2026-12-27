@@ -35,8 +35,6 @@ export function RunWork({
   agentGlyph,
   externalTool,
   slots,
-  focusEntryId,
-  itemActions,
   around,
   failure,
 }: {
@@ -47,10 +45,7 @@ export function RunWork({
   failure?: ((held: boolean) => React.ReactNode) | undefined;
   /** Around the lines (what the host knows of the runs inside the run). */
   around?: ((content: React.ReactNode) => React.ReactNode) | undefined;
-} & Pick<
-  BlockRendering,
-  "agentGlyph" | "externalTool" | "slots" | "focusEntryId" | "itemActions"
->) {
+} & Pick<BlockRendering, "agentGlyph" | "externalTool" | "slots">) {
   const { t } = useTranscriptText();
   const host = React.useContext(NestedRunHostContext);
   const { runId, spaceId, reading, blocks, setOpen } = work;
@@ -94,8 +89,6 @@ export function RunWork({
         agentGlyph={agentGlyph}
         externalTool={externalTool}
         slots={slots}
-        focusEntryId={focusEntryId}
-        itemActions={itemActions}
       />
       {failed && failure ? (
         failure(true)

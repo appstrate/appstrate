@@ -35,6 +35,7 @@ import { NestedRunHostContext } from "./nested-run-host.ts";
 import { RUN_HEAD_ROW_CLASS, RUN_HEAD_STACK_CLASS, RunHead } from "./run-head.tsx";
 import { RunWork } from "./run-work.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
+import type { TranscriptSlots } from "./transcript-blocks.tsx";
 import type { ToolCallItem } from "./transcript-rows.ts";
 import { useRunWork } from "./use-run-work.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -45,9 +46,9 @@ export interface NestedRunSlot {
   title?: React.ReactNode;
   /** The reader may not read the run: nothing will report on it, and nothing opens. */
   unreadable?: boolean;
-  /** Replaces the header's lead (the chat's status region while the turn waits on the run). */
+  /** Replaces the header's lead (the agent's glyph). */
   lead?: React.ReactNode;
-  /** After the summary (the agent's glyph, the run page's link). Default: the host's link. */
+  /** After the summary. Default: the host's link to the run's page. */
   trailing?: React.ReactNode;
   /** Under the header, outside the fold (the run's files, a notice). */
   under?: React.ReactNode;
@@ -73,6 +74,8 @@ export interface NestedRunBlockProps {
   /** The host's, for the run's own lines. */
   agentGlyph?: AgentGlyph | undefined;
 }
+
+const RUN_LINES: TranscriptSlots = { activityIcon: true };
 
 /** The link to a run's own page, as a run's header draws it. */
 export function RunPageLink({ href }: { href: string }) {
@@ -238,7 +241,12 @@ export function NestedRunBlock({
           </RunHead>
           <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
             <ActivityRail>
-              <RunWork work={work} agentGlyph={agentGlyph} around={slot?.around} />
+              <RunWork
+                work={work}
+                agentGlyph={agentGlyph}
+                slots={RUN_LINES}
+                around={slot?.around}
+              />
             </ActivityRail>
           </CollapsibleContent>
         </Collapsible>

@@ -587,8 +587,6 @@
   "transcript.step.child_run_alert.silent": "nothing recorded for a while",
   "transcript.step.child_run_alert.deadline": "about to run out of time",
   "transcript.step.other": "System step",
-  "transcript.steps_one": "{{count}} system step",
-  "transcript.steps_other": "{{count}} system steps",
   "transcript.run.tools_one": "{{count}} tool",
   "transcript.run.tools_other": "{{count}} tools",
   "transcript.run.subAgents_one": "{{count}} sub-agent",
