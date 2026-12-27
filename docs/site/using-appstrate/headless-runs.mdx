@@ -80,7 +80,16 @@ A remote run can use these integrations:
 - Remote MCP integrations without authentication (`source.kind: "remote"` without `auths`, Streamable HTTP). The CLI connects to the server itself and exposes the tools the agent selects, minus `hidden_tools`. If the server cannot be reached, the run starts without it and the agent is told, unless the agent [requires it](#an-integration-the-agent-requires).
 - The [platform tools](/features/tools#platform-tools) of `@appstrate/platform`, when the run reports to an instance. The CLI reaches the run's MCP server there, each request signed with the run secret. A run that reports to no instance starts without them, unless the agent requires the integration.
 
-Authenticated remote MCP integrations and `local` MCP servers are skipped, unless the agent requires them. An integration that gives the run its workspace, such as `@appstrate/sandbox`, is not concerned: the CLI serves it with its own tools.
+The CLI never serves the tools of a `local` MCP server, nor those of a remote one that takes a connection, even an optional one. When the agent selects such a tool and does not [require the integration](#an-integration-the-agent-requires), the run starts without it. The command warns on stderr, and the agent is told:
+
+```text
+warn: integration @acme/docs unavailable: its local server cannot run
+  the CLI starts no local MCP server; run the agent on the instance with --remote
+```
+
+If the agent also selects the integration's `api_call`, that tool still works. The warning then says `partly unavailable, only its api_call works`, and the agent is told that the other tools are missing.
+
+An integration that gives the run its workspace, such as `@appstrate/sandbox`, is not concerned: the CLI serves it with its own tools.
 
 ### An integration the agent requires
 
@@ -93,7 +102,7 @@ Required integration '@acme/docs' failed to start: its local server cannot run
 - **The CLI never serves it** (a `local` server, or a remote one that needs a credential, with a tool of that server selected): the command stops before it registers a run. Run the agent on the instance with `--remote`.
 - **It did not start** (its server is unreachable or lists none of the selected tools, or it needs an instance the run does not report to): the run registered on the instance ends as `failed`, with the same message.
 
-`--integrations none` is the way to run the agent anyway. It resolves no credential, so no `api_call` works, and `required` is not enforced. Remote MCP servers without authentication need no credential and stay available.
+`--integrations none` is the way to run the agent anyway. It resolves no credential, so no `api_call` works, and `required` is not enforced. The command does not warn about the integrations this leaves out, since running without them is your choice; the agent is still told about each of them. Remote MCP servers without authentication need no credential and stay available.
 
 On an instance with `SANDBOX_EGRESS=closed`, the instance refuses to register a remote run of an agent that declares a sandbox integration (`@appstrate/sandbox` among them): `409 sandbox_egress_unenforceable`. The platform cannot close your machine's network. Run that agent as a platform run ([network policy](/features/sandbox-and-sidecar#network-policy)).
 

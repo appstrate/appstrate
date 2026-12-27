@@ -60,6 +60,8 @@ export interface PlatformPromptIntegration {
   description?: string;
   /** The URI the member's `INTEGRATION.md` is read at, when it ships one. */
   location?: string;
+  /** The run has its `api_call` tools and none of its server's: the entry says so. */
+  withoutServerTools?: boolean;
 }
 
 export interface PlatformPromptSchema {
@@ -471,6 +473,11 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       }
       if (integ.location) {
         sections.push(`    <location>${escapeXml(integ.location)}</location>`);
+      }
+      if (integ.withoutServerTools) {
+        sections.push(
+          "    <missing_tools>Only its `api_call` tools work in this run: every other tool is missing. Do the work of a missing one with `api_call` only at an address the task or the API's documentation gives, never a guessed one. Otherwise report the tool as unavailable in this run.</missing_tools>",
+        );
       }
       sections.push("  </integration>");
     }
