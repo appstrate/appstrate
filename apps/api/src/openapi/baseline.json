@@ -5497,12 +5497,12 @@
         }
       }
     },
-    "/api/runs/{id}/abandon": {
+    "/api/runs/{id}/cancel": {
       "post": {
-        "operationId": "abandonRun",
+        "operationId": "cancelRun",
         "tags": ["Runs"],
-        "summary": "Abandon the question a run ended on",
-        "description": "Ends the wait of a run which ended `input_required`, without a run to answer it. Its status becomes `cancelled`; its end, duration and cost stay what they were, and `run.cancelled` is sent. Returns the run, in the shape of `GET /api/runs/{id}`. It works on a run whose transcript was deleted too.\n\n**Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.",
+        "summary": "Cancel a run",
+        "description": "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.\n\n**A run that asked a question.** Cancelling a run that ended `input_required` and still waits abandons its question: nobody can answer it any more. Its status becomes `cancelled`, its end, duration and cost stay what they were, and `run.cancelled` is sent. It works on a run whose transcript was deleted too.\n\nWho may do so: The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -5515,73 +5515,6 @@
           },
           {
             "$ref": "#/components/parameters/AppstrateVersion"
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The run, `cancelled`.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Run"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ContextRequired"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden",
-            "description": "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission."
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "`run_not_awaiting_answer`: the run did not end on a question, or was abandoned already. `run_already_answered`: `answered_by_run_id` names the run that answered, absent when it was answered in a chat.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/runs/{id}/cancel": {
-      "post": {
-        "operationId": "cancelRun",
-        "tags": ["Runs"],
-        "summary": "Cancel a run",
-        "description": "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
           },
           {
             "name": "id",
@@ -5693,13 +5626,14 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/Forbidden",
+            "description": "`run_answer_not_yours`: the caller reads the run, whose question waits for somebody else. Otherwise an insufficient permission."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`not_cancellable`: the run has already ended, or ended by itself while being cancelled.",
+            "description": "- `not_cancellable`: the run has already ended, or ended by itself while being cancelled;\n- `run_already_answered`: its question was answered. `answered_by_run_id` names the run that answered, absent when it was answered in a chat;\n- `run_not_awaiting_answer`: its question was abandoned by another request at the same time.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7857,7 +7791,7 @@
         "operationId": "cancelResponse",
         "tags": ["Responses"],
         "summary": "Cancel a response",
-        "description": "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.",
+        "description": "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended, and a question it ended on stays open. A caller who may cancel the run and not read it gets no output.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -34399,7 +34333,7 @@
         "operationId": "markNotificationReadById",
         "tags": ["Notifications"],
         "summary": "Mark a notification as read",
-        "description": "Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.\n\nA `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/abandon`) reads it. The answer is `204` all the same, and `read_at` stays null.",
+        "description": "Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.\n\nA `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it. The answer is `204` all the same, and `read_at` stays null.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -34450,7 +34384,7 @@
         "operationId": "markAllNotificationsRead",
         "tags": ["Notifications"],
         "summary": "Mark all notifications as read",
-        "description": "Marks every unread notification of the current recipient's feed read, but the questions of runs that wait (`run_input_required`). It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.\n\nA `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/abandon`) reads it. `updated_count` does not count it.",
+        "description": "Marks every unread notification of the current recipient's feed read, but the questions of runs that wait (`run_input_required`). It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.\n\nA `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it. `updated_count` does not count it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -54473,7 +54407,8 @@
                 "description": "Whether the caller is the one the run waits for and holds the permissions to answer. The launch may still be refused for a reason of its own."
               },
               "can_abandon": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether the caller is the one the run waits for and may end the wait without an answer (`POST /api/runs/{id}/cancel`)."
               }
             }
           },

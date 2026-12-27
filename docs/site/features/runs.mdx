@@ -254,7 +254,7 @@ curl -X POST https://your-instance/api/runs/run_0194.../cancel \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`. Cancelling a run also cancels the [child runs](/features/child-runs) it launched that are still in progress. A run that launched child runs does not end on its own while one of them is in progress: it stays `running` until the last one ends (Preview).
+The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`, except one that waits for an answer: cancelling it [abandons its question](/features/continuing-runs#answer-a-run-that-asked) (Preview). Cancelling a run also cancels the [child runs](/features/child-runs) it launched that are still in progress. A run that launched child runs does not end on its own while one of them is in progress: it stays `running` until the last one ends (Preview).
 
 ## Listing and deleting
 

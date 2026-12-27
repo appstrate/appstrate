@@ -86,6 +86,7 @@ import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation"
 import { questionReplySchema, questionReplyShape } from "@appstrate/core/question";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
 import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
+import { isChatMessage } from "../services/chat-messages/is-chat-message.ts";
 import { canReply } from "../services/chat-messages/reply.ts";
 import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
 
@@ -171,7 +172,7 @@ export const runAnswerBodySchema = questionReplyShape
 
 // --- Router ---
 
-/** The run each answer or abandon names, read ahead of the guards that judge its launch. */
+/** The run each answer names, read ahead of the guards that judge its launch. */
 const askedRuns = new WeakMap<Context, AskedRun>();
 const askedOf = (c: Context) => askedRuns.get(c)!;
 
@@ -331,14 +332,9 @@ async function runDetail(
   return { ...run, can_reply, question };
 }
 
-/**
- * Cancel the run `runId` for the request's caller; resolves to the run as it ended. The route asks
- * for `runs:cancel`; which runs the caller may name is judged here.
- */
-export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Promise<EnrichedRun> {
-  const scope = getSpaceScope(c);
-
-  const run = await getRun(scope, runId);
+/** The run `runId`, for a caller who may cancel it: the route asks for `runs:cancel`. */
+async function runToCancel(c: Context<AppEnv>, runId: string) {
+  const run = await getRun(getSpaceScope(c), runId);
   if (!run) {
     throw notFound("Run not found");
   }
@@ -348,6 +344,15 @@ export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Pro
   // operator — cancels only what it may read, and a run it may not read 404s
   // rather than 403s. Scope alone (org+space) is not enough here.
   await assertRunVisible(c, run);
+  return run;
+}
+
+/**
+ * Cancel the run `runId` for the request's caller; resolves to the run as it ended. One
+ * that asked has ended: `POST /runs/{id}/cancel` alone ends its wait.
+ */
+export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Promise<EnrichedRun> {
+  const run = await runToCancel(c, runId);
 
   // Verify cancellable
   if (run.status !== "pending" && run.status !== "running") {
@@ -361,19 +366,26 @@ export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Pro
   if (!closed) {
     throw conflict("not_cancellable", "This run cannot be cancelled");
   }
+  return cancelledRun(c, run);
+}
 
+/** Record that the caller ended `run`; resolves to the run as it ended. */
+async function cancelledRun(
+  c: Context<AppEnv>,
+  run: Awaited<ReturnType<typeof runToCancel>>,
+): Promise<EnrichedRun> {
   await recordAuditFromContext(c, {
     action: "run.cancelled",
     resourceType: "run",
-    resourceId: runId,
+    resourceId: run.id,
     before: { status: run.status },
     after: { status: "cancelled", packageId: run.packageId },
   });
 
-  // Return the bare updated run resource — read AFTER synthesiseFinalize so
+  // Return the bare updated run resource — read once it is written, so
   // the response reflects the terminal state (`status: "cancelled"`, cost,
   // completed_at). Same DTO and serializer as GET /runs/:id.
-  const row = await readRunInRequestSpace(c, runId);
+  const row = await readRunInRequestSpace(c, run.id);
   if (!row) {
     // The run was readable above; a miss here means a concurrent delete
     // raced the finalize. The resource is gone — surface the same 404 a
@@ -488,7 +500,7 @@ export function createRunsRouter() {
     return c.json(progress);
   });
 
-  // POST /api/runs/:id/cancel — cancel a running/pending run
+  // POST /api/runs/:id/cancel — cancel a running/pending run, or end the wait of one that asked
   //
   // Funnels through `cancelRun` → `synthesiseFinalize` so the cancellation traverses the
   // exact same terminal-state pipeline as success/timeout/fail: cost is
@@ -497,9 +509,17 @@ export function createRunsRouter() {
   // once. Pre-fix, this route wrote `status='cancelled'` and closed the sink
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
-  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) =>
-    c.json(await runDetail(c, await cancelRequestedRun(c, c.req.param("id")!))),
-  );
+  //
+  // A run that asked went through it already: `abandonRun` only settles its question, for whoever
+  // may answer it. A chat message is answered in its conversation alone, and refused as any that ended.
+  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) => {
+    const run = await runToCancel(c, c.req.param("id")!);
+    if (run.status !== "input_required" || isChatMessage(run)) {
+      return c.json(await runDetail(c, await cancelRequestedRun(c, run.id)));
+    }
+    await abandonRun(getSpaceScope(c), run.id, continuesAs(c));
+    return c.json(await runDetail(c, await cancelledRun(c, run)));
+  });
 
   // POST /api/runs/:id/answer — launch the run that answers one that asked. Its guards are those of
   // the launch it stands for: the agent's, or the inline one.
@@ -521,28 +541,6 @@ export function createRunsRouter() {
       const agent = asked.inline ? undefined : c.get("package");
       const { run, warnings } = await launchAnswer(c, asked, agent, body);
       return c.json({ ...run, warnings }, 201);
-    },
-  );
-
-  // POST /api/runs/:id/abandon — end the wait of a run that asked, with no run to answer it.
-  router.post(
-    "/runs/:id/abandon",
-    requirePermission("agents", "run"),
-    requireRunsRead,
-    readAsked,
-    async (c) => {
-      const { id, packageId } = askedOf(c);
-      await abandonRun(getSpaceScope(c), id, continuesAs(c));
-      await recordAuditFromContext(c, {
-        action: "run.abandoned",
-        resourceType: "run",
-        resourceId: id,
-        before: { status: "input_required" },
-        after: { status: "cancelled", packageId },
-      });
-      const run = await readRunInRequestSpace(c, id);
-      if (!run) throw notFound("Run not found");
-      return c.json(await runDetail(c, run));
     },
   );
 

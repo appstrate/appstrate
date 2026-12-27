@@ -397,7 +397,7 @@ const notificationResponse = {
 
 /** What both reads answer of the one kind they do not read. */
 const HELD_QUESTION =
-  "A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/abandon`) reads it.";
+  "A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it.";
 
 /** The `id` path parameter of a notification. */
 const notificationIdParameter = {

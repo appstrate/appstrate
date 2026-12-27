@@ -3758,7 +3758,7 @@ export interface paths {
          * Mark all notifications as read
          * @description Marks every unread notification of the current recipient's feed read, but the questions of runs that wait (`run_input_required`). It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.
          *
-         *     A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/abandon`) reads it. `updated_count` does not count it.
+         *     A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it. `updated_count` does not count it.
          */
         put: operations["markAllNotificationsRead"];
         post?: never;
@@ -3820,7 +3820,7 @@ export interface paths {
          * Mark a notification as read
          * @description Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.
          *
-         *     A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/abandon`) reads it. The answer is `204` all the same, and `read_at` stays null.
+         *     A `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it. The answer is `204` all the same, and `read_at` stays null.
          */
         put: operations["markNotificationReadById"];
         post?: never;
@@ -7116,7 +7116,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a response
-         * @description The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.
+         * @description The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended, and a question it ended on stays open. A caller who may cancel the run and not read it gets no output.
          */
         post: operations["cancelResponse"];
         delete?: never;
@@ -7341,28 +7341,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/runs/{id}/abandon": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Abandon the question a run ended on
-         * @description Ends the wait of a run which ended `input_required`, without a run to answer it. Its status becomes `cancelled`; its end, duration and cost stay what they were, and `run.cancelled` is sent. Returns the run, in the shape of `GET /api/runs/{id}`. It works on a run whose transcript was deleted too.
-         *
-         *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.
-         */
-        post: operations["abandonRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/runs/{id}/answer": {
         parameters: {
             query?: never;
@@ -7403,6 +7381,10 @@ export interface paths {
         /**
          * Cancel a run
          * @description Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.
+         *
+         *     **A run that asked a question.** Cancelling a run that ended `input_required` and still waits abandons its question: nobody can answer it any more. Its status becomes `cancelled`, its end, duration and cost stay what they were, and `run.cancelled` is sent. It works on a run whose transcript was deleted too.
+         *
+         *     Who may do so: The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.
          */
         post: operations["cancelRun"];
         delete?: never;
@@ -11760,6 +11742,7 @@ export interface components {
                 awaiting: "user" | "end_user" | "run" | "chat" | null;
                 /** @description Whether the caller is the one the run waits for and holds the permissions to answer. The launch may still be refused for a reason of its own. */
                 can_answer: boolean;
+                /** @description Whether the caller is the one the run waits for and may end the wait without an answer (`POST /api/runs/{id}/cancel`). */
                 can_abandon: boolean;
             } | null;
             /** @description True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it. */
@@ -41287,53 +41270,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    abandonRun: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
-                "X-Org-Id"?: components["parameters"]["XOrgId"];
-                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
-                "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
-                "Appstrate-User"?: components["parameters"]["AppstrateUser"];
-                /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
-                "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The run, `cancelled`. */
-            200: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Run"];
-                };
-            };
-            400: components["responses"]["ContextRequired"];
-            401: components["responses"]["Unauthorized"];
-            /** @description `run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission. */
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `run_not_awaiting_answer`: the run did not end on a question, or was abandoned already. `run_already_answered`: `answered_by_run_id` names the run that answered, absent when it was answered in a chat. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
-        };
-    };
     answerRun: {
         parameters: {
             query?: never;
@@ -41485,6 +41421,10 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                "Appstrate-User"?: components["parameters"]["AppstrateUser"];
+                /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
+                "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
             };
             path: {
                 id: string;
@@ -41583,9 +41523,14 @@ export interface operations {
             };
             400: components["responses"]["ContextRequired"];
             401: components["responses"]["Unauthorized"];
+            /** @description `run_answer_not_yours`: the caller reads the run, whose question waits for somebody else. Otherwise an insufficient permission. */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `not_cancellable`: the run has already ended, or ended by itself while being cancelled. */
+            /**
+             * @description - `not_cancellable`: the run has already ended, or ended by itself while being cancelled;
+             *     - `run_already_answered`: its question was answered. `answered_by_run_id` names the run that answered, absent when it was answered in a chat;
+             *     - `run_not_awaiting_answer`: its question was abandoned by another request at the same time.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;

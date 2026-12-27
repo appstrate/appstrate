@@ -362,7 +362,7 @@ describe("a question of an agent the assistant launched", () => {
       converse([PERIOD], {
         name: "invoke_operation",
         arguments: {
-          operation_id: "abandonRun",
+          operation_id: "cancelRun",
           space_id: ctx.defaultSpaceId,
           path_params: { id: last.id },
         },

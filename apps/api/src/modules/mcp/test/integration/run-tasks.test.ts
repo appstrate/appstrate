@@ -450,10 +450,12 @@ describe("start_run as an MCP task", () => {
   }, 30_000);
 
   it("acknowledges the cancel of a run that ended and leaves it as it ended", async () => {
-    const ended = await seedOwnRun({ status: "success", completedAt: new Date() });
-    await result(pinned, "tasks/cancel", { taskId: ended.taskId });
-    const [row] = await db.select().from(runs).where(eq(runs.id, ended.id));
-    expect(row).toMatchObject({ status: "success", completedAt: ended.completedAt });
+    for (const status of ["success", "input_required"] as const) {
+      const ended = await seedOwnRun({ status, completedAt: new Date() });
+      await result(pinned, "tasks/cancel", { taskId: ended.taskId });
+      const [row] = await db.select().from(runs).where(eq(runs.id, ended.id));
+      expect(row).toMatchObject({ status, completedAt: ended.completedAt });
+    }
   });
 
   it("tells a caller who may not cancel, and leaves the run going", async () => {
@@ -576,7 +578,9 @@ describe("start_run as an MCP task", () => {
         ["tasks/get", "read"],
         ["tasks/cancel", "cancel"],
       ] as const) {
-        const { error } = await serve(method, failing);
+        const { error } = await serve(method, (path) =>
+          act === "cancel" && !path.endsWith("/cancel") ? Response.json(run) : failing(),
+        );
         expect(error).toEqual({ code: -32603, message: `Could not ${act} the run (HTTP 500).` });
       }
     });

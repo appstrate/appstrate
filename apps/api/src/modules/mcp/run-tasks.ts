@@ -127,6 +127,8 @@ export function buildRunTaskStore(ctx: McpToolContext, surface: McpSurface): Tas
     cancel: async (taskId) => {
       const path = runPath(taskId);
       if (!path) return false;
+      // A completed task stays so: the route would abandon the question its run may have ended on.
+      if (isStartRunTerminalStatus((await readRun(path))?.status)) return true;
       const response = await request(`${path}/cancel`, "POST");
       if (response.ok) return true;
       if (response.status === 404) return false;

@@ -169,23 +169,6 @@ export const CONVERSION_AWAITED: SQL = sql`(sp.created_at <= s.updated_at
   OR NOT EXISTS (SELECT 1 FROM runs WHERE message_session_id IS NOT NULL))`;
 
 /**
- * Over `runs r`: a chat message stored as a success whose last assistant message asks the person a
- * question no response of its own follows. What `0079` writes, which imports it. An answer opens the
- * next message, so it changes nothing here. Deleted with that entry.
- */
-export const QUESTION_STORED_AS_SUCCESS: SQL = sql`(r.message_session_id IS NOT NULL
-  AND r.status = 'success' AND EXISTS (
-    SELECT 1 FROM (
-      SELECT t.id, t.entry FROM transcript_entries t
-      WHERE t.run_id = r.id AND t.kind = 'message' AND t.entry ->> 'role' = 'assistant'
-      ORDER BY t.id DESC LIMIT 1
-    ) last, json_array_elements(last.entry -> 'parts') part
-    WHERE part ->> 'type' = 'tool_call' AND part ->> 'question' = 'true' AND NOT EXISTS (
-      SELECT 1 FROM transcript_entries t, json_array_elements(t.entry -> 'parts') response
-      WHERE t.run_id = r.id AND t.id > last.id AND t.kind = 'message'
-        AND t.entry ->> 'role' = 'tool' AND response ->> 'id' = part ->> 'id')))`;
-
-/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
  * reaches the release that shipped it (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire").
@@ -319,24 +302,6 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "conversations still holding a `trn_` turn without a run whose author has no personal space, " +
       "then drops " +
       "`chat_sessions.active_stream_id`, `turn_choices` and `skill_status`.",
-  },
-  {
-    script: "scripts/migration/0079-question-messages-input-required.ts",
-    opens: { migration: "0152" },
-    pending: (database) =>
-      count(
-        database,
-        sql`SELECT count(*)::int AS pending FROM runs r WHERE ${QUESTION_STORED_AS_SUCCESS}`,
-      ),
-    consequence:
-      "Chat messages that ended on a question are stored as a success (migration 0152 applied, " +
-      "`0079` not). The question a conversation waits on would no longer be open: its card could " +
-      "not be answered.",
-    removeWhen:
-      "the upgrade floor reaches the release that ships `0079`: delete this entry, " +
-      "`QUESTION_STORED_AS_SUCCESS`, the script, " +
-      "`scripts/test/0079-question-messages-input-required.test.ts` and the `0079` section of " +
-      "`scripts/migration/README.md`.",
   },
 ];
 

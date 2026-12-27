@@ -209,7 +209,7 @@ describe("the notification of a run that waits for an answer", () => {
       "a skip": (id) => send("POST", `/api/runs/${id}/answer`, { skipped: true }),
       "an ordinary continuation": (id) =>
         send("POST", `/api/agents/${agentId}/run`, { input: {}, previous_response_id: id }),
-      "an abandon": (id) => send("POST", `/api/runs/${id}/abandon`),
+      "an abandon": (id) => send("POST", `/api/runs/${id}/cancel`),
     };
     for (const [door, settle] of Object.entries(DOORS)) {
       it(`by ${door}, alone`, async () => {
@@ -283,7 +283,7 @@ describe("the notification of a run that waits for an answer", () => {
       });
       await recordRunFinished(assistant.scope, asked.id, db, [PERIOD]);
       const personal = { ...authHeaders(ctx), "X-Space-Id": assistant.scope.spaceId };
-      const abandoned = await send("POST", `/api/runs/${asked.id}/abandon`, undefined, personal);
+      const abandoned = await send("POST", `/api/runs/${asked.id}/cancel`, undefined, personal);
       expect(abandoned.ok, await abandoned.clone().text()).toBe(true);
       const chatSessionId = await seedConversation(ctx);
       await db

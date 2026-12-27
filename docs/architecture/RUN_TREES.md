@@ -503,7 +503,7 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   own person. Every door that continues a run passes it in `resolveRunContinuation`.
   What a launch comes from is the origin the server set on the dispatch, never a field of the request.
 - **Once.** The run that asked is locked and judged again in the transaction that settles it
-  (`settleAskingRun`): a launch, a message of the chat, or an abandon (`run-abandon.ts`), which ends it
+  (`settleAskingRun`): a launch, a message of the chat, or a cancel (`run-abandon.ts`), which ends it
   `cancelled` under `QUESTION_ABANDONED`. A replay of the run that answered continues it again, and so
   does an application whose answer started a run that did not succeed, while nothing continues that one (`AnswerDoor.resends`).
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user

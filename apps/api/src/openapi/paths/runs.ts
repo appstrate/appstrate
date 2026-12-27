@@ -1721,57 +1721,21 @@ const canonicalRunsPaths = {
       },
     },
   },
-  "/api/runs/{id}/abandon": {
-    post: {
-      operationId: "abandonRun",
-      tags: ["Runs"],
-      summary: "Abandon the question a run ended on",
-      description:
-        "Ends the wait of a run which ended `input_required`, without a run to answer it. Its status becomes `cancelled`; its end, duration and cost stay what they were, and `run.cancelled` is sent. Returns the run, in the shape of `GET /api/runs/{id}`. It works on a run whose transcript was deleted too.\n\n" +
-        "**Who.** " +
-        ANSWERERS,
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        { $ref: "#/components/parameters/AppstrateUser" },
-        { $ref: "#/components/parameters/AppstrateVersion" },
-        { name: "id", in: "path", required: true, schema: { type: "string" } },
-      ],
-      responses: {
-        "200": {
-          description: "The run, `cancelled`.",
-          headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: { $ref: "#/components/schemas/Run" } } },
-        },
-        "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": {
-          $ref: "#/components/responses/Forbidden",
-          description:
-            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission.",
-        },
-        "404": { $ref: "#/components/responses/NotFound" },
-        "409": {
-          description:
-            "`run_not_awaiting_answer`: the run did not end on a question, or was abandoned already. `run_already_answered`: `answered_by_run_id` names the run that answered, absent when it was answered in a chat.",
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
-        },
-      },
-    },
-  },
   "/api/runs/{id}/cancel": {
     post: {
       operationId: "cancelRun",
       tags: ["Runs"],
       summary: "Cancel a run",
       description:
-        "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.",
+        "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.\n\n" +
+        "**A run that asked a question.** Cancelling a run that ended `input_required` and still waits abandons its question: nobody can answer it any more. Its status becomes `cancelled`, its end, duration and cost stay what they were, and `run.cancelled` is sent. It works on a run whose transcript was deleted too.\n\n" +
+        "Who may do so: " +
+        ANSWERERS,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
+        { $ref: "#/components/parameters/AppstrateUser" },
+        { $ref: "#/components/parameters/AppstrateVersion" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       responses: {
@@ -1854,11 +1818,17 @@ const canonicalRunsPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": {
+          $ref: "#/components/responses/Forbidden",
+          description:
+            "`run_answer_not_yours`: the caller reads the run, whose question waits for somebody else. Otherwise an insufficient permission.",
+        },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`not_cancellable`: the run has already ended, or ended by itself while being cancelled.",
+            "- `not_cancellable`: the run has already ended, or ended by itself while being cancelled;\n" +
+            "- `run_already_answered`: its question was answered. `answered_by_run_id` names the run that answered, absent when it was answered in a chat;\n" +
+            "- `run_not_awaiting_answer`: its question was abandoned by another request at the same time.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

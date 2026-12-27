@@ -115,7 +115,7 @@ describe("a question a run asked", () => {
     });
   const answer = (id: string, body: unknown = ANSWER, headers?: Record<string, string>) =>
     post(`/api/runs/${id}/answer`, body, headers);
-  const abandon = (id: string) => post(`/api/runs/${id}/abandon`);
+  const abandon = (id: string) => post(`/api/runs/${id}/cancel`);
   async function created(response: Response): Promise<RunBody> {
     expect(response.status, await response.clone().text()).toBe(201);
     return (await response.json()) as RunBody;
@@ -215,17 +215,14 @@ describe("a question a run asked", () => {
     it("only while it waits", async () => {
       for (const status of ["success", "failed", "cancelled", "running"] as const) {
         const { id } = await seedTurn(ctx, agentId, { status });
-        for (const response of [await answer(id), await abandon(id)]) {
-          expect(await refusal(response)).toMatchObject({
-            status: 409,
-            code: "run_not_awaiting_answer",
-          });
-        }
+        expect(await refusal(await answer(id))).toMatchObject({
+          status: 409,
+          code: "run_not_awaiting_answer",
+        });
         expect((await read(id)).question).toBeNull();
         await db.update(runs).set({ status: "success" }).where(eq(runs.id, id));
       }
       expect((await answer("run_missing")).status).toBe(404);
-      expect((await abandon("run_missing")).status).toBe(404);
     });
 
     it("once for a same idempotency key, whose replay is the same run", async () => {
@@ -463,7 +460,7 @@ describe("a question a run asked", () => {
         });
         expect(await refusal(await abandon(asked.id))).toMatchObject({
           status: 409,
-          code: "run_not_awaiting_answer",
+          code: "not_cancellable",
         });
         await Bun.sleep(0);
       });
@@ -479,8 +476,8 @@ describe("a question a run asked", () => {
       const audited = await db
         .select()
         .from(auditEvents)
-        .where(and(eq(auditEvents.resourceId, asked.id), eq(auditEvents.action, "run.abandoned")));
-      expect(audited).toHaveLength(1);
+        .where(and(eq(auditEvents.resourceId, asked.id), eq(auditEvents.action, "run.cancelled")));
+      expect(audited).toMatchObject([{ before: { status: "input_required" } }]);
       expect(await refusal(await answer(asked.id))).toMatchObject({
         status: 409,
         code: "run_not_awaiting_answer",
@@ -490,6 +487,13 @@ describe("a question a run asked", () => {
       const run = await created(await post(`/api/agents/${agentId}/run`, next));
       expect((await runEnded(run.id)).status).toBe("success");
       expect(bodies.at(-1)).not.toContain("before it ended");
+    });
+
+    it("not by the cancel of a response, which has ended", async () => {
+      const asked = await seedAskingTurn(ctx, agentId);
+      const cancelled = await post(`/api/responses/${asked.id}/cancel`);
+      expect(cancelled.status, await cancelled.clone().text()).toBe(200);
+      await expectOpen(asked.id);
     });
   });
 

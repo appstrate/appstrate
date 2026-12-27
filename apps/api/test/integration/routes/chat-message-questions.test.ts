@@ -164,6 +164,16 @@ describe("a question of the assistant", () => {
     expect(read.status).toBe(404);
   });
 
+  it("is not abandoned by a cancel of its message, which is over", async () => {
+    const { run } = await asked(COUNTRY);
+    const response = await getTestApp().request(`/api/runs/${run.id}/cancel`, {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "X-Space-Id": (await assistantOf(ctx)).scope.spaceId },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "not_cancellable" });
+  });
+
   it("is told to the model with its bounds, and when not to ask", async () => {
     const { requests } = await asked(COUNTRY);
     const tool = requests[0]!.tools!.find(({ function: { name } }) => name === "ask_user")!;
@@ -507,7 +517,7 @@ describe("a question of the assistant", () => {
     });
 
     it("abandoned, takes no answer, before a conversation replies to it or after", async () => {
-      const response = await getTestApp().request(`/api/runs/${run.id}/abandon`, {
+      const response = await getTestApp().request(`/api/runs/${run.id}/cancel`, {
         method: "POST",
         headers: { ...authHeaders(ctx), "X-Space-Id": scope.spaceId },
       });

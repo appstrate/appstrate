@@ -2363,7 +2363,11 @@ export const schemas = {
             description:
               "Whether the caller is the one the run waits for and holds the permissions to answer. The launch may still be refused for a reason of its own.",
           },
-          can_abandon: { type: "boolean" },
+          can_abandon: {
+            type: "boolean",
+            description:
+              "Whether the caller is the one the run waits for and may end the wait without an answer (`POST /api/runs/{id}/cancel`).",
+          },
         },
       },
       unread: {

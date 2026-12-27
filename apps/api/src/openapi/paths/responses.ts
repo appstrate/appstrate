@@ -271,7 +271,7 @@ export const responsesPaths = {
       tags: ["Responses"],
       summary: "Cancel a response",
       description:
-        "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.",
+        "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended, and a question it ended on stays open. A caller who may cancel the run and not read it gets no output.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

@@ -181,7 +181,7 @@ describe("a run that asked", () => {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       createdBy,
-      scopes: ["agents:run", "agents:write", "runs:read", ...scopes],
+      scopes: ["agents:run", "agents:write", "runs:read", "runs:cancel", ...scopes],
     });
     return { Authorization: `Bearer ${key.rawKey}`, "X-Space-Id": ctx.defaultSpaceId };
   }
@@ -243,7 +243,7 @@ describe("a run that asked", () => {
       inline: true,
       ask: (id) => [`/api/runs/${id}/answer`, { skipped: true }],
     },
-    "POST /runs/{id}/abandon": { dry: true, ask: (id) => [`/api/runs/${id}/abandon`] },
+    "POST /runs/{id}/cancel": { dry: true, ask: (id) => [`/api/runs/${id}/cancel`] },
   };
 
   for (const [doorName, door] of Object.entries(DOORS)) {

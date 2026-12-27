@@ -91,7 +91,7 @@ Anyone else gets `403 run_answer_not_yours`, here and on every launch that names
 
 **Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer. An application [sends its answer again](/api/responses-api#questions-of-the-agent) instead.
 
-**Abandon.** `POST /api/runs/{id}/abandon` ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, for an inline run whose details were deleted too, which can no longer be answered.
+**Abandon.** [Cancelling the run](/features/runs#cancelling) (`POST /api/runs/{id}/cancel`) ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, with `runs:cancel`, for an inline run whose details were deleted too, which can no longer be answered.
 
 A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. Every run, in the lists too, says whether its question was `answered`, by a run, by a message of the chat or by a run you may not read; `answered_by_run_id` names the run that answered, when you may read it.
 
