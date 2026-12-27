@@ -1781,24 +1781,11 @@ export const schemas = {
         type: ["object", "null"],
         description: "Summary of the most recent run (null if never run)",
         // When present, the serializer always sets all of them (duration is nullable).
-        required: [
-          "id",
-          "status",
-          "answered",
-          "message_field",
-          "of_assistant",
-          "started_at",
-          "duration",
-        ],
+        required: ["id", "status", "answered", "started_at", "duration"],
         properties: {
           id: { type: "string" },
           status: { type: "string" },
           answered: { type: "boolean", description: "`answered` of that run." },
-          message_field: {
-            type: ["string", "null"],
-            description: "`message_field` of that run, not of the saved agent.",
-          },
-          of_assistant: { type: "boolean", description: "`of_assistant` of that run." },
           started_at: { type: "string", format: "date-time" },
           duration: { type: ["integer", "null"] },
         },

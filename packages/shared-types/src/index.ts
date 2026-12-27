@@ -891,10 +891,8 @@ export interface AgentDetail {
   last_run: {
     id: string;
     status: string;
-    /** That run's own, as `EnrichedRun` returns them. */
+    /** As `EnrichedRun` returns it. */
     answered: boolean;
-    message_field: string | null;
-    of_assistant: boolean;
     /** `runs.started_at` is NOT NULL (defaultNow); Date server-side, ISO string on the wire. */
     started_at: Date | string;
     duration: number | null;

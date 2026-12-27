@@ -43,11 +43,6 @@ describe("RunStatusBadge", () => {
   });
 });
 
-it("RunStatusBadge says an unread dot in words when no status goes with it", () => {
-  expect(render(<RunStatusBadge status={null} compact unread />)).toContain(">non lue<");
-  expect(render(<RunStatusBadge status={null} compact />)).toBe("");
-});
-
 describe("RunStatusBadge compact", () => {
   const html = render(<RunStatusBadge status="success" compact />);
 
@@ -63,17 +58,13 @@ describe("RunStatusBadge compact", () => {
   });
 });
 
-it("shownRunStatus: an answered question waits no more, a turn that went well says nothing", () => {
+it("shownRunStatus: a run's status, but for an answered question, which waits no more", () => {
   const shown = (over: Partial<EnrichedRun>) => shownRunStatus(makeRun(over));
   expect(shown({ status: "input_required" })).toBe("input_required");
   // By a chat message, or by a run the reader may not read: nothing names it.
   expect(shown({ status: "input_required", answered: true })).toBe("answered");
-  expect(shown({ status: "success" })).toBe("success");
-  const turn = { message_field: "request" };
-  expect(shown({ ...turn, status: "success" })).toBeNull();
-  for (const status of ["running", "failed", "cancelled", "input_required"] as const) {
-    expect(shown({ ...turn, status })).toBe(status);
+  // An agent made to be talked to is no exception.
+  for (const message_field of [null, "request"]) {
+    expect(shown({ message_field, status: "success" })).toBe("success");
   }
-  // A personal assistant works too: its runs keep their badge.
-  expect(shown({ ...turn, of_assistant: true, status: "success" })).toBe("success");
 });

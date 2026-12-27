@@ -1898,8 +1898,6 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
     .select({
       id: runs.id,
       status: runs.status,
-      messageField: runs.messageField,
-      ofAssistant: runs.ofAssistant,
       startedAt: runs.startedAt,
       duration: runs.duration,
     })
@@ -1911,7 +1909,7 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
   // The last one listed may be answered all the same: by a chat message, or a run not read here.
   const asked = row.status === "input_required" ? [row.id] : [];
   const answering = await readAnsweringRuns(scope.orgId, visibility, asked);
-  return { ...row, messageField: runMessageField(row), answered: answering.has(row.id) };
+  return { ...row, answered: answering.has(row.id) };
 }
 
 /**

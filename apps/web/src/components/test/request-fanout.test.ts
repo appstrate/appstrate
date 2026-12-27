@@ -134,8 +134,6 @@ function agentPageRunQueries({ overview, lastRun }: { overview: boolean; lastRun
             id: "run_1",
             status: "success",
             answered: false,
-            message_field: null,
-            of_assistant: false,
             started_at: "2026-11-01T00:00:00Z",
             duration: 1,
           }

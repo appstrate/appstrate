@@ -48,8 +48,8 @@ export function RunStatusBadge({
   compact,
   unread,
 }: {
-  /** A run's as its badge says it (`shownRunStatus`); `null` draws the unread dot alone. */
-  status: string | null;
+  /** A run's as its badge says it (`shownRunStatus`). */
+  status: string;
   /**
    * The bare icon until its container reaches 32rem (`@lg`), the full badge
    * from there: a table, a row or a card decides, not the screen. Without a
@@ -59,13 +59,6 @@ export function RunStatusBadge({
   unread?: boolean;
 }) {
   const { t } = useTranslation();
-  if (status === null) {
-    return unread ? (
-      <span className="bg-destructive relative size-2 shrink-0 rounded-full">
-        <span className="sr-only">{t("status.unread")}</span>
-      </span>
-    ) : null;
-  }
   const variant: RunStatus = runStatusValues.find((known) => known === status) ?? "pending";
   const icon = <RunStatusIcon status={status} className="h-3 w-3" />;
   const dot = unread && (

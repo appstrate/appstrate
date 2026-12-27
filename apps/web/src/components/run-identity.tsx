@@ -23,8 +23,6 @@ type IdentifiedRun = Pick<
   | "runNumber"
   | "runOrigin"
   | "status"
-  | "message_field"
-  | "of_assistant"
   | "metadata"
   | "started_at"
   | "duration"

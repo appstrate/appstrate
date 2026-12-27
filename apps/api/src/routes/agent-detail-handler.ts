@@ -308,8 +308,6 @@ export async function buildAgentDetailDto(
           id: lastRun.id,
           status: lastRun.status,
           answered: lastRun.answered,
-          message_field: lastRun.messageField,
-          of_assistant: lastRun.ofAssistant,
           started_at: lastRun.startedAt,
           duration: lastRun.duration,
         }

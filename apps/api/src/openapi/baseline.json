@@ -52428,15 +52428,7 @@
           "last_run": {
             "type": ["object", "null"],
             "description": "Summary of the most recent run (null if never run)",
-            "required": [
-              "id",
-              "status",
-              "answered",
-              "message_field",
-              "of_assistant",
-              "started_at",
-              "duration"
-            ],
+            "required": ["id", "status", "answered", "started_at", "duration"],
             "properties": {
               "id": {
                 "type": "string"
@@ -52447,14 +52439,6 @@
               "answered": {
                 "type": "boolean",
                 "description": "`answered` of that run."
-              },
-              "message_field": {
-                "type": ["string", "null"],
-                "description": "`message_field` of that run, not of the saved agent."
-              },
-              "of_assistant": {
-                "type": "boolean",
-                "description": "`of_assistant` of that run."
               },
               "started_at": {
                 "type": "string",

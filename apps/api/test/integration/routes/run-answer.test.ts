@@ -567,13 +567,7 @@ describe("a question a run asked", () => {
     }
     // The message is in no list of the reader's: their last run is the one that asked.
     expect(await get(`/api/packages/agents/${agentId}`)).toMatchObject({
-      last_run: {
-        id: inChat.id,
-        status: "input_required",
-        answered: true,
-        message_field: null,
-        of_assistant: false,
-      },
+      last_run: { id: inChat.id, status: "input_required", answered: true },
     });
   });
 

@@ -298,7 +298,7 @@ export function AgentLine({
           </div>
         </div>
         <span className="relative flex shrink-0">
-          <RunStatusIcon status={shownRunStatus(run) ?? run.status} className="size-4" />
+          <RunStatusIcon status={shownRunStatus(run)} className="size-4" />
           {run.unread ? (
             <span className="bg-destructive absolute -top-1 -right-1 size-1.5 rounded-full" />
           ) : null}

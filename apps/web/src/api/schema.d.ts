@@ -8661,10 +8661,6 @@ export interface components {
                 status: string;
                 /** @description `answered` of that run. */
                 answered: boolean;
-                /** @description `message_field` of that run, not of the saved agent. */
-                message_field: string | null;
-                /** @description `of_assistant` of that run. */
-                of_assistant: boolean;
                 /** Format: date-time */
                 started_at: string;
                 duration: number | null;

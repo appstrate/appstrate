@@ -228,8 +228,7 @@ describe("a line that stands for a conversation", () => {
   });
 
   it("says who launched it, the cost of the whole and that a message is unread", () => {
-    const run = { ...TALK, message_field: null };
-    const [row] = table({ runs: [run], unfolded: [] }).rows.slice(1);
+    const [row] = table({ runs: [TALK], unfolded: [] }).rows.slice(1);
     const cell = (column: string) =>
       row!.match(new RegExp(`<td[^>]*data-column="${column}"[^>]*>([\\s\\S]*?)</td>`))![1];
     expect(text(cell("trigger"))).toBe("Alice");

@@ -63,7 +63,7 @@ describe("the parts of a thread", () => {
     const runs = [message(1, null), message(2, 1), message(3, 2), message(4, 3)];
     const page = await view(runs, { at: "run_3" });
     expect(page.said()).toBe(
-      "Afficher les 2 runs précédentsRun #3Ce run4,2 sQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
+      "Afficher les 2 runs précédentsRun #3Ce runsuccès4,2 sQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
     );
     await page.press("Afficher les 2 runs précédents");
     await page.settle();
