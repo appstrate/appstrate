@@ -86,7 +86,7 @@ import {
 } from "../run-loop/tool-sources/index.ts";
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
 import { loadRunAttachments, runFileInput } from "../run-loop/run-attachments.ts";
-import { buildPlatformPrompt } from "./prompt-builder.ts";
+import { buildPlatformPrompt, unavailableIntegrationsOf } from "./prompt-builder.ts";
 import { readPlatformCeiling } from "../platform-ceiling.ts";
 import { loadRunHistory } from "./run-history.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
@@ -551,6 +551,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     }
     const budget = largeResults.open(owner);
     const required = requiredIntegrationIds(plan);
+    // One the launch dropped has no spec, so no tool source to fail: judged here, for every launch.
+    const lost = unavailableIntegrationsOf(plan.droppedIntegrations ?? []).find(({ id }) =>
+      required.has(id),
+    );
+    if (lost) throw requiredFailure(lost.id, lost.reason);
     const locals = specs.filter((spec) => spec.sourceKind === "local");
     // An invariant of the launch's verdict (`sandboxMissingFor`, `run-pipeline.ts`): a run
     // carrying a local integration was refused there on an instance with no sandbox backend.
