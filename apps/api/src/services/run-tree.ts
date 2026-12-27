@@ -43,25 +43,28 @@ import { apiToolNames } from "./run-loop/tool-sources/exposure.ts";
 import type { launchChildRun } from "./run-tree-launch.ts";
 import type { RunTreeWatch } from "./run-tree-watch.ts";
 
-/** Every tool an integration serves, but those withheld from the run (`specTools`). */
-interface AllToolsBut {
-  withheld: ReadonlySet<string>;
-}
-
-/** A run's tools of one integration: the names it may call, or `"*"` for every tool served. */
-type HeldTools = ReadonlySet<string> | "*" | AllToolsBut;
+/**
+ * A run's tools of one integration: the names it may call, or every tool served but those withheld
+ * from it (`specTools`).
+ */
+type HeldTools = ReadonlySet<string> | { withheld: ReadonlySet<string> };
 type ToolHoldings = ReadonlyMap<string, HeldTools>;
 
 /** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
 type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
 
-/**
- * What a loop this process hosts, a run's or a chat message's, holds of its integrations: what an
- * inline run it launches is completed from and judged on.
- */
-interface LoopHoldings {
+/** What an inline run and its launcher are compared on. */
+export interface RunTreeScope {
+  integrationVersions: ResolvedIntegrationVersionMap;
   tools: ToolHoldings;
   apiAccess: ApiAccessHoldings;
+  /** Every skill identity of its bundle: a skill may be there at several versions. */
+  skills: ReadonlySet<string>;
+  connections: ResolvedConnectionMap | null;
+}
+
+/** What a loop this process hosts, a run's or a chat message's, holds. */
+interface LoopHoldings extends RunTreeScope {
   /** Its manifest's `integrations_configuration`; a message has none to give. */
   configuration?: Record<string, unknown>;
 }
@@ -74,8 +77,6 @@ export interface HostedRunTreeScope extends LoopHoldings {
   deadlineAt: number;
   /** Its launch's payer, its children's too; the row names one only when their connection serves. */
   payerUserId: string | null;
-  /** Every skill identity of its bundle: a skill may be there at several versions. */
-  skills: ReadonlySet<string>;
   /**
    * The skills its system prompt gives its agent, whole (`loaded`) or by name. By package id, at
    * the version it uses.
@@ -92,7 +93,6 @@ export interface HostedRunTreeScope extends LoopHoldings {
 }
 
 function holds(tools: HeldTools, tool: string): boolean {
-  if (tools === "*") return true;
   return "withheld" in tools ? !tools.withheld.has(tool) : tools.has(tool);
 }
 
@@ -104,7 +104,7 @@ export function holdsTool(held: ToolHoldings, integrationId: string, tool: strin
 const hostedScopes = new Map<string, HostedRunTreeScope | LoopHoldings>();
 const hostedListeners = new Map<string, () => void>();
 
-/** Holds what the loop of `runId` has until the returned release: a run's whole scope, or a message's integrations. */
+/** Holds what the loop of `runId` has until the returned release. */
 export function holdRunTreeScope(
   runId: string,
   scope: HostedRunTreeScope | LoopHoldings,
@@ -139,18 +139,6 @@ export function loopHoldings(runId: string): LoopHoldings {
   const held = hostedScopes.get(runId);
   if (held) return held;
   throw notHosted();
-}
-
-/** Whether the loop of `runId` holds the platform's `tool`; not one this process does not host. */
-export function loopHoldsPlatformTool(runId: string, tool: string): boolean {
-  const held = hostedScopes.get(runId);
-  return held !== undefined && holdsTool(held.tools, PLATFORM_INTEGRATION_ID, tool);
-}
-
-/** Whether the loop of `runId` holds a tool of `integrationId`; not one this process does not host. */
-export function loopHoldsIntegration(runId: string, integrationId: string): boolean {
-  const tools = hostedScopes.get(runId)?.tools.get(integrationId);
-  return tools instanceof Set ? tools.size > 0 : tools !== undefined;
 }
 
 /**
@@ -191,15 +179,12 @@ export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
   return skills;
 }
 
-const allToolsBut = (names: readonly string[]): HeldTools =>
-  names.length > 0 ? { withheld: new Set(names) } : "*";
-
 /** The tools held through `a` or `b`: only what both withhold is withheld. */
 function eitherTools(a: HeldTools, b: HeldTools): HeldTools {
-  if (a === "*" || b === "*") return "*";
-  if ("withheld" in a) return allToolsBut([...a.withheld].filter((name) => !holds(b, name)));
-  if ("withheld" in b) return eitherTools(b, a);
-  return new Set([...a, ...b]);
+  if ("withheld" in a) {
+    return { withheld: new Set([...a.withheld].filter((name) => !holds(b, name))) };
+  }
+  return "withheld" in b ? eitherTools(b, a) : new Set([...a, ...b]);
 }
 
 /**
@@ -221,7 +206,7 @@ export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings 
     ]);
     const exposed: HeldTools = spec.toolAllowlist
       ? new Set([...spec.toolAllowlist.filter((name) => !withheld.has(name)), ...served])
-      : allToolsBut([...withheld].filter((name) => !served.includes(name)));
+      : { withheld: new Set([...withheld].filter((name) => !served.includes(name))) };
     const held = tools.get(spec.integrationId);
     tools.set(spec.integrationId, held ? eitherTools(held, exposed) : exposed);
   }
@@ -236,21 +221,11 @@ export function specApiAccess(specs: readonly IntegrationSpawnSpec[]): ApiAccess
   );
 }
 
-/** Everything an inline child's scope is judged on, the parent's and the child's alike. */
-export interface RunTreeScope {
-  integrationVersions: ResolvedIntegrationVersionMap;
-  tools: ToolHoldings;
-  apiAccess: ApiAccessHoldings;
-  skills: ReadonlySet<string>;
-  connections: ResolvedConnectionMap | null;
-}
-
 /** The scope an inline run is judged against: its launcher's. */
 export interface ParentScope extends RunTreeScope {
   /**
-   * Set for an inline run that is not a child in its parent's own space: one a chat message or an
-   * operation launches, or a child of another space. Its skills and its versions are then its own,
-   * and so are these integrations, which are part of every run (the platform's, the sandbox).
+   * Set for an inline run that is no child in its parent's own space: its skills and versions are
+   * then its own, and so are these integrations (the platform's, the sandbox).
    */
   apart?: ReadonlySet<string>;
 }
@@ -259,7 +234,7 @@ export interface RunTreeLaunch {
   /** The parent, and the `start_run` call. */
   origin: LaunchOrigin;
   parentDeadlineAt: number;
-  /** What an inline child is judged against; null for a named agent, which has its own scope. */
+  /** What an inline child is judged against; null when it has nothing to judge, as a named agent. */
   parentScope: ParentScope | null;
   /** `shared`: in `sandbox`, null when the parent has none to share; `separate`: in its own. */
   workspace: { mode: "shared"; sandbox: SharedSandbox | null } | { mode: "separate" };
@@ -272,23 +247,12 @@ function sameVersion(
   return a.source === b.source && a.version === b.version;
 }
 
-/**
- * A tool of an integration the child holds and its parent does not: `"*"` for every tool.
- * `ownSpace`: the child's space may withhold fewer tools than its parent's.
- */
-function missingTool(
-  held: ReturnType<ToolHoldings["get"]>,
-  tools: NonNullable<typeof held>,
-  ownSpace: boolean,
-): string | undefined {
-  const every = tools === "*" || "withheld" in tools;
-  if (held === undefined) return (every ? undefined : [...tools][0]) ?? "*";
-  if (held !== "*" && !("withheld" in held)) {
-    return every ? "*" : [...tools].find((name) => !held.has(name));
-  }
-  if (!ownSpace || held === "*") return undefined;
-  if (!every) return [...tools].find((name) => held.withheld.has(name));
-  return [...held.withheld].find((name) => tools === "*" || !tools.withheld.has(name));
+/** A tool of an integration the child holds and its parent does not: `"*"` for every tool. */
+function missingTool(held: HeldTools | undefined, tools: HeldTools): string | undefined {
+  if (!held) return "*";
+  if (!("withheld" in tools)) return [...tools].find((name) => !holds(held, name));
+  if (!("withheld" in held)) return "*";
+  return [...held.withheld].find((name) => !tools.withheld.has(name));
 }
 
 function packageIdOf(identity: string): string {
@@ -345,7 +309,7 @@ export function inheritDependencies(
   for (const [id, held] of parent.tools) {
     if (!inheritsAll && !Object.hasOwn(named, id)) continue;
     const tools =
-      held === "*" || "withheld" in held
+      "withheld" in held
         ? TOOLS_WILDCARD
         : [...held].filter((name) => id !== PLATFORM_INTEGRATION_ID || !SELECTED_ONLY.has(name));
     if (inheritsAll && tools.length === 0 && !Object.hasOwn(own, id)) continue;
@@ -372,15 +336,14 @@ export function inheritDependencies(
 }
 
 /** What a launcher does for work that needs more than it holds; one in its parent's space only drops it. */
-function remedy({ apart, tools }: Pick<ParentScope, "apart" | "tools">): string {
-  if (!apart) return "";
-  return holdsTool(tools, PLATFORM_INTEGRATION_ID, "propose_settings")
-    ? ` If the work needs it, propose it to the person first, with \`${platformToolName("propose_settings")}\`.`
-    : " If the work needs it, say so in your answer.";
-}
+const remedy = ({ apart }: Pick<ParentScope, "apart">): string =>
+  apart
+    ? ` If the work needs it, propose it with \`${platformToolName("propose_settings")}\` if you ` +
+      "hold that tool, otherwise say so in your answer."
+    : "";
 
 export function undeclaredByParent(
-  parent: Pick<ParentScope, "integrationVersions" | "skills" | "tools" | "apart">,
+  parent: Pick<ParentScope, "integrationVersions" | "skills" | "apart">,
   integrations: readonly string[],
   skills: readonly string[],
 ): ApiError | null {
@@ -425,15 +388,14 @@ export function undeclaredByParent(
  * | starts with I, its tools T (or every tool) | starts without I                   | tool        |
  * | starts with every tool of I                | holds a list of I's tools          | tool        |
  * | holds tool t of I                          | does not hold t                    | tool        |
+ * | does not withhold tool t of I              | holds every tool of I but t        | tool        |
  * | calls I's API by any method/uri, or by v   | lists methods/uris without v       | api access  |
  * | is bound to connection C for I             | is not bound to C for I            | connection  |
  * | has skill S at version V                   | has S at another version           | version     |
  *
  * Anything else passes: an integration the child declares and starts without gives it nothing.
  *
- * `parent.apart` drops the skill and version rows, and every row for the integrations it names. It
- * adds one: a child with every tool of I is refused under a parent from which tool t of I is
- * withheld, unless t is withheld from it too.
+ * `parent.apart` drops the skill and version rows, and every row for the integrations it names.
  */
 export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): ApiError | null {
   const { apart } = parent;
@@ -460,7 +422,7 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
   for (const [id, tools] of child.tools) {
     if (apart?.has(id)) continue;
     const held = parent.tools.get(id);
-    const missing = missingTool(held, tools, apart !== undefined);
+    const missing = missingTool(held, tools);
     if (missing !== undefined) {
       const key = `\`manifest.integrations_configuration["${id}"].tools\``;
       return new ApiError({
@@ -522,11 +484,8 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
           "an inline run uses its launcher's connections. Remove it from " +
           `\`connection_overrides["${id}"]\`.` +
           (apart
-            ? held.size > 0
-              ? " If you did not name it there, its space gives this connection to every " +
-                "run: launch it in another space."
-              : " If you did not name it there, you use this integration without an account and " +
-                "its space has one for it: launch it in a space that has none."
+            ? " If you did not name it there, its space binds it to every run: launch it in " +
+              "another space."
             : ""),
       });
     }

@@ -9,7 +9,7 @@ import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
-import type { AgentManifest, AppEnv, LoadedPackage } from "../types/index.ts";
+import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
 import { internalError, invalidRequest } from "../lib/errors.ts";
@@ -28,7 +28,6 @@ import { getSpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
-import { runInlinePreflight } from "./inline-run-preflight.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
@@ -48,7 +47,7 @@ import {
   type RunDefinition,
 } from "./run-launch.ts";
 import type { ParentScope } from "./run-tree.ts";
-import { assertHeldByLauncher, requestedInlineScope } from "./run-tree-launch.ts";
+import { apartScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
 
 /**
@@ -114,7 +113,7 @@ interface AgentRunLaunch {
 }
 
 /** The conversation the request's launch joins, of `saved` or, without it, of an inline run. */
-async function requestedContinuation(
+export async function requestedContinuation(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
   saved?: SavedAgentLaunch,
@@ -207,7 +206,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
 export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   const { modelIdOverride, generationConfigOverride } = await launchOptions(c, body);
   const continuation = await requestedContinuation(c, body.previous_response_id);
-  const scope = await inlineScope(c, body);
+  const scope = inlineScope(c, body);
   const definition = await inlineDefinition(
     {
       body: scope.body,
@@ -215,7 +214,7 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
       actor: getActor(c),
       connectOffers: connectOfferPolicyFromRequest(c),
       launchSpaces: launchSpacesLookup(c, ["agents:write", "agents:run"]),
-      authorizeDependencies: scope.authorizeDependencies,
+      authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
     },
     { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
   );
@@ -228,51 +227,16 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   );
 }
 
-/**
- * Judges the inline run of `body` and launches nothing: the run it continues, its manifest with its
- * input and accounts, every invalid field at once, and what it would hold past the loop asking. Not
- * its model, nor whether the instance has the sandbox it needs: {@link launchInlineRun} alone does.
- */
-export async function validateInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
-  await requestedContinuation(c, body.previous_response_id);
-  const scope = await inlineScope(c, body);
-  const launch = { ...getSpaceScope(c), actor: getActor(c) };
-  const preflight = await runInlinePreflight({
-    ...launch,
-    body: scope.body,
-    mode: "accumulate",
-    authorizeDependencies: scope.authorizeDependencies,
-  });
-  if (scope.parentScope) {
-    await assertHeldByLauncher(scope.parentScope, { ...launch, ...preflight });
-  }
-  return preflight;
-}
-
-/** The body of the inline run asked by `body`: held to the loop launching it, else as written. */
-async function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
-  const authorizePackages = (launched: AgentManifest) =>
-    assertLaunchDependenciesAccessible(c, launched);
+/** What an inline run is asked as: its body as written, or held to the loop that launches it. */
+export function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
   const launcherId = loopRunId(c);
-  if (launcherId === undefined) {
-    return { parentScope: undefined, body, authorizeDependencies: authorizePackages };
-  }
-  const { parentScope, manifest, connectionOverrides, authorizeDependencies } =
-    await requestedInlineScope(
-      {
-        launcherId,
-        ...getSpaceScope(c),
-        actor: getActor(c),
-        connectionOverrides: body.connection_overrides,
-        authorizePackages,
-      },
-      body.manifest,
-    );
-  return {
-    parentScope,
-    body: { ...body, manifest, connection_overrides: connectionOverrides },
-    authorizeDependencies,
-  };
+  if (launcherId === undefined) return { parentScope: null, body };
+  const { parentScope, manifest, connectionOverrides } = apartScope(
+    launcherId,
+    body.manifest,
+    body.connection_overrides,
+  );
+  return { parentScope, body: { ...body, manifest, connection_overrides: connectionOverrides } };
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */
@@ -293,7 +257,7 @@ async function launchForRequest(
   launchedFrom: LaunchedFrom,
   definition: RunDefinition,
   request: Parameters<typeof launchRun>[2],
-  launcherScope?: ParentScope,
+  launcherScope: ParentScope | null = null,
 ) {
   const runner = await resolveRunnerContext(c);
   const { runId, warnings } = await launchRun(

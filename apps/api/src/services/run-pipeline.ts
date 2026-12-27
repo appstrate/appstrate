@@ -156,7 +156,7 @@ export interface RunPipelineParams {
    */
   runTree?: RunTreeLaunch;
   /** For an inline run a request of a loop launches: what its scope is judged against. */
-  launcherScope?: ParentScope | undefined;
+  launcherScope?: ParentScope | null;
   /** The conversation the run joins (`previous_response_id`), as `resolveRunContinuation` judged it. */
   continuation?: RunContinuation | undefined;
   /** Who the run's result goes to, for a door its row does not tell (`AppstrateRunPlan.launchedBy`). */

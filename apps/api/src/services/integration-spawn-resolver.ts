@@ -63,6 +63,7 @@ import type {
 import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
 
 import { UNAVAILABLE_INTEGRATION_REASONS } from "@appstrate/afps-runtime/bundle";
+import { isHostUnboundedUriPattern } from "@appstrate/afps-shared/authorized-uris";
 import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { bounded } from "../lib/bounded.ts";
@@ -191,7 +192,7 @@ interface ResolveIntegrationSpawnsResult {
   readonly dropped: DroppedIntegration[];
   /** Selected `api_call`/`api_upload` tools the space blocks: removed here, so no run serves them. */
   readonly unavailable: UnavailableSelectedTool[];
-  /** What the `api_call`s of each integration may reach, as its accounts complete the addresses. */
+  /** The addresses naming a host that each integration's `api_call`s may reach, rendered. */
   readonly apiAddresses: ReadonlyMap<string, readonly string[]>;
   /** The ceiling a spawned runner's requested network went under; absent when none requested one. */
   readonly sandboxEgress?: SandboxEgress;
@@ -756,7 +757,7 @@ async function resolveOne(
     ),
     drops,
     unavailable: specs.length > 0 ? unavailableTools : [],
-    apiAddresses,
+    apiAddresses: apiAddresses.filter((address) => !isHostUnboundedUriPattern(address)),
     ...(networked && specs.length > 0 ? { requestsNetwork: true as const } : {}),
   };
 }

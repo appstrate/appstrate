@@ -7246,7 +7246,7 @@ export interface paths {
         put?: never;
         /**
          * Validate an inline manifest without firing a run
-         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is held to what its launcher holds, as at launch.
+         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.
          *
          *     Returns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.
          *
@@ -11613,7 +11613,7 @@ export interface components {
             apiKeyId: string | null;
             /** @description Space ID (spc_ prefix) that owns this run */
             spaceId: string;
-            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks), `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose) and `stop_requested_at` (when the person last asked a chat message to stop). A module may add its own keys. */
+            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks) and `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose). A module may add its own keys. */
             metadata: {
                 [key: string]: unknown;
             } | null;
@@ -11898,7 +11898,7 @@ export interface components {
             apiKeyId?: string | null;
             /** @description Space ID (spc_ prefix) that owns this run */
             spaceId?: string;
-            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks), `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose) and `stop_requested_at` (when the person last asked a chat message to stop). A module may add its own keys. */
+            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks) and `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose). A module may add its own keys. */
             metadata?: {
                 [key: string]: unknown;
             } | null;
@@ -40575,7 +40575,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /**
              * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
-             *     - `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.
+             *     - `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.
              *
              *     Any other 403 is an insufficient permission or a draft the caller cannot write.
              */
@@ -40598,19 +40598,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `dependency_unresolved`, asked by a run or a conversation's message: an integration's version range resolves to no published version. */
-            422: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["EncryptionKeyUnavailable"];
         };
     };
     markAllRunsRead: {
@@ -40786,7 +40775,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `inline_run_not_allowed_in_space` when a `kind: "inline"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). Otherwise insufficient permissions — including `draft_not_writable` when `stage: "draft"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and "not yours" and "not there" must read the same. The 403 therefore only concerns a package the caller can already reach. */
+            /**
+             * @description `inline_run_not_allowed_in_space` when a `kind: "inline"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). A plain `forbidden` when a run or a message of a conversation posts one: its inline runs are launched on the platform, with `POST /api/runs/inline`.
+             *
+             *     Otherwise insufficient permissions — including `draft_not_writable` when `stage: "draft"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and "not yours" and "not there" must read the same. The 403 therefore only concerns a package the caller can already reach.
+             */
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

@@ -35,7 +35,7 @@ import {
   type Turn,
 } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { runHeaders, writeSkill } from "../../helpers/assistant.ts";
+import { runHeaders } from "../../helpers/assistant.ts";
 import {
   authHeaders,
   createTestContext,
@@ -346,37 +346,6 @@ describe("Appstrate's tools in a run", () => {
     expect(told.filter((entry) => entry.kind === "step" && entry.type === "warning")).toEqual([]);
   });
 
-  it("refuses to save a draft that names a direct integration call, as any unknown tool", async () => {
-    const id = await seedAssistant("alice", { tools: ["log", "call_integration_tool"] });
-    const headers = authHeaders({ ...person, defaultSpaceId: personal });
-    const save = async (tools?: string[]) => {
-      const read = await app.request(`/api/packages/agents/${id}`, { headers });
-      const { manifest } = (await read.json()) as { manifest: Record<string, unknown> };
-      return app.request(`/api/packages/agents/${id}`, {
-        method: "PATCH",
-        headers: {
-          ...headers,
-          "Content-Type": "application/json",
-          "If-Match": read.headers.get("ETag")!,
-        },
-        body: JSON.stringify({
-          manifest: {
-            ...manifest,
-            schema_version: "0.3",
-            display_name: "Alice",
-            ...(tools && { integrations_configuration: { [PLATFORM]: { tools } } }),
-          },
-        }),
-      });
-    };
-    const refused = await save();
-    expect(refused.status).toBe(400);
-    expect(((await refused.json()) as { errors: unknown[] }).errors).toMatchObject([
-      { code: "unknown_tool", field: `integrations_configuration.${PLATFORM}.tools` },
-    ]);
-    expect((await save(["log"])).status).toBe(200);
-  });
-
   describe("the person's rights, read at each call", () => {
     const createSpace = {
       name: "invoke_operation",
@@ -504,59 +473,32 @@ describe("Appstrate's tools in a run", () => {
     });
 
     it("compose an inline child there with their integrations at most, used as they use them", async () => {
-      const [crm, mail] = ["@acting/crm", "@acting/mail"];
-      for (const name of [crm, mail]) {
-        await seedProxyIntegration(
-          owner,
-          apiIntegrationManifest({
-            name,
-            apiCall: { authKey: "primary" },
-            auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
-          }),
-        );
-        await db
-          .insert(spacePackages)
-          .values({ enabled: true, spaceId: personal, packageId: name });
-      }
-      const account = (label: string) =>
-        seedProxyConnection(person, crm, "primary", { token: "t" }, label);
-      const [own, other] = [await account("own"), await account("other")];
+      const crm = "@acting/crm";
+      await seedProxyIntegration(
+        owner,
+        apiIntegrationManifest({
+          name: crm,
+          apiCall: { authKey: "primary" },
+          auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+        }),
+      );
+      await db.insert(spacePackages).values({ enabled: true, spaceId: personal, packageId: crm });
+      const own = await seedProxyConnection(person, crm, "primary", { token: "t" });
       await db.update(integrationConnections).set({ spaceId: null });
-      const limit = (methods: string[]) => ({ _meta: { [API_META_KEY]: { methods } } });
-      const skill = await writeSkill(person, "tri", "Trie par date.", team);
-      const child = (
-        integrations: Record<string, Record<string, unknown>>,
-        more: Record<string, unknown> = {},
-        skills: Record<string, string> = {},
-      ) => ({
+      const child = (integration: string) => ({
         name: "start_run",
         arguments: {
           kind: "inline",
           space_id: team,
           manifest: {
             display_name: "Tri",
-            dependencies: {
-              integrations: Object.fromEntries(
-                Object.keys(integrations).map((id) => [id, "^1.0.0"]),
-              ),
-              skills,
-            },
-            integrations_configuration: integrations,
+            dependencies: { integrations: { [integration]: "^1.0.0" } },
           },
           prompt: "Sort them",
-          ...more,
         },
       });
       serve({
-        alice: [
-          () => [
-            child({ [crm]: {} }, {}, { [skill]: "^1.0.0" }),
-            child({ [mail]: {} }),
-            child({ [crm]: limit(["POST"]) }),
-            child({ [crm]: {} }, { connection_overrides: { [crm]: [other] } }),
-          ],
-          () => "Fini.",
-        ],
+        alice: [() => [child(crm), child("@acting/mail")], () => "Fini."],
         "Sort them": [() => "Trié."],
       });
       const agent = await seedAssistant("alice", withStart);
@@ -565,6 +507,10 @@ describe("Appstrate's tools in a run", () => {
         .select({ manifest: packages.draftManifest })
         .from(packages)
         .where(ofAgent)) as [{ manifest: Record<string, Record<string, unknown>> }];
+      const configuration = {
+        tools: ["api_call"],
+        _meta: { [API_META_KEY]: { methods: ["GET"] } },
+      };
       const withCrm = {
         ...manifest,
         version: "1.1.0",
@@ -573,20 +519,17 @@ describe("Appstrate's tools in a run", () => {
         },
         integrations_configuration: {
           ...manifest.integrations_configuration,
-          [crm]: { tools: ["api_call"], ...limit(["GET"]) },
+          [crm]: configuration,
         },
       };
       await db.update(packages).set({ draftManifest: withCrm }).where(ofAgent);
       await seedPublishedVersion(agent, "1.1.0");
 
-      const root = await launch(agent, { body: { connection_overrides: { [crm]: [own] } } });
+      const root = await launch(agent);
       expect((await runEnded(root)).status).toBe("success");
-      const [held, off, wider, elsewhere] = turns.alice![1]!.results;
+      const [held, off] = turns.alice![1]!.results;
       expect(held).toContain("Trié.");
       expect(off).toContain("run_tree_integration_not_held");
-      expect(off).toContain("say so in your answer");
-      expect(wider).toContain("run_tree_api_access_not_held");
-      expect(elsewhere).toContain("run_tree_connection_not_held");
       const children = await db.select().from(runs).where(eq(runs.originRunId, root));
       expect(children).toHaveLength(1);
       expect(children[0]).toMatchObject({
@@ -598,7 +541,7 @@ describe("Appstrate's tools in a run", () => {
         .from(packages)
         .where(eq(packages.id, children[0]!.packageId!));
       expect(stored!.manifest).toMatchObject({
-        integrations_configuration: { [crm]: { tools: ["api_call"], ...limit(["GET"]) } },
+        integrations_configuration: { [crm]: configuration },
       });
     });
 

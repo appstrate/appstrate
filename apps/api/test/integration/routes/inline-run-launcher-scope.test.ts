@@ -13,7 +13,6 @@ import { integrationConnections, packages, runs, spacePackages } from "@appstrat
 import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import {
   API_META_KEY,
-  PLATFORM_INTEGRATION_ID,
   type IntegrationManifest,
   type ResolvedConnectionMap,
 } from "@appstrate/core/integration";
@@ -38,7 +37,6 @@ import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 import {
   apiIntegrationManifest,
   remoteIntegrationManifest,
-  twoAuthApiIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
@@ -52,7 +50,6 @@ const app = getTestApp();
 
 const CRM = "@acme/crm";
 const DOCS = "@acme/docs";
-const BOTH = "@acme/both";
 const SANDBOX = "@appstrate/sandbox";
 const READ: ApiAccess = { methods: ["GET", "HEAD"] };
 
@@ -176,7 +173,7 @@ describe("an inline run launched by a request", () => {
   ];
 
   /** What the message holds of its integrations, each bound to the person's account. */
-  async function holds(
+  function holds(
     specs: IntegrationSpawnSpec[],
     connections: ResolvedConnectionMap = {
       [CRM]: boundTo(crmAccount),
@@ -184,21 +181,17 @@ describe("an inline run launched by a request", () => {
     },
   ) {
     const held = specs.map(({ integrationId }) => integrationId);
-    await db
-      .update(runs)
-      .set({
-        resolvedConnections: Object.fromEntries(
-          Object.entries(connections).filter(([id]) => held.includes(id)),
-        ),
-        resolvedIntegrationVersions: Object.fromEntries(
-          held.map((id) => [id, { version: "1.0.0", source: "version" as const }]),
-        ),
-      })
-      .where(eq(runs.id, messageId));
     release();
     release = holdRunTreeScope(messageId, {
+      integrationVersions: Object.fromEntries(
+        held.map((id) => [id, { version: "1.0.0", source: "version" as const }]),
+      ),
+      connections: Object.fromEntries(
+        Object.entries(connections).filter(([id]) => held.includes(id)),
+      ),
       tools: specTools(specs),
       apiAccess: specApiAccess(specs),
+      skills: new Set(),
     });
   }
 
@@ -295,150 +288,110 @@ describe("an inline run launched by a request", () => {
       ["the person's own space", () => personal],
       ["a team space", () => team],
     ] as const) {
-      describe(`by ${from}, in ${where}`, () => {
-        it("refuses an integration its launcher lacks, then takes it once it is added", async () => {
-          await holds([spec(DOCS, ["search"])]);
-          const manifest = manifestOf({ [CRM]: { tools: ["api_call"] } });
-          const refused = await launch(door, spaceOf(), manifest);
-          expect(refused).toMatchObject({ status: 403, code: "run_tree_integration_not_held" });
-          expect(refused.detail).toContain(CRM);
-          expect(refused.detail).toContain("say so in your answer");
+      it(`by ${from}, in ${where}, refuses an integration its launcher lacks, then takes it once added`, async () => {
+        holds([spec(DOCS, ["search"])]);
+        const manifest = manifestOf({ [CRM]: { tools: ["api_call"] } });
+        const refused = await launch(door, spaceOf(), manifest);
+        expect(refused).toMatchObject({ status: 403, code: "run_tree_integration_not_held" });
+        expect(refused.detail).toContain(CRM);
+        expect(refused.detail).toContain("say so in your answer");
 
-          await holds([spec(DOCS, ["search"]), apiSpec()]);
-          const { status, id } = await launch(door, spaceOf(), manifest);
-          expect(status).toBe(201);
-          expect((await launched(id)).accounts).toEqual({ [CRM]: [crmAccount] });
-        });
-
-        it("refuses more tools than its launcher's when written, gives it those when left out", async () => {
-          await holds([spec(DOCS, ["search"])]);
-          for (const tools of [["search", "write"], "*"]) {
-            const refused = await launch(door, spaceOf(), manifestOf({ [DOCS]: { tools } }));
-            expect(refused).toMatchObject({ status: 403, code: "run_tree_tool_not_held" });
-          }
-          const { status, id } = await launch(door, spaceOf(), manifestOf({ [DOCS]: {} }));
-          expect(status).toBe(201);
-          expect((await launched(id)).configuration[DOCS]).toMatchObject({ tools: ["search"] });
-        });
-
-        it("takes fewer tools than its launcher's", async () => {
-          await holds([spec(DOCS, ["search", "write"])]);
-          const { status, id } = await launch(
-            door,
-            spaceOf(),
-            manifestOf({ [DOCS]: { tools: ["write"] } }),
-          );
-          expect(status).toBe(201);
-          expect((await launched(id)).configuration[DOCS]).toMatchObject({ tools: ["write"] });
-        });
-
-        it("keeps its launcher's api_call limit when left out, and refuses a wider one", async () => {
-          await holds([apiSpec(READ)]);
-          const { status, id } = await launch(
-            door,
-            spaceOf(),
-            manifestOf({ [CRM]: { tools: ["api_call"], required: true } }),
-          );
-          expect(status).toBe(201);
-          expect((await launched(id)).configuration[CRM]).toMatchObject({
-            tools: ["api_call"],
-            ...limited(READ),
-          });
-          const refused = await launch(
-            door,
-            spaceOf(),
-            manifestOf({ [CRM]: { tools: ["api_call"], ...limited({ methods: ["POST"] }) } }),
-          );
-          expect(refused).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
-        });
-
-        it("binds its launcher's account among several, and refuses another", async () => {
-          const other = await account(CRM, "other");
-          await holds([apiSpec()]);
-          const manifest = manifestOf({ [CRM]: {} });
-          const { status, id } = await launch(door, spaceOf(), manifest);
-          expect(status).toBe(201);
-          expect((await launched(id)).accounts).toEqual({ [CRM]: [crmAccount] });
-          expect(
-            await launch(door, spaceOf(), manifest, { connection_overrides: { [CRM]: [other] } }),
-          ).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
-        });
-
-        it("is validated as it is launched", async () => {
-          const other = await account(CRM, "other");
-          type Integrations = Parameters<typeof manifestOf>[0];
-          await holds([apiSpec(READ)]);
-          const lacking = manifestOf({ [DOCS]: { tools: ["search"] } });
-          expect(await validate(door, spaceOf(), lacking)).toMatchObject({
-            status: 403,
-            code: "run_tree_integration_not_held",
-          });
-          await holds([spec(DOCS, ["search"]), apiSpec(READ)]);
-          const refusals: [string, Integrations, object?][] = [
-            ["run_tree_tool_not_held", { [DOCS]: { tools: ["search", "write"] } }],
-            [
-              "run_tree_api_access_not_held",
-              { [CRM]: { tools: ["api_call"], ...limited({ methods: ["POST"] }) } },
-            ],
-            [
-              "run_tree_connection_not_held",
-              { [CRM]: {} },
-              { connection_overrides: { [CRM]: [other] } },
-            ],
-          ];
-          for (const [code, integrations, extra] of refusals) {
-            const manifest = manifestOf(integrations);
-            const launchedAs = await launch(door, spaceOf(), manifest, { ...extra });
-            expect(launchedAs).toMatchObject({ status: 403, code });
-            expect(await validate(door, spaceOf(), manifest, extra)).toEqual(launchedAs);
-          }
-          // Several accounts exist: only its launcher's makes the manifest valid.
-          const within: Integrations[] = [
-            { [CRM]: {}, [DOCS]: {} },
-            { [DOCS]: { tools: ["search"] } },
-          ];
-          for (const integrations of within) {
-            const { status, detail } = await validate(door, spaceOf(), manifestOf(integrations));
-            expect({ status, detail }).toEqual({ status: 200, detail: "" });
-          }
-          expect(await db.$count(runs)).toBe(1);
-        });
-
-        it("takes the sandbox and a skill its launcher lacks", async () => {
-          await holds([]);
-          const sandbox = useFakeSandboxBackend({ tools: { [SANDBOX]: [{ name: "bash" }] } });
-          try {
-            const skill = await writeSkill(ctx, "tri", "Trie par date.", spaceOf());
-            const { status, detail } = await launch(
-              door,
-              spaceOf(),
-              manifestOf({ [SANDBOX]: { tools: ["bash"] } }, { skills: { [skill]: "^1.0.0" } }),
-            );
-            expect({ status, detail }).toEqual({ status: 201, detail: "" });
-          } finally {
-            await settled();
-            sandbox.close();
-          }
-        });
+        holds([spec(DOCS, ["search"]), apiSpec()]);
+        const { status, id } = await launch(door, spaceOf(), manifest);
+        expect(status).toBe(201);
+        expect((await launched(id)).accounts).toEqual({ [CRM]: [crmAccount] });
       });
     }
   }
 
   const byMessage = doors["a chat message"]!;
 
-  it("refuses, saying so, a space where its launcher's account cannot be used", async () => {
+  it("refuses more tools than its launcher's when written, gives it those when left out", async () => {
+    holds([spec(DOCS, ["search"])]);
+    for (const tools of [["search", "write"], "*"]) {
+      const refused = await launch(byMessage, team, manifestOf({ [DOCS]: { tools } }));
+      expect(refused).toMatchObject({ status: 403, code: "run_tree_tool_not_held" });
+    }
+    const { status, id } = await launch(byMessage, team, manifestOf({ [DOCS]: {} }));
+    expect(status).toBe(201);
+    expect((await launched(id)).configuration[DOCS]).toMatchObject({ tools: ["search"] });
+  });
+
+  it("keeps its launcher's api_call limit when left out, and refuses a wider one", async () => {
+    holds([apiSpec(READ)]);
+    const { status, id } = await launch(
+      byMessage,
+      team,
+      manifestOf({ [CRM]: { tools: ["api_call"], required: true } }),
+    );
+    expect(status).toBe(201);
+    expect((await launched(id)).configuration[CRM]).toMatchObject({
+      tools: ["api_call"],
+      ...limited(READ),
+    });
+    const refused = await launch(
+      byMessage,
+      team,
+      manifestOf({ [CRM]: { tools: ["api_call"], ...limited({ methods: ["POST"] }) } }),
+    );
+    expect(refused).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
+  });
+
+  it("binds its launcher's account among several, and refuses another", async () => {
+    const other = await account(CRM, "other");
+    holds([apiSpec()]);
+    const manifest = manifestOf({ [CRM]: {} });
+    const { status, id } = await launch(byMessage, team, manifest);
+    expect(status).toBe(201);
+    expect((await launched(id)).accounts).toEqual({ [CRM]: [crmAccount] });
+    expect(
+      await launch(byMessage, team, manifest, { connection_overrides: { [CRM]: [other] } }),
+    ).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
+  });
+
+  it("is validated as it is launched", async () => {
+    await account(CRM, "other");
+    holds([apiSpec(READ)]);
+    expect(await validate(byMessage, team, manifestOf({ [DOCS]: {} }))).toMatchObject({
+      status: 403,
+      code: "run_tree_integration_not_held",
+    });
+    // Several accounts exist: only its launcher's makes the manifest valid.
+    const { status, detail } = await validate(byMessage, team, manifestOf({ [CRM]: {} }));
+    expect({ status, detail }).toEqual({ status: 200, detail: "" });
+    expect(await db.$count(runs)).toBe(1);
+  });
+
+  it("takes the sandbox and a skill its launcher lacks", async () => {
+    holds([]);
+    const sandbox = useFakeSandboxBackend({ tools: { [SANDBOX]: [{ name: "bash" }] } });
+    try {
+      const skill = await writeSkill(ctx, "tri", "Trie par date.", team);
+      const { status, detail } = await launch(
+        byMessage,
+        team,
+        manifestOf({ [SANDBOX]: { tools: ["bash"] } }, { skills: { [skill]: "^1.0.0" } }),
+      );
+      expect({ status, detail }).toEqual({ status: 201, detail: "" });
+    } finally {
+      await settled();
+      sandbox.close();
+    }
+  });
+
+  it("refuses a space where its launcher's account cannot be used", async () => {
     const confined = await account(CRM, "confined", personal);
-    await holds([apiSpec()], { [CRM]: boundTo(confined) });
+    holds([apiSpec()], { [CRM]: boundTo(confined) });
     const manifest = manifestOf({ [CRM]: {} });
     expect((await launch(byMessage, personal, manifest)).status).toBe(201);
     const refused = await launch(byMessage, team, manifest);
-    expect(refused).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
-    expect(refused.detail).toContain(`cannot be used in space '${team}'`);
+    expect(refused).toMatchObject({ status: 409, code: "missing_integration_connection" });
+    expect(refused.detail).toContain(`for ${CRM} is not accessible`);
   });
 
   it("refuses a space that gives every run another account", async () => {
     const shared = await account(CRM, "shared");
-    await holds([apiSpec()]);
+    holds([apiSpec()]);
     await db
       .update(integrationConnections)
       .set({ allTeamSpaces: true })
@@ -448,22 +401,12 @@ describe("an inline run launched by a request", () => {
       enforce: true,
     });
     const refused = await launch(byMessage, team, manifestOf({ [CRM]: {} }));
-    expect(refused).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
-    expect(refused.detail).toContain("launch it in another space");
-  });
-
-  it("refuses a tool its launcher's space blocks and the run's does not", async () => {
-    await holds([spec(DOCS, undefined, { blockedTools: ["write"] })]);
-    const refused = await launch(byMessage, team, manifestOf({ [DOCS]: { tools: "*" } }));
-    expect(refused).toMatchObject({ status: 403, code: "run_tree_tool_not_held" });
-    expect(refused.detail).toContain("'write'");
-    expect(
-      (await launch(byMessage, team, manifestOf({ [DOCS]: { tools: ["search"] } }))).status,
-    ).toBe(201);
+    expect(refused).toMatchObject({ status: 409, code: "missing_integration_connection" });
+    expect(refused.detail).toContain("an enforced org default imposes");
   });
 
   it("says which tool is in the way when the run's space withholds fewer and none is written", async () => {
-    await holds([spec(DOCS, undefined, { blockedTools: ["write"] })]);
+    holds([spec(DOCS, undefined, { blockedTools: ["write"] })]);
     const refused = await launch(byMessage, team, manifestOf({ [DOCS]: {} }));
     expect(refused).toMatchObject({ status: 403, code: "run_tree_tool_not_held" });
     expect(refused.detail).toContain(`every tool of '${DOCS}', 'write' among them`);
@@ -473,7 +416,7 @@ describe("an inline run launched by a request", () => {
     expect((await launch(byMessage, team, manifestOf({ [DOCS]: {} }))).status).toBe(201);
   });
 
-  it("says that its launcher goes without an account when the run's space has one", async () => {
+  it("refuses the account its space gives when its launcher goes without one", async () => {
     const optional = remoteIntegrationManifest({
       name: "@acme/open",
       url: server.url,
@@ -488,63 +431,14 @@ describe("an inline run launched by a request", () => {
       },
     } as IntegrationManifest);
     await account(optional.name, "team", team);
-    await holds([spec(optional.name, ["search"])], {});
+    holds([spec(optional.name, ["search"])], {});
     const refused = await launch(byMessage, team, manifestOf({ [optional.name]: {} }));
     expect(refused).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
-    expect(refused.detail).toContain("you use this integration without an account");
-    expect(refused.detail).not.toContain("to every run");
-  });
-
-  it("takes the `api_call` of any of its launcher's accounts, whatever their order", async () => {
-    await place({ ...twoAuthApiIntegrationManifest(BOTH), allow_undeclared_tools: true });
-    const primary = await account(BOTH);
-    const backup = await account(BOTH, "spare", null, "backup");
-    const names = ["api_call__primary", "api_call__backup"];
-    const on = (authKey: string) =>
-      spec(BOTH, undefined, {
-        sourceKind: "none",
-        hiddenTools: names,
-        apiCalls: [{ authKey, toolName: `api_call__${authKey}`, authorizedUris: [] }],
-      });
-    const bound = { [BOTH]: [...boundTo(primary), ...boundTo(backup)] };
-    const only = (id: string) => ({ connection_overrides: { [BOTH]: [id] } });
-    for (const specs of [
-      [on("primary"), on("backup")],
-      [on("backup"), on("primary")],
-    ]) {
-      await holds(specs, bound);
-      for (const [tools, extra] of [
-        [["api_call__primary"], only(primary)],
-        [["api_call__backup"], only(backup)],
-        ["*", only(primary)],
-        ["*", only(backup)],
-        ["*", {}],
-        [undefined, {}],
-      ] as const) {
-        const manifest = manifestOf({ [BOTH]: tools ? { tools } : {} });
-        const { status, detail } = await launch(byMessage, team, manifest, extra);
-        expect({ tools, status, detail }).toEqual({ tools, status: 201, detail: "" });
-      }
-    }
-    // One of its accounts gives nothing of the other's.
-    await holds([on("primary")], { [BOTH]: boundTo(primary) });
-    for (const tools of [["api_call__backup"], "*"]) {
-      const manifest = manifestOf({ [BOTH]: { tools } });
-      expect(await launch(byMessage, team, manifest, only(backup))).toMatchObject({
-        status: 403,
-        code: "run_tree_tool_not_held",
-      });
-    }
-  });
-
-  it("tells an assistant to propose what is missing", async () => {
-    await holds([spec(PLATFORM_INTEGRATION_ID, ["start_run", "propose_settings"])]);
-    const refused = await launch(byMessage, personal, manifestOf({ [CRM]: {} }));
-    expect(refused.detail).toContain("appstrate_platform__propose_settings");
+    expect(refused.detail).toContain("launch it in another space");
   });
 
   it("refuses the integrations of a launcher whose holdings this process does not have", async () => {
-    await holds([apiSpec()]);
+    holds([apiSpec()]);
     release();
     expect(await launch(byMessage, personal, manifestOf({ [CRM]: {} }))).toMatchObject({
       status: 409,
@@ -558,15 +452,15 @@ describe("an inline run launched by a request", () => {
   });
 
   it("reaches no space of another person", async () => {
-    await holds([apiSpec()]);
+    holds([apiSpec()]);
     const member = await memberContext(ctx, "member");
     const { id } = await ensurePersonalSpaceFor(ctx.orgId, member.user.id);
     const { status, code } = await launch(byMessage, id, manifestOf({ [CRM]: {} }));
     expect({ status, code }).toMatchObject({ status: 404 });
   });
 
-  it("gives a run executing outside the platform no integration of the loop that asks for it", async () => {
-    await holds([apiSpec()]);
+  it("is launched on the platform only, when a loop asks for it", async () => {
+    holds([apiSpec()]);
     const remote = async (door: Door | null, manifest: Record<string, unknown>) => {
       const { headers, env } = door
         ? await door(team)
@@ -594,20 +488,15 @@ describe("an inline run launched by a request", () => {
       const { code } = (await response.json()) as { code?: string };
       return { status: response.status, code };
     };
-    const withCrm = manifestOf({ [CRM]: { tools: ["api_call"] } });
     for (const door of Object.values(doors)) {
-      expect(await remote(door, withCrm)).toEqual({
-        status: 403,
-        code: "run_tree_integration_not_held",
-      });
+      expect(await remote(door, manifestOf({}))).toEqual({ status: 403, code: "forbidden" });
     }
-    expect((await remote(byMessage, manifestOf({}))).status).toBe(201);
-    expect((await remote(null, withCrm)).status).toBe(201);
+    expect((await remote(null, manifestOf({ [CRM]: { tools: ["api_call"] } }))).status).toBe(201);
     await db.update(runs).set({ status: "success" });
   });
 
   it("leaves one a person or an API key launches what it declares", async () => {
-    await holds([]);
+    holds([]);
     const key = await seedApiKey({
       orgId: ctx.orgId,
       spaceId: team,
@@ -625,7 +514,7 @@ describe("an inline run launched by a request", () => {
   });
 
   it("leaves a saved agent its own integrations, whoever launches it", async () => {
-    await holds([]);
+    holds([]);
     const name = "@acme/trieur";
     await seedAgent({
       id: name,
@@ -654,7 +543,7 @@ describe("an inline run launched by a request", () => {
   });
 
   it("is launched again by no agent door", async () => {
-    await holds([apiSpec()]);
+    holds([apiSpec()]);
     const { id } = await launch(doors["an integration that points here"]!, team, manifestOf({}));
     const [{ packageId }] = (await db
       .select({ packageId: runs.packageId })

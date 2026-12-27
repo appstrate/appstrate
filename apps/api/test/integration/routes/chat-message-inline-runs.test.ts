@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { integrationConnections, packages, runs, spacePackages } from "@appstrate/db/schema";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import { API_META_KEY } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { defaultModel } from "../../../src/services/org-models.ts";
@@ -35,7 +36,7 @@ import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-str
 
 const CRM = "@acme/crm";
 const MAIL = "@acme/mail";
-const READ = { _meta: { [API_META_KEY]: { methods: ["GET", "HEAD"] } } };
+const READ: ApiAccess = { methods: ["GET", "HEAD"] };
 /** What the task of every inline run opens on. */
 const TASK = "Trie les fiches.";
 
@@ -179,7 +180,7 @@ describe("the inline runs of a chat message", () => {
   });
 
   it("keep the GET and HEAD of the message where they name the tool and no limit", async () => {
-    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], api_access: READ });
     const { ofRuns } = await say(
       [start(inline({ [CRM]: { tools: ["api_call"], required: true } })), "Fait."],
       (request) =>
@@ -191,19 +192,10 @@ describe("the inline runs of a chat message", () => {
             },
     );
     const [run] = await launchedRuns();
-    expect(run!.manifest).toMatchObject({ integrations_configuration: { [CRM]: READ } });
+    expect(run!.manifest).toMatchObject({
+      integrations_configuration: { [CRM]: { _meta: { [API_META_KEY]: READ } } },
+    });
     expect(resultsOf(ofRuns[1]!)[0]).toContain('expected one of ["GET","HEAD"]');
-  });
-
-  it("are refused, when written, what the message does not have of an integration it has", async () => {
-    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
-    const wider = { _meta: { [API_META_KEY]: { methods: ["GET", "POST"] } } };
-    const { results } = await say([
-      start(inline({ [CRM]: { tools: ["api_call"], ...wider } })),
-      "Refusé.",
-    ]);
-    expect(results.at(-1)).toContain("run_tree_api_access_not_held");
-    expect(await launchedRuns()).toEqual([]);
   });
 
   it("hold no integration the message was told it goes without", async () => {
@@ -219,7 +211,7 @@ describe("the inline runs of a chat message", () => {
   });
 
   it("launch none that holds more than they do, however deep", async () => {
-    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], api_access: READ });
     const lead = inline({
       "@appstrate/platform": { tools: ["log", "start_run"] },
       [CRM]: {},
@@ -252,10 +244,10 @@ describe("the inline runs of a chat message", () => {
     expect(await launchedRuns()).toHaveLength(2);
 
     // Narrower than when the run was composed: what it left out is the message's of the day.
-    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], api_access: READ });
     await say([again, "Fait."]);
     expect((await launchedRuns()).at(-1)!.manifest).toMatchObject({
-      integrations_configuration: { [CRM]: READ },
+      integrations_configuration: { [CRM]: { _meta: { [API_META_KEY]: READ } } },
     });
 
     await takeIntegration(CRM);

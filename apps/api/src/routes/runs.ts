@@ -14,10 +14,11 @@ import {
   summarizeGlobalRuns,
 } from "../services/state/runs.ts";
 import {
+  inlineScope,
   launchAgentRun,
   launchInlineRun,
   readRunInRequestSpace,
-  validateInlineRun,
+  requestedContinuation,
 } from "../services/request-run-launch.ts";
 import { cancelRun } from "../services/run-cancel.ts";
 import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
@@ -47,7 +48,8 @@ import {
   assertContextFilesFieldAvailable,
   normalizeContextFileUris,
 } from "../services/inline-run.ts";
-import { agentReadIsSummary } from "../lib/package-access.ts";
+import { agentReadIsSummary, assertLaunchDependenciesAccessible } from "../lib/package-access.ts";
+import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
@@ -477,10 +479,11 @@ export function createRunsRouter() {
   );
 
   // POST /api/runs/inline/validate — dry-run validator for inline manifests.
-  // Runs the full preflight (manifest + input + agent readiness, and what a loop
-  // launching it holds) WITHOUT inserting a shadow package or firing a pipeline.
-  // Lets developers iterate on a manifest without creating phantom runs or
-  // burning credits.
+  // Runs the full preflight (manifest + input + agent readiness)
+  // WITHOUT inserting a shadow package or firing a pipeline. Lets developers
+  // iterate on a manifest without creating phantom runs or burning credits.
+  // Shares 100% of its validation with POST /api/runs/inline via
+  // runInlinePreflight().
   //
   // Same rate_per_min cap as /runs/inline, in a bucket of its own.
   router.post(
@@ -492,9 +495,20 @@ export function createRunsRouter() {
     requirePermission("agents", "write"),
     requirePermission("agents", "run"),
     async (c) => {
+      const orgId = c.get("orgId");
+      const spaceId = c.get("spaceId");
+      const actor = getActor(c);
       const body = await readJsonBody(c, inlineRunBodySchema);
 
-      const { agent, warnings } = await validateInlineRun(c, body);
+      await requestedContinuation(c, body.previous_response_id);
+      const { agent, warnings } = await runInlinePreflight({
+        orgId,
+        spaceId,
+        actor,
+        body: inlineScope(c, body).body,
+        mode: "accumulate",
+        authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
+      });
       // Same reserved-name rule as the run endpoint — a manifest that validates
       // here must be runnable there.
       assertContextFilesFieldAvailable(body.manifest, body.input);
@@ -502,7 +516,7 @@ export function createRunsRouter() {
 
       const skillWarnings = await declaredSkillsFillContextWarnings({
         agentManifest: agent.manifest as Record<string, unknown>,
-        orgId: c.get("orgId"),
+        orgId,
         dependencyOverrides: null,
         packageId: agent.manifest.name,
         modelIds: body.modelId ? [body.modelId] : [],

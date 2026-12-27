@@ -78,17 +78,18 @@ beforeEach(async () => {
     spaceId: personalId,
     userId: ctx.user.id,
     status: "success",
-    resolvedIntegrationVersions: { [INTEGRATION]: { version: "1.0.0", source: "version" } },
-    resolvedConnections: {
+  });
+  messageId = message.id;
+  release = holdRunTreeScope(messageId, {
+    integrationVersions: { [INTEGRATION]: { version: "1.0.0", source: "version" } },
+    connections: {
       [INTEGRATION]: [
         { connectionId, source: "member_pin", label: "Ma connexion", accountId: "acct-org" },
       ],
     },
-  });
-  messageId = message.id;
-  release = holdRunTreeScope(messageId, {
-    tools: new Map([[INTEGRATION, "*"]]),
+    tools: new Map([[INTEGRATION, { withheld: new Set() }]]),
     apiAccess: new Map([[INTEGRATION, {}]]),
+    skills: new Set(),
   });
 });
 

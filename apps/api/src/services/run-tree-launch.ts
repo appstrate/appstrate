@@ -14,15 +14,10 @@ import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { apiAccessValue } from "@appstrate/core/api-access";
-import {
-  API_META_KEY,
-  type ConnectionOverrides,
-  type ResolvedConnectionMap,
-} from "@appstrate/core/integration";
+import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
 import { canComposeInline, packagePermission } from "@appstrate/core/permissions";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
-import { getEnv } from "@appstrate/env";
 import {
   ApiError,
   conflict,
@@ -31,7 +26,7 @@ import {
   notFound,
   parseBody,
 } from "../lib/errors.ts";
-import { actorFromIds, type Actor } from "../lib/actor.ts";
+import { actorFromIds } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import {
@@ -63,29 +58,18 @@ import {
   type RunLaunchDoor,
 } from "./run-launch.ts";
 import { recordAudit } from "./audit.ts";
-import type { InlineRunPreflightResult } from "./inline-run-preflight.ts";
-import { resolveRunConnectionsOrError } from "./integration-connection-resolver.ts";
-import { listReachableConnections } from "./integration-connections.ts";
-import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
-import { resolveIntegrationSpawns } from "./integration-spawn-resolver.ts";
-import { freezeRunSpawnDependencies } from "./run-integration-versions.ts";
-import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
-import type { AgentManifest } from "../types/index.ts";
 import { listOrgModels, loadModel } from "./org-models.ts";
 import { readPlatformCeiling } from "./platform-ceiling.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits, getPlatformRunLimits } from "./run-limits.ts";
 import {
   childDeadline,
-  childScopeRefusal,
   descendantIds,
   hostedRunTreeScope,
   inheritDependencies,
   loopHoldings,
   secondsLeft,
-  specApiAccess,
-  specTools,
   undeclaredByParent,
   type ParentScope,
   type RunTreeLaunch,
@@ -147,8 +131,6 @@ async function loadParent(caller: RunTreeCaller) {
       modelId: runs.modelId,
       generationConfig: runs.generationConfig,
       runSize: runs.runSize,
-      resolvedConnections: runs.resolvedConnections,
-      resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
       dependencyOverrides: runs.dependencyOverrides,
       platformCeiling: runs.platformCeiling,
     })
@@ -521,25 +503,11 @@ function inheritedScope(
   { parent, connectionOverrides }: LaunchContext,
   written: Record<string, unknown>,
 ) {
-  const parentScope: RunTreeScope = {
-    integrationVersions: parent.resolvedIntegrationVersions ?? {},
-    tools: parent.hosted.tools,
-    apiAccess: parent.hosted.apiAccess,
-    skills: parent.hosted.skills,
-    connections: parent.resolvedConnections,
-  };
+  const { hosted: parentScope } = parent;
   const drafts = Object.entries(parent.dependencyOverrides ?? {}).filter(
     ([, version]) => version === VERSION_SELECTOR_DRAFT,
   );
-  const completed = inheritDependencies(
-    written,
-    {
-      ...parentScope,
-      configuration: parent.hosted.configuration,
-      agentSkills: parent.hosted.agentSkills,
-    },
-    new Set(drafts.map(([id]) => id)),
-  );
+  const completed = inheritDependencies(written, parentScope, new Set(drafts.map(([id]) => id)));
   // What the child inherits of its parent's working copies, it runs as its parent does.
   const inherited = (["integrations", "skills"] as const).flatMap((kind) => {
     const named = dependencyIds(written, kind);
@@ -564,206 +532,46 @@ function inheritedScope(
   };
 }
 
-/** What the row of an inline run's launcher records of its integrations. */
-interface RecordedLauncher {
-  runId: string;
-  resolvedConnections: ResolvedConnectionMap | null;
-  resolvedIntegrationVersions: ResolvedIntegrationVersionMap | null;
-}
-
-/** Where an inline run is launched apart from its launcher (`ParentScope.apart`), and as whom. */
-interface ApartLaunch {
-  spaceId: string;
-  actor: Actor;
-  connectionOverrides: ConnectionOverrides | undefined;
-  /** Whether the actor may depend on the packages the manifest names there. */
-  authorizePackages: (manifest: AgentManifest) => Promise<void>;
-}
-
 /**
- * What an inline run launched apart holds: the integrations its manifest names, used as its launcher
- * uses them where the manifest says nothing (tools, `api_call` limit, accounts). What it says stays
- * as written, for `childScopeRefusal` to judge.
+ * What an inline run launched apart (`ParentScope.apart`) by the loop of `launcherId` holds: the
+ * integrations its manifest names, used as its launcher uses them where the manifest says nothing
+ * (tools, `api_call` limit, accounts). What it says stays as written, for `childScopeRefusal` to
+ * judge; an integration its launcher lacks is refused here.
  */
-async function apartScope(
-  launcher: RecordedLauncher,
-  { spaceId, actor, connectionOverrides, authorizePackages }: ApartLaunch,
+export function apartScope(
+  launcherId: string,
   written: unknown,
+  connectionOverrides: ConnectionOverrides | undefined,
 ) {
   const apart = new Set(listRuntimeBoundSystemIntegrationIds());
-  const named = judgedIntegrations(written);
-  const {
-    tools,
-    apiAccess,
-    configuration = {},
-  } = named.length > 0
-    ? loopHoldings(launcher.runId)
-    : { tools: new Map() as ParentScope["tools"], apiAccess: new Map() };
-  const parentScope: ParentScope = {
-    integrationVersions: launcher.resolvedIntegrationVersions ?? {},
-    tools,
-    apiAccess,
-    skills: new Set(),
-    connections: launcher.resolvedConnections,
-    apart,
-  };
+  const named = dependencyIds(written, "integrations").filter((id) => !apart.has(id));
   if (named.length === 0 || !isPlainObject(written)) {
-    return {
-      parentScope,
-      manifest: written,
-      connectionOverrides,
-      authorizeDependencies: authorizePackages,
-    };
+    return { parentScope: null, manifest: written, connectionOverrides };
   }
+  const { configuration = {}, ...held } = loopHoldings(launcherId);
+  const parentScope: ParentScope = { ...held, apart };
+  const refusal = undeclaredByParent(parentScope, named, []);
+  if (refusal) throw refusal;
   const completed = inheritDependencies(
     written,
     {
       ...parentScope,
-      tools: new Map([...tools].filter(([id]) => !apart.has(id))),
+      tools: new Map([...held.tools].filter(([id]) => !apart.has(id))),
       configuration,
       agentSkills: new Map(),
     },
     new Set(),
   );
-  // Accounts a space enforces are bound whatever a launch names: they are judged as bound.
-  const enforced = await listSpaceDefaultsForResolver(spaceId);
-  const imposed = Object.fromEntries(
-    Object.entries(imposedConnections(completed, parentScope, undefined)).filter(
-      ([id]) => !apart.has(id) && !connectionOverrides?.[id] && !enforced[id]?.enforce,
-    ),
-  );
   return {
     parentScope,
     manifest: imposeApiAccess(completed, parentScope),
-    connectionOverrides: presentOrUndefined({ ...imposed, ...connectionOverrides }),
-    authorizeDependencies: async (manifest: AgentManifest) => {
-      const refusal = undeclaredByParent(parentScope, named, []);
-      if (refusal) throw refusal;
-      await authorizePackages(manifest);
-      const reached = await listReachableConnections(
-        { spaceId, actor },
-        "usable",
-        Object.keys(imposed),
-      );
-      const reachable = new Set(reached.map(({ id }) => id));
-      for (const [id, bound] of Object.entries(imposed)) {
-        if (bound.every((connectionId) => reachable.has(connectionId))) continue;
-        throw new ApiError({
-          status: 403,
-          code: "run_tree_connection_not_held",
-          title: "Forbidden",
-          detail:
-            `The connection this run uses for '${id}' cannot be used in space '${spaceId}', and a ` +
-            "child run uses its parent's connections. Launch it in a space where that connection " +
-            "can be used.",
-        });
-      }
-    },
+    connectionOverrides: imposedConnections(completed, parentScope, connectionOverrides),
   };
 }
 
-/** The integrations `manifest` names that a launcher must hold: all but those part of every run. */
-function judgedIntegrations(manifest: unknown): string[] {
-  const apart = listRuntimeBoundSystemIntegrationIds();
-  return dependencyIds(manifest, "integrations").filter((id) => !apart.includes(id));
-}
-
-/** What an inline run launched by a request of `launcherId`, a run or a chat message, holds. */
-export async function requestedInlineScope(
-  { launcherId, orgId, ...launch }: ApartLaunch & { launcherId: string; orgId: string },
-  written: unknown,
-) {
-  const [row] = await db
-    .select({
-      resolvedConnections: runs.resolvedConnections,
-      resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
-    })
-    .from(runs)
-    .where(and(eq(runs.id, launcherId), eq(runs.orgId, orgId)))
-    .limit(1);
-  const recorded = row ?? { resolvedConnections: null, resolvedIntegrationVersions: null };
-  return apartScope({ ...recorded, runId: launcherId }, launch, written);
-}
-
-/**
- * Refuses an inline run holding what its launcher does not, from what its launch would resolve: the
- * refusal of the pipeline (`prepareAndExecuteRun`), for a run nobody launches.
- */
-export async function assertHeldByLauncher(
-  parentScope: ParentScope,
-  {
-    orgId,
-    spaceId,
-    actor,
-    agent,
-    launchOverrides,
-    manifestCache,
-  }: { orgId: string; spaceId: string; actor: Actor } & Pick<
-    InlineRunPreflightResult,
-    "agent" | "launchOverrides" | "manifestCache"
-  >,
-): Promise<void> {
-  const agentManifest = agent.manifest as Record<string, unknown>;
-  const integrationVersions = await freezeRunSpawnDependencies({ agent, orgId, manifestCache });
-  const bound = await resolveRunConnectionsOrError(
-    {
-      agentManifest,
-      packageId: agent.id,
-      actor,
-      scope: { orgId, spaceId },
-      launchOverrides,
-      manifestCache,
-    },
-    VERSION_SELECTOR_DRAFT,
-  );
-  if (!bound.ok) throw bound.error;
-  const { specs } = await resolveIntegrationSpawns({
-    orgId,
-    spaceId,
-    actor,
-    agentManifest,
-    resolvedConnections: bound.resolved,
-    servedWithoutConnection: bound.servedWithoutConnection.map((served) => served.integrationId),
-    integrationVersions,
-    sandboxEgress: getEnv().SANDBOX_EGRESS,
-    manifestCache,
-  });
-  const refusal = childScopeRefusal(parentScope, {
-    integrationVersions,
-    tools: specTools(specs),
-    apiAccess: specApiAccess(specs),
-    // A run launched by a request is not judged on its skills (`ParentScope.apart`).
-    skills: new Set(),
-    connections: bound.resolved,
-  });
-  if (refusal) throw refusal;
-}
-
-/**
- * Refuses the integrations of an inline run a loop asks to execute outside the platform, where
- * nothing holds it to its launcher's tools.
- */
-export function assertRemoteInlineHoldsNoIntegration(manifest: unknown): void {
-  const [id] = judgedIntegrations(manifest);
-  if (id === undefined) return;
-  throw new ApiError({
-    status: 403,
-    code: "run_tree_integration_not_held",
-    title: "Forbidden",
-    detail:
-      `A run launches no inline run that uses an integration ('${id}') and executes outside the ` +
-      "platform. Remove it from `manifest.dependencies.integrations`, or launch the run on the platform.",
-  });
-}
-
 /** What an inline child of another space holds, for an actor who may compose one there. */
-async function ownScope(
-  {
-    caller: { runId, orgId },
-    parent,
-    place: { spaceId, held },
-    connectionOverrides,
-  }: LaunchContext,
+function ownScope(
+  { caller: { runId, orgId }, place: { spaceId, held }, connectionOverrides }: LaunchContext,
   written: Record<string, unknown>,
 ) {
   if (!canComposeInline((permission) => held.has(permission))) {
@@ -774,24 +582,22 @@ async function ownScope(
       detail: `The role of this run's person in space '${spaceId}' does not allow composing an inline run.`,
     });
   }
-  const authorizePackages = async (manifest: unknown) => {
-    for (const [kind, type] of [
-      ["integrations", "integration"],
-      ["skills", "skill"],
-    ] as const) {
-      for (const id of dependencyIds(manifest, kind)) {
-        const readable = held.has(packagePermission(type, "read"));
-        if (readable && (await getPlacedPackage(id, orgId, spaceId))) continue;
-        throw notFound(`The ${type} '${id}' is not in space '${spaceId}'.`);
+  return {
+    ...apartScope(runId, written, connectionOverrides),
+    dependencyOverrides: undefined,
+    authorizeDependencies: async (manifest: unknown) => {
+      for (const [kind, type] of [
+        ["integrations", "integration"],
+        ["skills", "skill"],
+      ] as const) {
+        for (const id of dependencyIds(manifest, kind)) {
+          const readable = held.has(packagePermission(type, "read"));
+          if (readable && (await getPlacedPackage(id, orgId, spaceId))) continue;
+          throw notFound(`The ${type} '${id}' is not in space '${spaceId}'.`);
+        }
       }
-    }
+    },
   };
-  const scope = await apartScope(
-    { ...parent, runId },
-    { spaceId, actor: parent.actor, connectionOverrides, authorizePackages },
-    written,
-  );
-  return { ...scope, dependencyOverrides: undefined };
 }
 
 async function launchInlineChild(
@@ -802,7 +608,7 @@ async function launchInlineChild(
   const { orgId } = caller;
   await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, place.held);
   const continuation = await childContinuation(launch, request);
-  const scope = await (place.reach ? ownScope : inheritedScope)(launch, request.manifest);
+  const scope = (place.reach ? ownScope : inheritedScope)(launch, request.manifest);
   const body: InlineRunBody = {
     manifest: {
       // A child that states no `timeout` has all the time its parent has left to give.
