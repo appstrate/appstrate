@@ -127,7 +127,7 @@ export function problemRequestId(value: unknown): string | undefined {
  * machine-readable half of the contract; its `detail` is English prose for API consumers and is
  * never shown in a localized UI, so the caller picks its own sentence.
  *
- * Only a REFUSAL carries a code worth displaying: 401/402/403/409/422 mean "you must act". Any other
+ * Only a REFUSAL carries a code worth displaying: 401/402/403/409 mean "you must act". Any other
  * status (a module failing closed with a 500) describes an internal fault the user can do nothing
  * about.
  */
@@ -135,5 +135,6 @@ export function refusalCode(value: unknown): string | undefined {
   const refusal = turnRefusalOf(value);
   if (!refusal) return undefined;
   const { status, code } = refusal;
-  return [401, 402, 403, 409, 422].includes(status) ? code : undefined;
+  if (status !== 401 && status !== 402 && status !== 403 && status !== 409) return undefined;
+  return code;
 }

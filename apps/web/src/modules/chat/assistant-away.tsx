@@ -7,8 +7,7 @@
 
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { Calendar } from "lucide-react";
-import { DetailSectionCard } from "../../components/detail-section-card";
+import { Card } from "@appstrate/ui/components/card";
 import { AssistantRowsSkeleton } from "../../components/loading-skeletons";
 import { ErrorState } from "../../components/page-states";
 import { ScheduleStatusBadge } from "../../components/schedule-status-badge";
@@ -24,20 +23,14 @@ import { describeSchedule } from "../../lib/frequency-summary";
 import { scheduleKeys } from "../../lib/query-keys";
 import { scheduleLabel } from "../../lib/schedule-options";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
-import { NoRow, Row } from "./assistant-row";
+import { ListLink, NoRow, Row } from "./assistant-row";
 
 export function AssistantAway({ assistant }: { assistant: Assistant }) {
-  const { t } = useTranslation("chat");
   const grants = useRowSpaceGrants();
-  if (!grants(assistant.spaceId, "schedules:read")) return null;
-  return (
-    <SettingsGroup as="h2" title={t("assistant.away")} description={t("assistant.awayHint")}>
-      <AwaySchedules assistant={assistant} />
-    </SettingsGroup>
-  );
+  return grants(assistant.spaceId, "schedules:read") && <SchedulesSection assistant={assistant} />;
 }
 
-function AwaySchedules({ assistant: { id, spaceId } }: { assistant: Assistant }) {
+function SchedulesSection({ assistant: { id, spaceId } }: { assistant: Assistant }) {
   const { t } = useTranslation(["chat", "agents"]);
   const orgId = useCurrentOrgId();
   const grants = useRowSpaceGrants();
@@ -50,38 +43,42 @@ function AwaySchedules({ assistant: { id, spaceId } }: { assistant: Assistant })
   });
   const page = packagePage("agent", id, spaceId);
   return (
-    <DetailSectionCard
-      as="h3"
-      title={t("assistant.schedules")}
-      icon={Calendar}
-      bodyClassName="p-0"
-      headerAction={
-        page && grants(spaceId, "schedules:write")
-          ? { label: t("assistant.schedulesEdit"), to: agentConfigurationHref(page, "schedules") }
-          : undefined
+    <SettingsGroup
+      as="h2"
+      title={t("assistant.away")}
+      description={t("assistant.awayHint")}
+      aside={
+        page &&
+        grants(spaceId, "schedules:write") && (
+          <ListLink to={agentConfigurationHref(page, "schedules")}>
+            {t("assistant.schedulesEdit")}
+          </ListLink>
+        )
       }
     >
-      {schedules ? (
-        schedules.length === 0 ? (
-          <NoRow>{t("assistant.schedulesEmpty")}</NoRow>
+      <Card>
+        {schedules ? (
+          schedules.length === 0 ? (
+            <NoRow>{t("assistant.schedulesEmpty")}</NoRow>
+          ) : (
+            <ul className="divide-border divide-y">
+              {schedules.map((schedule) => (
+                <Row
+                  key={schedule.id}
+                  name={scheduleLabel(schedule, t)}
+                  detail={describeSchedule(schedule).text}
+                  to={reachable(studio(scheduleRest(schedule.id)), spaceId)}
+                  end={schedule.enabled ? undefined : <ScheduleStatusBadge schedule={schedule} />}
+                />
+              ))}
+            </ul>
+          )
+        ) : error ? (
+          <ErrorState error={error} compact />
         ) : (
-          <ul className="divide-border divide-y">
-            {schedules.map((schedule) => (
-              <Row
-                key={schedule.id}
-                name={scheduleLabel(schedule, t)}
-                detail={describeSchedule(schedule).text}
-                to={reachable(studio(scheduleRest(schedule.id)), spaceId)}
-                end={schedule.enabled ? undefined : <ScheduleStatusBadge schedule={schedule} />}
-              />
-            ))}
-          </ul>
-        )
-      ) : error ? (
-        <ErrorState error={error} compact />
-      ) : (
-        <AssistantRowsSkeleton />
-      )}
-    </DetailSectionCard>
+          <AssistantRowsSkeleton />
+        )}
+      </Card>
+    </SettingsGroup>
   );
 }

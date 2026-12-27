@@ -116,16 +116,9 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assista
   agent_launch_not_held: { text: "turn.error.agentLaunchNotHeld", assistantPage: true },
 };
 
-/** The refusals for want of an integration the assistant requires, when they name it. */
-const INTEGRATION_REFUSAL: Record<string, string> = {
-  missing_integration_connection: "turn.error.integrationRequired",
-  // Connecting an account fixes neither.
-  sandbox_backend_missing: "turn.error.integrationUnusable",
-  dependency_unresolved: "turn.error.integrationUnusable",
-};
-
 const INTEGRATION_FIELD = "integrations.";
-const integrationErrorSchema = z.object({
+/** A refusal, whatever its code, for want of an integration the assistant requires. */
+const integrationRefusalSchema = z.object({
   errors: z.tuple(
     [
       z.object({
@@ -137,15 +130,18 @@ const integrationErrorSchema = z.object({
   ),
 });
 
-/** What a send refused for an integration says, and the link that connects it when the refusal has one. */
-function refusedIntegration(
-  err: unknown,
-): { text: IntegrationText; connectUrl: string | undefined } | undefined {
-  const sentence = ownOf(INTEGRATION_REFUSAL, refusalCode(err));
-  const { data } = integrationErrorSchema.safeParse(err);
-  if (!sentence || !data) return undefined;
-  const [{ field, connect_url: connectUrl }] = data.errors;
-  return { text: { sentence, integration: field.slice(INTEGRATION_FIELD.length) }, connectUrl };
+/** What a required integration that could not start says: the link that connects it, else the assistant's page. */
+function missingIntegration(
+  integration: string,
+  connectUrl: string | undefined,
+  t: ChatTranslate,
+): Pick<TurnErrorState, "text" | "action" | "assistantPage"> {
+  return {
+    text: { sentence: "turn.error.integrationRequired", integration },
+    ...(connectUrl
+      ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
+      : { assistantPage: true }),
+  };
 }
 
 /** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
@@ -266,14 +262,11 @@ export function refusalState(
   }
   // A refusal names an action the user must take: retrying clears it only after the one that is
   // taken beside the conversation.
-  const refused = refusedIntegration(err);
-  if (refused) {
-    const { text, connectUrl } = refused;
+  const { data } = integrationRefusalSchema.safeParse(err);
+  if (data) {
+    const [{ field, connect_url }] = data.errors;
     return {
-      text,
-      ...(connectUrl
-        ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
-        : { assistantPage: true }),
+      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t),
       retryable: true,
       requestId,
     };
@@ -316,13 +309,7 @@ export function turnErrorState(
   if (turnFailed(turn)) {
     return {
       ...(turn.errorIntegration
-        ? {
-            text: {
-              sentence: "turn.error.integrationNotStarted",
-              integration: turn.errorIntegration,
-            },
-            assistantPage: true,
-          }
+        ? missingIntegration(turn.errorIntegration, undefined, t)
         : classifiedState(
             turn.errorCategory ?? "unknown",
             turn.errorReason,

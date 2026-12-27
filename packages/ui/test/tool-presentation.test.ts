@@ -54,7 +54,6 @@ describe("showCall, a run calling the platform's own tools", () => {
         { operation_id: "getAgent" },
         { call: "operation", method: "GET", tag: "Agents" } as ToolPresentation,
       ],
-      ["call_integration_tool", { tool: "acme_crm__find" }, titled("@acme/crm", "Find")],
       ["import_package_file", { file_uri: "appfile://file_1" }],
     ];
     for (const [tool, args, presentation] of calls) {

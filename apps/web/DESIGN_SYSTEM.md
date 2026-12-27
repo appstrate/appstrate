@@ -1447,11 +1447,9 @@ row, « Réglages de l'assistant », under a rule, as the rows above act on the 
 row is a link the host gives (`ChatHost.assistantSettings`). Text and model wait for one save bar;
 skills and the memory switch apply at once; what the agent's own pages change is read-only here, with
 the way there. Its integrations are one section, the same list for the chat, the schedules and the
-launches (`assistant-integrations.tsx`): what each gives, « Requise » as on the agent's page
-(`RequiredBadge`), then what stops it as the agent's Connexions judge it (`connectionStatus`), beside
-the link that settles it, under the name on a phone. That verdict unread, the rows stay and a
-`RetryAlert` under them says so. « Sans vous » holds the schedules alone. Which lists show the
-assistant: `docs/architecture/ASSISTANT.md`.
+launches (`assistant-integrations.tsx`): the tools of each, « Requise » (`RequiredBadge`) and its
+status (`IntegrationStatusBadge`) as on the agent's Connexions tab, where each row leads. « Sans vous »
+holds the schedules alone. Which lists show the assistant: `docs/architecture/ASSISTANT.md`.
 
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.

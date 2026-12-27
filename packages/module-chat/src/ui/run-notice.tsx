@@ -56,7 +56,7 @@ export function ProposalNoticeBlock({ notice }: { notice: ProposalNotice }) {
     <div className="my-2 flex min-w-0 gap-2 text-sm" role="status">
       <InfoIcon aria-hidden className="text-muted-foreground mt-0.5 size-4 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <p>{t("turn.notice.proposal", { count: notice.proposal_ids.length })}</p>
+        <p>{t("turn.notice.proposal")}</p>
         <NoMessageLine {...notice} />
         <p className="text-muted-foreground text-xs">{t("turn.notice.proposal.resume")}</p>
       </div>

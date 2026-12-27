@@ -1599,17 +1599,18 @@ export function ChatConversationSkeleton() {
   );
 }
 
-/** Two rows of a list of My assistant; `icon`: each opens with its own. */
-function AssistantRowBlocks({ icon }: { icon?: boolean }) {
+/** Two rows of a list of My assistant; `integrations`: each between its icon and its status. */
+function AssistantRowBlocks({ integrations }: { integrations?: boolean }) {
   return (
     <div className="divide-border divide-y">
       {Array.from({ length: 2 }, (_, i) => (
         <div key={i} className="flex min-h-14 items-center gap-3 px-4">
-          {icon && <Skeleton className="size-7 shrink-0" />}
+          {integrations && <Skeleton className="size-7 shrink-0" />}
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <Skeleton className="h-3.5 w-32" />
             <Skeleton className="h-3 w-48 max-w-full" />
           </div>
+          {integrations && <Skeleton className="h-5 w-20 shrink-0 rounded-full" />}
         </div>
       ))}
     </div>
@@ -1617,10 +1618,10 @@ function AssistantRowBlocks({ icon }: { icon?: boolean }) {
 }
 
 /** A list of My assistant while its rows load. */
-export function AssistantRowsSkeleton({ icon }: { icon?: boolean }) {
+export function AssistantRowsSkeleton({ integrations }: { integrations?: boolean }) {
   return (
     <Waiting>
-      <AssistantRowBlocks icon={icon} />
+      <AssistantRowBlocks integrations={integrations} />
     </Waiting>
   );
 }
@@ -1644,15 +1645,15 @@ function AssistantFieldBlocks({ control, hints = 0 }: { control: string; hints?:
 
 /**
  * A titled section of My assistant; `action`: its title has the height of a button beside it;
- * `described`: a sentence of two lines under it.
+ * `hints`: the lines of its description.
  */
 function AssistantSectionBlocks({
   action,
-  described,
+  hints = 0,
   children,
 }: {
   action?: boolean;
-  described?: boolean;
+  hints?: number;
   children: ReactNode;
 }) {
   return (
@@ -1661,10 +1662,11 @@ function AssistantSectionBlocks({
         <div className={cn("flex items-center", action && "min-h-8 max-sm:min-h-10")}>
           <SkeletonLine className="w-32 text-base" />
         </div>
-        {described && (
+        {hints > 0 && (
           <div className="mt-1 max-w-2xl text-sm leading-relaxed">
-            <SkeletonLine className="w-full" />
-            <SkeletonLine className="w-3/4" />
+            {Array.from({ length: hints }, (_, i) => (
+              <SkeletonLine key={i} className="w-full" />
+            ))}
           </div>
         )}
       </div>
@@ -1687,9 +1689,9 @@ export function AssistantBodySkeleton() {
       <AssistantSectionBlocks action>
         <TableBlocks framed />
       </AssistantSectionBlocks>
-      <AssistantSectionBlocks action described>
+      <AssistantSectionBlocks action hints={1}>
         <Card>
-          <AssistantRowBlocks icon />
+          <AssistantRowBlocks integrations />
         </Card>
       </AssistantSectionBlocks>
       <AssistantSectionBlocks>
@@ -1697,11 +1699,8 @@ export function AssistantBodySkeleton() {
         <ToolbarBlocks filters={false} action />
         <TableBlocks framed />
       </AssistantSectionBlocks>
-      <AssistantSectionBlocks described>
+      <AssistantSectionBlocks action hints={3}>
         <Card>
-          <div className="border-border border-b px-4 py-3">
-            <SkeletonLine className="w-28 text-sm" />
-          </div>
           <AssistantRowBlocks />
         </Card>
       </AssistantSectionBlocks>

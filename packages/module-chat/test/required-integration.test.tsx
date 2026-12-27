@@ -14,18 +14,22 @@ import { assistantEntry, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 const openConversation = conversationHarness();
 
+const MISSING = "missing_integration_connection";
+
 /** The refusal as the host throws it. */
 const refusal = (code: string) =>
   Object.assign(new Error(code), {
     status: 409,
     code,
-    errors: [
-      {
-        field: "integrations.@acme/docs",
-        code: "not_connected",
-        connect_url: "https://app.example.com/connect/start?token=t",
-      },
-    ],
+    ...(code === MISSING && {
+      errors: [
+        {
+          field: "integrations.@acme/docs",
+          code: "not_connected",
+          connect_url: "https://app.example.com/connect/start?token=t",
+        },
+      ],
+    }),
   });
 
 /** A conversation whose first send is refused with `code`; `named: false` when the integration cannot be read. */
@@ -66,8 +70,6 @@ async function refusedFor(code: string, { named = true } = {}) {
     shown: () => conversation.at.textContent ?? "",
   };
 }
-
-const MISSING = "missing_integration_connection";
 
 describe("a send refused for a required integration", () => {
   it("names it as its page does, read once in the personal space", async () => {

@@ -6,15 +6,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import {
-  BookOpenIcon,
-  EyeIcon,
-  FileTextIcon,
-  PlayIcon,
-  PlugIcon,
-  Trash2Icon,
-  ZapIcon,
-} from "lucide-react";
+import { BookOpenIcon, EyeIcon, FileTextIcon, PlayIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { showCall, subjectIconSrc } from "@appstrate/ui/transcript/tool-presentation";
 import { isPanelLookup } from "../src/ui/conversation-tools.ts";
@@ -34,9 +26,7 @@ const FR: Record<string, string> = {
   "tool.name.read_resource": "Lecture de ressource",
 };
 const t = (key: string, params?: Record<string, string | number>) =>
-  key === "tool.requests"
-    ? `${params?.count} requêtes`
-    : (FR[key] ?? String(params?.defaultValue ?? key));
+  FR[key] ?? String(params?.defaultValue ?? key);
 
 const GMAIL = {
   kind: "integration",
@@ -45,20 +35,17 @@ const GMAIL = {
   icons: [{ src: "https://example.test/gmail.svg" }],
 } satisfies Extract<ToolPresentation, { call: "proxied_request" }>["subject"];
 
-/** A proxied request's presentation, as the platform stamps it (`integration-tools.ts`). */
-const apiCall = (method?: string, requests?: number): ToolPresentation => ({
-  call: "proxied_request",
-  ...(method ? { method } : {}),
-  ...(requests ? { requests } : {}),
-  subject: GMAIL,
-});
-
-const integrationCall = (args: Record<string, unknown>, presentation: ToolPresentation) =>
+/** An `{ns}__api_call`, presented as the platform does (`tool-sources/presentation.ts` of the API). */
+const apiCall = (args: { method?: string; target?: string }) =>
   showCall(
     {
-      toolName: "call_integration_tool",
-      args: { tool: "appstrate_gmail__api_call", arguments: args },
-      presentation,
+      toolName: "appstrate_gmail__api_call",
+      args,
+      presentation: {
+        call: "proxied_request",
+        ...(args.method && { method: args.method }),
+        subject: GMAIL,
+      },
     },
     t,
   );
@@ -139,52 +126,26 @@ describe("showCall — an operation", () => {
 
 describe("showCall — a call that reached an integration", () => {
   it("names a proxied request by its integration and its method's verb", () => {
-    expect(integrationCall({ method: "GET" }, apiCall("GET"))).toMatchObject({
-      label: "Gmail · Lecture",
-      subject: GMAIL,
-    });
-    expect(integrationCall({ method: "DELETE" }, apiCall("DELETE")).label).toBe(
-      "Gmail · Suppression",
-    );
-    expect(integrationCall({ method: "POST" }, apiCall("POST")).label).toBe("Gmail · Action");
+    expect(apiCall({ method: "GET" })).toMatchObject({ label: "Gmail · Lecture", subject: GMAIL });
+    expect(apiCall({ method: "DELETE" }).label).toBe("Gmail · Suppression");
+    expect(apiCall({ method: "POST" }).label).toBe("Gmail · Action");
+    expect(apiCall({}).label).toBe("Gmail · Outil d’intégration");
   });
 
-  it("is identified by the path of the one request it sends, without origin or query", () => {
-    const one = (target: string) =>
-      integrationCall({ requests: [{ method: "GET", target }] }, apiCall("GET", 1)).idText;
-    expect(one("https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread")).toBe(
+  it("is identified by the path a proxied request targets, without origin or query", () => {
+    const path = (target?: string) => apiCall({ method: "GET", target }).idText;
+    expect(path("https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread")).toBe(
       "/gmail/v1/users/me/messages",
     );
-    expect(one("/users/me/labels?maxResults=5#top")).toBe("/users/me/labels");
-    expect(integrationCall({ requests: [{}] }, apiCall("GET", 1)).idText).toBeUndefined();
-  });
-
-  it("names a batch by the number of requests the server counted", () => {
-    const shown = integrationCall({ requests: [{}, {}, {}] }, apiCall(undefined, 3));
-    expect(shown.label).toBe("Gmail · 3 requêtes");
-    expect(shown.idText).toBeUndefined();
-  });
-
-  it("never shows the server's English text for a proxied request", () => {
-    for (const shown of [
-      integrationCall({ method: "GET" }, apiCall("GET")),
-      integrationCall({ requests: [{}] }, apiCall(undefined, 1)),
-      // Neither a method nor readable requests: the tool's own label, never the server's text.
-      integrationCall({}, apiCall()),
-      integrationCall({ requests: "garbled" }, apiCall()),
-      showCall({ toolName: "call_integration_tool", args: {}, presentation: apiCall() }, t),
-    ]) {
-      expect(shown.label).not.toContain("API call");
-    }
-    expect(integrationCall({}, apiCall()).label).toBe("Gmail · Outil d’intégration");
+    expect(path("/users/me/labels?maxResults=5#top")).toBe("/users/me/labels");
+    expect(path()).toBeUndefined();
   });
 
   it("names a remote tool by its integration and its server's title", () => {
     const shown = showCall(
       {
-        toolName: "call_integration_tool",
-        // A remote tool's own `requests` argument is not a batch.
-        args: { tool: "acme_github__search_issues", arguments: { requests: [1, 2] } },
+        toolName: "acme_github__search_issues",
+        args: { target: "/issues" },
         presentation: {
           call: "remote_tool",
           title: "Search issues",
@@ -195,22 +156,6 @@ describe("showCall — a call that reached an integration", () => {
     );
     expect(shown.label).toBe("GitHub · Search issues");
     expect(shown.idText).toBeUndefined();
-  });
-
-  it("keeps a remote tool's title whatever its name starts with", () => {
-    const shown = showCall(
-      {
-        toolName: "call_integration_tool",
-        args: { tool: "acme_github__api_search", arguments: {} },
-        presentation: {
-          call: "remote_tool",
-          title: "Search code",
-          subject: { kind: "integration", id: "@acme/github", display_name: "GitHub" },
-        },
-      },
-      t,
-    );
-    expect(shown.label).toBe("GitHub · Search code");
   });
 });
 
@@ -326,13 +271,6 @@ describe("showCall — any other tool", () => {
       idText: "triage",
       Icon: PlayIcon,
     });
-    // The tool's own name: the namespace (never holding `__`) is a lossy cut of the package id.
-    expect(
-      showCall(
-        { toolName: "call_integration_tool", args: { tool: "acme_crm__find__by_email" } },
-        t,
-      ),
-    ).toMatchObject({ label: "Outil d’intégration", idText: "find__by_email", Icon: PlugIcon });
     // A describe of several items names each of them.
     expect(
       showCall(
