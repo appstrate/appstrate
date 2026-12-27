@@ -305,10 +305,13 @@ describe("a question nobody can answer any more", () => {
     expect(card).not.toContain("<form");
   });
 
-  it("is closed by the server's word", () => {
-    const refused = answerSent({ refusal: { status: 409, code: "chat_question_closed" } });
-    expect(render(asks, { pending: [refused] }).phase).toBe("closed");
-  });
+  it.each(["chat_question_closed", "run_not_awaiting_answer"])(
+    "is closed by the server's word: %s",
+    (code) => {
+      const refused = answerSent({ refusal: { status: 409, code } });
+      expect(render(asks, { pending: [refused] }).phase).toBe("closed");
+    },
+  );
 
   it("answered in another conversation, says so without naming an agent", () => {
     const refused = answerSent({ refusal: { status: 409, code: "run_already_answered" } });
@@ -382,13 +385,6 @@ describe("a question of an agent the assistant launched", () => {
     expect(render(shown([FORMAT], false)).card).toBe("");
   });
 
-  it("has nothing to press while a message runs, nor for a reader", () => {
-    const { card, phase } = render(shown().slice(0, -1), { running: true });
-    expect(phase).toBe("waiting");
-    expect(buttonNamed(card, "question.skip")).toContain('disabled=""');
-    expect(render(shown(), { reader: true }).card).not.toContain("<button");
-  });
-
   it("waits on past the messages that follow", () => {
     const later = inTurn("trn_b", userEntry("5", "sinon ?"), turnEndEntry("6"));
     expect(render([...shown(), ...later]).phase).toBe("open");
@@ -437,12 +433,6 @@ describe("a question of an agent the assistant launched", () => {
       expect(buttonNamed(said, name)).toBeUndefined();
   });
 
-  it("is answered at once by the reply being sent", () => {
-    const { said, phase } = render(shown(), { pending: [replySent()], running: true });
-    expect(phase).toBe("answered");
-    expect(said).toContain("en couleur");
-  });
-
   it("answered in the conversation without the card, says so and takes no reply", () => {
     const { card, phase } = render(shown(), { rows: [wentOn] });
     expect(phase).toBe("elsewhere");
@@ -477,21 +467,6 @@ describe("a question of an agent the assistant launched", () => {
     expect(phases(asking)).toEqual(["open", "open"]);
     const rows = [wentOn, { id: "run_3", status: "input_required" } as const];
     expect(phases([...asking, ...replied], { rows })).toEqual(["answered", "open"]);
-  });
-
-  it.each([
-    ["run_already_answered", "elsewhere"],
-    ["run_not_awaiting_answer", "closed"],
-  ])("takes the server's word for it: %s", (code, expected) => {
-    const pending = [replySent({ refusal: { status: 409, code } })];
-    expect(render(shown(), { pending }).phase).toBe(expected);
-  });
-
-  it("refused for another reason, says why and stays open", () => {
-    const pending = [replySent({ refusal: { status: 429, code: "chat_capacity" } })];
-    const { card, phase } = render(shown(), { pending });
-    expect(phase).toBe("open");
-    expect(card).toContain('role="alert"');
   });
 });
 

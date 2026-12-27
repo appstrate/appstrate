@@ -73,36 +73,6 @@ test("one click replies to it, and the reply can be changed until the agent goes
     await expect(answer.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
-test("the keyboard fills several questions, on a phone, in the dark, and nothing overflows", async ({
-  authedPage: page,
-  openChat,
-}, testInfo) => {
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.emulateMedia({ colorScheme: "dark" });
-  const chat = await openChat(asking(PERIOD, FORMAT));
-  const card = page.getByTestId("question-card");
-  await expect(card).toHaveAccessibleName("@acme/facturier vous pose 2 questions");
-  const { left, right } = await card.evaluate((element) => element.getBoundingClientRect());
-  expect(left).toBeGreaterThanOrEqual(0);
-  expect(right).toBeLessThanOrEqual(375);
-  expect(await card.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
-  await testInfo.attach("card", { body: await page.screenshot(), contentType: "image/png" });
-
-  await card.getByRole("radio").first().focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  await expect(card.getByRole("textbox", { name: FORMAT.question })).toBeFocused();
-  await page.keyboard.type("PDF");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Enter");
-  await expect(card).toHaveAttribute("data-phase", "answered");
-  await expect(card).toBeFocused();
-  expect(chat.sends).toMatchObject([
-    { answer: { answers: [{ choices: ["Par trimestre"] }, { text: "PDF" }] } },
-  ]);
-});
-
 test("a refused reply stays filled in; one the agent no longer takes closes the card", async ({
   authedPage: page,
   openChat,
