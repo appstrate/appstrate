@@ -97,6 +97,8 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(parts(page)).toHaveCount(3);
     await expect(page.getByText("Je continue.", { exact: true })).toBeInViewport();
     await expect(box).toHaveValue("");
+    // The next message is typed at once, where this one was.
+    await expect(box).toBeFocused();
 
     // The page of the run that asked keeps the card, filled in, and shows its answer under it.
     await page.goto(at.studio(journal(agent, asking)));
