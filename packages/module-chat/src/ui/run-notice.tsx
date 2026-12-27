@@ -11,7 +11,9 @@ import type {
   ProposalNotice,
   RunNotice,
 } from "@appstrate/shared-types/chat/run-notice";
+import { Button } from "@appstrate/ui/components/button";
 import { fileActivation } from "./file-activation.ts";
+import { IntegrationSentence } from "./required-integration.tsx";
 import { useChatHost } from "./runtime-context.ts";
 
 /** Literal keys: the locale scan finds a key only where it is written whole. */
@@ -25,9 +27,27 @@ const REASON_KEYS = {
 } satisfies Record<NonNullable<NoMessageReason["reason"]>, string>;
 
 /** Why no message was opened; nothing when nothing refused one. */
-function NoMessageLine({ reason, integration = "" }: NoMessageReason) {
-  const { t } = useChatHost();
-  return reason ? <p>{t(REASON_KEYS[reason], { integration })}</p> : null;
+function NoMessageLine({ reason, integration }: NoMessageReason) {
+  const { t, assistantSettings } = useChatHost();
+  if (!reason) return null;
+  if (!integration) return <p>{t(REASON_KEYS[reason])}</p>;
+  return (
+    <p>
+      <IntegrationSentence sentence={REASON_KEYS[reason]} integration={integration} />
+      {assistantSettings ? (
+        <>
+          {" "}
+          <Button
+            variant="link"
+            className="text-foreground h-auto p-0 font-normal underline"
+            render={assistantSettings}
+          >
+            {t("composer.assistantSettings")}
+          </Button>
+        </>
+      ) : null}
+    </p>
+  );
 }
 
 export function ProposalNoticeBlock({ notice }: { notice: ProposalNotice }) {

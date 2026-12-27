@@ -6,7 +6,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { ProposalNoticeBlock, RunNoticeBlock } from "../src/ui/run-notice.tsx";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
@@ -20,12 +22,17 @@ const NOTICE: RunNotice = {
   status: "success",
   files: [],
 };
-const draw = (more: object = {}) =>
+const host = testHost({
+  assistantSettings: <a href="/assistant" />,
+  t: (key, params) => (params?.integration ? `${key}(${params.integration})` : key),
+});
+const render = (notice: ReactNode) =>
   renderToStaticMarkup(
-    <ChatHostProvider value={testHost()}>
-      <RunNoticeBlock notice={{ ...NOTICE, ...more }} />
-    </ChatHostProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ChatHostProvider value={host}>{notice}</ChatHostProvider>
+    </QueryClientProvider>,
   );
+const draw = (more: object = {}) => render(<RunNoticeBlock notice={{ ...NOTICE, ...more }} />);
 
 describe("the end of a run launched earlier", () => {
   it("says why the assistant could not go on, for each reason the platform gives", () => {
@@ -53,11 +60,7 @@ describe("an accepted change of settings no message was opened on", () => {
   const read = (more: object = {}) =>
     parseTurnEnd({ proposal_notice: { proposal_ids: ["prp_1"], ...more } });
   const drawn = (more?: object) =>
-    renderToStaticMarkup(
-      <ChatHostProvider value={testHost()}>
-        <ProposalNoticeBlock notice={read(more).proposalNotice!} />
-      </ChatHostProvider>,
-    );
+    render(<ProposalNoticeBlock notice={read(more).proposalNotice!} />);
 
   it("says so, why, and how to go on", () => {
     const html = drawn({ reason: "usage_refused" });
@@ -65,6 +68,15 @@ describe("an accepted change of settings no message was opened on", () => {
     expect(html).toContain("turn.notice.reason.usageRefused");
     expect(html).toContain("turn.notice.proposal.resume");
     expect(drawn()).not.toContain("turn.notice.reason");
+  });
+
+  it("names the integration that was missing and links the assistant's page, as a run's end does", () => {
+    const missing = { reason: "integration_unavailable", integration: "@acme/docs" };
+    for (const html of [drawn(missing), draw(missing)]) {
+      expect(html).toContain("turn.notice.reason.integrationUnavailable(@acme/docs)");
+      expect(html).toContain('href="/assistant"');
+    }
+    expect(drawn({ reason: "usage_refused" })).not.toContain('href="/assistant"');
   });
 
   it("is a notice, as a run's end is, and nothing else is", () => {

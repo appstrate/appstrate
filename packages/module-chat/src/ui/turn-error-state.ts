@@ -89,7 +89,7 @@ const DEAD_CREDENTIAL: Fixable = {
  * the wire code, loosely: a code we have no sentence for degrades to the
  * generic failure rather than rendering a missing i18n key.
  */
-const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
+const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assistantPage?: true }> = {
   quota_exceeded: { text: "turn.error.quotaExceeded", fix: "billing" },
   subscription_blocked: { text: "turn.error.subscriptionBlocked", fix: "billing" },
   // The dead subscription is the organization's or the caller's own, and the
@@ -113,24 +113,39 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
     orgProvidedText: "turn.error.modelCredentialRequiredOrg",
     fix: "personalModels",
   },
-  missing_integration_connection: { text: "turn.error.integrationRequired" },
-  sandbox_backend_missing: { text: "turn.error.integrationRequired" },
-  dependency_unresolved: { text: "turn.error.integrationRequired" },
-  agent_launch_not_held: { text: "turn.error.agentLaunchNotHeld" },
+  agent_launch_not_held: { text: "turn.error.agentLaunchNotHeld", assistantPage: true },
 };
 
+/** The refusals for want of an integration the assistant requires, when they name it. */
+const INTEGRATION_REFUSAL: Record<string, string> = {
+  missing_integration_connection: "turn.error.integrationRequired",
+  // Connecting an account fixes neither.
+  sandbox_backend_missing: "turn.error.integrationUnusable",
+  dependency_unresolved: "turn.error.integrationUnusable",
+};
+
+const INTEGRATION_FIELD = "integrations.";
 const integrationErrorSchema = z.object({
-  errors: z.tuple([z.object({ field: z.string(), connect_url: z.url().optional() })], z.unknown()),
+  errors: z.tuple(
+    [
+      z.object({
+        field: z.string().startsWith(INTEGRATION_FIELD),
+        connect_url: z.url().optional(),
+      }),
+    ],
+    z.unknown(),
+  ),
 });
 
-/** The integration a send was refused for, and the link that connects it when the refusal has one. */
-function refusedIntegration(err: unknown): { integration: string; connectUrl?: string } {
+/** What a send refused for an integration says, and the link that connects it when the refusal has one. */
+function refusedIntegration(
+  err: unknown,
+): { text: IntegrationText; connectUrl: string | undefined } | undefined {
+  const sentence = ownOf(INTEGRATION_REFUSAL, refusalCode(err));
   const { data } = integrationErrorSchema.safeParse(err);
-  const [first] = data?.errors ?? [];
-  return {
-    integration: first?.field.replace(/^integrations\./, "") ?? "",
-    ...(first?.connect_url ? { connectUrl: first.connect_url } : {}),
-  };
+  if (!sentence || !data) return undefined;
+  const [{ field, connect_url: connectUrl }] = data.errors;
+  return { text: { sentence, integration: field.slice(INTEGRATION_FIELD.length) }, connectUrl };
 }
 
 /** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
@@ -142,12 +157,20 @@ const RETRYABLE_REFUSAL: Record<string, string> = {
 const ownOf = <T>(sentences: Record<string, T>, code: string | undefined): T | undefined =>
   code && Object.prototype.hasOwnProperty.call(sentences, code) ? sentences[code] : undefined;
 
+/** A sentence (its key) about an integration (its id), worded where its display name is read. */
+export interface IntegrationText {
+  sentence: string;
+  integration: string;
+}
+
 export interface TurnErrorState {
-  text: string;
+  text: string | IntegrationText;
   retryable: boolean;
   requestId: string | undefined;
   /** `newTab`: a page outside the dashboard, which the conversation stays open beside. */
   action?: { label: string; href: string; newTab?: true };
+  /** The assistant's page fixes it: the host's own link to it (`ChatHost.assistantSettings`). */
+  assistantPage?: true;
 }
 
 function withFix(
@@ -243,17 +266,29 @@ export function refusalState(
   }
   // A refusal names an action the user must take: retrying clears it only after the one that is
   // taken beside the conversation.
+  const refused = refusedIntegration(err);
+  if (refused) {
+    const { text, connectUrl } = refused;
+    return {
+      text,
+      ...(connectUrl
+        ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
+        : { assistantPage: true }),
+      retryable: true,
+      requestId,
+    };
+  }
   const refusal = ownOf(REFUSAL, refusalCode(err));
   if (!refusal) return { text: t("turn.error.unknown"), retryable: true, requestId };
-  const { integration, connectUrl } = refusedIntegration(err);
+  if (refusal.fix) {
+    const fixed = withFix(refusal, t, can, orgHref, membersProvide);
+    return { ...fixed, retryable: false, requestId };
+  }
+  const { text, assistantPage } = refusal;
   return {
-    ...(refusal.fix
-      ? withFix(refusal, t, can, orgHref, membersProvide)
-      : { text: t(refusal.text, { integration }) }),
-    ...(connectUrl && {
-      action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true },
-    }),
-    retryable: connectUrl !== undefined,
+    text: t(text),
+    ...(assistantPage && { assistantPage }),
+    retryable: assistantPage === true,
     requestId,
   };
 }
@@ -281,7 +316,13 @@ export function turnErrorState(
   if (turnFailed(turn)) {
     return {
       ...(turn.errorIntegration
-        ? { text: t("turn.error.integrationNotStarted", { integration: turn.errorIntegration }) }
+        ? {
+            text: {
+              sentence: "turn.error.integrationNotStarted",
+              integration: turn.errorIntegration,
+            },
+            assistantPage: true,
+          }
         : classifiedState(
             turn.errorCategory ?? "unknown",
             turn.errorReason,

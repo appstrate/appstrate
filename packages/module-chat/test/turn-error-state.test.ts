@@ -151,39 +151,48 @@ describe("turnErrorState", () => {
       error_retryable: true,
       error_integration: "@acme/docs",
     });
-    const named = (key: string, params?: object) => JSON.stringify([key, params]);
-    expect(turnErrorState(failure, named, member, true)).toMatchObject({
-      text: named("turn.error.integrationNotStarted", { integration: "@acme/docs" }),
+    expect(turnErrorState(failure, t, member, true)).toMatchObject({
+      text: { sentence: "turn.error.integrationNotStarted", integration: "@acme/docs" },
       retryable: true,
+      assistantPage: true,
     });
   });
 
-  it("names the required integration a send was refused for, with the link that connects it", () => {
-    const named = (key: string, params?: object) => JSON.stringify([key, params]);
-    const refused = (code: string, connect_url?: string) =>
+  it("names the required integration a send was refused for, and links what fixes it", () => {
+    const refused = (code: string, connect_url?: string, field = "integrations.@acme/docs") =>
       turnErrorState(
         failed({
           status: code === "dependency_unresolved" ? 422 : 409,
           code,
-          errors: [{ field: "integrations.@acme/docs", code: "not_connected", connect_url }],
+          errors: [{ field, code: "not_connected", connect_url }],
         }),
-        named,
+        t,
         member,
         true,
       );
-    const text = named("turn.error.integrationRequired", { integration: "@acme/docs" });
-    for (const code of [
-      "missing_integration_connection",
-      "sandbox_backend_missing",
-      "dependency_unresolved",
-    ]) {
-      expect(refused(code)).toEqual({ text, retryable: false, requestId: undefined });
+    const text = { sentence: "turn.error.integrationRequired", integration: "@acme/docs" };
+    // Connecting an account fixes neither of the last two.
+    const unusable = { ...text, sentence: "turn.error.integrationUnusable" };
+    for (const [code, said] of [
+      ["missing_integration_connection", text],
+      ["sandbox_backend_missing", unusable],
+      ["dependency_unresolved", unusable],
+    ] as const) {
+      expect(refused(code)).toEqual({
+        text: said,
+        retryable: true,
+        assistantPage: true,
+        requestId: undefined,
+      });
+      // The same codes about something else: no sentence with a hole in it.
+      expect(refused(code, undefined, "skills.@acme/notes")!.text).toBe("turn.error.unknown");
     }
     const connectUrl = "https://app.example.com/connect/start?token=t";
-    expect(refused("missing_integration_connection", connectUrl)).toMatchObject({
+    expect(refused("missing_integration_connection", connectUrl)).toEqual({
       text,
       retryable: true,
-      action: { href: connectUrl, newTab: true },
+      action: { label: "turn.error.connectIntegration", href: connectUrl, newTab: true },
+      requestId: undefined,
     });
   });
 
