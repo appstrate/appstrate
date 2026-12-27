@@ -471,8 +471,8 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   schedule's `settings`. A tab that splits a COLLECTION (`CollectionTabs`) is `useQueryTab(name,
 options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushed);
   `CollectionTabs` with `hrefOf` draws links when the router owns more than one param (the
-  catalogue's views). When the list is wider than its container (a phone) it scrolls sideways and a
-  fade marks each edge that hides tabs, nothing when they all fit.
+  catalogue's views). When the list is wider than its container (a phone) it scrolls sideways, comes
+  to the tab selected, and a fade marks each edge that hides tabs, nothing when they all fit.
   - **The same tabs for every role** (a package's « Utilisé par » included): what a role may not do
     is said inside the tab (`RoleLimitNotice`), never by removing it. A tab a type of package has no
     use for is not offered to that type, whatever the role. The agent's tab ids are `AGENT_TABS` in

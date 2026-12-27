@@ -283,4 +283,14 @@ test.describe("on a phone", () => {
     await expect(page).toHaveURL(new RegExp(`${studio(journal("deuxieme"))}$`));
     await expect(shown(page)).toHaveCount(2);
   });
+
+  test("the tab an address opens is in view, past the edge of the bar", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    const { studio } = addressesOf(browserCtx.org);
+    await stubConversation(page, browserCtx.org.defaultSpaceId);
+    await page.goto(studio(journal("quatrieme")).replace("#journal", "#trace"));
+    await expect(page.getByRole("tab", { name: "Trace" })).toBeInViewport({ ratio: 1 });
+  });
 });
