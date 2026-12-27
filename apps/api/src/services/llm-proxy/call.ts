@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One call of the llm-proxy, whoever makes it: the two mounted routers (`routes/llm-proxy.ts`), and
- * a loop of this process that acts for a conversation, which needs neither route nor credential
+ * One call of the llm-proxy, whoever makes it: an API caller, through its router
+ * (`routes/llm-proxy.ts`), or a loop of this process, which needs neither route nor credential
  * ({@link inProcessLlmProxy}).
  */
 

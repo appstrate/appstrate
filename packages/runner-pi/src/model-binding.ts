@@ -24,7 +24,7 @@ import {
   resolvePiContextWindow,
   type PiTokenCounts,
 } from "./pi-model.ts";
-import { InMemoryCredentialStore, type Api, type ExtensionFactory, type Model } from "./pi-sdk.ts";
+import { InMemoryCredentialStore, type Api, type Model } from "./pi-sdk.ts";
 
 /** The fields of a `/api/models` row a binding reads. */
 interface ListedModel {
@@ -75,23 +75,10 @@ interface PiChatModelBindingBase {
 
 export interface PiProxyModelBinding extends PiChatModelBindingBase {
   authMode: "proxy";
-  /**
-   * Inert placeholder registered on the runtime so the provider counts as
-   * authenticated. It authorizes nothing: {@link authExtension} overwrites the
-   * Authorization header on every request, and llm-proxy never forwards it.
-   */
+  /** Inert: Pi only needs a key to count the provider as configured. llm-proxy never forwards it. */
   runtimeApiKey: "proxy";
-  /**
-   * Per-request bearer injection through Pi's provider-header lifecycle hook. Absent when
-   * {@link dispatch} serves the call itself and reads no credential.
-   */
-  authExtension?: ExtensionFactory;
-  /**
-   * How the requests reach llm-proxy when it is this process's own route: the platform app,
-   * re-entered in process (`routeModelRequests`). The bearer then never crosses a socket, nor an
-   * HTTP proxy of the environment. Absent: a socket to the origin.
-   */
-  dispatch?: typeof fetch;
+  /** The llm-proxy itself, called in process: no socket and no credential. */
+  dispatch: typeof fetch;
   /** llm-proxy owns usage attribution and persistence. */
   metering: { kind: "proxy" };
 }
@@ -200,24 +187,12 @@ export function piChatModelRuntimeOptions() {
   } as const;
 }
 
-/** Inject a fresh process-local bearer into every provider request. */
-export function createPiProxyAuthExtension(mintBearer: () => string): ExtensionFactory {
-  return (pi) => {
-    pi.on("before_provider_headers", (event) => {
-      event.headers.authorization = `Bearer ${mintBearer()}`;
-    });
-  };
-}
-
 export function createPiProxyModelBinding(args: {
   model: ListedModel;
   origin: string;
-  mintBearer?: () => string;
-  /** Where llm-proxy is mounted for this bearer. Default: the API callers' mount. */
-  mount?: Parameters<typeof llmProxyClientTarget>[2];
-  dispatch?: typeof fetch;
+  dispatch: typeof fetch;
 }): PiProxyModelBinding | null {
-  const target = llmProxyClientTarget(args.origin, args.model, args.mount);
+  const target = llmProxyClientTarget(args.origin, args.model);
   if (!target) return null;
 
   const support = args.model.generation?.reasoning.supported;
@@ -243,8 +218,7 @@ export function createPiProxyModelBinding(args: {
       : {}),
     provider: model.provider,
     runtimeApiKey: "proxy",
-    ...(args.mintBearer ? { authExtension: createPiProxyAuthExtension(args.mintBearer) } : {}),
-    ...(args.dispatch ? { dispatch: args.dispatch } : {}),
+    dispatch: args.dispatch,
     metering: { kind: "proxy" },
   };
 }

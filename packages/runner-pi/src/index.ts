@@ -23,7 +23,6 @@ export { deriveProviderFromApi, PROVIDER_BY_API } from "./provider-map.ts";
 export {
   LLM_PROXY_MOUNT,
   LLM_PROXY_ROUTES,
-  RUN_LLM_PROXY_MOUNT,
   llmProxyClientTarget,
   llmProxyUrlPath,
   type ProxiedApiShape,

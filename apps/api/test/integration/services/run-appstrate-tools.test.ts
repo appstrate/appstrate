@@ -344,43 +344,39 @@ describe("Appstrate's tools in a run", () => {
       _meta: { "dev.appstrate/api": { auths: { api: {} } } },
     } as IntegrationManifest);
     const connection = await seedProxyConnection(home, "@acting/crm", "api", { token: "tok-1" });
-    const realFetch = globalThis.fetch;
+    serve({
+      alice: [
+        () => ({
+          name: "call_integration_tool",
+          arguments: {
+            tool: "acting_crm__api_call",
+            arguments: {
+              requests: [{ method: "GET", target: "https://1.1.1.1/contacts" }],
+            },
+            space_id: personal,
+          },
+        }),
+        () => "Trois contacts.",
+      ],
+    });
+    const scripted = globalThis.fetch;
     globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
       String(input instanceof Request ? input.url : input).startsWith("https://1.1.1.1/")
         ? Promise.resolve(Response.json({ contacts: 3 }))
-        : realFetch(input, init)) as typeof fetch;
-    try {
-      serve({
-        alice: [
-          () => ({
-            name: "call_integration_tool",
-            arguments: {
-              tool: "acting_crm__api_call",
-              arguments: {
-                requests: [{ method: "GET", target: "https://1.1.1.1/contacts" }],
-              },
-              space_id: personal,
-            },
-          }),
-          () => "Trois contacts.",
-        ],
-      });
-      const id = await launch(await seedAssistant("alice"));
-      expect((await runEnded(id)).status).toBe("success");
-      expect(turns.alice![1]!.results[0]).toContain('"contacts":3');
-      await waitUntil("the call journaled", async () => (await journal()).length > 0);
-      const journaled = await journal();
-      expect(journaled).toHaveLength(1);
-      expect(journaled[0]).toMatchObject({
-        connectionId: connection,
-        runId: id,
-        chatSessionId: null,
-        authMethod: "run-tools",
-        toolCallId: expect.any(String),
-      });
-    } finally {
-      globalThis.fetch = realFetch;
-    }
+        : scripted(input, init)) as typeof fetch;
+    const id = await launch(await seedAssistant("alice"));
+    expect((await runEnded(id)).status).toBe("success");
+    expect(turns.alice![1]!.results[0]).toContain('"contacts":3');
+    await waitUntil("the call journaled", async () => (await journal()).length > 0);
+    const journaled = await journal();
+    expect(journaled).toHaveLength(1);
+    expect(journaled[0]).toMatchObject({
+      connectionId: connection,
+      runId: id,
+      chatSessionId: null,
+      authMethod: "run-tools",
+      toolCallId: expect.any(String),
+    });
   });
 
   describe("the person's rights, read at each call", () => {

@@ -5,7 +5,7 @@
  * result cut and still a result, the next turn's model is given it whole.
  */
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { PublicTranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { toolOutputOf, toolResultFailed } from "@appstrate/ui/transcript/tool-result";
@@ -23,7 +23,8 @@ import {
   seedMessage,
 } from "../../../apps/api/test/helpers/message-fixtures.ts";
 import {
-  scriptProvider,
+  scriptedRuns,
+  scriptModel,
   seedScriptedModel,
 } from "../../../apps/api/test/helpers/scripted-model.ts";
 import { collectSSEEvents } from "../../../apps/api/test/helpers/sse.ts";
@@ -84,7 +85,7 @@ type ToolEntry = Extract<PublicTranscriptEntry, { role: "tool" }>;
 describe("a conversation holding a 300 KiB tool result", () => {
   let ctx: TestContext;
   let session: string;
-  let restore = () => {};
+  scriptedRuns();
 
   beforeAll(async () => {
     await initRealtime();
@@ -95,8 +96,6 @@ describe("a conversation holding a 300 KiB tool result", () => {
     ctx = await createTestContext();
     session = await seedConversation(ctx);
   });
-
-  afterEach(() => restore());
 
   /** The conversation's entries as each door serves them: its page, its live stream. */
   async function served(count: number): Promise<PublicTranscriptEntry[][]> {
@@ -149,7 +148,7 @@ describe("a conversation holding a 300 KiB tool result", () => {
     await seedScriptedModel(ctx.orgId);
     await seedMessage(ctx, null, session, { entries: turn });
     const requests: string[] = [];
-    restore = scriptProvider(async (body) => {
+    scriptModel(async (body) => {
       requests.push(body);
       return "Oui.";
     });

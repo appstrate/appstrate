@@ -6,6 +6,7 @@
  */
 
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { db } from "@appstrate/db/client";
 import { getEnv } from "@appstrate/env";
 import { PLATFORM_MODEL_TRANSPORT, type PiRunnerOptions } from "@appstrate/runner-pi";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@appstrate/runner-pi/model-binding";
 import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
 import { invalidRequest } from "../../lib/errors.ts";
+import { inProcessLlmProxy, type LlmProxyCaller } from "../llm-proxy/call.ts";
 import type { OAuthToken } from "../model-providers/credentials.ts";
 import { subscriptionModelRequests } from "../model-providers/subscription-requests.ts";
 import { refreshRunOAuthToken, resolveRunOAuthToken } from "../model-providers/token-resolver.ts";
@@ -24,6 +26,7 @@ import {
   assertOauthRunNotAliased,
   resolveCredentialDelivery,
 } from "../run-launcher/subscription-run-policy.ts";
+import { refuseReservedForDeletion, requireAttributableRun } from "../state/runs.ts";
 
 /** What a test replaces of a subscription's token door; production leaves both unset. */
 export interface ModelTokenDeps {
@@ -37,11 +40,8 @@ export interface LoopModelInput {
   /** The run that spends: the row the subscription's token is read under. */
   run: { id: string; orgId: string };
   model: ResolvedModel;
-  /** The way to the llm-proxy, which serves every model but a subscription's. */
-  proxy: { dispatch: typeof fetch } & Pick<
-    Parameters<typeof createPiProxyModelBinding>[0],
-    "mintBearer" | "mount"
-  >;
+  /** Who the llm-proxy records the calls for, when they are not the run's own: a title's. */
+  spender?: Pick<LlmProxyCaller, "principal" | "chatSessionId">;
   /** Told of a subscription token the run can never have. */
   onDead?: (error: unknown) => void;
   deps?: ModelTokenDeps;
@@ -55,7 +55,7 @@ export interface LoopModelInput {
 export function bindLoopModel({
   run,
   model,
-  proxy,
+  spender,
   onDead,
   deps = {},
 }: LoopModelInput): LoopModelBinding {
@@ -86,7 +86,19 @@ export function bindLoopModel({
   const binding = createPiProxyModelBinding({
     model: { ...model, ...listed, id: publicModelName(model) },
     origin: IN_PROCESS_PLATFORM_ORIGIN,
-    ...proxy,
+    dispatch: inProcessLlmProxy({
+      principal: { kind: "run", orgId: run.orgId },
+      chatSessionId: null,
+      ...spender,
+      runId: spender ? null : run.id,
+      payerUserId: model.payerUserId ?? null,
+      runCredentialId: model.aliased ? null : (model.credentialId ?? null),
+      presetId: model.aliasId,
+      beforeUpstream: async () => {
+        await refuseReservedForDeletion(db, run.orgId);
+        if (!spender) await requireAttributableRun({ orgId: run.orgId, runId: run.id });
+      },
+    }),
   });
   if (!binding) throw invalidRequest(`The llm-proxy serves no '${model.apiShape}' model`);
   return binding;
@@ -103,10 +115,6 @@ export function loopModelOptions(
   { temperature, reasoning_level: thinkingLevel }: ModelGenerationSettings = {},
 ) {
   const env = getEnv();
-  const modelRequests =
-    binding.authMode === "oauth2"
-      ? binding.requests
-      : binding.dispatch && { fetch: binding.dispatch };
   return {
     model: binding.model,
     modelName: publicModelName(model),
@@ -118,7 +126,7 @@ export function loopModelOptions(
     transport: PLATFORM_MODEL_TRANSPORT,
     modelRetry: env.MODEL_RETRY_ENABLED,
     modelCompaction: env.MODEL_COMPACTION_ENABLED,
-    ...(modelRequests ? { modelRequests } : {}),
+    modelRequests: binding.authMode === "oauth2" ? binding.requests : { fetch: binding.dispatch },
   } satisfies Partial<PiRunnerOptions>;
 }
 

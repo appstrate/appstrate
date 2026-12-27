@@ -24,12 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import claudeCodeModule from "@appstrate/module-claude-code";
 import codexModule from "@appstrate/module-codex";
-import {
-  RUN_LLM_PROXY_MOUNT,
-  llmProxyClientTarget,
-  type Api,
-  type Model,
-} from "@appstrate/runner-pi";
+import { llmProxyClientTarget, type Api, type Model } from "@appstrate/runner-pi";
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
@@ -85,7 +80,7 @@ function platformSpec(def: ModelProviderDefinition, modelId: string): PiModelSpe
 }
 
 /**
- * A hosted run's model: its proxy binding at the run llm-proxy for a model the proxy serves, its
+ * A hosted run's model: its proxy binding for a model the llm-proxy serves, its
  * subscription binding otherwise, both given the run plan's resolved values.
  */
 function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> {
@@ -107,8 +102,7 @@ function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> 
       reasoning: defaults.reasoning ?? null,
     },
     origin: IN_PROCESS_PLATFORM_ORIGIN,
-    mintBearer: () => "run-token",
-    mount: RUN_LLM_PROXY_MOUNT,
+    dispatch: fetch,
   });
   if (proxied) return proxied.model;
   return createPiOAuthModelBinding(

@@ -44,7 +44,6 @@ import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
 import {
   PiRunner,
-  RUN_LLM_PROXY_MOUNT,
   placeRunFiles,
   type PiRunnerOptions,
   type RunInputFile,
@@ -79,7 +78,6 @@ import { loadRunAttachments, runFileInput } from "../run-loop/run-attachments.ts
 import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { readPlatformCeiling } from "../platform-ceiling.ts";
 import { loadRunHistory } from "./run-history.ts";
-import { inProcessRunTransport } from "./run-transport.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import {
   bundleManifestOf,
@@ -486,11 +484,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     const bound = bindLoopModel({
       run: { id: runId, orgId },
       model: plan.llmConfig,
-      proxy: {
-        mintBearer: () => plan.runToken,
-        mount: RUN_LLM_PROXY_MOUNT,
-        dispatch: inProcessRunTransport().platform,
-      },
       // A token this run can never have ends the loop with the door's error.
       onDead: fail,
       deps,
@@ -668,7 +661,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           toolBudget: budget.tokenBudget,
           hasWorkspace: workspace !== null,
         }),
-        ...(bound.authMode === "proxy" && bound.authExtension ? [bound.authExtension] : []),
       ],
       toolBudget: budget.tokenBudget,
       launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },

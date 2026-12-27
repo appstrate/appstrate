@@ -38,7 +38,7 @@ const model = (apiShape: string, baseUrl: string) =>
   buildPiModel({ id: "m", apiShape, dialect: null, baseUrl });
 
 describe("the transport of a model request", () => {
-  // Every shape the run llm-proxy serves must honour it: a request that fell back to the global
+  // Every shape the llm-proxy serves must honour it: a request that fell back to the global
   // fetch would open a socket to the in-process origin, through any HTTP proxy of the host.
   for (const shape of Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]) {
     it(`carries a ${shape} request`, async () => {

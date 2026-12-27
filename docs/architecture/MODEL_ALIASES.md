@@ -46,17 +46,15 @@ Both are written out under
 
 ## The run path
 
-An aliased run's loop (`apps/api/src/services/run-launcher/in-process.ts`) is
-given a Pi model in the backing's own protocol and dialect, under the **alias
-id** (`bindLoopModel`, `apps/api/src/services/run-loop/loop-model.ts`), and
-sends every inference call, in process, to the run mount of the
-platform LLM proxy (`/internal/llm-proxy/*`, `createRunLlmProxyRouter` in
-`apps/api/src/routes/llm-proxy.ts`). That mount answers only a request this
-process dispatched (`isInProcessDispatch`): the same path over a socket is a
-`404`, run token or not. It serves the model recorded on the run
-(`runs.model_id`, the alias) through the same core as the public gateway
-(`services/llm-proxy/core.ts`), so the alias is swapped exactly as described
-below for the gateway, and the call is metered there. The loop holds the
+The loop of an aliased run or chat message is given a Pi model in the backing's
+own protocol and dialect, under the **alias id** (`bindLoopModel`,
+`apps/api/src/services/run-loop/loop-model.ts`), and sends every inference call
+to the platform LLM proxy in process (`inProcessLlmProxy`,
+`apps/api/src/services/llm-proxy/call.ts`): no route serves a loop, and no
+credential buys inference in its name. The proxy serves the alias the loop was
+launched on, whatever the request names, through the same core as the public
+gateway (`services/llm-proxy/core.ts`), so the alias is swapped exactly as
+described below for the gateway, and the call is metered there. The loop holds the
 backing's dialect in memory only; it is handed to no tool and to no sandbox.
 
 On `google-generative-ai`, whose URL names the model, the Pi model carries the
@@ -92,7 +90,7 @@ the alias never reaches upstream. Two layers hide the backing from users:
    `POST /api/models` keeps the full shape.
 2. **Inference-path handling** (`@appstrate/core/model-swap`) — one path. The
    platform **LLM gateway** PROXIES — its caller, an API caller of
-   `/api/llm-proxy/*` or a run's loop on `/internal/llm-proxy/*`, already speaks
+   `/api/llm-proxy/*` or a loop of this process, already speaks
    the backing's protocol — so it calls the real model, named in the request body
    or in the upstream URL as the protocol has it, and rewrites real→alias on every
    response branch, including the cached body.
@@ -278,7 +276,7 @@ disclosed — see the status table below.)
 This is a whitelist by construction — a scrub would be a blacklist where every
 forgotten surface is a new leak.
 
-On the **gateway** (`/api/llm-proxy/*`, and a run's `/internal/llm-proxy/*`),
+On the **gateway** (`/api/llm-proxy/*`, and the loops of this process),
 which proxies a real upstream response:
 
 - **Non-2xx upstream bodies** → envelope at the upstream status, projected by
@@ -599,8 +597,8 @@ becomes a refusal test).
   no signal to difference.
 - **Breaks**: aliased models stop working through `/api/llm-proxy/*` entirely —
   the direct API path, `appstrate run` against a remote instance, and the
-  GitHub Action. A run's loop is served by the same core on
-  `/internal/llm-proxy/*`, so the check has to leave that mount out or runs lose
+  GitHub Action. A loop of this process is served by the same core
+  (`inProcessLlmProxy`), so the check has to leave it out or runs lose
   aliases too. That is a capability removal, not a hardening.
 
 **Option 2 — serve one closed client dialect on the gateway.** Mount a single

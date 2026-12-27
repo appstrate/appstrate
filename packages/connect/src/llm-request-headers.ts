@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The request-header policy of the platform's LLM proxy (`/api/llm-proxy/*`,
- * and a run's `/internal/llm-proxy/*`). Everything the caller's SDK
+ * The request-header policy of the platform's LLM proxy. Everything the caller's SDK
  * (Pi) sent is forwarded, so a provider-specific header (`x-opencode-session`,
  * OpenRouter's `http-referer`, the next provider's) is never silently lost;
  * only what must not cross the proxy is dropped:

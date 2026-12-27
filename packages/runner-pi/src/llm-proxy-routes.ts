@@ -83,15 +83,6 @@ export const LLM_PROXY_ROUTES = {
 /** Where the proxy is mounted for API callers (API key, OIDC). */
 export const LLM_PROXY_MOUNT = "/api/llm-proxy";
 
-/**
- * Where the proxy is mounted for a platform run's own inference, authenticated
- * by the run token: reached in process by the loop the platform hosts, and
- * answered 404 to any request over a socket.
- */
-export const RUN_LLM_PROXY_MOUNT = "/internal/llm-proxy";
-
-type LlmProxyMount = typeof LLM_PROXY_MOUNT | typeof RUN_LLM_PROXY_MOUNT;
-
 /** Api shapes the llm-proxy can route, derived from the table itself. */
 export type ProxiedApiShape = keyof typeof LLM_PROXY_ROUTES;
 
@@ -109,11 +100,10 @@ export function isProxiedApiShape(apiShape: string): apiShape is ProxiedApiShape
 export function llmProxyClientTarget(
   origin: string,
   model: { id: string; modelId: string; apiShape: string },
-  mount: LlmProxyMount = LLM_PROXY_MOUNT,
 ): { id: string; baseUrl: string } | null {
   if (!isProxiedApiShape(model.apiShape)) return null;
   const { modelIn, baseSuffix } = LLM_PROXY_ROUTES[model.apiShape];
-  const root = `${trimTrailingSlashes(origin)}${mount}/${model.apiShape}`;
+  const root = `${trimTrailingSlashes(origin)}${LLM_PROXY_MOUNT}/${model.apiShape}`;
   return modelIn === "url"
     ? { id: model.modelId, baseUrl: `${root}/${encodeURIComponent(model.id)}${baseSuffix}` }
     : { id: model.id, baseUrl: `${root}${baseSuffix}` };

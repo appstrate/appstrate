@@ -22,10 +22,6 @@ import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { acquirePiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -156,43 +152,6 @@ describe("a message of the chat", () => {
     expect(textOf(asked)).toEndWith("question 1");
     expect(textOf(answered)).toBe("Première réponse.");
     expect(textOf(last)).toEndWith("question 2");
-  });
-
-  it("is answered by the person's own subscription, its title too", async () => {
-    await seedOrgModelProviderOAuth({
-      orgId: ctx.orgId,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      accessToken: "own-access",
-      expiresAt: Date.now() + 3_600_000,
-      ownerUserId: ctx.user.id,
-      createdBy: ctx.user.id,
-    });
-    const configId = await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID);
-    const subscribed = await createOrgModel(
-      ctx.orgId,
-      "Subscription",
-      TEST_OAUTH_MODEL_ID,
-      ctx.user.id,
-      configId,
-    );
-    const composed = inProcessRunTransport();
-    const bearers: (string | null)[] = [];
-    setInProcessRunTransport({
-      platform: composed.platform,
-      provider: async (request) => {
-        bearers.push(request.headers.get("authorization"));
-        return wireResponse("openai-responses", { text: "Un titre" });
-      },
-    });
-    const id = chat.newId();
-    try {
-      const run = await chat.say(id, "Bonjour", { modelId: subscribed });
-      expect(run).toMatchObject({ status: "success", payerUserId: ctx.user.id });
-      await waitUntil("the title", async () => (await chat.row(id))?.title === "Un titre");
-    } finally {
-      setInProcessRunTransport(composed);
-    }
-    expect(bearers).toEqual(["Bearer own-access", "Bearer own-access"]);
   });
 
   it("gives its reasoning back to the model, until another connection serves it", async () => {

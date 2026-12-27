@@ -53,7 +53,7 @@ import { filesPaths } from "./paths/files.ts";
 import { adminStorageDeletionPaths } from "./paths/admin-storage-deletion.ts";
 import { credentialProxyPaths } from "./paths/credential-proxy.ts";
 import { connectionCallsPaths } from "./paths/connection-calls.ts";
-import { llmProxyPaths, runLlmProxyPaths } from "./paths/llm-proxy.ts";
+import { llmProxyPaths } from "./paths/llm-proxy.ts";
 import { libraryPaths } from "./paths/library.ts";
 
 const corePaths = {
@@ -93,7 +93,6 @@ const corePaths = {
   ...credentialProxyPaths,
   ...connectionCallsPaths,
   ...llmProxyPaths,
-  ...runLlmProxyPaths,
   ...libraryPaths,
 };
 

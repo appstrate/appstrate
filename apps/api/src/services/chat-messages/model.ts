@@ -26,11 +26,9 @@ import {
   requireBoundModel,
   type BoundModel,
 } from "../org-models.ts";
-import { inProcessLlmProxy } from "../llm-proxy/call.ts";
 import { buildLlmProxyPrincipal } from "../llm-proxy/types.ts";
 import { inferenceRouteOf } from "../run-launcher/subscription-run-policy.ts";
 import { bindLoopModel } from "../run-loop/loop-model.ts";
-import { enforceSystemProxyAdmission } from "../system-proxy-admission.ts";
 import type { MessageClaim } from "./claim.ts";
 import type { ConversationModel } from "./conversation.ts";
 import { checkUsageAllowed, resolveServedModel } from "./model-access.ts";
@@ -203,34 +201,20 @@ export async function bindMessageModel(
     payerUserId: model.payerUserId ?? null,
     generationConfig: generation,
   };
-  const bind = (
-    spender: Pick<Parameters<typeof inProcessLlmProxy>[0], "principal" | "runId" | "chatSessionId">,
-  ) => {
-    const dispatch = inProcessLlmProxy({
-      ...spender,
-      payerUserId: columns.payerUserId ?? null,
-      runCredentialId: columns.modelCredentialId ?? null,
-      presetId: listed.id,
-      // Admitted above, once for the message whatever its number of calls.
-      beforeUpstream: (called) =>
-        enforceSystemProxyAdmission({
-          orgId,
-          resolved: called,
-          usageContext: { context: "chat" },
-        }),
-    });
-    return bindLoopModel({ run: { id: runId, orgId }, model, proxy: { dispatch } });
-  };
+  const run = { id: runId, orgId };
   return {
     model: {
       served: model,
       generation: clampToBackingLevel(model, generation),
-      binding: bind({ principal: { kind: "run", orgId }, runId, chatSessionId: null }),
+      binding: bindLoopModel({ run, model }),
       columns,
-      titleBinding: bind({
-        principal: buildLlmProxyPrincipal({ apiKeyId: undefined, orgId, userId }),
-        runId: null,
-        chatSessionId,
+      titleBinding: bindLoopModel({
+        run,
+        model,
+        spender: {
+          principal: buildLlmProxyPrincipal({ apiKeyId: undefined, orgId, userId }),
+          chatSessionId,
+        },
       }),
     },
   };

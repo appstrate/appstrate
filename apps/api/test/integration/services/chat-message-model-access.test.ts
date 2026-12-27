@@ -37,10 +37,12 @@ import {
   LLM_FIRST_RESPONSE_TIMEOUT_MS,
   LLM_STREAM_IDLE_TIMEOUT_MS,
 } from "../../../src/services/llm-proxy/helpers.ts";
+import { initProxyLimits } from "../../../src/services/proxy-limits.ts";
 import { logger } from "../../../src/lib/logger.ts";
 
-// `loadModel` reads the system model registry; the HTTP harness initializes it at boot.
+// The system model registry and the llm-proxy's limits, which the HTTP harness initializes.
 initSystemModelProviderKeys();
+initProxyLimits();
 
 interface ServedSubscription {
   credentialId: string;
@@ -80,7 +82,7 @@ describe("resolveServedModel", () => {
       payerUserId: model.payerUserId ?? null,
     });
     const run = { id, orgId: ctx.orgId };
-    const binding = bindLoopModel({ run, model, proxy: { dispatch: fetch } });
+    const binding = bindLoopModel({ run, model });
     if (binding.authMode === "proxy") return served;
     const { requests } = binding;
     const accessToken = await requests.auth.current();
@@ -267,40 +269,49 @@ describe("resolveServedModel", () => {
   });
 
   it("hands a message no token but of the subscription its run is pinned to", async () => {
-    const own = await seedOauthCredential();
+    await seedOauthCredential();
     const presetId = await createSubscriptionModel("Subscribed");
     const listed = pickModel(await listOrgModels(ctx.orgId, ctx.user.id), presetId);
-    const tokenFor = async (modelCredentialId: string) => {
-      const run = await seedRun({
+    /** The token doors of a message and of its title, its run recording what serves it, or `pin`. */
+    const doorsOf = async (runId: string, pin: { modelCredentialId?: string } = {}) => {
+      const bound = await bindMessageModel(
+        { model: listed, generation: {}, choose: {} },
+        { orgId: ctx.orgId, userId: ctx.user.id, chatSessionId: "chs_1", runId },
+      );
+      if (!("model" in bound)) throw new Error("expected a model");
+      const { binding, titleBinding, columns } = bound.model;
+      await seedRun({
+        ...columns,
+        ...pin,
+        id: runId,
         packageId: null,
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         userId: ctx.user.id,
-        modelCredentialId,
-        modelSource: "user",
-        payerUserId: ctx.user.id,
       });
-      const bound = await bindMessageModel(
-        { model: listed, generation: {}, choose: {} },
-        { orgId: ctx.orgId, userId: ctx.user.id, chatSessionId: "chs_1", runId: run.id },
-      );
-      if (!("model" in bound)) throw new Error("expected a model");
-      return Promise.allSettled(
-        [bound.model.binding, bound.model.titleBinding].map(async (binding) =>
-          binding.authMode === "oauth2" ? binding.requests.auth.current() : "proxied",
-        ),
-      );
+      return [binding, titleBinding].map((each) => {
+        if (each.authMode !== "oauth2") throw new Error("expected a subscription");
+        return each.requests.auth;
+      });
     };
-    const token = { status: "fulfilled", value: "test-access" };
-    expect(await tokenFor(own)).toEqual([token, token] as never);
+    for (const auth of await doorsOf("run_own")) expect(await auth.current()).toBe("test-access");
+
     const other = await seedOrgModelProviderOAuth({
       orgId: ctx.orgId,
       providerId: TEST_OAUTH_PROVIDER_ID,
       accessToken: "other-access",
       expiresAt: Date.now() + 3_600_000,
     });
-    const refused = { status: "rejected", reason: { status: 403 } };
-    expect(await tokenFor(other.id)).toMatchObject([refused, refused] as never);
+    const tokenEndpoint = spyOn(globalThis, "fetch").mockRejectedValue(new Error("never asked"));
+    try {
+      for (const auth of await doorsOf("run_other", { modelCredentialId: other.id })) {
+        await expect(auth.current()).rejects.toMatchObject({ status: 403 });
+        await expect(auth.renewed()).rejects.toMatchObject({ status: 403 });
+      }
+      expect(tokenEndpoint).not.toHaveBeenCalled();
+    } finally {
+      tokenEndpoint.mockRestore();
+    }
   });
 
   it("serves a member-held model from that member's own subscription, never another's", async () => {

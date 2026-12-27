@@ -4,12 +4,11 @@ import { describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadPiCodingAgentSdk, type ExtensionAPI } from "../src/index.ts";
+import { loadPiCodingAgentSdk } from "../src/index.ts";
 import { PLATFORM_MODEL_COMPAT } from "../src/model-compat.ts";
 import { getPiModel, piModelDialect } from "../src/pi-model.ts";
 import {
   createPiOAuthModelBinding,
-  createPiProxyAuthExtension,
   createPiProxyModelBinding,
   piChatModelRuntimeOptions,
   type SubscriptionChatModel,
@@ -49,6 +48,7 @@ function proxyBinding(model: OrgModel, piProvider: string | null) {
   return createPiProxyModelBinding({
     model: { ...model, pi_provider: piProvider },
     origin: ORIGIN,
+    dispatch: fetch,
   });
 }
 
@@ -249,35 +249,6 @@ describe("Pi chat model binding", () => {
     expect(
       createPiOAuthModelBinding(oauthModel({ contextWindow: null }), anthropic).windowAssumed,
     ).toBe(true);
-  });
-
-  it("mints a fresh bearer for every provider request", () => {
-    let minted = 0;
-    let handler: ((event: { headers: Record<string, string | null> }) => void) | undefined;
-    const extension = createPiProxyAuthExtension(() => `bearer-${++minted}`);
-    extension({
-      on(event, candidate) {
-        expect(event).toBe("before_provider_headers");
-        handler = candidate as typeof handler;
-      },
-    } as ExtensionAPI);
-
-    const first: { headers: Record<string, string> } = {
-      headers: { "x-trace-id": "trace-1", authorization: "stale" },
-    };
-    const second: { headers: Record<string, string> } = { headers: { "x-trace-id": "trace-2" } };
-    handler?.(first);
-    handler?.(second);
-
-    expect(minted).toBe(2);
-    expect(first.headers).toEqual({
-      "x-trace-id": "trace-1",
-      authorization: "Bearer bearer-1",
-    });
-    expect(second.headers).toEqual({
-      "x-trace-id": "trace-2",
-      authorization: "Bearer bearer-2",
-    });
   });
 
   /**
