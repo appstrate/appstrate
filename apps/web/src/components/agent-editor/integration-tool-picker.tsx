@@ -30,7 +30,6 @@ import {
   scopesContributedByTools,
   selectedApiCallConfigs,
 } from "@appstrate/core/integration";
-import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import {
   isApiCallToolSelectionEnabled,
   replaceNativeToolSelection,
@@ -156,17 +155,17 @@ function IntegrationToolPanel({
   const appstrateToolNames = new Set<string>(
     isPlatformEntry(entry) ? appstrateTools(fullCatalog).map((tool) => tool.name) : [],
   );
-  // So has the question tool: an agent stops to ask only when its author chose it.
-  const askUserTool = isPlatformEntry(entry)
-    ? fullCatalog.find((tool) => tool.name === ASK_USER_TOOL_NAME)
-    : undefined;
   const separateToolNames = new Set([
     ...apiCallToolNames,
     ...visibleSyntheticApiUploadNames,
     ...appstrateToolNames,
-    ...(askUserTool ? [askUserTool.name] : []),
   ]);
-  const nativeCatalog = fullCatalog.filter((tool) => !separateToolNames.has(tool.name));
+  const nativeCatalog = fullCatalog.filter(
+    (tool) =>
+      !syntheticApiCallNames.has(tool.name) &&
+      !derivedSyntheticApiUploadNames.has(tool.name) &&
+      !appstrateToolNames.has(tool.name),
+  );
   const declaredToolNames = nativeCatalog.map((t) => t.name);
   const hasToolCatalog = declaredToolNames.length > 0;
 
@@ -459,24 +458,6 @@ function IntegrationToolPanel({
             selection={{ values: selectedTools, onToggle: toggleTool }}
           />
         </div>
-      )}
-      {!wildcardSelected && askUserTool && (
-        <ToolChoice
-          tool={askUserTool}
-          label={
-            <>
-              {t("agentEditor.integrations.askUser.title")}{" "}
-              <span className="text-muted-foreground font-mono font-normal">
-                ({askUserTool.name})
-              </span>
-            </>
-          }
-          description={t("agentEditor.integrations.askUser.description")}
-          checked={selectedTools.has(askUserTool.name)}
-          onToggle={() => toggleTool(askUserTool.name)}
-          spaceName={spaceName}
-          testId="ask-user-tool"
-        />
       )}
       {!wildcardSelected && appstrateToolNames.size > 0 && (
         <AppstrateToolsField

@@ -62,7 +62,7 @@ test("the tools of an integration scroll in their list, never the dialog with th
   await page.getByRole("button", { name: "Actions pour Appstrate Platform", exact: true }).click();
   await menuItem(page, "Modifier les outils autorisés").click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByTestId("ask-user-tool")).toBeAttached();
+  await expect(dialog.getByRole("checkbox", { name: "Sélectionner ask_user" })).toBeAttached();
   const overflow = (element: Element) => element.scrollHeight - element.clientHeight;
   expect(await dialog.evaluate(overflow)).toBe(0);
   expect(await dialog.locator(".overflow-y-auto").evaluate(overflow)).toBeGreaterThan(0);

@@ -1205,8 +1205,6 @@
   "agentEditor.integrations.tools.title": "Allowed tools",
   "agentEditor.integrations.tools.noneNotice": "No tool selected — as it stands the integration exposes nothing to the agent: publishing will be refused and the run will fail at startup. Tick at least one tool (or use \"Select all\"), or remove the integration from the dependencies.",
   "agentEditor.integrations.tools.explicitNotice": "Only the ticked tools will be exposed to the agent at runtime. Required OAuth scopes are inferred automatically.",
-  "agentEditor.integrations.askUser.title": "Ask questions",
-  "agentEditor.integrations.askUser.description": "The agent may stop and ask the person it works for. The run then waits for an answer, however it was launched: by hand, by a schedule, through the API or by another agent. “Select all” does not include this tool.",
   "agentEditor.integrations.appstrateTools.title": "Act in Appstrate",
   "agentEditor.integrations.appstrateTools.condition": "These tools act in Appstrate with your rights. The agent gets them only when it belongs to “$t(spaces.personal.title)”, runs there and you launch it yourself from the dashboard or the chat, never through a schedule, the API or another client. Tick the ones it needs: “Select all” does not include them.",
   "agentEditor.integrations.appstrateTools.noEffect": "This agent does not belong to “$t(spaces.personal.title)”: these tools will have no effect.",
