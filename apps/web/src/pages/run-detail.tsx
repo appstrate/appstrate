@@ -25,6 +25,7 @@ import { RunDetailSkeleton } from "../components/loading-skeletons";
 import { useReadShownRun } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
 import type { components } from "../api/client";
+import { isUnreadable } from "../api/errors";
 import { formatDateField } from "../lib/format-date";
 import { searchOf } from "../lib/url-search";
 import { conversationKey } from "../lib/run-conversation";
@@ -101,7 +102,8 @@ function RunRead({ runId }: { runId: string }) {
       : null;
   if (inFlight && !held) return <RunDetailSkeleton />;
   const run = held ?? data;
-  if (error || !run) return <UnreadableDetail kind="run" id={runId} error={error} />;
+  // A run on screen outlives a read that failed for another reason: what is being written stays.
+  if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
   return (
     <ExchangeScope key={conversationKey(run)}>
       <RunDetailBody run={run} partial={!held && isPlaceholderData} />
@@ -179,9 +181,10 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   useReadShownRun(run);
 
   const narrowing = useJournalNarrowing(`${runId} ${tab}`, journalFilter);
-  // The run whose question the reader came to answer, until they look for something else.
+  const pending = partial ? null : pendingQuestion(run, viewerId);
+  // The run whose question the reader came to answer, until it ends or they look for something else.
   const [answering, setAnswering] = useState<string | null>(null);
-  if (narrowing.narrowed && answering) setAnswering(null);
+  if (answering && (narrowing.narrowed || pending !== "answer")) setAnswering(null);
   const handsOver = handsOverCalls(run);
   const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
@@ -313,7 +316,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
     inlineName,
     numberedTitle: runCrumbLabel,
   });
-  const pending = partial ? null : pendingQuestion(run, viewerId);
   const openQuestion = () => {
     setAnswering(runId);
     narrowing.reset();

@@ -39,11 +39,18 @@ const elementAt = (offset: () => number, height: () => number, isConnected: () =
 });
 const partOf = (id: string) =>
   id in heights
-    ? elementAt(
-        () => offsetOf(id),
-        () => heights[id]!,
-        () => id in heights,
-      )
+    ? {
+        ...elementAt(
+          () => offsetOf(id),
+          () => heights[id]!,
+          () => id in heights,
+        ),
+        id,
+        contains: (el: { id?: string } | null) => el?.id === id,
+        focus: ({ preventScroll }: FocusOptions) => {
+          focused = preventScroll ? id : `scrolled to ${id}`;
+        },
+      }
     : null;
 
 const entryOf = (id: string) => {
@@ -83,6 +90,10 @@ const saved = ["document", "ResizeObserver", "CSS"].map(
 beforeAll(() => {
   const installed = {
     document: {
+      body: "body",
+      get activeElement() {
+        return focused || "body";
+      },
       // The card of the question `b` asks is a part of its own here, at its end.
       getElementById: (elementId: string) =>
         partOf(
@@ -297,6 +308,19 @@ describe("a thread opened on a question", () => {
     expect(scroll.isFollowing()).toBe(false);
   });
 
+  it("is left by who reads above it, not within it, and gone back to", () => {
+    const scroll = attached({ a: 1000, b: 300, "?b": 900 });
+    scroll.open("b", null, "question");
+    expect(scroll.isAway()).toBe(false);
+    scrollTo(1500);
+    expect(scroll.isAway()).toBe(false);
+    const told: boolean[] = [];
+    scroll.subscribe(() => told.push(scroll.isAway()));
+    scrollTo(100);
+    scroll.toQuestion("b");
+    expect(told).toEqual([true, false]);
+  });
+
   it("shows whole a card that fits", () => {
     const scroll = attached({ a: 1000, b: 300, "?b": 200 });
     scroll.open("b", null, "question");
@@ -316,9 +340,34 @@ describe("a thread opened on a question", () => {
     heights["?b"] = 900;
     read.open("b", null, "question");
     expect(scrollTop).toBe(100);
+    expect([watched.isAway(), read.isAway()]).toEqual([false, true]);
     // Asked for by name.
     read.toQuestion("b");
     expect(scrollTop).toBe(1300);
+  });
+});
+
+describe("the focus, on a link that goes away with the run it was on", () => {
+  it("lands on the run opened, its question first, the thread where it stands", () => {
+    const scroll = attached({ a: 1000, b: 700 });
+    scroll.open("b", null, "head");
+    // The page opens: nothing was pressed.
+    expect(focused).toBe("");
+    heights = { a: 1000, c: 700 };
+    scroll.open("c", null, "head");
+    expect(focused).toBe("c");
+    focused = "";
+    heights = { a: 1000, d: 700, "?d": 100 };
+    scroll.open("d", null, "question");
+    expect(focused).toBe("?d");
+  });
+
+  it("stays where it is when it is still there", () => {
+    const scroll = attached({ a: 1000, b: 700, c: 700 });
+    scroll.open("b", null, "head");
+    focused = "the message box";
+    scroll.open("c", null, "end");
+    expect(focused).toBe("the message box");
   });
 });
 

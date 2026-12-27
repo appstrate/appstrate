@@ -180,7 +180,12 @@ export function ThreadPart({
   const asks = run.status === "input_required" && !asksInWork && reading !== "loading";
 
   return (
-    <article ref={ref} id={threadPartId(row.id)} className="flex flex-col gap-1">
+    <article
+      ref={ref}
+      id={threadPartId(row.id)}
+      tabIndex={-1}
+      className="flex flex-col gap-1 outline-none"
+    >
       {gap && (
         <p className="text-muted-foreground before:bg-border after:bg-border mb-3 flex items-center gap-3 text-xs before:h-px before:flex-1 after:h-px after:flex-1">
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}

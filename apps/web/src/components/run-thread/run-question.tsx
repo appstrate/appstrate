@@ -60,10 +60,10 @@ export function RunQuestion({
   const { t } = useTranslation("agents");
   const viewerId = useStore(authStore, (s) => s.user?.id);
   const [{ drafts = NO_DRAFTS, sent }, write] = useAnswerDraft(runId);
-  const settle = (state: SettleState) =>
+  const settle = (state: SettleState, reply?: QuestionReply) =>
     write((draft) => ({
       ...draft,
-      sent: state === "refused" ? undefined : { ...draft.sent, taken: state === "taken" },
+      sent: state === "refused" ? undefined : { reply, taken: state === "taken" },
     }));
 
   const answered = isAnswered || !!(sent?.taken && sent.reply);
@@ -106,8 +106,7 @@ export function RunQuestion({
             run={run}
             questions={questions}
             drafts={drafts}
-            onDrafts={(next) => write((draft) => ({ ...draft, drafts: next }))}
-            onReply={(reply) => write((draft) => ({ ...draft, sent: { reply, taken: false } }))}
+            onDrafts={(next) => write(() => ({ drafts: next }))}
             onSettle={settle}
           />
         ) : run && pending ? (
@@ -153,15 +152,13 @@ function AnswerForm({
   questions,
   drafts,
   onDrafts,
-  onReply,
   onSettle,
 }: {
   run: EnrichedRun;
   questions: readonly AskedQuestion[];
   drafts: readonly QuestionAnswer[];
   onDrafts: (drafts: readonly QuestionAnswer[]) => void;
-  onReply: (reply: QuestionReply) => void;
-  onSettle: (state: SettleState) => void;
+  onSettle: (state: SettleState, reply?: QuestionReply) => void;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
   const answer = useAnswerRun(run, { onSettle });
@@ -176,10 +173,7 @@ function AnswerForm({
         drafts={drafts}
         onDrafts={onDrafts}
         pending={answer.isPending}
-        onReply={(reply) => {
-          onReply(reply);
-          answer.launch(reply, run.spaceId);
-        }}
+        onReply={(reply) => answer.launch(reply, run.spaceId)}
         note={
           <div className="text-muted-foreground flex flex-col gap-1 text-xs">
             <p>{t("chat:question.agentNote")}</p>
@@ -292,7 +286,7 @@ function AbandonButton({
 }) {
   const { t } = useTranslation("agents");
   const [asking, setAsking] = useState(false);
-  const abandon = useAbandonRun({ onSettle });
+  const abandon = useAbandonRun({ onSettle: (state) => onSettle(state) });
   return (
     <>
       <Button

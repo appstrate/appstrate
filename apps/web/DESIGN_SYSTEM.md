@@ -936,8 +936,9 @@ picks a model uses this component.
     `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once answered the
     same card holds the answer and who gave it, and the next part says nothing of it; when the run that
     asked is not on the page, the next part opens on the answer. Settled elsewhere, it says what was
-    being written was not sent, and shows it. Where the card is out of sight (another tab, a search)
-    « Répondre » in the header leads to it.
+    being written was not sent, and shows it. An answer that left without a word back is not said
+    unsent: the run is read again. Where the card is out of sight, « Répondre » in the header leads to
+    it from another tab or a search, « Aller au plus récent » from higher in the thread.
   - A gap is a rule across the column with its words in the middle, above the part that follows it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble, or
     in the head of the card for an answer. It replaces the address, so Back leaves the page; the version
@@ -945,7 +946,8 @@ picks a model uses this component.
   - The thread stands at the entry its address names, else on the card of the question its run waits
     on (its title at the top when it is taller than the view), else at its end when its run goes on,
     else at the head of its run; the reader's own scroll takes over (`createThreadScroll`, the one
-    controller of its scroll). Until a part comes near the screen its run's line is drawn over a
+    controller of its scroll). The focus of a link that goes away once followed lands on the run opened,
+    on its question first. Until a part comes near the screen its run's line is drawn over a
     skeleton.
   - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
     the thread, which stays under them, in the same `ThreadScroller`: followed, and opened on an entry,

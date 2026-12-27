@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigationType, useSearchParams } from "react-router";
 import { Check, Copy, Download, PanelRightOpen, SearchX } from "lucide-react";
@@ -34,7 +34,6 @@ import { useUrlModal } from "../../hooks/use-url-modal";
 import { useExchange } from "../../hooks/use-run-conversation";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
-import { useFollowing } from "../../hooks/use-following";
 import { triggerBlobDownload } from "../../lib/blob-download";
 import { isOwnExchange } from "../../lib/exchange-message";
 import {
@@ -106,7 +105,7 @@ export function RunExecutionView({
   const [threadScroll] = useState(createThreadScroll);
   const [linesScroll] = useState(createThreadScroll);
   const scroll = narrowed ? linesScroll : threadScroll;
-  const followed = useFollowing(scroll);
+  const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
   const field = run.message_field;
   // Until those that continue it are known, its own row says whether there are any.
   const goneOn = exchange.known ? next.length > 0 : (run.conversation?.total ?? 1) > 1;

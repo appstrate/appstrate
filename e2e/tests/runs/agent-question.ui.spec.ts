@@ -105,6 +105,9 @@ test("from the notification to the answer, then to the next run and the next mes
       .click();
     await expect(page).toHaveURL(/#journal$/);
     await expect(parts(page)).toHaveCount(2);
+    // The link followed is gone: a keyboard goes on from the run it led to.
+    await expect(parts(page).nth(1)).toBeFocused();
+    await expect(parts(page).nth(1).getByText("Rangé dans Clients.")).toBeInViewport();
   });
 });
 
@@ -135,6 +138,15 @@ test("who comes to answer sees the start of a card taller than the view, from a 
     await page.reload();
     await expect.poll(async () => (await card()).offset).toBe(0);
     expect((await card()).over).toBeGreaterThan(0);
+
+    // Reading above it, there is a way back to it.
+    const back = page.getByRole("button", { name: "Aller au plus récent" });
+    await expect(back).toHaveCount(0);
+    await form(page).hover();
+    await page.mouse.wheel(0, -2000);
+    await back.click();
+    await expect.poll(async () => (await card()).offset).toBe(0);
+    await expect(back).toHaveCount(0);
 
     // The reader left it, then looked for something else: the head leads back to it.
     await form(page).getByRole("textbox").last().scrollIntoViewIfNeeded();
@@ -202,6 +214,31 @@ test("answered elsewhere as this page answers, the click says so and keeps what 
     );
     await expect(form(page)).toContainText("octobre.pdf");
     expect(refused).toBe(409);
+  });
+});
+
+test("an answer the server took is never said unsent, though nothing came back of it", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  const at = addressesOf(org);
+  await withAskingModel(apiClient, [NAME], async () => {
+    const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
+    const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
+    await page.goto(at.studio(journal(agent, asking)));
+    await form(page).getByRole("textbox").fill("factures-2026.pdf");
+    await page.route(`**/api/runs/${asking}/answer`, async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+
+    await answer(page).click();
+    await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
+    await expect(form(page)).toContainText("factures-2026.pdf");
+    await expect(page.getByRole("link", { name: /^Suite dans le run #/ })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "n’a pas été envoyé" })).toHaveCount(0);
   });
 });
 

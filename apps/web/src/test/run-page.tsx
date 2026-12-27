@@ -71,8 +71,8 @@ interface Shown {
   files?: unknown[];
   /** The runs of the exchange cannot be read. */
   exchange?: "failed";
-  /** The runs that cannot be read by themselves. */
-  refused?: readonly string[];
+  /** The runs that cannot be read by themselves, and why; read at each read. */
+  unread?: Record<string, Error>;
   /** The type of the message its agent takes. */
   message?: "number";
   /** The parts near the screen as the page opens; all of them by default. */
@@ -179,7 +179,7 @@ export function runPage(container: () => HTMLElement) {
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
-          if (shown.refused?.includes(id)) throw new ApiError("forbidden", "no", 403);
+          if (shown.unread?.[id]) throw shown.unread[id];
           const found = messages.find((run) => run.id === id);
           if (!found) throw new ApiError("not_found", "gone", 404);
           return structuredClone(found);
@@ -207,6 +207,7 @@ export function runPage(container: () => HTMLElement) {
                 type: "object",
                 properties: { message: { type: shown.message ?? "string" } },
               },
+              locked_fields: [],
               in_force: { values: {}, sources: {} },
             },
             manifest: {},

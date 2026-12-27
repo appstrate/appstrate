@@ -15,7 +15,8 @@ import { useEffect, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
-import { $api, ApiError } from "../api/client";
+import { $api } from "../api/client";
+import { isUnreadable } from "../api/errors";
 import { splitPackageRef } from "../lib/package-paths";
 import { useOrgScope } from "../hooks/use-org-scope";
 import { useCurrentSpaceId } from "../hooks/use-scope";
@@ -28,7 +29,7 @@ import { ResourceErrorState } from "./page-states";
 
 /** Whether a detail read failed for want of the resource here (403, 404, or a 404 read as `null`). */
 function isUnreadableHere(error: unknown): boolean {
-  return !error || (error instanceof ApiError && (error.status === 403 || error.status === 404));
+  return !error || isUnreadable(error);
 }
 
 interface CommonProps {

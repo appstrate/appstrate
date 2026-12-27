@@ -34,6 +34,10 @@ export function isTransientError(error: unknown): boolean {
   return error.status >= 500 || error.status === 408 || error.status === 429;
 }
 
+/** Whether a read failed for want of the resource, or of the right to read it. */
+export const isUnreadable = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 403 || error.status === 404);
+
 /** A read whose 404 means "none": `null` instead of the error. */
 export async function nullOn404<T>(read: () => Promise<T | undefined>): Promise<T | null> {
   try {

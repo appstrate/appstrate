@@ -39,14 +39,23 @@ export function createThreadScroll() {
   let reach = 0;
   /** The reader has had a hand on the thread since it was given its place. */
   let touched = false;
+  /** The reader left where the run goes: its end, or the question it waits on. */
+  let away = false;
   const listeners = new Set<() => void>();
 
   const top = (el: Element) =>
     el.getBoundingClientRect().top - scroller!.getBoundingClientRect().top;
+  const isAway = () => {
+    if (stand === "end" || stand.or === "end") return false;
+    const question = opened?.start === "question" && byId(threadQuestionId(opened.runId))();
+    return !question || !question.contains(stand.find());
+  };
   const take = (next: Stand) => {
-    const moved = (stand === "end") !== (next === "end");
+    const before = { stand, away };
     stand = next;
-    if (moved) for (const listener of listeners) listener();
+    away = isAway();
+    if ((before.stand === "end") === (next === "end") && before.away === away) return;
+    for (const listener of listeners) listener();
   };
   /** {@link take}, until the reader has a hand on the thread again. */
   const place = (next: Stand) => {
@@ -142,8 +151,14 @@ export function createThreadScroll() {
           place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
         }
       } else if (another ? !version : stops) place(standOf(start, runId));
+      else take(stand);
       settle();
       if (version) focusVersionStep(version.in(), version.step);
+      // The link that led here went away with the focus.
+      else if (before && another && document.activeElement === document.body) {
+        const question = start === "question" && byId(threadQuestionId(runId))();
+        (question || byId(threadPartId(runId))())?.focus({ preventScroll: true });
+      }
       if (another) asked = null;
     },
     /** To the question run `runId` waits on, wherever the reader stands. */
@@ -170,6 +185,7 @@ export function createThreadScroll() {
       return () => void listeners.delete(listener);
     },
     isFollowing: () => stand === "end",
+    isAway: () => away,
   };
 }
 

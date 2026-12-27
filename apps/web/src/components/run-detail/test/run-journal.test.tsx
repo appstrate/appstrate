@@ -106,6 +106,58 @@ const opened = async (transcript: unknown[], over: Partial<EnrichedRun> = {}, re
     rest,
   });
 
+type Page = Awaited<ReturnType<typeof opened>>;
+
+/** « Défilement automatique », in the menu of the actions, and the way back once `scroller` is left. */
+function following(page: Page, scroller: ReturnType<Page["elements"]>[number]) {
+  const auto = () =>
+    findElement<ComponentProps<typeof DropdownMenuCheckboxItem>>(
+      page.propsOf(PageActionsMenu)[0]!.children,
+      (el) => el.type === DropdownMenuCheckboxItem,
+    )!.props;
+  return {
+    auto: () => auto().checked,
+    back: () => page.names().includes("Aller au plus récent"),
+    leave: () => {
+      const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
+      Object.assign(scroller, { getBoundingClientRect });
+      const elementFromPoint = () => Object.assign(scroller.firstChild!, { getBoundingClientRect });
+      Object.assign(document, { elementFromPoint });
+      return act(async () => auto().onCheckedChange!(false, null as never));
+    },
+  };
+}
+
+describe("the thread", () => {
+  const threadOf = (page: Page) =>
+    page.elements().find((at) => at.attributes.get("role") === "log")!;
+
+  it("offers the way back to who left it, while its run goes or waits for an answer", async () => {
+    for (const [over, offered] of [
+      [{ status: "running" }, true],
+      [{ status: "input_required", answered: false }, true],
+      [{ status: "input_required", answered: true }, false],
+      [{ status: "success" }, false],
+    ] as const) {
+      const page = await opened(entries, over);
+      const { back, leave } = following(page, threadOf(page));
+      expect(back()).toBe(false);
+      await leave();
+      expect(back()).toBe(offered);
+    }
+  });
+
+  it("is out of sight under a search, and back after it", async () => {
+    const page = await opened(entries);
+    const hidden = () => threadOf(page).attributes.get("class")!.split(" ").includes("invisible");
+    expect(hidden()).toBe(false);
+    await page.type("Fini");
+    expect(hidden()).toBe(true);
+    await page.type("");
+    expect(hidden()).toBe(false);
+  });
+});
+
 describe("RunExecutionView", () => {
   it("draws the transcript, its system steps folded, under the Journal's tools", async () => {
     const page = await opened(entries);
@@ -189,24 +241,13 @@ describe("the lines a search or a filter keeps", () => {
 
   it("is followed as the thread is, with the same way back to its end", async () => {
     const page = await opened(entries, { status: "running" }, `${NARROWED}#journal`);
-    // « Défilement automatique », in the menu of the actions.
-    const auto = () =>
-      findElement<ComponentProps<typeof DropdownMenuCheckboxItem>>(
-        page.propsOf(PageActionsMenu)[0]!.children,
-        (el) => el.type === DropdownMenuCheckboxItem,
-      )!.props;
-    const back = () => page.names().includes("Aller au plus récent");
-    expect([auto().checked, back()]).toEqual([true, false]);
-    const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
-    const scroller = Object.assign(lines(page)!, { getBoundingClientRect });
-    const elementFromPoint = () =>
-      Object.assign(scroller.firstElementChild ?? scroller.firstChild!, { getBoundingClientRect });
-    Object.assign(document, { elementFromPoint });
-    await act(async () => auto().onCheckedChange!(false, null as never));
-    expect([auto().checked, back()]).toEqual([false, true]);
+    const { auto, back, leave } = following(page, lines(page)!);
+    expect([auto(), back()]).toEqual([true, false]);
+    await leave();
+    expect([auto(), back()]).toEqual([false, true]);
     await page.press("Aller au plus récent");
-    expect([auto().checked, back()]).toEqual([true, false]);
-    await act(async () => auto().onCheckedChange!(false, null as never));
+    expect([auto(), back()]).toEqual([true, false]);
+    await leave();
     // Nothing to go to.
     await page.type("introuvable");
     expect(page.names()).not.toContain("Aller au plus récent");

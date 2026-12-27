@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
-import { useFollowing } from "../../hooks/use-following";
 import type { ThreadScroll, ThreadStart } from "../../lib/thread-scroll";
 import { ThreadColumn } from "../loading-skeletons";
 
@@ -27,7 +32,7 @@ export function ThreadScroller({
   anchorEntryId: string | null;
   /** Where it opens without one. */
   start: ThreadStart;
-  /** Lines still come at its end, which a reader who left it is offered to go back to. */
+  /** Lines still come at its end, or it waits on its question: a reader who left is offered the way back. */
   grows: boolean;
   /** Something else is read in its place, which it stays under. */
   hidden?: boolean;
@@ -36,7 +41,7 @@ export function ThreadScroller({
 }) {
   const { t } = useTranslation("agents");
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const following = useFollowing(scroll);
+  const away = useSyncExternalStore(scroll.subscribe, scroll.isAway, scroll.isAway);
   const open = useEffectEvent(() => scroll.open(runId, anchorEntryId, start));
   useLayoutEffect(() => (element ? scroll.attach(element) : undefined), [element, scroll]);
   useLayoutEffect(() => {
@@ -61,12 +66,12 @@ export function ThreadScroller({
           <TranscriptScrollContext value={{ element }}>{children}</TranscriptScrollContext>
         </ThreadColumn>
       </div>
-      {grows && !following && !hidden && (
+      {grows && away && !hidden && (
         <Button
           variant="secondary"
           size="sm"
           className="absolute right-3 bottom-3 shadow-md"
-          onClick={() => scroll.follow(true)}
+          onClick={() => (start === "question" ? scroll.toQuestion(runId) : scroll.follow(true))}
         >
           <ArrowDown />
           {t("log.jumpToLatest")}

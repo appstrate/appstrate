@@ -20,11 +20,12 @@ installSpaStorage({
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { runKeys } = await import("../../lib/query-keys.ts");
+const { paginatedRunsKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { makeConversation } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
 const { RunLaunchRecovery } = await import("../../components/run-launch-recovery.tsx");
+const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
 
 await i18nReady;
@@ -41,6 +42,7 @@ const submit = (form: Parameters<typeof propsOf>[0]) =>
 
 /** A task agent's run, given values and told nothing. */
 const TASK: Partial<EnrichedRun> = { message_field: null, input: { sujet: "Les baleines" } };
+const FORBIDDEN = new ApiError("forbidden", "no", 403);
 const agentPage = (id: string) => `/o/acme/s/spc_a/agents/@acme/reporter/runs/${id}#journal`;
 
 describe("the parts of a thread", () => {
@@ -532,6 +534,36 @@ describe("a question", () => {
     expect([narrowed(), replies().length]).toEqual([false, 1]);
   });
 
+  it("is led to anew by each « Répondre », and by none once it is settled", async () => {
+    const runs = [asking({ question: question({ can_answer: true }) })];
+    const page = await view(runs, {
+      transcripts: { run_1: ASKS, run_2: [ANSWERS[0]] },
+      rest: "",
+      post: () => {
+        const next = message(2, 1, { input: null });
+        Object.assign(runs[0]!, settled);
+        runs.push(next);
+        return structuredClone({ ...next, warnings: [] });
+      },
+    });
+    await page.press("Répondre");
+    await page.settle();
+    let focused = 0;
+    const card = page.elements().find((at) => at.attributes.get("data-testid") === "run-question")!;
+    Object.assign(card, { focus: () => (focused += 1) });
+    await page.type("format");
+    await page.press("Répondre");
+    expect(focused).toBe(1);
+
+    await page.press("Passer");
+    await page.settle();
+    expect(page.address()).toBe("REPLACE run_2#journal");
+    await page.follow("Run #1");
+    await page.settle();
+    expect(page.elements().includes(card)).toBe(true);
+    expect(focused).toBe(1);
+  });
+
   it("keeps what is being written with its version, and says it unsent once settled elsewhere", async () => {
     const free = { asked: { call_id: "c1", questions: [{ question: "Quel nom ?" }] } };
     const waits = asking({ question: question({ ...free, can_answer: true }) }, 2, 1);
@@ -639,13 +671,53 @@ describe("going to another run of the exchange by its link", () => {
   );
 
   it("ends on the page's own refusal when it cannot be read", async () => {
-    const page = await view(runs(), { at: "run_1", refused: ["run_3"] });
+    const page = await view(runs(), { at: "run_1", unread: { run_3: FORBIDDEN } });
     await page.follow("Suite dans le run #3");
     await page.settle();
     expect(page.address()).toBe("PUSH run_3#journal");
     expect(page.parts()).toEqual([]);
     expect(page.text()).toContain("Élément introuvable ou inaccessible.");
   });
+});
+
+/** The runs list the reader came from, which holds `rows`. */
+const listed = (page: Awaited<ReturnType<typeof view>>, ...rows: EnrichedRun[]) => {
+  const key = [...paginatedRunsKeys.inSpace("org_1", "spc_a"), "a list"];
+  page.queryClient.setQueryData(key, {
+    pages: [{ object: "list", data: rows, total: rows.length, hasMore: false }],
+    pageParams: [0],
+  });
+  return () => page.queryClient.getQueryState(key)!.isInvalidated;
+};
+
+describe("a run on screen", () => {
+  it("stands until the one gone to is read, a list's row of it included", async () => {
+    const page = await view([message(1, null), message(2, 1)], { at: "run_1" });
+    listed(page, message(2, 1));
+    const before = page.said();
+    await page.follow("Suite dans le run #2");
+    expect(page.said()).toBe(before);
+    await page.settle();
+    expect(page.said()).toMatch(/Réponse 1.*Réponse 2/);
+  });
+
+  it.each(["spc_a", "all"] as const)(
+    "outlives a read that fails (%s), with what is being written, never one that is refused",
+    async (space) => {
+      const unread: Record<string, Error> = {};
+      const waits = asking({ question: question({ can_answer: true }) });
+      const page = await view([waits], { space, unread, transcripts: { run_1: ASKS } });
+      const area = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA")!;
+      await page.type("En A4", area());
+      for (const failure of [new ApiError("internal_error", "no", 502), new TypeError("network")]) {
+        await page.moves(() => void (unread.run_1 = failure));
+        expect((propsOf(area()) as unknown as { value: string }).value).toBe("En A4");
+      }
+      await page.moves(() => void (unread.run_1 = FORBIDDEN));
+      expect(page.parts().length).toBe(0);
+      expect(page.text()).toContain("Élément introuvable ou inaccessible.");
+    },
+  );
 });
 
 describe("what the page holds of the run shown", () => {
@@ -744,6 +816,7 @@ describe("going on from the Journal", () => {
       });
       const [part] = page.parts();
       const opening = page.waits();
+      const before = page.reads.length;
       await page.press("Passer");
       expect(page.skeletons()).toBe(0);
       expect(await page.settle()).toBe(0);
@@ -752,6 +825,8 @@ describe("going on from the Journal", () => {
       expect(page.parts()[0]).toBe(part);
       expect(page.waits()).toBe(opening);
       expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
+      // Its detail says who answered.
+      expect(page.reads.slice(before).filter((read) => read === "run run_1")).toHaveLength(1);
       expect(page.said()).toMatch(/Quel format \?.*Run #2/);
     },
   );
@@ -805,5 +880,115 @@ describe("going on from the Journal", () => {
       [[message(1, null, { input: { message: 12 } })], { message: "number" }],
     ];
     for (const [runs, shown] of elsewhere) expect(await boxed(runs, shown)).toBe(false);
+  });
+});
+
+describe("a question settled from here", () => {
+  const UNSENT = "n’a pas été envoyé";
+  const questions = [{ question: "Quel nom ?" }];
+  const free = { asked: { call_id: "c1", questions } };
+  const call = { type: "tool_call", id: "c1", name: "ask_user", question: true };
+  const asks = { ...said(""), parts: [{ ...call, arguments: { questions } }] };
+  /** The page once its reader wrote a name; the server answers what `settle` does, else fails. */
+  const written = async (settle: (run: EnrichedRun, sent: number) => unknown, failure: Error) => {
+    const run = asking({ question: question({ ...free, can_answer: true, can_abandon: true }) });
+    const posted: unknown[] = [];
+    const page = await view([run], {
+      transcripts: { run_1: [asks] },
+      post: (_, { body }) => {
+        const answer = settle(run, posted.push(body));
+        if (answer) return answer;
+        throw failure;
+      },
+    });
+    const area = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA")!;
+    const reply = async () => {
+      await submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
+      await page.settle();
+    };
+    const abandon = async () => {
+      await page.press("Abandonner");
+      const confirm = page.propsOf(ConfirmModal).find(({ open }) => open)!;
+      await act(async () => confirm.onConfirm());
+      await page.settle();
+    };
+    await page.type("factures.pdf", area());
+    return { ...page, area, reply, abandon, posted, run };
+  };
+  const over = { answered: false, status: "cancelled", question: null, error: QUESTION_ABANDONED };
+  const kept = { ...settled, question: question({ ...free, awaiting: null }) };
+  const LOST = new TypeError("network");
+
+  it("is not said unsent when it was taken and nothing came back", async () => {
+    for (const failure of [LOST, new ApiError("bad_gateway", "no", 502)]) {
+      const answered = await written((run) => void Object.assign(run, kept), failure);
+      await answered.reply();
+      expect(answered.names()).not.toContain("Passer");
+      expect(answered.said()).toContain("factures.pdf");
+      expect(answered.said()).not.toContain(UNSENT);
+
+      const skipped = await written((run) => void Object.assign(run, kept), failure);
+      await skipped.press("Passer");
+      await skipped.settle();
+      expect(skipped.said()).toContain("Passé, sans réponse.");
+      expect(skipped.said()).not.toContain(UNSENT);
+
+      const abandoned = await written((run) => void Object.assign(run, over), failure);
+      await abandoned.abandon();
+      expect(abandoned.names()).not.toContain("Passer");
+      expect(abandoned.said()).toContain("Quel nom ?");
+      expect(abandoned.said()).not.toContain(UNSENT);
+    }
+  });
+
+  it("is said unsent when it was refused", async () => {
+    const refusal = new ApiError("run_already_answered", "no", 409);
+    const page = await written((run) => void Object.assign(run, kept), refusal);
+    await page.reply();
+    expect(page.names()).not.toContain("Passer");
+    expect(page.said()).toContain(UNSENT);
+  });
+
+  it("keeps its form, to send again or write anew, when nothing took it", async () => {
+    const page = await written(() => {}, LOST);
+    await page.reply();
+    expect(page.elements().some((at) => at.attributes.get("role") === "alert")).toBe(true);
+    await page.reply();
+    expect(page.posted).toHaveLength(2);
+    // Written since, it never left.
+    await page.type("octobre.pdf", page.area());
+    await page.moves(() => void Object.assign(page.run, kept));
+    expect(page.said()).toContain(UNSENT);
+  });
+
+  it("is not drawn answered by a reply that was lost before it was abandoned", async () => {
+    const page = await written((run, sent) => sent === 2 && Object.assign(run, over), LOST);
+    await page.reply();
+    await page.abandon();
+    expect(page.names()).not.toContain("Passer");
+    expect(page.said()).toContain("Quel nom ?");
+    expect(page.said()).not.toContain("factures.pdf");
+  });
+
+  it("has the runs lists read again when they are next opened", async () => {
+    for (const press of ["Passer", "Abandonner"]) {
+      const runs = [asking({ question: question({ can_answer: true, can_abandon: true }) })];
+      const page = await view(runs, {
+        transcripts: { run_1: ASKS },
+        post: () => ({ ...message(2, 1, { input: null }), warnings: [] }),
+      });
+      const stale = listed(page, ...runs);
+      await page.press(press);
+      if (press === "Abandonner") {
+        await act(async () =>
+          page
+            .propsOf(ConfirmModal)
+            .find(({ open }) => open)!
+            .onConfirm(),
+        );
+      }
+      await page.settle();
+      expect(stale()).toBe(true);
+    }
   });
 });

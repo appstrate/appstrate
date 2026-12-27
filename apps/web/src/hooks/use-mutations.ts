@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
-import { ApiError } from "../api/errors";
+import { ApiError, isTransientError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -354,10 +354,11 @@ function useOpenNextRun() {
 
 /**
  * Where what settles a question stands: on its way, taken (though the page may not have read it yet),
- * or refused. Told even once the question has left the screen.
+ * or refused. Of one that failed without a refusal, only the run read again tells: it is still on its
+ * way. Told even once the question has left the screen.
  */
 export type SettleState = "sending" | "taken" | "refused";
-type OnSettle = { onSettle: (state: SettleState) => void };
+type OnSettle<Sent> = { onSettle: (state: SettleState, sent: Sent) => void };
 
 /** `settle` a question, then what follows from it on the page it was sent from (`sentFrom`, its path). */
 function useSettleQuestion<Sent, Settled>({
@@ -365,7 +366,7 @@ function useSettleQuestion<Sent, Settled>({
   settle,
   then,
   meta,
-}: OnSettle & {
+}: OnSettle<Sent> & {
   settle: (sent: Sent) => Promise<Settled>;
   then: (settled: Settled, sentFrom: string) => Promise<unknown>;
   meta?: MutationMeta;
@@ -374,18 +375,23 @@ function useSettleQuestion<Sent, Settled>({
   return useMutation({
     meta,
     mutationFn: settle,
-    onMutate: () => {
-      onSettle("sending");
+    onMutate: (sent) => {
+      onSettle("sending", sent);
       return window.location.pathname;
     },
-    onSuccess: (settled, _sent, sentFrom) => {
-      onSettle("taken");
+    onSuccess: (settled, sent, sentFrom) => {
+      onSettle("taken", sent);
+      // Stale, not refetched: the change feed moves the list on screen.
+      void qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
       return then(settled, sentFrom);
     },
-    onError: (err) => {
-      onSettle("refused");
-      // Somebody else answered or abandoned it first: the page reads what they did.
-      if (err instanceof ApiError && SETTLED_CODES.has(err.code)) void refreshRuns(qc);
+    onError: (err, sent) => {
+      const uncertain = isTransientError(err);
+      if (!uncertain) onSettle("refused", sent);
+      // Settled first elsewhere, or perhaps by this: the page reads how.
+      if (uncertain || (err instanceof ApiError && SETTLED_CODES.has(err.code))) {
+        void refreshRuns(qc);
+      }
     },
   });
 }
@@ -394,7 +400,7 @@ const SETTLED_CODES: ReadonlySet<string> = new Set([
   "run_not_awaiting_answer",
 ]);
 
-export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
+export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle<QuestionReply>) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const open = useOpenNextRun();
@@ -427,7 +433,7 @@ export function useAnswerRun(run: ExchangeRun, { onSettle }: OnSettle) {
   return { ...launcher, error };
 }
 
-export function useAbandonRun({ onSettle }: OnSettle) {
+export function useAbandonRun({ onSettle }: OnSettle<ExchangeRun>) {
   const qc = useQueryClient();
   return useSettleQuestion({
     onSettle,

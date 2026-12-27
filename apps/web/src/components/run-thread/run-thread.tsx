@@ -125,7 +125,7 @@ export function RunThread({
       scroll={scroll}
       anchorEntryId={anchorEntryId}
       start={waits ? "question" : goes ? "end" : "head"}
-      grows={goes}
+      grows={goes || waits}
       hidden={hidden}
     >
       <TranscriptTextContext value={words}>
