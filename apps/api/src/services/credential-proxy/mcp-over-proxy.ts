@@ -17,6 +17,7 @@ import {
   jsonRpcErrorOf,
   mcpMethodOf,
   ProtocolErrorCode,
+  stoppedOutcome,
   toolCallEnd,
   type AppstrateMcpClient,
   type AppstrateTool,
@@ -92,6 +93,8 @@ type ProxiedMcpOperationInput = McpOperationInput & {
         reach: ProxyReach;
         /** The version the exchange is authorized against; the latest published one when omitted. */
         version?: ResolvedIntegrationVersion;
+        /** `ProxyCallPath.beforeActivation` */
+        beforeActivation?: boolean;
       }
     | { run: ProxyRunSelection }
   );
@@ -470,7 +473,11 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         mcpTransport: true,
         ...("run" in input
           ? { run: input.run }
-          : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
+          : {
+              reach: input.reach,
+              ...(input.version ? { version: input.version } : {}),
+              beforeActivation: input.beforeActivation,
+            }),
         integrationId: input.integrationId,
         method,
         target: href,
@@ -785,17 +792,21 @@ export function mcpServerFailure(
     toolCall?: boolean;
     /** The HTTP status of the last exchange the server answered. */
     receivedStatus?: number;
+    /** What the caller stops the exchange by: one it cancelled is no failure to log. */
+    signal?: AbortSignal;
   },
 ): Error {
   if (err instanceof ApiError) return err;
   if (err instanceof ProxyCallError) return proxyProblem(err.code, err.message);
   const origin = URL.parse(input.url)?.origin;
   const server = `The MCP server at ${origin}`;
-  logger.warn("credential-proxy: remote MCP exchange failed", {
-    integrationId: input.integrationId,
-    origin,
-    error: untrustedText(getErrorMessage(err)),
-  });
+  if (stoppedOutcome(input.signal) !== "cancelled") {
+    logger.warn("credential-proxy: remote MCP exchange failed", {
+      integrationId: input.integrationId,
+      origin,
+      error: untrustedText(getErrorMessage(err)),
+    });
+  }
   // A response generated from the server's answer: its HTTP status, when one was received.
   const protocolError = upstreamProxyStatus({
     error: "http_protocol_error",

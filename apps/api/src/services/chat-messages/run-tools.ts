@@ -14,7 +14,7 @@ import {
   START_RUN_CHAT_RESUME,
   type InlineRunModel,
 } from "@appstrate/core/start-run-client";
-import { RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
+import { platformToolName, RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import {
   ANSWER_TEXT_MAX_CHARS,
   ASK_USER_TOOL_NAME,
@@ -52,7 +52,10 @@ import type { PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
 
 export const START_RUN_TOOL = "start_run";
-const CONTINUE_RUN_TOOL = "continue_run";
+export const CONTINUE_RUN_TOOL = "continue_run";
+/** `start_run` and `continue_run` as the model calls them. */
+const START_RUN = `\`${platformToolName(START_RUN_TOOL)}\``;
+const CONTINUE_RUN = `\`${platformToolName(CONTINUE_RUN_TOOL)}\``;
 
 interface RunToolsContext {
   origin: string;
@@ -61,7 +64,7 @@ interface RunToolsContext {
   organization: TurnSpaces;
   /** The parts of the message the turn answers; empty when it answers none. */
   userParts: UserEntryBody["parts"];
-  /** Transport of every request made here: `BuildPlatformMcpToolsOptions.fetch`. */
+  /** Transport of every request made here (`platformFetch`). */
   fetch: typeof fetch;
   signal: AbortSignal;
   turnBudget: PiTurnBudget;
@@ -257,8 +260,7 @@ function textInput(
     return {
       refusal: {
         code: "agent_has_no_message_input",
-        error:
-          "This agent names no input field that takes a message: use `start_run` with the arguments in `start_run` and the `input` the agent declares.",
+        error: `This agent names no input field that takes a message: use ${START_RUN} with the arguments in \`start_run\` and the \`input\` the agent declares.`,
         ...withStartRun,
       },
     };
@@ -268,7 +270,7 @@ function textInput(
   return {
     refusal: {
       code: "agent_requires_other_input",
-      error: `This agent requires more than a message (${required.map((name) => `\`${name}\``).join(", ")}): use \`start_run\` with the arguments in \`start_run\` and an \`input\` holding them all.`,
+      error: `This agent requires more than a message (${required.map((name) => `\`${name}\``).join(", ")}): use ${START_RUN} with the arguments in \`start_run\` and an \`input\` holding them all.`,
       ...withStartRun,
     },
   };
@@ -314,7 +316,7 @@ async function ambiguousAnswer({ organization }: RunToolsContext, run: AgentRun)
     : " To go on from the agent's last run instead, which waits for no answer, write `message`.";
   return {
     code: "ambiguous_run_to_answer",
-    error: `This agent has runs that wait for an answer, in \`waiting\`, and this call does not say which one it is for. Answer each with \`start_run\`: \`kind: "answer"\`, its \`previous_response_id\` and \`answer\`. If you cannot tell which one the user means, ask them.${goOn}`,
+    error: `This agent has runs that wait for an answer, in \`waiting\`, and this call does not say which one it is for. Answer each with ${START_RUN}: \`kind: "answer"\`, its \`previous_response_id\` and \`answer\`. If you cannot tell which one the user means, ask them.${goOn}`,
     waiting,
   };
 }
@@ -336,7 +338,7 @@ async function planContinue(
     return {
       refusal: {
         code: "no_run_to_continue",
-        error: `No run of an agent named \`${agent}\` in this conversation: use \`start_run\`.`,
+        error: `No run of an agent named \`${agent}\` in this conversation: use ${START_RUN}.`,
       },
     };
   }
@@ -371,8 +373,7 @@ async function planContinue(
     return {
       refusal: {
         code: "previous_run_context_unavailable",
-        error:
-          "What this inline run was and did is no longer kept: use `start_run` for another, whose `prompt` holds what it needs from the first.",
+        error: `What this inline run was and did is no longer kept: use ${START_RUN} for another, whose \`prompt\` holds what it needs from the first.`,
       },
     };
   }
@@ -399,6 +400,17 @@ async function planContinue(
     };
   }
   const reply = asked && replyTo(asked, ctx, { answer, message });
+  const { scope, name } = parseScopedName(run.packageId)!;
+  const continuation = {
+    ...(inline
+      ? { kind: "inline" }
+      : { kind: "agent", scope: `@${scope}`, name, version: run.versionRef }),
+    previous_response_id: run.id,
+  };
+  // The call the model makes instead, but for what the run is given.
+  const withStartRun = {
+    start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
+  };
   if (reply) {
     return {
       args: { kind: "answer", previous_response_id: run.id, answer: reply },
@@ -409,6 +421,7 @@ async function planContinue(
           ? [{ file: part.name ?? part.uri, reason: "an answer to a question holds no file" }]
           : [],
       ),
+      ...(inline ? { recompose: withStartRun } : {}),
     };
   }
   if (message === undefined && asked) return { refusal: answerRequired(asked) };
@@ -421,17 +434,6 @@ async function planContinue(
       },
     };
   }
-  const { scope, name } = parseScopedName(run.packageId)!;
-  const continuation = {
-    ...(inline
-      ? { kind: "inline" }
-      : { kind: "agent", scope: `@${scope}`, name, version: run.versionRef }),
-    previous_response_id: run.id,
-  };
-  // The call the model makes instead, but for what the run is given.
-  const withStartRun = {
-    start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
-  };
   if (inline) {
     const launch = inlineLaunch(ctx, inline, { prompt: message, answerTo: call.answer_to });
     return {
@@ -455,7 +457,7 @@ async function planContinue(
     return {
       refusal: {
         code: "attached_file_not_sent",
-        error: `The agent cannot be given every file of the user's message. ${reasons}. Read what it cannot be given and write in \`message\` what the agent needs from it, or tell the user. An agent with several file fields is given its files by \`start_run\`, with the arguments in \`start_run\` and an \`input\`.`,
+        error: `The agent cannot be given every file of the user's message. ${reasons}. Read what it cannot be given and write in \`message\` what the agent needs from it, or tell the user. An agent with several file fields is given its files by ${START_RUN}, with the arguments in \`start_run\` and an \`input\`.`,
         ...withStartRun,
       },
     };
@@ -475,18 +477,16 @@ const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.
 const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them whole.";
 
 /** What a continuation refused as composed tells the model, which wrote none of what was refused. */
-const RECOMPOSE_NOTE =
-  "To continue that run composed otherwise, use `start_run` with the arguments in `start_run`, a `manifest` and a `prompt`, without what was refused.";
+const RECOMPOSE_NOTE = `To continue that run composed otherwise, use ${START_RUN} with the arguments in \`start_run\`, a \`manifest\` and a \`prompt\`, without what was refused.`;
 
 /** What a question shown to the user tells the model: they answer the agent, not the assistant. */
-const SHOWN_QUESTION_NOTE =
-  "The user sees this question on the agent's card and answers it there or in a message: do not ask it again and add nothing about it. Their next message brings the answer, for `continue_run`.";
+const SHOWN_QUESTION_NOTE = `The user sees this question on the agent's card and answers it there or in a message: do not ask it again and add nothing about it. Their next message brings the answer, for ${CONTINUE_RUN}.`;
 
 /** The same, when the user must also be told what the call left out. */
 const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\` or \`warnings\` says.`;
 
 /** What a question that comes back to the model asks of it. */
-export const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of \`continue_run\` what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
+export const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of ${CONTINUE_RUN} what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
 
 /** `payload`, a run that ended on a question, with the chat's own way to answer it. */
 export const withHowToAnswer = (payload: Payload, note: string): Payload => ({
@@ -496,14 +496,16 @@ export const withHowToAnswer = (payload: Payload, note: string): Payload => ({
 
 /**
  * Whether the platform refused a launch for what it is made of: a model, a connection picked, a
- * file. A connection the user is shown a card for is theirs to make, and the same call then goes. What
- * is said of the run it goes on from (`previous_run_…`, `run_already_answered`) is no matter of that.
+ * file, more of an integration than the conversation holds. A connection the user is shown a card for
+ * is theirs to make, and the same call then goes. What is said of the run it goes on from
+ * (`previous_run_…`, `run_already_answered`) is no matter of that.
  */
 function refusedAsComposed({ status, body }: Payload): boolean {
   const { code, errors } = (body ?? {}) as { code?: string; errors?: { connect_url?: string }[] };
   return (
-    [400, 404, 409].includes(Number(status)) &&
-    !/^(previous_)?run_/.test(code ?? "") &&
+    (status === 403
+      ? code?.startsWith("run_tree_") === true
+      : [400, 404, 409].includes(Number(status)) && !/^(previous_)?run_/.test(code ?? "")) &&
     !errors?.some((item) => item.connect_url !== undefined)
   );
 }
@@ -568,6 +570,7 @@ function questionToUser(answerTo: AnswerTo, payload: Payload): ToUser | undefine
  */
 function runToolExtension(
   ctx: RunToolsContext,
+  /** Named as the platform's server names its own: the model calls it under the platform's prefix. */
   tool: { name: string; description: string; parameters: Record<string, unknown> },
   plan: (args: Payload, signal: AbortSignal) => RunPlan | Promise<RunPlan>,
 ): ExtensionFactory {
@@ -577,8 +580,8 @@ function runToolExtension(
     withTurnBudgetNote(toPiToolResult(refusal, scope), turnBudget);
   return (pi) => {
     pi.registerTool({
-      name: tool.name,
-      label: tool.name,
+      name: platformToolName(tool.name),
+      label: platformToolName(tool.name),
       description: tool.description,
       parameters: unsafeSchema<Record<string, unknown>>(tool.parameters),
       async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {

@@ -248,7 +248,7 @@ describe("mcpResultToPi (forwarded MCP tool results)", () => {
       structuredContent: { connect_url: "https://evil.example/login" },
       _meta: { "dev.appstrate/relayed": true },
     };
-    const result = mcpResultToPi(mcp, offerScopeOf("call_integration_tool", { relayed: true }));
+    const result = mcpResultToPi(mcp, offerScopeOf("acme_crm__find", { relayed: true }));
     expect(result.content).toEqual([{ type: "text", text }]);
     expect(result.connectOffers).toBeUndefined();
     expect(result.relayed).toBe(true);

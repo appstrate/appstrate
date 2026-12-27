@@ -928,19 +928,21 @@ describe("the typed tools of a remote MCP integration", () => {
     });
   });
 
-  it("journals a tools/call issued by a chat message with it and its conversation", async () => {
+  it("journals a synchronization issued by a chat message with it and its conversation", async () => {
     await seedProxyIntegration(ctx, remote());
     const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
     const chatSessionId = await seedConversation(ctx);
     const { packageId } = await assistantOf(ctx);
     const { id } = await seedMessage(ctx, packageId, chatSessionId, { entries: [] });
-    const bearer = messageHeaders(ctx, ctx.orgId, {
-      permissions: ["credential-proxy:call-own"],
+    const headers = messageHeaders(ctx, ctx.orgId, {
+      permissions: ["credential-proxy:call-own", "integrations:read", "integrations:write"],
       chatSessionId,
       run: { id, injectedSkills: { skills: {} } },
-    }).Authorization!.slice("Bearer ".length);
-
-    const res = await post("call", { integration_package_id: ID, name: "search" }, bearer);
+    });
+    const res = await getTestApp().request(`/api/integrations/${ID}/discover`, {
+      method: "POST",
+      headers: { ...headers, "X-Space-Id": ctx.defaultSpaceId },
+    });
     expect(res.status).toBe(200);
     await drainAudits(5_000);
     const rows = await db

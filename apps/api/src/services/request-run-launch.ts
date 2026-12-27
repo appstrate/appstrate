@@ -25,6 +25,7 @@ import {
   assertLaunchDependenciesAccessible,
 } from "../lib/package-access.ts";
 import { callerPermissions, callerSpaceGrant } from "../lib/permissions.ts";
+import { issuingRun } from "../lib/run-bearer.ts";
 import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
@@ -50,6 +51,8 @@ import {
   type LaunchOptions,
   type RunDefinition,
 } from "./run-launch.ts";
+import { loopHoldings, type ParentScope } from "./run-tree.ts";
+import { apartScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
 
 /**
@@ -66,6 +69,13 @@ import { getRunFull } from "./state/runs.ts";
 export function runTraceparent(c: Context<AppEnv>): string | undefined {
   return telemetryTrustsIncomingTrace() ? c.get("traceparent") : currentTraceparent();
 }
+
+/**
+ * The run or the chat message whose loop makes the request, known by its own bearer or by the origin
+ * this process hands what it serves for one; `undefined` for a person, an application or a key.
+ */
+export const loopRunId = (c: Context<AppEnv>): string | undefined =>
+  issuingRun(c)?.id ?? dispatchOrigin(c)?.runId;
 
 /** Read back a launch, replay or cancellation in the space that authorized it. */
 export function readRunInRequestSpace(
@@ -219,9 +229,10 @@ export async function launchInlineRun(
   if (!answer) await assertExplicitModelExists(c.get("orgId"), body.modelId);
   const { modelIdOverride, generationConfigOverride } = launchOptions(body);
   const continuation = await requestedContinuation(c, body.previous_response_id);
+  const scope = inlineScope(c, body);
   const definition = await inlineDefinition(
     {
-      body,
+      body: scope.body,
       ...getSpaceScope(c),
       actor: getActor(c),
       connectOffers: connectOfferPolicyFromRequest(c),
@@ -230,11 +241,25 @@ export async function launchInlineRun(
     },
     { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
   );
-  return launchForRequest(c, requestLaunchedFrom(c), definition, {
-    input: body.input,
-    continuation,
-    answer,
-  });
+  return launchForRequest(
+    c,
+    requestLaunchedFrom(c),
+    definition,
+    { input: body.input, continuation, answer },
+    scope.parentScope,
+  );
+}
+
+/** What an inline run is asked as: its body as written, or held to the loop that launches it. */
+export function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
+  const launcherId = loopRunId(c);
+  if (launcherId === undefined) return { parentScope: null, body };
+  const { parentScope, manifest, connectionOverrides } = apartScope(
+    launcherId,
+    body.manifest,
+    body.connection_overrides,
+  );
+  return { parentScope, body: { ...body, manifest, connection_overrides: connectionOverrides } };
 }
 
 /**
@@ -250,12 +275,14 @@ export async function launchAnswer(
     connectionOverrides,
   }: { reply: QuestionReply; connectionOverrides?: ConnectionOverrides },
 ) {
+  const launcherId = loopRunId(c);
   const { version, manifest, options } = await answeringLaunch(
     getSpaceScope(c),
     continuesAs(c),
     asked,
     agent,
     connectionOverrides,
+    launcherId === undefined ? undefined : () => loopHoldings(launcherId),
   );
   const body = { ...options, previous_response_id: asked.id };
   return agent
@@ -279,6 +306,7 @@ async function launchForRequest(
   launchedFrom: LaunchedFrom,
   definition: RunDefinition,
   request: Parameters<typeof launchRun>[2],
+  launcherScope: ParentScope | null = null,
 ) {
   const runner = await resolveRunnerContext(c);
   const { runId, warnings } = await launchRun(
@@ -288,6 +316,7 @@ async function launchForRequest(
       apiKeyId: c.get("apiKeyId") ?? undefined,
       launchOrigin: dispatchOrigin(c),
       launchedFrom,
+      launcherScope,
       traceparent: runTraceparent(c),
       runnerName: runner.name,
       runnerKind: runner.kind,

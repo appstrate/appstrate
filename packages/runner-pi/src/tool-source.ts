@@ -50,10 +50,13 @@ export interface ToolSource {
   readonly servesApiCalls?: true;
   /** The definitions announced to the model, known without starting anything. */
   readonly announced: readonly ToolSourceDefinition[];
+  /** Begins a start that waited for the first call to one of its tools. Idempotent. */
+  start?(): void;
   /**
-   * Started with the loop: the definitions the source really serves. It settles by itself: the
-   * source bounds its own start, and rejects with its own error when the start fails, runs past
-   * that bound, or the loop's signal aborts. The host sets no deadline of its own over it.
+   * Started with the loop, or by {@link start}: the definitions the source really serves. It
+   * settles by itself: the source bounds its own start, and rejects with its own error when the
+   * start fails, runs past that bound, or the loop's signal aborts. The host sets no deadline of
+   * its own over it.
    */
   readonly ready: Promise<readonly ToolSourceDefinition[]>;
   /**
@@ -372,6 +375,7 @@ function hostSource(
       signal?: AbortSignal,
     ): Promise<string | null> {
       const name = announced.descriptor.name;
+      source.start?.();
       const state = await untilAborted(settled, signal);
       if (state.state === "failed") {
         return (

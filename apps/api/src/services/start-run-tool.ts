@@ -314,9 +314,10 @@ function serverArguments({
 /** What naming a space changes, for a run whose children may leave its own. */
 const NAMED_SPACE_RULE =
   "\n\nWith `space_id`, the child runs in another space the person has access to, under their role " +
-  "there: an agent of that space, or an inline child. It holds nothing of this run's but its model " +
-  "and reasoning level: an inline child declares in its manifest every integration and skill it " +
-  "needs, the connections are those that space gives the person, and its workspace is its own.";
+  "there: an agent of that space, with its own integrations, or an inline child. An inline child " +
+  "names in its manifest the integrations and skills it needs. Its integrations are this run's " +
+  "only, with this run's tools, `api_call` limit and connections where the manifest says nothing, " +
+  "and never more. Its skills come from that space, and its workspace is its own.";
 
 function runDescription({ namedSpaces }: RunOptions): string {
   return (
@@ -369,9 +370,7 @@ function runArguments({
     manifest: 'Required for kind "inline": the partial AFPS manifest',
     prompt: 'Required for kind "inline": the task, as a top-level argument',
     context_files: 'kind "inline": appfile:// URIs of files to give the child',
-    connection_overrides:
-      "Connection ids per integration; an inline child takes only this run's" +
-      (namedSpaces ? ", unless it runs in another space" : ""),
+    connection_overrides: "Connection ids per integration; an inline child takes only this run's",
     modelId:
       "The id of the model the child runs on, when the task names one or needs another; an " +
       "unknown one is refused with those you may name",

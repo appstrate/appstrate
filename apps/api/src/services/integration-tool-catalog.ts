@@ -32,7 +32,11 @@ import {
 } from "@appstrate/db/schema";
 import { ApiError } from "../lib/errors.ts";
 import { syntheticToolNames } from "./integration-manifest-helpers.ts";
-import { type ToolSnapshot, readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
+import {
+  readToolSnapshots,
+  readToolSnapshotsOf,
+  type ToolSnapshot,
+} from "./integration-tool-snapshot-reads.ts";
 
 /** Where a block applies, and what a read judges for: one space, or (`spaceId` null) the organization. */
 export interface ToolPolicyLevel {
@@ -59,11 +63,11 @@ const blocksHolding = ({ orgId, spaceId }: ToolPolicyLevel, packageIds: readonly
     inArray(integrationToolBlocks.packageId, [...packageIds]),
   );
 
-/** The organization's approvals (newest first) of `packageId`, and the blocks holding at `level`. */
+/** The organization's approvals (newest first) of `packageIds`, and the blocks holding at `level`. */
 export function toolPolicyQueries(
   executor: Pick<typeof db, "select">,
   level: ToolPolicyLevel,
-  packageId: string,
+  packageIds: readonly string[],
 ) {
   const { orgId } = level;
   return {
@@ -74,16 +78,13 @@ export function toolPolicyQueries(
         .where(
           and(
             eq(integrationToolApprovals.orgId, orgId),
-            eq(integrationToolApprovals.packageId, packageId),
+            inArray(integrationToolApprovals.packageId, [...packageIds]),
           ),
         )
         .$dynamic()
         .orderBy(desc(integrationToolApprovals.approvedAt)),
     blocks: <T extends SelectedFields>(fields: T) =>
-      executor
-        .select(fields)
-        .from(integrationToolBlocks)
-        .where(blocksHolding(level, [packageId])),
+      executor.select(fields).from(integrationToolBlocks).where(blocksHolding(level, packageIds)),
   };
 }
 
@@ -126,7 +127,7 @@ export async function readToolPolicyRows(
   level: ToolPolicyLevel,
   packageId: string,
 ): Promise<ToolPolicyRows> {
-  const query = toolPolicyQueries(db, level, packageId);
+  const query = toolPolicyQueries(db, level, [packageId]);
   const [approvals, blocks] = await Promise.all([
     query.approvals({
       tool_name: integrationToolApprovals.toolName,
@@ -176,31 +177,50 @@ export const policyOfRows = (
     manifest,
   );
 
-/** The judged policy holding at a level, read lean: the enforcement paths never need a definition. */
-export async function loadToolPolicy(
+/**
+ * The judged policy holding at a level on each of `manifests`, read lean: the enforcement paths
+ * never need a definition.
+ */
+async function loadToolPolicies(
   level: ToolPolicyLevel,
-  packageId: string,
-  manifest: IntegrationManifest,
-): Promise<ToolSpacePolicy> {
-  const query = toolPolicyQueries(db, level, packageId);
+  manifests: ReadonlyMap<string, IntegrationManifest>,
+): Promise<Map<string, ToolSpacePolicy>> {
+  const query = toolPolicyQueries(db, level, [...manifests.keys()]);
   const [approvals, blocks] = await Promise.all([
     query.approvals({
+      packageId: integrationToolApprovals.packageId,
       tool_name: integrationToolApprovals.toolName,
       fingerprint: integrationToolApprovals.fingerprint,
     }),
     query.blocks({
+      packageId: integrationToolBlocks.packageId,
       tool_name: integrationToolBlocks.toolName,
       spaceId: integrationToolBlocks.spaceId,
     }),
   ]);
-  return policyOfRows(
-    {
-      approvals,
-      blocks: blocks.map((b) => ({ tool_name: b.tool_name, level: levelName(b.spaceId) })),
-    },
-    manifest,
+  const approvalsOf = Map.groupBy(approvals, (row) => row.packageId);
+  const blocksOf = Map.groupBy(
+    blocks.map(({ spaceId, ...row }) => ({ ...row, level: levelName(spaceId) })),
+    (row) => row.packageId,
+  );
+  return new Map(
+    [...manifests].map(([id, manifest]) => [
+      id,
+      policyOfRows(
+        { approvals: approvalsOf.get(id) ?? [], blocks: blocksOf.get(id) ?? [] },
+        manifest,
+      ),
+    ]),
   );
 }
+
+/** {@link loadToolPolicies} of one integration. */
+export const loadToolPolicy = async (
+  level: ToolPolicyLevel,
+  packageId: string,
+  manifest: IntegrationManifest,
+): Promise<ToolSpacePolicy> =>
+  (await loadToolPolicies(level, new Map([[packageId, manifest]]))).get(packageId)!;
 
 /**
  * The refusal of a tool `policy` blocks, whichever door the call came through: it names the level
@@ -271,6 +291,15 @@ export function undeclaredToolNames(
 /** A remote server whose undeclared tools need an approval to run at all. */
 export const isClosedRemoteCatalog = (manifest: IntegrationManifest): boolean =>
   manifest.source?.kind === "remote" && !allowsUndeclaredTools(manifest);
+
+/**
+ * Those of `snapshots` the tools of `manifest` are judged and reviewed on: a remote server's. A
+ * local one's serves messages alone (`openRunToolSources`).
+ */
+export const judgedSnapshots = <T>(
+  manifest: IntegrationManifest,
+  snapshots: readonly T[],
+): readonly T[] => (manifest.source?.kind === "remote" ? snapshots : []);
 
 /**
  * The tool names an agent's selection names. A wildcard on a closed remote catalog names what the
@@ -407,7 +436,8 @@ interface ResolveEffectiveToolCatalogInput {
 export function resolveEffectiveToolCatalog(
   input: ResolveEffectiveToolCatalogInput,
 ): EffectiveToolEntry[] {
-  const { integration, policy, snapshots } = input;
+  const { integration, policy } = input;
+  const snapshots = judgedSnapshots(integration, input.snapshots);
   const declared = resolveIntegrationToolCatalog({ integration });
   const open = allowsUndeclaredTools(integration);
   const blocked = new Set(policy.blocks);
@@ -509,24 +539,47 @@ function listedDescription(listed: readonly ToolSnapshotView["tools"][number][] 
   return {};
 }
 
-export async function loadEffectiveToolCatalog(input: {
+interface StoredToolCatalog {
+  catalog: EffectiveToolEntry[];
+  policy: ToolSpacePolicy;
+  snapshots: readonly ToolSnapshot[];
+}
+
+/**
+ * The catalog of each of `manifests` in a space, on what is stored alone, in a fixed number of
+ * queries. `connectionIds`: whose listings count, as {@link readToolSnapshotsOf} takes them.
+ */
+export async function loadEffectiveToolCatalogs(
+  { orgId, spaceId }: { orgId: string; spaceId: string },
+  manifests: ReadonlyMap<string, IntegrationManifest>,
+  connectionIds: readonly (string | null)[],
+): Promise<Map<string, StoredToolCatalog>> {
+  const [policies, stored] = await Promise.all([
+    loadToolPolicies({ orgId, spaceId }, manifests),
+    readToolSnapshotsOf({ orgId, packageIds: [...manifests.keys()], connectionIds }),
+  ]);
+  return new Map(
+    [...manifests].map(([id, integration]) => {
+      const policy = policies.get(id)!;
+      const snapshots = judgedSnapshots(integration, stored.get(id) ?? []);
+      const catalog = resolveEffectiveToolCatalog({ integration, policy, snapshots });
+      return [id, { catalog, policy, snapshots }];
+    }),
+  );
+}
+
+/** {@link loadEffectiveToolCatalogs} of one integration. */
+export const loadEffectiveToolCatalog = async (input: {
   orgId: string;
   spaceId: string;
   packageId: string;
   manifest: IntegrationManifest;
   connectionIds: readonly (string | null)[];
-}): Promise<{
-  catalog: EffectiveToolEntry[];
-  policy: ToolSpacePolicy;
-  snapshots: ToolSnapshot[];
-}> {
-  const [policy, snapshots] = await Promise.all([
-    loadToolPolicy({ orgId: input.orgId, spaceId: input.spaceId }, input.packageId, input.manifest),
-    readToolSnapshots(input),
-  ]);
-  const catalog = resolveEffectiveToolCatalog({ integration: input.manifest, policy, snapshots });
-  return { catalog, policy, snapshots };
-}
+}): Promise<StoredToolCatalog> => {
+  const { packageId, manifest, connectionIds } = input;
+  const manifests = new Map([[packageId, manifest]]);
+  return (await loadEffectiveToolCatalogs(input, manifests, connectionIds)).get(packageId)!;
+};
 
 /**
  * The approved tools split by whether their approval still stands: `moved` are listed only at

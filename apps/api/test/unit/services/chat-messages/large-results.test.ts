@@ -2,7 +2,7 @@
 
 /**
  * The chat turn's large tool results, through the real platform tools of a turn
- * (`buildPlatformMcpTools` over a stub MCP server): a result too large for the model is kept
+ * (`openMessageTools` over a stub MCP server): a result too large for the model is kept
  * for the turn and read back by `read_resource`, by range or by pattern, from the turn's own
  * store only, with its connect links already taken out.
  */
@@ -62,7 +62,7 @@ async function turnTools(
   answer: (name: string, args: Record<string, unknown>) => unknown,
 ) {
   const stub = stubPlatformMcp(
-    ["search", "invoke_operation", "call_integration_tool"].map((name) => ({
+    ["search", "invoke_operation"].map((name) => ({
       name,
       description: `Stub ${name}.`,
       inputSchema: { type: "object" },
@@ -263,9 +263,7 @@ describe("a chat turn's large tool results", () => {
       const largeResults = messageLargeResults(ALICE);
       const tools = await turnTools(largeResults, () => markRelayedResult(answerWith(LARGE)()));
       try {
-        const result = await tools
-          .tool("call_integration_tool")
-          .execute("call_1", { tool: "acme_crm__search", arguments: {} });
+        const result = await tools.tool("search").execute("call_1", { query: "rows" });
         expect(texts(result)[0]).toMatch(LINK);
         expect(texts(result).some((text) => text.includes(NOTE))).toBe(false);
         // The link notice and the turn-budget note: nothing between them.
@@ -309,24 +307,6 @@ describe("a chat turn's large tool results", () => {
     }
   });
 
-  it("keeps an integration tool's result under that tool's name, for the store's logs", async () => {
-    const largeResults = messageLargeResults(ALICE);
-    const tools = await turnTools(largeResults, () => ({
-      content: [{ type: "text", text: LARGE }],
-    }));
-    try {
-      await tools.tool("call_integration_tool").execute("call_1", {
-        tool: "acme_crm__api_call",
-        arguments: { requests: [{ method: "GET", path: "/rows" }] },
-      });
-      const kept = largeResults.budget.blobStore.list();
-      expect(kept.map((blob) => blob.name)).toEqual(["acme_crm__api_call"]);
-    } finally {
-      largeResults.dispose();
-      await tools.close();
-    }
-  });
-
   it("shows a linked result's status and failure as the inline result would, without its bytes", async () => {
     const largeResults = messageLargeResults(ALICE);
     const failed = { status: 404, body: { detail: "No such board." }, padding: LARGE };
@@ -335,8 +315,8 @@ describe("a chat turn's large tool results", () => {
     }));
     try {
       const result = await tools
-        .tool("call_integration_tool")
-        .execute("call_1", { tool: "acme_crm__api_call", arguments: {} });
+        .tool("invoke_operation")
+        .execute("call_1", { operation_id: "getAgent" });
       expect(text(result)).toMatch(LINK);
       // What the mapper persists: the result without `details`.
       const { details: _details, ...output } = result;

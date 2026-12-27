@@ -26,7 +26,8 @@ export async function selectOption(page: Page, triggerId: string, optionName: st
   // Enter commits whatever happens to be highlighted first.
   await expect(option).toBeVisible();
   await page.keyboard.type(optionName.split(" ")[0]!);
-  await expect(option).toHaveAttribute("data-highlighted", "");
+  // Highlighted before it has the focus: until then Enter lands on the trigger, and closes the list.
+  await expect(option).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(trigger).toContainText(optionName);
 }

@@ -77,6 +77,16 @@ describe("createChatThread", () => {
     expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
   });
 
+  it("draws a turn an accepted change opened the same way", () => {
+    const opened = [
+      ...woken.slice(0, 3),
+      stepEntry("4", "reprompt", { reason: "proposal_accepted" }),
+    ];
+    const messages = threadOf(opened, { running: true });
+    expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
+    expect(reply(messages, 2).running).toBe(true);
+  });
+
   it("reads a turn whose process died before it answered as over, woken or a person's", () => {
     for (const entries of [woken, [userEntry("1", "lance"), assistantEntry("2", "je regarde")]]) {
       const last = threadOf(entries, { running: false }).at(-1)!;

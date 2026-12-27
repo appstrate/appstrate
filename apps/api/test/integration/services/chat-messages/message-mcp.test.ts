@@ -43,6 +43,7 @@ import {
   turnPermissions,
 } from "@appstrate/shared-types/chat/turn-permissions";
 import { messageHeaders } from "../../../helpers/message-headers.ts";
+import { heldTools } from "../../../unit/services/chat-messages/held-tools.ts";
 import { platformToolsOf } from "../../../unit/services/chat-messages/pi-turn.ts";
 
 const app = getTestApp();
@@ -392,6 +393,7 @@ describe("the platform tools of a message", () => {
     });
     const built = await platformToolsOf({
       ...platformMcpAccess(owner.orgId, Authorization!),
+      host: { ...(await heldTools()).host, id: run.id },
       organization: turnSpacesOf(
         { orgId: owner.orgId, sessionId: "chs_1", userId: owner.user.id, originSpaceId: null },
         reach,

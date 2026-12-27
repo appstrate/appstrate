@@ -8,7 +8,7 @@
  */
 
 import type { Context } from "hono";
-import { and, asc, eq, getTableColumns, gt, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { isForeignKeyViolation } from "@appstrate/db/errors";
 import { prefixedId } from "@appstrate/db/ids";
@@ -16,8 +16,11 @@ import { assistantProposals, packages, runs } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../../lib/errors.ts";
+import { placementAccessSpaces } from "../../lib/package-access.ts";
 import { personStanding } from "../../lib/person-standing.ts";
+import { ceilingReach } from "../../lib/run-bearer.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
+import type { AddableSight } from "../addable-integrations.ts";
 import { pinsBindingActor } from "../admin-pins-in-force.ts";
 import {
   recordAuditFromContext,
@@ -39,6 +42,7 @@ import {
   toSchedule,
   writeSchedulePatch,
 } from "../scheduler.ts";
+import { activatePackageWithin } from "../space-packages.ts";
 import { findAssistant, type Assistant } from "./assistant.ts";
 import { requiredPermissions, touchedThing, type ChangeRequest } from "./change-requests.ts";
 import { planChanges, type ChangePlan, type ShownChange } from "./changes.ts";
@@ -58,9 +62,11 @@ interface StoredChange {
   shown: ShownChange;
 }
 
-const storedChanges = (row: ProposalRow) => row.changes as StoredChange[];
-const requestsOf = (row: ProposalRow) => storedChanges(row).map(({ request }) => request);
-const shownOf = (row: ProposalRow) => storedChanges(row).map(({ shown }) => shown);
+type StoredCard = Pick<ProposalRow, "changes">;
+
+const storedChanges = (row: StoredCard) => row.changes as StoredChange[];
+const requestsOf = (row: StoredCard) => storedChanges(row).map(({ request }) => request);
+const shownOf = (row: StoredCard) => storedChanges(row).map(({ shown }) => shown);
 
 const proposalWire = (row: ProposalRow & { chatSessionId: string }) => ({
   object: "assistant_proposal" as const,
@@ -99,7 +105,10 @@ export async function createProposal(
       detail: `The person's role does not let them do this (${missing.join(", ")}): tell them so`,
     });
   }
-  const plan = await planChanges(assistant, requests);
+  const plan = await planChanges(assistant, requests, {
+    sight: await sightOfRun(assistant, message.runId),
+    runId: message.runId,
+  });
   // Its foreign keys hold the organization, then the message: `ASSISTANT.md` § "Lock order".
   const [row] = await db
     .insert(assistantProposals)
@@ -115,6 +124,29 @@ export async function createProposal(
       throw isForeignKeyViolation(err) ? notFound("Chat session not found") : err;
     });
   return proposalWire({ ...row!, chatSessionId: message.chatSessionId });
+}
+
+/**
+ * What message `runId` may know of its person's space: what a search it makes there lists. One
+ * that holds no tool to search with has no bound but the person's own.
+ */
+async function sightOfRun(
+  { scope: { orgId, spaceId }, userId }: Assistant,
+  runId: string,
+): Promise<AddableSight> {
+  const [run] = await db
+    .select({ ceiling: runs.platformCeiling })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
+  const ceiling = run?.ceiling ?? { permissions: null, spaceIds: null, chatSessionId: null };
+  // A conversation limited to some spaces still proposes a change of the assistant itself.
+  const held = await ceilingReach(orgId, userId, { ...ceiling, spaceIds: null });
+  return {
+    permissions: held.find((space) => space.spaceId === spaceId)?.permissions ?? new Set(),
+    spaces: held.flatMap(({ spaceId: id, permissions }) =>
+      !ceiling.spaceIds || ceiling.spaceIds.includes(id) ? [{ id, permissions }] : [],
+    ),
+  };
 }
 
 export interface ProposalOwner {
@@ -160,17 +192,15 @@ async function settle(
   id: string,
   status: "refused" | "out_of_date",
 ): Promise<ProposalWire> {
-  await loadProposal(owner, id); // Theirs, or not found.
-  await db
-    .update(assistantProposals)
-    .set({ status, decidedAt: new Date() })
-    .where(
-      and(
-        eq(assistantProposals.id, id),
-        eq(assistantProposals.orgId, owner.orgId),
-        eq(assistantProposals.status, "open"),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    const locked = await loadProposal(owner, id, tx, { lock: true }); // Theirs, or not found.
+    if (locked.status !== "open") return;
+    // Dated behind the lock, which who tells the answers waits for ({@link describeProposalAnswers}).
+    await tx
+      .update(assistantProposals)
+      .set({ status, decidedAt: new Date() })
+      .where(eq(assistantProposals.id, id));
+  });
   return getProposal(owner, id);
 }
 
@@ -178,25 +208,29 @@ export function refuseProposal(owner: ProposalOwner, id: string): Promise<Propos
   return settle(owner, id, "refused");
 }
 
-/** The refusals that mean a thing of the card moved between its last check and the write. */
+/** The refusals that mean a thing the plan read moved before its write, of the card or not. */
 const MOVED: ReadonlySet<string> = new Set([
   "conflict",
   "schedule_modified_concurrently",
   "schedule_governance_changed",
 ]);
 
+/** How often a card is worked out again when another is applied at the same moment. */
+const ACCEPT_TRIES = 3;
+
 const isRefusal = (err: unknown): err is ApiError => err instanceof ApiError && err.status < 500;
 
 /**
  * Apply proposal `id` for its owner, at their dashboard, in their personal space (the request's).
  * A right they do not hold now, or a choice the ordinary services refuse, is thrown and leaves the
- * card open, as does a conversation that went back above the message proposing it; a thing that
- * changed since makes it out of date. Asked twice, the first answer stands.
+ * card open, as does a conversation that went back above the message proposing it; a thing of the
+ * card that changed since makes it out of date. Asked twice, the first answer stands.
  */
 export async function acceptProposal(
   c: Context<AppEnv>,
   owner: ProposalOwner,
   id: string,
+  tries = ACCEPT_TRIES,
 ): Promise<ProposalWire> {
   const proposal = await loadProposal(owner, id);
   if (proposal.status !== "open") return proposalWire(proposal);
@@ -212,25 +246,33 @@ export async function acceptProposal(
     if (!c.get("permissions")?.has(permission)) throw permissionDenied(c, permission);
   }
 
+  const sight: AddableSight = {
+    permissions: c.get("permissions") ?? new Set(),
+    spaces: await placementAccessSpaces(c),
+  };
   const pins = await readPins(assistant);
   let plan: ChangePlan;
   try {
-    plan = await planChanges(assistant, requests);
+    plan = await planChanges(assistant, requests, { sight });
   } catch (err) {
     if (isRefusal(err)) return settle(owner, id, "out_of_date");
     throw err;
   }
-  if (!Bun.deepEquals(plan.shown, shownOf(proposal))) return settle(owner, id, "out_of_date");
+  if (!Bun.deepEquals(plan.shown, cardNow(proposal, plan))) {
+    return settle(owner, id, "out_of_date");
+  }
 
   const judged = await judgePlan(c, plan);
   let applied: Awaited<ReturnType<typeof applyPlan>> | null;
   try {
     applied = await db.transaction(async (tx) => {
-      // Before the proposal, which an erasure's cascade reaches with the package held.
+      // Before the proposal, which an erasure's cascade reaches with the assistant's package held;
+      // in id order, with the integrations to switch on, which a personal space's sweep holds too.
       await tx
         .select({ id: packages.id })
         .from(packages)
-        .where(eq(packages.id, assistant.packageId))
+        .where(inArray(packages.id, [assistant.packageId, ...plan.firing.activating]))
+        .orderBy(asc(packages.id))
         .for("key share");
       const locked = await loadProposal(owner, id, tx, { lock: true });
       if (locked.status !== "open") return null;
@@ -246,8 +288,10 @@ export async function acceptProposal(
       return done;
     });
   } catch (err) {
-    if (isRefusal(err) && MOVED.has(err.code)) return settle(owner, id, "out_of_date");
-    throw err;
+    if (!isRefusal(err) || !MOVED.has(err.code)) throw err;
+    // Another card applied meanwhile, say: worked out again, this one may still say the truth.
+    if (tries > 1) return acceptProposal(c, owner, id, tries - 1);
+    return settle(owner, id, "out_of_date");
   }
   if (applied) {
     await Promise.all(applied.armed.map(syncScheduleJob));
@@ -264,6 +308,37 @@ export async function acceptProposal(
   return getProposal(owner, id);
 }
 
+/** The lines of `row`'s card, one saying it switches on an integration already on since left out. */
+const cardNow = (row: ProposalRow, { firing }: ChangePlan) =>
+  shownOf(row).map((line) => {
+    if (line.kind !== "integration" || firing.activating.has(line.id)) return line;
+    const { switches_on: _, ...rest } = line;
+    return rest;
+  });
+
+/**
+ * Whether accepting the card gives the assistant more on an integration, by the lines it stores: the
+ * integration, a tool, writing with one, an account, or an integration switched on. A card that
+ * holds a schedule does not count: its work is the schedule's.
+ */
+export function givesMoreIntegration(card: StoredCard): boolean {
+  const lines = shownOf(card);
+  return (
+    !lines.some(({ kind }) => kind === "schedule") &&
+    lines.some((line) => {
+      if (line.kind !== "integration" || !line.after) return false;
+      const { before, after } = line;
+      if (!before || line.switches_on) return true;
+      const wrote = new Map(before.tools.map(({ name, writes }) => [name, writes]));
+      const accounts = new Set(before.accounts.map(({ id }) => id));
+      return (
+        after.tools.some(({ name, writes }) => !wrote.has(name) || (writes && !wrote.get(name))) ||
+        after.accounts.some(({ id }) => !accounts.has(id))
+      );
+    })
+  );
+}
+
 const readPins = ({ scope, packageId, userId }: Assistant, executor: DbOrTx = db) =>
   pinsBindingActor(executor, scope.spaceId, packageId, userId);
 
@@ -277,12 +352,7 @@ async function judgePlan(c: Context<AppEnv>, plan: ChangePlan) {
     plan.schedules.map(async (change) => {
       if (change.action === "remove") return change;
       if (change.action === "create") {
-        const { actor, write } = await prepareScheduleCreate(
-          c,
-          firing.agent,
-          change.data,
-          firing.packageSettings,
-        );
+        const { actor, write } = await prepareScheduleCreate(c, firing.agent, change.data, firing);
         return { action: change.action, actor, write };
       }
       const { existing, data } = change;
@@ -341,6 +411,17 @@ async function applyPlan(
     });
   }
   await writeAssistant(tx, writer, assistant, plan.state, judged.write);
+  // Last: an activation locks the space's row of the package, which nothing here waits behind.
+  for (const integrationId of [...plan.firing.activating].sort()) {
+    const { wasActive } = await activatePackageWithin(tx, scope, integrationId);
+    if (wasActive) continue;
+    audits.push({
+      action: "package.activated",
+      resourceType: "package",
+      resourceId: integrationId,
+      after: { spaceId: scope.spaceId },
+    });
+  }
   return { armed, removed, audits };
 }
 
@@ -353,23 +434,33 @@ const OUTCOMES: Record<Exclude<ProposalRow["status"], "open">, string> = {
 };
 
 /**
- * What the person answered since `after` to the proposals the messages up to `lastRunId` made in a
- * conversation, for the model's next message; `null` when nothing. In the platform's words: neither
- * a card nor a reason is repeated.
+ * What the person answered after `after` and up to `until` to the proposals the messages up to
+ * `lastRunId` made in a conversation, for the model's next message; `null` when nothing. In the
+ * platform's words: neither a card nor a reason is repeated.
+ *
+ * `until` is when that message was written, and `after` when the one before it was: each answer is
+ * told by one message. An answer is dated behind the lock of its row, and the read waits for that
+ * lock: one dated before `until` is committed by the time it is read.
  */
 export async function describeProposalAnswers(
   owner: ProposalOwner,
   chatSessionId: string,
   lastRunId: string | null,
-  after: Date,
+  { after, until }: { after: Date; until: Date },
 ): Promise<string | null> {
   const answered = and(
     eq(runs.messageSessionId, chatSessionId),
-    ne(assistantProposals.status, "open"),
-    gt(assistantProposals.decidedAt, after),
+    or(isNull(assistantProposals.decidedAt), gt(assistantProposals.decidedAt, after)),
     onPath(assistantProposals.runId, pathTo(owner.orgId, lastRunId)),
   )!;
-  const rows = await proposalsOf(owner, answered).orderBy(asc(assistantProposals.decidedAt));
+  const read = await proposalsOf(owner, answered)
+    .orderBy(asc(assistantProposals.id))
+    .for("share", { of: assistantProposals });
+  const rows = read
+    .flatMap((row) =>
+      row.decidedAt && row.decidedAt <= until ? [{ ...row, decidedAt: row.decidedAt }] : [],
+    )
+    .toSorted((a, b) => a.decidedAt.getTime() - b.decidedAt.getTime());
   if (rows.length === 0) return null;
   return rows
     .map((row) => {

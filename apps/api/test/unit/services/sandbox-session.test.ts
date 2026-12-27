@@ -24,7 +24,6 @@ import {
   installTelemetryProvider,
   type TelemetryProvider,
 } from "@appstrate/core/telemetry";
-import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   deferredWorkspacePort,
   openSandboxSession,
@@ -52,31 +51,6 @@ import { withEnv } from "../../helpers/env.ts";
 const RUN_ID = "run_sandbox_session";
 const LOCAL = "@acme/shell";
 const encode = (text: string) => new TextEncoder().encode(text);
-
-function bundle(): AppstrateRunPlan["bundle"] {
-  const packages: AppstrateRunPlan["bundle"]["packages"] = new Map();
-  const add = (manifest: Record<string, unknown> & { name: string }) =>
-    packages.set(`${manifest.name}@1.0.0` as never, {
-      identity: `${manifest.name}@1.0.0` as never,
-      manifest: manifest as never,
-      files: new Map([["manifest.json", encode(JSON.stringify(manifest))]]),
-      integrity: "sha256-stub",
-    });
-  add({ name: "@acme/agent", version: "1.0.0", type: "agent" });
-  add({
-    name: LOCAL,
-    version: "1.0.0",
-    type: "integration",
-    source: { kind: "local" },
-    _meta: { "dev.appstrate/runner": { sized: true }, "dev.appstrate/workspace": {} },
-  });
-  return {
-    bundleFormatVersion: "1.0",
-    root: "@acme/agent@1.0.0" as never,
-    packages,
-    integrity: "sha256-stub",
-  };
-}
 
 const SPEC: IntegrationSpawnSpec = {
   integrationId: LOCAL,
@@ -115,12 +89,11 @@ function open(
   const opening = openSandboxSession({
     runId: RUN_ID,
     plan: {
-      bundle: bundle(),
       runToken: "run-token",
       timeout,
       resources: defaultTestAgentResources(),
-      llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
     },
+    workspace: true,
     specs: [SPEC],
     signal,
     backend: fake.backend,
@@ -1145,12 +1118,11 @@ describe("a local source beside another integration of its sandbox", () => {
     const opening = openSandboxSession({
       runId: RUN_ID,
       plan: {
-        bundle: bundle(),
         runToken: "run-token",
         timeout: 60,
         resources: defaultTestAgentResources(),
-        llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
       },
+      workspace: true,
       specs: [SPEC, SLOW],
       signal: new AbortController().signal,
       backend: fake.backend,

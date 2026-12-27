@@ -185,9 +185,9 @@ describe("credential proxy closed in the space", () => {
   for (const permission of ["credential-proxy:call-own", "credential-proxy:call"]) {
     it(`withholds the integration_tool kind and call_integration_tool under ${permission}, and get_me stops naming them`, () => {
       const ctx = ctxFor(["mcp:read", "mcp:invoke", permission]);
-      const names = (open: boolean) => toolsFor(ctx, true, open).map((t) => t.descriptor.name);
+      const names = (open: boolean) => toolsFor(ctx, "proxy", open).map((t) => t.descriptor.name);
       const kindsOf = (tool: string, argument: string, open: boolean): unknown[] => {
-        const properties = toolsFor(ctx, true, open).find((t) => t.descriptor.name === tool)!
+        const properties = toolsFor(ctx, "proxy", open).find((t) => t.descriptor.name === tool)!
           .descriptor.inputSchema.properties as Record<
           string,
           { enum?: unknown[]; items?: { enum?: unknown[] } }
@@ -201,7 +201,7 @@ describe("credential proxy closed in the space", () => {
       expect(kindsOf("describe", "kind", false)).not.toContain("integration_tool");
       expect(names(false)).not.toContain("call_integration_tool");
       const getMe = (open: boolean) =>
-        toolsFor(ctx, true, open).find((t) => t.descriptor.name === "get_me")!.descriptor
+        toolsFor(ctx, "proxy", open).find((t) => t.descriptor.name === "get_me")!.descriptor
           .description!;
       expect(getMe(true)).toContain("`integration_tool` kind");
       expect(getMe(false)).not.toContain("integration_tool");

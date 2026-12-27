@@ -744,6 +744,13 @@ describe("filters, search, counts, text", () => {
     expect(stepText(reprompt as StepItem["step"], t).label).toBe("transcript.step.reprompt");
   });
 
+  it("says that an accepted change of settings opened the turn", () => {
+    const accepted = step("1", "reprompt", "info", { text: "…", reason: "proposal_accepted" });
+    expect(stepText(accepted as StepItem["step"], t)).toEqual({
+      label: "transcript.step.reprompt.proposal_accepted",
+    });
+  });
+
   it("says a step as the run stored it", () => {
     const [, , warning, error, file] = items as StepItem[];
     expect(stepText(warning!.step, t)).toEqual({

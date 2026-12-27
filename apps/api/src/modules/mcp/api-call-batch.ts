@@ -15,7 +15,7 @@ import {
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-headers";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { normalizeMime, isRasterImageMime, isTextShapedContentType } from "@appstrate/core/mime";
+import { normalizeMime, isTextShapedContentType } from "@appstrate/core/mime";
 import { logger } from "../../lib/logger.ts";
 import { isRelayedResponse } from "../../lib/proxy-status.ts";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../../lib/credential-status-header.ts";
 import { PROXY_CONTROL_HEADERS } from "../../services/credential-proxy/control-headers.ts";
 import { isValidSessionId } from "../../services/credential-proxy/session.ts";
+import { READ_AS_FILE_DESCRIPTION, responseFile } from "../../services/response-file.ts";
 import { CREDENTIAL_PROXY_PATH } from "./catalog.ts";
 import {
   asRecord,
@@ -35,7 +36,6 @@ import {
   type Refusal,
 } from "./tool-results.ts";
 import type { Dispatch } from "./tools.ts";
-import { resultBounds, type ResultBounds } from "./result-bounds.ts";
 
 /** Where and as whom a request is dispatched. */
 export interface DispatchContext {
@@ -44,12 +44,6 @@ export interface DispatchContext {
   /** The caller's auth context, forwarded onto every dispatched request. */
   authHeaders: Headers;
   dispatch: Dispatch;
-  /**
-   * Set when the request authenticated with the bearer of a loop of this process (a chat turn, a
-   * run): its id, which its large calls are counted for. Its results are bounded by the loops'
-   * limits (`result-bounds.ts`). Absent, an external client.
-   */
-  loopCaller?: string;
 }
 
 /** What an integration tool's call comes back with, unless it refuses its arguments. */
@@ -60,9 +54,18 @@ export interface ToolCallOutcome {
 }
 
 /**
+ * Body bytes one result carries, across all its entries, counted as the bodies weigh JSON-escaped,
+ * and so the most `max_response_bytes` may ask for one. A result travels twice (text and
+ * `structuredContent`): 256 KiB of bodies keeps it under the ~1 MB practical MCP response limit.
+ */
+export const MAX_RESULT_BYTES = 256 * 1024;
+
+/** The cap on one text body: the sidecar's inline budget (~8 000 tokens). */
+const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024;
+
+/**
  * Requests per call: what one tool call may hold before it answers. Every response is kept, up to
- * the caller's `maxBodyBytes` each for an external client (12.5 MiB at most), the chat's bodies
- * sharing its result instead (`result-bounds.ts`), until the result is assembled, and at
+ * {@link MAX_RESULT_BYTES} each (12.5 MiB at most), until the result is assembled, and at
  * {@link CONCURRENCY} in flight a full batch is 17 rounds: inside an MCP client's 60 s request
  * timeout when the upstream answers within 3 s. The proxy's rate limit is the route's own and is
  * not sized here: each request is counted there, and one it refuses comes back as a
@@ -162,43 +165,36 @@ const requestSchema = z.strictObject({
     ),
 });
 
-/**
- * The arguments of a `{ns}__api_call` tool for a caller of `bounds`: what the handler parses, and
- * its `input_schema`. Only `max_response_bytes` depends on the caller.
- */
-const buildApiCallSchema = (bounds: ResultBounds) =>
-  z.strictObject({
-    requests: z
-      .array(requestSchema)
-      .min(1)
-      .max(MAX_REQUESTS)
-      .describe(`1 to ${MAX_REQUESTS} requests.`),
-    session_id: z
-      .string()
-      .refine(isValidSessionId, "must be a UUID v4")
-      .optional()
-      .describe(
-        "The `session_id` of a previous result, to keep that call's upstream cookies. Omit to " +
-          "start a session.",
-      ),
-    read_as_file: z
-      .boolean()
-      .optional()
-      .describe(
-        "Read one complete file from a single GET into this tool call. Supports PDF, images and text. " +
-          "No Appstrate file is created. Omit for ordinary API responses.",
-      ),
-    max_response_bytes: z
-      .number()
-      .int()
-      .min(1)
-      .max(bounds.maxBodyBytes)
-      .optional()
-      .describe(bounds.bodyCapDescription),
-  });
+/** The arguments of a `{ns}__api_call` tool: what the handler parses, and its `input_schema`. */
+export const apiCallSchema = z.strictObject({
+  requests: z
+    .array(requestSchema)
+    .min(1)
+    .max(MAX_REQUESTS)
+    .describe(`1 to ${MAX_REQUESTS} requests.`),
+  session_id: z
+    .string()
+    .refine(isValidSessionId, "must be a UUID v4")
+    .optional()
+    .describe(
+      "The `session_id` of a previous result, to keep that call's upstream cookies. Omit to " +
+        "start a session.",
+    ),
+  read_as_file: z.boolean().optional().describe(READ_AS_FILE_DESCRIPTION),
+  max_response_bytes: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_RESULT_BYTES)
+    .optional()
+    .describe(
+      `Cap on each text body (default ${DEFAULT_MAX_RESPONSE_BYTES}). One result carries at ` +
+        `most ${MAX_RESULT_BYTES} bytes of bodies, all entries together.`,
+    ),
+});
 
 type ApiCallRequest = z.infer<typeof requestSchema>;
-export type ApiCallArguments = z.infer<ReturnType<typeof buildApiCallSchema>>;
+export type ApiCallArguments = z.infer<typeof apiCallSchema>;
 
 /** One request ready to dispatch: every header it will carry already accepted by `Headers`. */
 interface PreparedCall {
@@ -375,27 +371,22 @@ export function jsonTextHead(
 }
 
 /**
- * The entries of a result, in request order. Text bodies draw on one budget (the caller's
- * `resultBytes`) in that order, so a batch is bounded whatever each response's cap. `sharedCap`:
- * the proxy read each body at the batch's share of that budget.
+ * The entries of a result, in request order. Text bodies draw on one budget
+ * ({@link MAX_RESULT_BYTES}) in that order, so a batch is bounded whatever each response's cap.
  */
-function projectOutcomes(
-  outcomes: readonly Outcome[],
-  resultBytes: number,
-  sharedCap: boolean,
-): {
+function projectOutcomes(outcomes: readonly Outcome[]): {
   results: Record<string, unknown>[];
   failed: number;
   /**
    * The bodies the budget cut that the body-cut note does not account for: a body the proxy did
-   * not cut, or one it cut that the budget then cut for want of room, the batch's share aside.
+   * not cut, or one it cut that the budget then cut for want of room.
    */
   budgetCuts: number;
   /** The bodies the proxy cut at the call's `max_response_bytes`. */
   bodiesCut: number;
   deadlineReached: boolean;
 } {
-  let budget = resultBytes;
+  let budget = MAX_RESULT_BYTES;
   let failed = 0;
   let budgetCuts = 0;
   let bodiesCut = 0;
@@ -442,8 +433,8 @@ function projectOutcomes(
       budget,
     );
     // A body the proxy cut that the budget cuts again only by its escapes (its bytes fit what was
-    // left), or at the batch's share, is the body-cut note's: its advice holds for it.
-    const covered = outcome.truncated && (sharedCap || bytes.byteLength <= budget);
+    // left) is the body-cut note's: its advice holds for it.
+    const covered = outcome.truncated && bytes.byteLength <= budget;
     if (head.cut && !covered) budgetCuts += 1;
     budget -= head.jsonBytes;
     const { text } = head;
@@ -461,13 +452,12 @@ function projectOutcomes(
   return { results, failed, budgetCuts, bodiesCut, deadlineReached };
 }
 
-/** Only a complete successful response can become a file. Never echo an upstream error body. */
+/** One response read as a file ({@link responseFile}). Never echo an upstream error body. */
 function projectFile(
   outcome: Extract<Outcome, { bytes: Uint8Array }>,
   sessionId: string,
-  resultBytes: number,
 ): ToolCallOutcome {
-  const { bytes, status, truncated } = outcome;
+  const { bytes, status } = outcome;
   const mimeType = normalizeMime(outcome.contentType);
   const etag = outcome.headers.etag;
   const entry = {
@@ -488,39 +478,14 @@ function projectFile(
       !!error,
     );
   const refuse = (code: string) => ({ result: report(code), shownCount: 1 });
-  if (status < 200 || status >= 300) return refuse("upstream_file_unavailable");
-  if (status === 206 || truncated || bytes.byteLength > RESOURCE_BLOB_MAX_BYTES)
-    return refuse("incomplete_file");
-  if (!bytes.byteLength) return refuse("empty_file");
-  const text = isTextShapedContentType(mimeType);
-  if (!text && mimeType !== "application/pdf" && !isRasterImageMime(mimeType))
-    return refuse("unsupported_file_type");
-
-  let decodedText: string | undefined;
-  if (text) {
-    // The declared charset decodes the body (UTF-8 when none): an unknown label, or bytes it cannot
-    // decode, are refused rather than corrupted.
-    const charset = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(outcome.contentType)?.[1] ?? "utf-8";
-    try {
-      // Any WHATWG label: the constructor throws on one it does not know, caught below.
-      const label = charset as ConstructorParameters<typeof TextDecoder>[0];
-      decodedText = new TextDecoder(label, { fatal: true }).decode(bytes);
-    } catch {
-      return refuse("unsupported_file_type");
-    }
-  }
+  const read = responseFile(outcome);
+  if ("error" in read) return refuse(read.error);
+  const { resource } = read.file;
   // JSON escaping can cost six bytes per text byte; bound the serialized MCP result too.
-  const decoded = decodedText === undefined ? undefined : jsonTextHead(decodedText, resultBytes);
-  if (decoded?.cut) return refuse("incomplete_file");
+  if ("text" in resource && jsonTextHead(resource.text, MAX_RESULT_BYTES).cut)
+    return refuse("incomplete_file");
   const result = report();
-  result.content.push({
-    type: "resource",
-    resource: {
-      uri: `urn:uuid:${crypto.randomUUID()}`,
-      mimeType,
-      ...(decoded ? { text: decoded.text } : { blob: Buffer.from(bytes).toString("base64") }),
-    },
-  });
+  result.content.push(read.file);
   return { result, shownCount: 1 };
 }
 
@@ -557,24 +522,7 @@ export const API_CALL_USAGE =
   "with `read_as_file: true`. A complete supported response is embedded once as a resource; " +
   "the result includes a strong ETag when available for a later conditional GET using If-Match.";
 
-/** An `api_call` tool's arguments for a caller of `bounds`: parsed, and as JSON Schema. */
-interface ApiCallSchemas {
-  schema: z.ZodType<ApiCallArguments>;
-  inputSchema: Record<string, unknown>;
-}
-
-const apiCallSchemas = new WeakMap<ResultBounds, ApiCallSchemas>();
-
-/** The `api_call` schemas of a caller of `bounds`, built once per kind of caller. */
-export function apiCallSchemasFor(bounds: ResultBounds): ApiCallSchemas {
-  let built = apiCallSchemas.get(bounds);
-  if (!built) {
-    const schema = buildApiCallSchema(bounds);
-    built = { schema, inputSchema: z.toJSONSchema(schema, { target: "draft-7" }) };
-    apiCallSchemas.set(bounds, built);
-  }
-  return built;
-}
+export const API_CALL_INPUT_SCHEMA = z.toJSONSchema(apiCallSchema, { target: "draft-7" });
 
 /**
  * Sends the requests of a `{ns}__api_call` through the proxy. The proxy chooses among every
@@ -606,12 +554,10 @@ export async function executeApiCall(
       arguments: ["arguments.requests"],
     };
   }
-  const bounds = resultBounds(ctx);
-  // One file is read whole up to what a resource carries; text bodies under the caller's cap.
-  const { cap: maxResponseBytes, shared: sharedCap } =
-    args.read_as_file && args.max_response_bytes === undefined
-      ? { cap: RESOURCE_BLOB_MAX_BYTES, shared: false }
-      : bounds.bodyCap(requests.length, args.max_response_bytes);
+  // One file is read whole up to what a resource carries.
+  const maxResponseBytes =
+    args.max_response_bytes ??
+    (args.read_as_file ? RESOURCE_BLOB_MAX_BYTES : DEFAULT_MAX_RESPONSE_BYTES);
   const shared = { integrationId: tool.integration_package_id, sessionId, maxResponseBytes };
   const connectionIds = tool.connection_ids;
 
@@ -653,98 +599,82 @@ export async function executeApiCall(
   }
 
   const signal: AbortSignal | undefined = extra.signal;
-  // Every body this call may hold is admitted before the first request is sent.
-  return bounds.admit(maxResponseBytes * calls.length, signal, async () => {
-    const deadline = AbortSignal.timeout(deadlineMs);
-    const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    const outcomes = await mapWithConcurrency(calls, CONCURRENCY, async (prepared) => {
-      // The caller's abort sends nothing more and fails the call; the deadline only stops sending.
-      signal?.throwIfAborted();
-      if (deadline.aborted) return { deadline: { sent: false } } satisfies Outcome;
-      // One request failing below the proxy's own error handling must not lose the others.
-      return dispatchCall(ctx, prepared, bounded).catch((err: unknown): Outcome => {
-        if (signal?.aborted) throw err;
-        if (deadline.aborted) return { deadline: { sent: true } };
-        logger.error("mcp: call_integration_tool dispatch failed", {
-          error: err instanceof Error ? err.name : typeof err,
-        });
-        return {
-          error: { status: 500, code: "internal_error", detail: "The proxy did not answer." },
-        };
+  const deadline = AbortSignal.timeout(deadlineMs);
+  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const outcomes = await mapWithConcurrency(calls, CONCURRENCY, async (prepared) => {
+    // The caller's abort sends nothing more and fails the call; the deadline only stops sending.
+    signal?.throwIfAborted();
+    if (deadline.aborted) return { deadline: { sent: false } } satisfies Outcome;
+    // One request failing below the proxy's own error handling must not lose the others.
+    return dispatchCall(ctx, prepared, bounded).catch((err: unknown): Outcome => {
+      if (signal?.aborted) throw err;
+      if (deadline.aborted) return { deadline: { sent: true } };
+      logger.error("mcp: call_integration_tool dispatch failed", {
+        error: err instanceof Error ? err.name : typeof err,
       });
+      return {
+        error: { status: 500, code: "internal_error", detail: "The proxy did not answer." },
+      };
     });
-    const first = outcomes[0];
-    if (args.read_as_file && first && "bytes" in first) {
-      return projectFile(first, sessionId, bounds.resultBytes);
-    }
-    const { results, failed, budgetCuts, bodiesCut, deadlineReached } = projectOutcomes(
-      outcomes,
-      bounds.resultBytes,
-      sharedCap,
-    );
-    // What was cut, in one sentence each: also under `_meta`, where a reader of a result kept out
-    // of the model's context (the chat's link) still finds it.
-    const cuts = [
-      ...(budgetCuts > 0 ? [budgetCutNote(outcomes.length, bounds.resultBytes)] : []),
-      ...(bodiesCut > 0 ? [bodyCutNote(bodiesCut, maxResponseBytes, sharedCap, bounds)] : []),
-    ];
-    const notes = [
-      ...cuts,
-      ...(deadlineReached
-        ? [
-            `The batch reached its ${deadlineMs / 1000} s deadline: the entries answered are ` +
-              "kept, `not_sent` ones were never sent, `no_answer_before_deadline` ones may have run.",
-          ]
-        : []),
-    ];
-    const result = jsonResult(
-      {
-        session_id: sessionId,
-        results,
-        ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
-      },
-      // An error only when no request got a successful answer.
-      failed === results.length,
-    );
-    if (cuts.length > 0) result._meta = { [RESULT_NOTE_META_KEY]: cuts.join(" ") };
-    return { result, shownCount: results.length };
   });
+  const first = outcomes[0];
+  if (args.read_as_file && first && "bytes" in first) {
+    return projectFile(first, sessionId);
+  }
+  const { results, failed, budgetCuts, bodiesCut, deadlineReached } = projectOutcomes(outcomes);
+  // What was cut, in one sentence each: also under `_meta`, where a reader of a result kept out
+  // of the model's context still finds it.
+  const cuts = [
+    ...(budgetCuts > 0 ? [budgetCutNote(outcomes.length)] : []),
+    ...(bodiesCut > 0 ? [bodyCutNote(bodiesCut, maxResponseBytes)] : []),
+  ];
+  const notes = [
+    ...cuts,
+    ...(deadlineReached
+      ? [
+          `The batch reached its ${deadlineMs / 1000} s deadline: the entries answered are ` +
+            "kept, `not_sent` ones were never sent, `no_answer_before_deadline` ones may have run.",
+        ]
+      : []),
+  ];
+  const result = jsonResult(
+    {
+      session_id: sessionId,
+      results,
+      ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+    },
+    // An error only when no request got a successful answer.
+    failed === results.length,
+  );
+  if (cuts.length > 0) result._meta = { [RESULT_NOTE_META_KEY]: cuts.join(" ") };
+  return { result, shownCount: results.length };
 }
 
 /**
- * The note on bodies the result's `resultBytes` budget cut: the one body of a single request, or
- * the later bodies of a batch, whose requests were all sent.
+ * The note on bodies the result's {@link MAX_RESULT_BYTES} budget cut: the one body of a single
+ * request, or the later bodies of a batch, whose requests were all sent.
  */
-function budgetCutNote(requests: number, resultBytes: number): string {
+function budgetCutNote(requests: number): string {
   if (requests === 1) {
     return (
-      `The body was cut at the result's ${resultBytes}-byte budget (\`truncated: true\`): ` +
+      `The body was cut at the result's ${MAX_RESULT_BYTES}-byte budget (\`truncated: true\`): ` +
       "narrow the request (filters, pagination, a smaller range)."
     );
   }
   return (
-    `The result's ${resultBytes}-byte body budget ran out, so later bodies are cut; every ` +
+    `The result's ${MAX_RESULT_BYTES}-byte body budget ran out, so later bodies are cut; every ` +
     "request answered was sent, so repeat only the reads, in a smaller batch."
   );
 }
 
-/**
- * The note on `count` bodies the proxy cut at `cap`: the batch's share of its result, which a read
- * repeated alone escapes, or the cap one body is read under, which only a narrower request does.
- */
-function bodyCutNote(count: number, cap: number, shared: boolean, bounds: ResultBounds): string {
-  const cut = `${count === 1 ? "A body was" : `${count} bodies were`} cut at ${cap} bytes`;
-  if (shared) {
-    return (
-      `${cut}, this batch's share of its ${bounds.resultBytes}-byte result: repeat a cut read ` +
-      "alone to receive more of it."
-    );
-  }
+/** The note on `count` bodies the proxy cut at `cap`. */
+function bodyCutNote(count: number, cap: number): string {
   return (
-    `${cut} (\`truncated: true\`): narrow the request (filters, pagination, a smaller range) ` +
+    `${count === 1 ? "A body was" : `${count} bodies were`} cut at ${cap} bytes ` +
+    "(`truncated: true`): narrow the request (filters, pagination, a smaller range) " +
     "rather than repeating it" +
-    (cap < bounds.maxBodyBytes
-      ? `, or raise \`max_response_bytes\` (at most ${bounds.maxBodyBytes}).`
+    (cap < MAX_RESULT_BYTES
+      ? `, or raise \`max_response_bytes\` (at most ${MAX_RESULT_BYTES}).`
       : ".")
   );
 }

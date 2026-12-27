@@ -270,7 +270,9 @@ export interface SandboxSession {
 
 export interface OpenSandboxSessionInput {
   runId: string;
-  plan: Pick<AppstrateRunPlan, "bundle" | "runToken" | "timeout" | "resources" | "llmConfig">;
+  plan: Pick<AppstrateRunPlan, "runToken" | "timeout" | "resources">;
+  /** One of `specs` works in a workspace of the run's (`providesWorkspace`). */
+  workspace: boolean;
   /**
    * The run's local specs, under the namespaces the platform allocated (`mcpNamespaceSlot`): the
    * sidecar takes them as given (`namespaces: "given"`).
@@ -305,6 +307,16 @@ export interface SandboxHealthWatch {
   /** Delay of the check that confirms evidence; never past `intervalMs`. */
   recheckMs: number;
   silenceLimitMs: number;
+}
+
+/**
+ * Grace added to `plan.timeout` before the platform's safety net aborts a loop that did not end
+ * by itself (the runner enforces `plan.timeout` from the moment its loop starts, boot excluded).
+ * Derived from `RUN_BOOT_DEADLINE_SECONDS`: that is the platform's answer to "how long may
+ * provisioning take", a sandbox's start included.
+ */
+export function platformTimeoutBootGraceMs(): number {
+  return getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
 }
 
 /**
@@ -421,11 +433,10 @@ export async function stopSandboxBounded(backend: SandboxBackend, id: string): P
  * did not start the sandbox, `workload` when its sidecar never answered.
  */
 export async function openSandboxSession(input: OpenSandboxSessionInput): Promise<SandboxSession> {
-  const { runId, backend } = input;
+  const { runId, backend, workspace } = input;
   input.signal.throwIfAborted();
   const spawnStart = Date.now();
   const token = mintSidecarAuthToken();
-  const workspace = specsProvideWorkspace(input.plan.bundle, input.specs);
   let controlUrl: string;
   try {
     const handle = await backend.startSandbox({

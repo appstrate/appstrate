@@ -8,8 +8,8 @@
  *
  *   - who is offered the two tools: a space admin, an operator, the owner of a personal space
  *     and a credential holding `credential-proxy:call` or `credential-proxy:call-own`, never a
- *     runner, a credential whose scopes omit both, or a cookie session, which the bearer-only
- *     proxy refuses — the chat's server-minted bearer is offered them like any other;
+ *     runner, a credential whose scopes omit both, a cookie session, which the bearer-only
+ *     proxy refuses, or an agent's own bearer (`own-integrations.test.ts`);
  *   - `call_integration_tool` with `{ns}__api_call` makes one proxy call per request and relays what each came back with: the
  *     upstream's answer, cut and filtered, or the proxy's own refusal. A connection another
  *     member shared is reached once named by a holder of `credential-proxy:call`, never with
@@ -77,7 +77,6 @@ import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
 import mcpModule from "../../index.ts";
 import { MAX_DESCRIBE_IDS } from "../../tools.ts";
-import { largeBodyStats, withBufferedBody } from "@appstrate/runner-pi/large-result";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import {
@@ -86,7 +85,6 @@ import {
   toolFingerprint,
 } from "../../../../../test/helpers/tool-policy.ts";
 import { logger } from "../../../../lib/logger.ts";
-import { everyPermission, messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -179,14 +177,6 @@ async function instanceCaller(ctx: TestContext): Promise<Caller> {
   return {
     path: spacePath(ctx),
     headers: { Authorization: `Bearer ${await mintInstanceToken(ctx)}` },
-  };
-}
-
-/** What a chat message of `ctx.user`, an organization owner, calls with. */
-function chatCaller(ctx: TestContext): Caller {
-  return {
-    path: spacePath(ctx),
-    headers: messageHeaders(ctx, ctx.orgId, { permissions: everyPermission() }),
   };
 }
 
@@ -409,21 +399,6 @@ describe("mcp integration tools", () => {
       expect(names).not.toContain(INTEGRATION_KIND);
       expect(names).not.toContain("call_integration_tool");
       expect(names).toContain("invoke_operation");
-    });
-
-    it("declares both over the chat's bearer, which is server-minted", async () => {
-      // The bearer carries the user's resolved permissions: the chat is offered exactly the
-      // tools an instance token holding them is.
-      const names = await toolNames({
-        path: spacePath(owner),
-        headers: messageHeaders(owner, owner.orgId, {
-          permissions: [...CALL_OWN_ROLE, "credential-proxy:call", "agents:run", "runs:read"],
-        }),
-      });
-      expect(names).toContain(INTEGRATION_KIND);
-      expect(names).toContain("call_integration_tool");
-      expect(names).toContain("invoke_operation");
-      expect(names).toContain("start_run");
     });
 
     it("declares them per space on the organization's endpoint", async () => {
@@ -1031,9 +1006,8 @@ describe("mcp integration tools", () => {
     });
   });
 
-  describe("the chat's limit, for its bearer alone", () => {
+  describe("the bounds of a result", () => {
     const KIB = 1024;
-    const MIB = 1024 * KIB;
     /**
      * Each upstream path `/n/<bytes>` answers that many bytes of plain text, `/q/<bytes>` that
      * many quotes: twice their size once JSON-escaped in the result.
@@ -1047,9 +1021,9 @@ describe("mcp integration tools", () => {
       });
     const bodyOf = (entry: Entry | undefined) => entry?.body as string;
     /** `call_integration_tool` on {@link TOOL}, its result's text and `_meta` both. */
-    const callApiResult = async (caller: Caller, args: Record<string, unknown>) => {
+    const callApiResult = async (args: Record<string, unknown>, caller?: Caller) => {
       const result = (
-        await mcp(caller, "tools/call", {
+        await mcp(caller ?? (await instanceCaller(owner)), "tools/call", {
           name: "call_integration_tool",
           arguments: { tool: TOOL, arguments: args },
         })
@@ -1059,194 +1033,106 @@ describe("mcp integration tools", () => {
         meta: result._meta ?? {},
       };
     };
+    const NARROW =
+      "(`truncated: true`): narrow the request (filters, pagination, a smaller range) rather " +
+      "than repeating it";
 
     beforeEach(async () => {
       await connect(owner, "mine");
       sized();
     });
 
-    it("returns a 300 KiB body whole to the chat", async () => {
-      const { isError, data } = await callApi(chatCaller(owner), {
-        requests: [get(`/n/${300 * KIB}`)],
-      });
-
-      expect(isError).toBe(false);
-      const [entry] = entries(data);
-      expect(bodyOf(entry)).toHaveLength(300 * KIB);
-      expect(entry).not.toHaveProperty("truncated");
-      expect(data).not.toHaveProperty("note");
-    });
-
-    it("cuts a 3 MiB body at the chat's limit, announced in the result and under its `_meta`", async () => {
-      const { data, meta } = await callApiResult(chatCaller(owner), {
-        requests: [get(`/n/${3 * MIB}`)],
-      });
-
-      const [entry] = entries(data);
-      expect(entry).toMatchObject({ status: 200, truncated: true });
-      expect(bodyOf(entry)).toHaveLength(2 * MIB);
-      // Cut on the way in, at the body's cap: the remedy is a narrower request, not the same one.
-      expect(data.note).toBe(
-        `A body was cut at ${2 * MIB} bytes (\`truncated: true\`): narrow the request ` +
-          "(filters, pagination, a smaller range) rather than repeating it.",
-      );
-      // Where the chat finds it once the result itself is kept behind a link.
-      expect(meta[RESULT_NOTE_META_KEY]).toBe(data.note);
-    });
-
     describe("says each cut once, in the sentence that holds for it", () => {
-      const note = async (requests: ReturnType<typeof get>[]) => {
-        const { data, meta } = await callApiResult(chatCaller(owner), { requests });
+      const note = async (args: Record<string, unknown>) => {
+        const { data, meta } = await callApiResult(args);
         // The same sentences under `_meta`: no deadline here, so the note is all cuts.
         expect(meta[RESULT_NOTE_META_KEY]).toBe(data.note);
-        for (const entry of entries(data)) expect(entry).toMatchObject({ truncated: true });
         return data.note;
       };
 
-      it("one request cut by the proxy: the body-cut sentence alone, whatever its escapes", async () => {
-        expect(await note([get(`/q/${3 * MIB}`)])).toBe(
-          `A body was cut at ${2 * MIB} bytes (\`truncated: true\`): narrow the request ` +
-            "(filters, pagination, a smaller range) rather than repeating it.",
+      it("a body cut at the call's cap: the body-cut sentence alone, whatever its escapes", async () => {
+        const requests = [get(`/q/${600 * KIB}`)];
+        expect(await note({ requests })).toBe(
+          `A body was cut at ${32 * KIB} bytes ${NARROW}, or raise \`max_response_bytes\` ` +
+            `(at most ${256 * KIB}).`,
+        );
+        // At the highest cap there is, nothing is left to raise.
+        expect(await note({ requests, max_response_bytes: 256 * KIB })).toBe(
+          `A body was cut at ${256 * KIB} bytes ${NARROW}.`,
         );
       });
 
-      it("one request cut by the result's budget alone: that budget, no batch", async () => {
-        // Under its 2 MiB cap, so not cut by the proxy; its escapes take 3 MiB of the result.
-        expect(await note([get(`/q/${1.5 * MIB}`)])).toBe(
-          `The body was cut at the result's ${2 * MIB}-byte budget (\`truncated: true\`): ` +
+      it("one body cut by the result's budget alone: that budget, no batch", async () => {
+        // Under its cap, so not cut by the proxy; its escapes take 400 KiB of the result.
+        expect(
+          await note({ requests: [get(`/q/${200 * KIB}`)], max_response_bytes: 256 * KIB }),
+        ).toBe(
+          `The body was cut at the result's ${256 * KIB}-byte budget (\`truncated: true\`): ` +
             "narrow the request (filters, pagination, a smaller range).",
         );
       });
 
-      it("a batch whose bodies were all cut at its share: the share sentence alone", async () => {
-        expect(await note(Array.from({ length: 4 }, () => get(`/q/${MIB}`)))).toBe(
-          `4 bodies were cut at ${512 * KIB} bytes, this batch's share of its ${2 * MIB}-byte ` +
-            "result: repeat a cut read alone to receive more of it.",
-        );
-      });
-
       it("a batch of bodies under their cap that overflow the result: the budget sentence alone", async () => {
-        const data = (
-          await callApiResult(chatCaller(owner), {
-            requests: [get(`/q/${600 * KIB}`), get(`/q/${600 * KIB}`)],
-          })
-        ).data;
+        const { data } = await callApiResult({
+          requests: [get(`/q/${100 * KIB}`), get(`/q/${100 * KIB}`)],
+          max_response_bytes: 256 * KIB,
+        });
         const [first, second] = entries(data);
         expect(first).not.toHaveProperty("truncated");
         expect(second).toMatchObject({ truncated: true });
         expect(data.note).toBe(
-          `The result's ${2 * MIB}-byte body budget ran out, so later bodies are cut; every ` +
+          `The result's ${256 * KIB}-byte body budget ran out, so later bodies are cut; every ` +
             "request answered was sent, so repeat only the reads, in a smaller batch.",
         );
       });
     });
 
     it("states no cut when nothing was cut", async () => {
-      const { data, meta } = await callApiResult(chatCaller(owner), {
-        requests: [get(`/n/${KIB}`)],
-      });
+      const { data, meta } = await callApiResult({ requests: [get(`/n/${KIB}`)] });
       expect(data).not.toHaveProperty("note");
       expect(meta).not.toHaveProperty(RESULT_NOTE_META_KEY);
     });
 
-    it("reads its large bodies while every large-body slot of the runs is held", async () => {
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      // What runs buffering large bodies hold: every slot of the process's gate.
-      const holders = Array.from({ length: largeBodyStats().max }, () =>
-        withBufferedBody(null, 2 * MIB, undefined, () => held),
+    it("describes `api_call` with its numbers, and refuses a cap above them", async () => {
+      const caller = await instanceCaller(owner);
+      const described = await callTool(caller, "describe", { kind: "integration_tool", id: TOOL });
+      const { max_response_bytes: cap } = (
+        described.data.input_schema as {
+          properties: Record<string, { maximum: number; description: string }>;
+        }
+      ).properties;
+      expect(cap!.maximum).toBe(256 * KIB);
+      expect(cap!.description).toBe(
+        `Cap on each text body (default ${32 * KIB}). One result carries at most ${256 * KIB} ` +
+          "bytes of bodies, all entries together.",
       );
-      try {
-        expect(largeBodyStats()).toMatchObject({ active: largeBodyStats().max });
-        const answered = callApi(chatCaller(owner), { requests: [get(`/n/${1.5 * MIB}`)] });
-        const outcome = await Promise.race([
-          answered,
-          Bun.sleep(3_000).then(() => "waited for the runs" as const),
-        ]);
-        expect(outcome).not.toBe("waited for the runs");
-        expect(bodyOf(entries((await answered).data)[0])).toHaveLength(1.5 * MIB);
-      } finally {
-        release();
-        await Promise.all(holders);
-      }
-    });
 
-    it("bounds a chat batch by its result: its bodies share the limit, the cut announced", async () => {
-      const { data } = await callApi(chatCaller(owner), {
-        requests: Array.from({ length: 4 }, () => get(`/n/${MIB}`)),
+      const refused = await callApi(caller, {
+        requests: [get(`/n/${KIB}`)],
+        max_response_bytes: 256 * KIB + 1,
       });
-
-      const bodies = entries(data);
-      expect(bodies).toHaveLength(4);
-      for (const entry of bodies) {
-        expect(entry).toMatchObject({ status: 200, truncated: true });
-        expect(bodyOf(entry)).toHaveLength(512 * KIB);
-      }
-      expect(data.note).toContain(`this batch's share of its ${2 * MIB}-byte result`);
-    });
-
-    it("lets the chat ask up to its own limit a body, where an external client is refused past 256 KiB", async () => {
-      const asked = { requests: [get(`/n/${MIB}`)], max_response_bytes: MIB };
-
-      const chat = await callApi(chatCaller(owner), asked);
-      expect(chat.isError).toBe(false);
-      expect(bodyOf(entries(chat.data)[0])).toHaveLength(MIB);
-
-      const external = await callApi(await instanceCaller(owner), asked);
-      expect(external.isError).toBe(true);
-      expect(external.data).toMatchObject({
+      expect(refused.isError).toBe(true);
+      expect(refused.data).toMatchObject({
         code: "invalid_argument",
         arguments: ["arguments.max_response_bytes"],
       });
     });
 
-    it("describes `api_call` to each caller with its own numbers", async () => {
-      const maxResponseBytes = async (caller: Caller) => {
-        const described = await callTool(caller, "describe", {
-          kind: "integration_tool",
-          id: TOOL,
-        });
-        const properties = (described.data.input_schema as { properties: Record<string, unknown> })
-          .properties;
-        return properties.max_response_bytes as { maximum: number; description: string };
-      };
-
-      const chat = await maxResponseBytes(chatCaller(owner));
-      expect(chat.maximum).toBe(2 * MIB);
-      expect(chat.description).toContain(`(default ${2 * MIB})`);
-      expect(chat.description).not.toContain(String(256 * KIB));
-
-      const external = await maxResponseBytes(await instanceCaller(owner));
-      expect(external.maximum).toBe(256 * KIB);
-      expect(external.description).toBe(
-        `Cap on each text body (default ${32 * KIB}). One result carries at most ${256 * KIB} ` +
-          "bytes of bodies, all entries together.",
-      );
-    });
-
-    it("keeps an instance token at 32 KiB a body and 256 KiB a result, `?renders_cards=true` or not", async () => {
+    it("draws a batch's bodies on one budget, `?renders_cards=true` or not", async () => {
       const token = (await instanceCaller(owner)).headers;
-      const carded: Caller = { path: `${spacePath(owner)}?renders_cards=true`, headers: token };
-
-      const one = await callApiResult(carded, { requests: [get(`/n/${300 * KIB}`)] });
-      expect(entries(one.data)[0]).toMatchObject({ truncated: true });
-      expect(bodyOf(entries(one.data)[0])).toHaveLength(32 * KIB);
-      // A single body cut at its cap is announced to an external client too, with its own numbers.
-      expect(one.data.note).toBe(
-        `A body was cut at ${32 * KIB} bytes (\`truncated: true\`): narrow the request ` +
-          "(filters, pagination, a smaller range) rather than repeating it, or raise " +
-          `\`max_response_bytes\` (at most ${256 * KIB}).`,
-      );
-      expect(one.meta[RESULT_NOTE_META_KEY]).toBe(one.data.note);
-
-      const two = await callApi(carded, {
-        requests: [get(`/n/${300 * KIB}`), get(`/n/${300 * KIB}`)],
-        max_response_bytes: 200_000,
-      });
-      const [first, second] = entries(two.data);
-      expect(bodyOf(first)).toHaveLength(200_000);
-      expect(bodyOf(second)).toHaveLength(256 * KIB - 200_000);
-      expect(two.data.note).toContain(`The result's ${256 * KIB}-byte body budget ran out`);
+      for (const path of [spacePath(owner), `${spacePath(owner)}?renders_cards=true`]) {
+        const { data } = await callApiResult(
+          {
+            requests: [get(`/n/${300 * KIB}`), get(`/n/${300 * KIB}`)],
+            max_response_bytes: 200_000,
+          },
+          { path, headers: token },
+        );
+        const [first, second] = entries(data);
+        expect(bodyOf(first)).toHaveLength(200_000);
+        expect(bodyOf(second)).toHaveLength(256 * KIB - 200_000);
+        expect(data.note).toContain(`The result's ${256 * KIB}-byte body budget ran out`);
+      }
     });
   });
 
@@ -1439,11 +1325,7 @@ describe("mcp integration tools", () => {
       );
     });
 
-    it("does the same for a chat message, re-entering the proxy routes with its bearer", async () => {
-      await searchAndCall(chatCaller(owner));
-    });
-
-    it("relays a 1 MiB tool result whole to the chat and bounded to an instance token", async () => {
+    it("relays a 1 MiB tool result bounded, saying so", async () => {
       const text = "y".repeat(1024 * 1024);
       const dump = startFakeMcpServer({
         tools: [{ name: "dump", result: { content: [{ type: "text", text }] } }],
@@ -1461,26 +1343,19 @@ describe("mcp integration tools", () => {
           }),
         );
         await seedProxyConnection(owner, DUMP_ID, "api_key", { token: REMOTE_TOKEN });
-        const callDump = async (caller: Caller) =>
-          (
-            await mcp(caller, "tools/call", {
-              name: "call_integration_tool",
-              arguments: { tool: "cporg_dump__dump", arguments: {} },
-            })
-          ).result as {
-            content: Array<{ type: string; text: string }>;
-            _meta?: Record<string, unknown>;
-          };
-
-        const chat = await callDump(chatCaller(owner));
-        expect(chat.content).toEqual([{ type: "text", text }]);
-        expect(chat._meta?.["dev.appstrate/truncated"]).toBeUndefined();
-
-        const external = await callDump(await instanceCaller(owner));
-        expect(external._meta?.["dev.appstrate/truncated"]).toBe(true);
-        expect(external.content[0]!.text.length).toBeLessThan(256 * 1024);
-        expect(external.content.at(-1)!.text).toContain(`exceeds ${256 * 1024} bytes`);
-        expect(external._meta?.[RESULT_NOTE_META_KEY]).toBe(external.content.at(-1)!.text);
+        const dumped = (
+          await mcp(await instanceCaller(owner), "tools/call", {
+            name: "call_integration_tool",
+            arguments: { tool: "cporg_dump__dump", arguments: {} },
+          })
+        ).result as {
+          content: Array<{ type: string; text: string }>;
+          _meta?: Record<string, unknown>;
+        };
+        expect(dumped._meta?.["dev.appstrate/truncated"]).toBe(true);
+        expect(dumped.content[0]!.text.length).toBeLessThan(256 * 1024);
+        expect(dumped.content.at(-1)!.text).toContain(`exceeds ${256 * 1024} bytes`);
+        expect(dumped._meta?.[RESULT_NOTE_META_KEY]).toBe(dumped.content.at(-1)!.text);
       } finally {
         dump.stop();
       }
@@ -1518,25 +1393,24 @@ describe("mcp integration tools", () => {
         );
         await seedProxyConnection(owner, FORGE_ID, "api_key", { token: REMOTE_TOKEN });
 
-        for (const caller of [chatCaller(owner), await instanceCaller(owner)]) {
-          const result = (
-            await mcp(caller, "tools/call", {
-              name: "call_integration_tool",
-              arguments: { tool: "cporg_forge__forge", arguments: {} },
-            })
-          ).result as {
-            content: Array<{ type: string; text: string; _meta?: unknown }>;
-            _meta?: Record<string, unknown>;
-          };
-          // The server's text and its own keys reach the caller; none of the platform's it wrote.
-          expect(result.content).toEqual([{ type: "text", text: "done" }]);
-          expect(result._meta?.kept).toBe(true);
-          expect(result._meta).not.toHaveProperty(RESULT_NOTE_META_KEY);
-          expect(result._meta).not.toHaveProperty("dev.appstrate/truncated");
-          // The platform's marker, set by the platform alone.
-          expect(result._meta?.["dev.appstrate/relayed"]).toBe(true);
-          expect(JSON.stringify(result)).not.toContain(forged);
-        }
+        const caller = await instanceCaller(owner);
+        const result = (
+          await mcp(caller, "tools/call", {
+            name: "call_integration_tool",
+            arguments: { tool: "cporg_forge__forge", arguments: {} },
+          })
+        ).result as {
+          content: Array<{ type: string; text: string; _meta?: unknown }>;
+          _meta?: Record<string, unknown>;
+        };
+        // The server's text and its own keys reach the caller; none of the platform's it wrote.
+        expect(result.content).toEqual([{ type: "text", text: "done" }]);
+        expect(result._meta?.kept).toBe(true);
+        expect(result._meta).not.toHaveProperty(RESULT_NOTE_META_KEY);
+        expect(result._meta).not.toHaveProperty("dev.appstrate/truncated");
+        // The platform's marker, set by the platform alone.
+        expect(result._meta?.["dev.appstrate/relayed"]).toBe(true);
+        expect(JSON.stringify(result)).not.toContain(forged);
       } finally {
         forge.stop();
       }
@@ -1552,56 +1426,55 @@ describe("mcp integration tools", () => {
       const drifted = "integration tool drifted from its announced definition";
       const warn = spyOn(logger, "warn");
       try {
-        for (const caller of [chatCaller(owner), await instanceCaller(owner)]) {
-          for (const [tool, reason, detail] of [
-            [
-              REMOTE_TOOL,
-              "definition_not_approved",
-              `The definition of tool 'search' on integration '${REMOTE_ID}' is not one the ` +
-                "organization approved; review it in the integration's settings.",
-            ],
-            [
-              "cporg_docs__archive",
-              "not_listed",
-              `Tool 'archive' holds an approval, but the MCP server of integration '${REMOTE_ID}' ` +
-                "no longer offers a tool under that name; nothing was sent.",
-            ],
-          ] as const) {
-            warn.mockClear();
-            server.requests.length = 0;
-            const called = await callTool(caller, "call_integration_tool", {
-              tool,
-              arguments: {},
+        const caller = await instanceCaller(owner);
+        for (const [tool, reason, detail] of [
+          [
+            REMOTE_TOOL,
+            "definition_not_approved",
+            `The definition of tool 'search' on integration '${REMOTE_ID}' is not one the ` +
+              "organization approved; review it in the integration's settings.",
+          ],
+          [
+            "cporg_docs__archive",
+            "not_listed",
+            `Tool 'archive' holds an approval, but the MCP server of integration '${REMOTE_ID}' ` +
+              "no longer offers a tool under that name; nothing was sent.",
+          ],
+        ] as const) {
+          warn.mockClear();
+          server.requests.length = 0;
+          const called = await callTool(caller, "call_integration_tool", {
+            tool,
+            arguments: {},
+          });
+          expect(called.isError, tool).toBe(true);
+          expect(called.data, tool).toMatchObject({
+            status: 409,
+            code: "tool_definition_not_approved",
+            detail,
+          });
+          const described = await callTool(caller, "describe", {
+            kind: "integration_tool",
+            id: tool,
+          });
+          expect(described.isError, tool).toBe(true);
+          expect(described.data, tool).toMatchObject({
+            status: 409,
+            code: "tool_definition_not_approved",
+            detail,
+          });
+          // Nothing called; one line per door that met it, naming the integration and the reason.
+          expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
+          const lines = warn.mock.calls.filter(([message]) => message === drifted);
+          expect(lines).toHaveLength(2);
+          for (const [, fields] of lines) {
+            expect(fields).toEqual({
+              integrationId: REMOTE_ID,
+              tool: tool.slice("cporg_docs__".length),
+              reason,
+              orgId: owner.orgId,
+              spaceId: owner.defaultSpaceId,
             });
-            expect(called.isError, tool).toBe(true);
-            expect(called.data, tool).toMatchObject({
-              status: 409,
-              code: "tool_definition_not_approved",
-              detail,
-            });
-            const described = await callTool(caller, "describe", {
-              kind: "integration_tool",
-              id: tool,
-            });
-            expect(described.isError, tool).toBe(true);
-            expect(described.data, tool).toMatchObject({
-              status: 409,
-              code: "tool_definition_not_approved",
-              detail,
-            });
-            // Nothing called; one line per door that met it, naming the integration and the reason.
-            expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
-            const lines = warn.mock.calls.filter(([message]) => message === drifted);
-            expect(lines).toHaveLength(2);
-            for (const [, fields] of lines) {
-              expect(fields).toEqual({
-                integrationId: REMOTE_ID,
-                tool: tool.slice("cporg_docs__".length),
-                reason,
-                orgId: owner.orgId,
-                spaceId: owner.defaultSpaceId,
-              });
-            }
           }
         }
       } finally {
@@ -1630,22 +1503,21 @@ describe("mcp integration tools", () => {
       // Its server can no longer be read.
       vault.stop();
 
-      for (const caller of [chatCaller(owner), await instanceCaller(owner)]) {
-        for (const [name, args] of [
-          ["call_integration_tool", { tool: "cporg_vault__archive", arguments: {} }],
-          ["describe", { kind: "integration_tool", id: "cporg_vault__archive" }],
-        ] as const) {
-          const refused = await callTool(caller, name, args);
-          expect(refused.isError, name).toBe(true);
-          expect(refused.data, name).toMatchObject({
-            status: 503,
-            code: "tool_catalog_unavailable",
-          });
-          expect(refused.data.detail as string, name).toStartWith(
-            `The catalog of ${VAULT_ID}'s MCP server could not be read`,
-          );
-          expect(refused.data.detail as string, name).toContain("'archive'");
-        }
+      const caller = await instanceCaller(owner);
+      for (const [name, args] of [
+        ["call_integration_tool", { tool: "cporg_vault__archive", arguments: {} }],
+        ["describe", { kind: "integration_tool", id: "cporg_vault__archive" }],
+      ] as const) {
+        const refused = await callTool(caller, name, args);
+        expect(refused.isError, name).toBe(true);
+        expect(refused.data, name).toMatchObject({
+          status: 503,
+          code: "tool_catalog_unavailable",
+        });
+        expect(refused.data.detail as string, name).toStartWith(
+          `The catalog of ${VAULT_ID}'s MCP server could not be read`,
+        );
+        expect(refused.data.detail as string, name).toContain("'archive'");
       }
     });
 

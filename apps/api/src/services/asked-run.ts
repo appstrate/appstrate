@@ -27,6 +27,7 @@ import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
 import { listReachableConnections } from "./integration-connections.ts";
 import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
 import { questionOf } from "./run-question.ts";
+import type { RunTreeScope } from "./run-tree.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
 
@@ -68,11 +69,14 @@ export function continuedManifest({
   return Object.keys(meta).length > 0 ? { ...manifest, _meta: meta } : manifest;
 }
 
+/** What the run or the message that launches holds, read once a choice depends on it. */
+type HeldBy = () => Pick<RunTreeScope, "connections">;
+
 /**
  * What `run` was launched with and the run that goes on from it keeps, as a launch body states it. A
  * choice that no longer means anything is left out, as if it had not been made: a connection that is
- * gone, an integration or a dependency the present draft no longer declares. A model that is gone
- * falls back at the launch.
+ * gone or that `heldBy`, the launcher an inline run is held to, is no longer bound to, an integration
+ * or a dependency the present draft no longer declares. A model that is gone falls back at the launch.
  */
 async function keptOptions(
   { spaceId }: SpaceScope,
@@ -82,6 +86,7 @@ async function keptOptions(
     AskedRun,
     "modelId" | "generationConfigOverride" | "connectionOverrides" | "dependencyOverrides"
   >,
+  heldBy: HeldBy | undefined,
 ) {
   const integrations = new Set(parseManifestIntegrations(manifest).map(({ id }) => id));
   const picks = Object.entries(run.connectionOverrides ?? {}).filter(([id]) =>
@@ -98,12 +103,16 @@ async function keptOptions(
           )
         ).map(({ id }) => id),
   );
+  const stands = (integrationId: string, id: string) =>
+    usable.has(id) &&
+    (!heldBy ||
+      !!heldBy().connections?.[integrationId]?.some(({ connectionId }) => connectionId === id));
   const dependencies = collectOverridableDependencyIds(manifest);
   return {
     modelId: run.modelId ?? undefined,
     generation: run.generationConfigOverride ?? undefined,
     connection_overrides: Object.fromEntries(
-      picks.filter(([, ids]) => ids.every((id) => usable.has(id))),
+      picks.filter(([integrationId, ids]) => ids.every((id) => stands(integrationId, id))),
     ),
     dependency_overrides: Object.fromEntries(
       Object.entries(run.dependencyOverrides ?? {}).filter(([id]) => dependencies.has(id)),
@@ -113,8 +122,9 @@ async function keptOptions(
 
 /**
  * What the run that answers `asked` launches, for the route and for a run's own launch: `agent`, the
- * saved agent it was, at the version it ran, or without one the inline definition it ran. Refuses
- * first whoever may not answer, or comes second: they have nothing to fix in the rest.
+ * saved agent it was, at the version it ran, or without one the inline definition it ran, which a
+ * loop that launches it holds to what it holds itself (`heldBy`). Refuses first whoever may not
+ * answer, or comes second: they have nothing to fix in the rest.
  */
 export async function answeringLaunch(
   scope: SpaceScope,
@@ -122,6 +132,7 @@ export async function answeringLaunch(
   asked: AskedRun,
   agent: LoadedPackage | undefined,
   connectionOverrides: ConnectionOverrides | undefined,
+  heldBy: HeldBy | undefined,
 ) {
   await assertAwaits(db, scope.orgId, asked, by);
   // A system agent ships its definition: it has no version to name.
@@ -129,7 +140,7 @@ export async function answeringLaunch(
   const manifest = agent
     ? (await resolveAgentRunManifest(agent, version)).agent.manifest
     : continuedManifest(asked.manifest);
-  const kept = await keptOptions(scope, by.actor, manifest, asked);
+  const kept = await keptOptions(scope, by.actor, manifest, asked, agent ? undefined : heldBy);
   return {
     version,
     manifest,

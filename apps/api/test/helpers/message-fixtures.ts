@@ -118,6 +118,7 @@ export const messageClaim = (
   }: Pick<MessageClaim, "chatSessionId" | "read"> & Partial<MessageClaim>,
 ): MessageClaim => ({
   runId: prefixedId("run"),
+  startedAt: new Date(),
   scope,
   userId,
   chatSessionId,
@@ -127,6 +128,7 @@ export const messageClaim = (
   packageId,
   agentScope: null,
   agentName: "My assistant",
+  connections: {},
   model: { modelLabel: "Test", modelSource: "org", modelId: "m1", inferenceRoute: "proxy" },
   ceiling: { permissions: null, spaceIds: null, chatSessionId },
   choices: {},

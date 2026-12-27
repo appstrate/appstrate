@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What a definition gives an unattended run of the assistant: integrations, tools, accounts. */
+/** What a definition gives the assistant, in a message or a scheduled run: integrations, tools, accounts. */
 
 import { API_METHODS, apiMethodAllowed, type ApiAccess } from "@appstrate/core/api-access";
 import {
@@ -13,6 +13,7 @@ import {
   resolveEffectiveToolSelection,
   type ConnectionOverrides,
   type ConnectionResolutionError,
+  type ConnectionResolutionWarning,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import { isLookupTool } from "@appstrate/core/mcp-presentation";
@@ -20,7 +21,7 @@ import { resolveConnectionsForRun, toLaunchOverrides } from "../integration-conn
 import { readIntegrationIdentities } from "../integration-service.ts";
 import { loadEffectiveToolCatalog } from "../integration-tool-catalog.ts";
 import { seedPinnedIntegrationManifests } from "../run-integration-versions.ts";
-import type { LoadedPackage } from "../../types/index.ts";
+import type { FiringAgent } from "../schedule-writes.ts";
 import type { Assistant } from "./assistant.ts";
 
 export interface IntegrationAccess {
@@ -81,12 +82,13 @@ export interface AssistantAccess {
   /** Every tool each integration could give, selected or not. */
   usable: Map<string, Map<string, boolean>>;
   errors: ConnectionResolutionError[];
+  warnings: ConnectionResolutionWarning[];
 }
 
 /** What a run of `agent` would hold, launched now with `connections` over the saved choices. */
 export async function readAccess(
   assistant: Assistant,
-  agent: LoadedPackage,
+  { agent, activating }: Pick<FiringAgent, "agent" | "activating">,
   connections: ConnectionOverrides | null,
 ): Promise<AssistantAccess> {
   const { orgId } = assistant.scope;
@@ -100,7 +102,7 @@ export async function readAccess(
   const entries = parseManifestIntegrations(agentManifest).filter(
     ({ id }) => id !== PLATFORM_INTEGRATION_ID,
   );
-  const [{ resolved, errors }, identities] = await Promise.all([
+  const [{ resolved, errors, warnings }, identities] = await Promise.all([
     resolveConnectionsForRun({
       agentManifest,
       packageId: agent.id,
@@ -108,6 +110,7 @@ export async function readAccess(
       scope: assistant.scope,
       ...(launchOverrides ? { launchOverrides } : {}),
       noFallback: false,
+      activating,
       manifestCache,
     }),
     readIntegrationIdentities(
@@ -146,5 +149,5 @@ export async function readAccess(
       })),
     });
   }
-  return { integrations, usable, errors };
+  return { integrations, usable, errors, warnings };
 }

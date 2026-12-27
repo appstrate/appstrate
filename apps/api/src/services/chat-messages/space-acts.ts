@@ -54,7 +54,5 @@ export function formatSpaces(
   if (full.length <= budget) return full;
   const grouped = render(groupedLines(spaces));
   if (grouped.length <= budget) return grouped;
-  return render([
-    `${spaces.length} spaces, not listed here for room: \`get_me\` lists them with their \`can\`.`,
-  ]);
+  return render([`${spaces.length} spaces, not listed here for room.`]);
 }

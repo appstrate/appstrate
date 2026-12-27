@@ -12,7 +12,11 @@ import { EMPTY_TRANSCRIPT } from "@appstrate/ui/transcript/state";
 import { chatSourceOf } from "../src/ui/chat-thread.ts";
 import { ConversationPathProvider } from "../src/ui/conversation-path.ts";
 import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
-import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
+import {
+  ChatHostProvider,
+  ChatTransportProvider,
+  type ChatHost,
+} from "../src/ui/runtime-context.ts";
 import type { SessionSummary } from "../src/ui/sessions.ts";
 import { useActiveSession } from "../src/ui/use-sessions.ts";
 import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
@@ -52,10 +56,13 @@ export function conversationHarness() {
     let { entries } = opened;
     const queryClient =
       opened.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const transport = transportOver(async (path, init) =>
-      path.startsWith(`${CHAT}/sessions?`) || path === `${CHAT}/sessions`
-        ? Response.json({ object: "list", data: row ? [row] : [], hasMore: false })
-        : answer(path, init),
+    const transport = transportOver(
+      async (path, init) =>
+        path.startsWith(`${CHAT}/sessions?`) || path === `${CHAT}/sessions`
+          ? Response.json({ object: "list", data: row ? [row] : [], hasMore: false })
+          : answer(path, init),
+      null,
+      () => ({ "X-Org-Id": "org_1" }),
     );
     const props = {
       id: SESSION,
@@ -95,7 +102,8 @@ export function conversationHarness() {
         </ConversationPathProvider>
       );
     }
-    root = createRoot(container());
+    const at = container();
+    root = createRoot(at);
     const settled = (run: () => void, wait = 5) =>
       act(async () => {
         run();
@@ -107,11 +115,13 @@ export function conversationHarness() {
       return settled(() =>
         root!.render(
           <QueryClientProvider client={queryClient}>
-            <ChatHostProvider value={testHost(host)}>
-              <ConversationScopeProvider value={conversationScope()}>
-                <Conversation />
-              </ConversationScopeProvider>
-            </ChatHostProvider>
+            <ChatTransportProvider value={transport}>
+              <ChatHostProvider value={testHost(host)}>
+                <ConversationScopeProvider value={conversationScope()}>
+                  <Conversation />
+                </ConversationScopeProvider>
+              </ChatHostProvider>
+            </ChatTransportProvider>
           </QueryClientProvider>,
         ),
       );
@@ -119,6 +129,8 @@ export function conversationHarness() {
     await show(entries);
     const messages = () => page.aui.thread().getState().messages;
     return {
+      /** What `children` drew. */
+      at,
       page,
       messages,
       sources: () => messages().map((message) => chatSourceOf(message)!),

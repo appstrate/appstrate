@@ -11,7 +11,6 @@ import {
   holdsAskUser,
   openingResponse,
   recordedOutcome,
-  selectsAskUser,
 } from "../../../src/services/run-question.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 
@@ -42,22 +41,13 @@ const textOf = (entry: TranscriptEntryBody) => {
 };
 
 describe("ask_user", () => {
-  it("is given to an agent that selects it by name, by its manifest and by what its run holds", () => {
-    for (const [tools, given] of [
-      [["log", "ask_user"], true],
-      [["log"], false],
-      ["*", false],
-      [undefined, false],
-    ] as const) {
-      const manifest = {
-        dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "^1.0.0" } },
-        ...(tools ? { integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools } } } : {}),
-      };
-      expect(selectsAskUser(manifest)).toBe(given);
-      const held = tools === undefined || tools === "*" ? "*" : new Set(tools);
-      expect(holdsAskUser(new Map([[PLATFORM_INTEGRATION_ID, held]]))).toBe(given);
-    }
-    expect(holdsAskUser(new Map([["@acme/other", new Set(["ask_user"])]]))).toBe(false);
+  it("is given to a run that holds it by its name, never by the selection of every tool", () => {
+    const holding = (id: string, held: Set<string> | { withheld: Set<string> }) =>
+      holdsAskUser(new Map([[id, held]]));
+    expect(holding(PLATFORM_INTEGRATION_ID, new Set(["log", "ask_user"]))).toBe(true);
+    expect(holding(PLATFORM_INTEGRATION_ID, new Set(["log"]))).toBe(false);
+    expect(holding(PLATFORM_INTEGRATION_ID, { withheld: new Set() })).toBe(false);
+    expect(holding("@acme/other", new Set(["ask_user"]))).toBe(false);
   });
 });
 

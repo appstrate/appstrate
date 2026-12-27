@@ -144,7 +144,7 @@ Declare the key under `delivery.env`. With `source.kind: "none"` there is no ser
 ```
 
 - **In the path**, the agent calls `https://push.acme.com/{{device_key}}/send`. The value is percent-encoded as one path segment.
-- **In the body**, the agent sends `{ "device_key": "{{device_key}}", "title": "Done" }` and turns substitution on for that call. The argument is `substitute_body` in the chat and over MCP, and `substituteBody` in a run. It is off by default, and the body needs a [supported `Content-Type`](/features/tools#arguments-of-api_call).
+- **In the body**, the agent sends `{ "device_key": "{{device_key}}", "title": "Done" }` and turns substitution on for that call. The argument is `substituteBody` in a run and in the chat, and `substitute_body` over MCP. It is off by default, and the body needs a [supported `Content-Type`](/features/tools#arguments-of-api_call).
 
 The agent never sees the value, but it has to know the field's name. Write it in the package's `INTEGRATION.md`, with an example call: a run does not list the fields of a credential.
 

@@ -104,7 +104,7 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
     kept: () => c.page.runtime.thread.composer.getState().text,
     /** The agent's run, as its row now is. */
     row: (row: object) =>
-      c.act(() => queryClient.setQueryData(["chat", "run", undefined, "run_1"], row)),
+      c.act(() => queryClient.setQueryData(["chat", "run", "org_1", "run_1"], row)),
   };
 }
 

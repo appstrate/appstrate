@@ -308,8 +308,9 @@ Essentials:
 
 - Every operation of its catalog is behind `invoke_operation`. `search` and `describe` cover every kind the caller may act on: `operation`, `integration_tool`, `agent`, `skill`.
 - A root tool exists only where it does what `invoke_operation` cannot: relay a third-party tool result (`call_integration_tool`), launch a run and follow it (`start_run`), read bytes (`read`), import an archive, plus the file, package and identity helpers.
-- `call_integration_tool` is the one MCP path to the credential proxy outside a run: `/api/credential-proxy/proxy`, `/tools` and `/tools/call` are kept out of the catalog.
-- Tools are declared according to the caller's grants, and neither that tool nor the `integration_tool` kind is declared in a space whose administrator closed direct connection access.
+- `call_integration_tool` is an external client's, and the one MCP path to the credential proxy outside a run: `/api/credential-proxy/proxy`, `/tools` and `/tools/call` are kept out of the catalog.
+- Tools are declared according to the caller's grants. An external client is offered neither that tool nor the `integration_tool` kind in a space whose administrator closed direct connection access.
+- A run and a chat message use an integration only with the tools their agent holds of it: they are never offered that tool, and their `integration_tool` kind lists the integrations their person could add to the agent (`modules/mcp/own-integrations.ts`).
 - Calls are dispatched in-process through the app, so RBAC is the REST pipeline's. The module owns no tables; it keeps its RFC 8707 audience rows in step with `onOrgCreate` / `onOrgDelete`.
 
 **`firecracker`.** An HTTP client (`RemoteFirecrackerSandboxBackend`) to the `appstrate-runner` host daemon (`bun run firecracker:runner`), which runs one microVM per sandbox. The platform reads only the `FIRECRACKER_RUNNER_*` variables; the other `FIRECRACKER_*` variables belong to the daemon. See `docs/architecture/FIRECRACKER.md`.

@@ -87,7 +87,7 @@ describe("formatSpaceDetails", () => {
       SPACE_DETAILS_HEADING,
       "As read at the start of this turn, for Perso, Ventes.",
       "",
-      "Integrations:",
+      "Integrations, for the agents there (you use only those of your list):",
       '- `@appstrate/gmail` (Gmail) — usable in Perso; switched off in Ventes. Connections: "Pro" (yours), "Équipe" (a colleague\'s)',
       "- `@appstrate/slack` — not connected in Ventes",
       "",
@@ -126,10 +126,10 @@ describe("formatSpaceDetails", () => {
     expect(text).not.toContain("@acme/a");
     expect(text).not.toContain("@appstrate/slack");
     expect(text).toContain(
-      "Integrations to connect are only counted where they outnumber what `get_me` lists: Perso (30); `search` with the space's `space_id` finds them, and an integration listed above may also be to connect there.",
+      "Integrations to connect are only counted where there are too many to list: Perso (30); an integration listed above may also be to connect there.",
     );
     expect(text).toContain(
-      "Agents are only counted where they outnumber what `get_me` lists: Perso (40); `search` with the space's `space_id` finds them, and an agent listed above may also be active there.",
+      "Agents are only counted where there are too many to list: Perso (40); an agent listed above may also be active there.",
     );
     expect(text).toContain("Your role does not read the integrations of Ventes.");
     expect(text).not.toContain("- none");
@@ -156,9 +156,7 @@ describe("formatSpaceDetails", () => {
     expect(text).toContain(
       "- `@a/p` — without a connection: no tool offered until someone who configures integrations approves the ones its server lists in Perso",
     );
-    expect(text).toContain(
-      "- `@a/u` — without a connection: its server never listed (`search` with `integration` reads it) in Perso",
-    );
+    expect(text).toContain("- `@a/u` — without a connection: its server never listed in Perso");
     expect(text).toContain("- `@a/e` — without a connection: its server lists no tool in Perso");
     expect(text).not.toContain("usable in Perso");
   });
@@ -177,13 +175,13 @@ describe("formatSpaceDetails", () => {
       0,
     );
     expect(text).toContain(
-      "- `@acme/docs` (Docs) — usable without a connection in Perso; without a connection: draft only (no tool to call outside a run) in Ventes",
+      "- `@acme/docs` (Docs) — usable without a connection in Perso; without a connection: draft only in Ventes",
     );
     // A capped list is counted, never cut.
     expect(
       formatSpaceDetails([detail(PERSO, { unauthenticated: [], unauthenticatedTotal: 20 })], 0),
     ).toContain(
-      "Integrations usable without a connection are only counted where they outnumber what `get_me` lists: Perso (20); `search` with the space's `space_id` finds them, and an integration listed above may also be usable without one there.",
+      "Integrations usable without a connection are only counted where there are too many to list: Perso (20); an integration listed above may also be usable without one there.",
     );
   });
 
@@ -235,9 +233,7 @@ describe("formatSpaceDetails", () => {
       const text = formatSpaceDetails(three, 0);
       expect(text.length).toBeLessThanOrEqual(CHAT_CONTEXT_DETAILS_BUDGET_CHARS);
       expect(text).toContain("for Lab, Perso, Ventes.");
-      expect(text).toContain(
-        "Descriptions and connection labels are left out for room: `get_me` with a space's `space_id` gives them.",
-      );
+      expect(text).toContain("Descriptions and connection labels are left out for room.");
       expect(text).not.toContain("xxxxxxxxxx");
       expect(text).not.toContain("yyyyyyyyyy");
       for (const space of three) {
@@ -251,7 +247,7 @@ describe("formatSpaceDetails", () => {
       const text = formatSpaceDetails(three, 0, 1_000);
       expect(text.split("\n")).toEqual([
         SPACE_DETAILS_HEADING,
-        "As read at the start of this turn, only counted for room: `get_me` with a space's `space_id` lists them.",
+        "As read at the start of this turn, only counted for room.",
         "- Lab: 10 usable integrations, 0 to connect; 15 agents",
         "- Perso: 10 usable integrations, 0 to connect; 15 agents",
         "- Ventes: 10 usable integrations, 0 to connect; 15 agents",
@@ -284,10 +280,7 @@ describe("formatSpaceDetails", () => {
 
     it("details no space when not even the counts fit", () => {
       const named = formatSpaceDetails(three, 0, 200);
-      expect(named.split("\n")).toEqual([
-        SPACE_DETAILS_HEADING,
-        "Not detailed here, for room: `get_me` with a space's `space_id` lists what it holds.",
-      ]);
+      expect(named.split("\n")).toEqual([SPACE_DETAILS_HEADING, "Not detailed here, for room."]);
       expect(formatSpaceDetails(three, 0, 10)).toBe("");
     });
   });
@@ -491,7 +484,7 @@ describe("the cap on the spaces read", () => {
 
   it("states how many spaces were not read, whatever the level", () => {
     const text = formatSpaceDetails([detail(PERSO, { agents: [agent("@a/x")] })], 3);
-    expect(text).toContain("3 spaces not read; call `get_me` with `space_id` for one of them.");
+    expect(text).toContain("3 spaces not read.");
     expect(formatSpaceDetails([detail(PERSO)], 1)).toContain("1 space not read");
     expect(formatSpaceDetails([detail(PERSO)], 0)).not.toContain("not read");
     expect(formatSpaceDetails([], 2)).toContain("2 spaces not read");

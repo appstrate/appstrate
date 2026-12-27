@@ -6,6 +6,7 @@
  * uploads, run reads) keep the host's working-space headers.
  */
 
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import type { AppendMessage } from "@assistant-ui/react";
 import { realtimeTranscriptUrl } from "@appstrate/core/realtime-url";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
@@ -187,7 +188,10 @@ export async function sendTurn(
   transport: ChatTransport,
   body: ReturnType<typeof turnBody>,
 ): Promise<ChatTurnAccepted | AlreadyAnswered> {
-  const res = await transport.request(chatPath(transport), jsonInit("POST", body));
+  const init = jsonInit("POST", body);
+  // A refusal for want of an integration's account comes with the link that connects one.
+  const headers = { ...init.headers, [RUN_CONNECT_OFFERS_HEADER]: "1" };
+  const res = await transport.request(chatPath(transport), { ...init, headers });
   return (await res.json()) as ChatTurnAccepted | AlreadyAnswered;
 }
 

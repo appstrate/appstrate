@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Pure tool-selection transforms for the integration picker, kept DOM-free for unit tests. */
+/** An integration's tool selection, as text and as the picker changes it, kept DOM-free for unit tests. */
 
 import { apiUploadToolNameFor } from "@appstrate/core/integration";
+import type { ResourceEntry } from "@appstrate/shared-types";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
+
+/** The tools an agent is allowed of an integration, on one line. */
+export function toolsSummary(tools: ResourceEntry["tools"], t: (key: string) => string): string {
+  if (tools === undefined) return t("agents:editor.toolsDefault");
+  if (tools === "*") return t("agents:editor.toolsAll");
+  return tools.length === 0 ? t("agents:editor.toolsNone") : tools.join(", ");
+}
 
 /**
  * What « Tout sélectionner » may add: the usable tools, plus the ones already selected, which stay

@@ -2,7 +2,7 @@
 
 /**
  * One message of a conversation, from what is known of its author to the run that answers it: a
- * person's (`send.ts`), or the platform's own on the runs that ended (`wake.ts`). A person's goes on
+ * person's (`send.ts`), or the platform's own (`wake.ts`). A person's goes on
  * from the conversation's head, or, as another version of one of its messages, from what that one
  * went on from: everything read of the conversation is then read up to there.
  *
@@ -43,22 +43,18 @@ import { citedSkills, userEntryTitleText } from "@appstrate/shared-types/chat/me
 import { conflict, forbidden, invalidRequest } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
+import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import type { RunBearer } from "../../lib/run-bearer.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
-import { ensureAssistant, findAssistant, type Assistant } from "../assistant/assistant.ts";
+import { ensureAssistant, type Assistant } from "../assistant/assistant.ts";
 import { describeProposalAnswers } from "../assistant/proposals.ts";
 import { readAssistantState, type AssistantState } from "../assistant/settings.ts";
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
-import {
-  exchangeWords,
-  openingResponse,
-  recordedOutcome,
-  selectsAskUser,
-  type Question,
-} from "../run-question.ts";
+import { exchangeWords, openingResponse, recordedOutcome, type Question } from "../run-question.ts";
 import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
+import { recordRunUnavailableTools, runAgentIdentity } from "../state/runs.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { agentAnswerIn } from "./agent-answer.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
@@ -74,6 +70,7 @@ import {
 } from "./conversation.ts";
 import { endedRunsReport, runsClient } from "./ended-runs.ts";
 import { runMessageLoop, type MessageOutcome, type TurnPrompt } from "./loop.ts";
+import { resolveMessageTools } from "./message-tools.ts";
 import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.ts";
 import { untoldEnds } from "./owed-runs.ts";
 import {
@@ -127,11 +124,14 @@ export interface MessageRequest {
   /** The model the request names, if any. */
   model: ModelChoice;
   requestId?: string;
+  /** The connect links of a refusal, for a sender that shows them. */
+  connectOffers?: ConnectOfferPolicy | null;
   /**
    * What opens it: what the person sent, or the platform's own entry, written once the turn is held
-   * with a credential of the author's.
+   * with a credential of the author's, on what there was to tell at `now`.
    */
-  opening: PersonOpening | ((authorization: string) => Promise<Omit<Opening, "uploads">>);
+  opening:
+    PersonOpening | ((authorization: string, now: Date) => Promise<Omit<Opening, "uploads">>);
   /** The loop that answers (`runMessageLoop`); tests script another. */
   runLoop?: AnswerInput["runLoop"];
 }
@@ -232,8 +232,6 @@ async function prepareAndStart(
   const response = question && (again?.response ?? openingResponse(question, judged?.outcome));
   const readAt = Date.now();
   const { assistant, state, scope } = answerer;
-  // A role preview is answered as somebody else: what it asked would not be the person's to decide.
-  const asks = state !== null && selectsAskUser(state.manifest);
   const reach = reachOf(author, conversation);
   const picked = pickOrLog(orgId, models, {
     request: request.model,
@@ -247,12 +245,23 @@ async function prepareAndStart(
     (signal) =>
       connectAppstrateMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal);
 
+  const holding = resolveMessageTools({
+    scope,
+    userId: user.id,
+    chatSessionId,
+    assistant: assistant && state && { packageId: assistant.packageId, state },
+    permissions: new Set(
+      author.reachable.find((space) => space.id === scope.spaceId)?.permissions ?? [],
+    ),
+    restricted: conversation.restricted,
+    connectOffers: request.connectOffers,
+  });
   // The run it goes on from may still be storing its first entries.
   const reads = readTurns(orgId, [
     ...before.map((entry) => entry.turn_id),
     ...(previousRunId ? [previousRunId] : []),
   ]);
-  const [bound, surroundings, launch, turns, proposals] = await Promise.all([
+  const preparing = [
     bindMessageModel(picked, { orgId, userId: user.id, chatSessionId, runId }),
     readSurroundings({
       conversation,
@@ -267,19 +276,21 @@ async function prepareAndStart(
       openCaller,
     }),
     // Before the claim: a launch the server refuses leaves the conversation as it was.
-    resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces)),
+    resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces), holding),
+    holding,
     reads,
     state
       ? reads.then((turns) =>
-          describeProposalAnswers(
-            { orgId, userId: user.id },
-            chatSessionId,
-            previousRunId,
-            lastToldAt(before, turns),
-          ),
+          describeProposalAnswers({ orgId, userId: user.id }, chatSessionId, previousRunId, {
+            after: lastToldAt(before, turns),
+            until: now,
+          }),
         )
-      : null,
-  ]);
+      : Promise.resolve(null),
+  ] as const;
+  // A refusal waits for the others too: they read with bearers that close behind it.
+  await Promise.allSettled(preparing);
+  const [bound, surroundings, launch, tools, turns, proposals] = await Promise.all(preparing);
   if ("rejection" in bound) {
     logger.info("chat message refused by admission gate", {
       code: bound.rejection.code,
@@ -308,9 +319,11 @@ async function prepareAndStart(
   };
   const agent =
     assistant &&
-    extractRunAgentDenorm({ id: assistant.packageId, manifest: state?.manifest ?? {} });
+    state &&
+    extractRunAgentDenorm({ id: assistant.packageId, manifest: state.manifest });
   const taken = await claimMessage({
     runId,
+    startedAt: now,
     scope,
     userId: user.id,
     chatSessionId,
@@ -320,6 +333,11 @@ async function prepareAndStart(
     packageId: assistant?.packageId ?? null,
     agentScope: agent?.scope ?? null,
     agentName: agent?.name ?? null,
+    connections: {
+      resolvedConnections: tools.resolved,
+      resolvedIntegrationVersions: tools.integrationVersions,
+      integrationsUnbound: tools.integrationsUnbound,
+    },
     model: model.columns,
     ceiling,
     choices: { ...choices, pins: surroundings.skills.pins },
@@ -366,10 +384,11 @@ async function prepareAndStart(
       // Asked by a message that was still ending when the conversation was read.
       question ? undefined : questionOfHead(orgId, previousRunId),
       typeof opening === "function"
-        ? opening(authorizationOver(reach.spaces)).then((entry) => ({ ...entry, uploads: [] }))
+        ? opening(authorizationOver(reach.spaces), now).then((entry) => ({ ...entry, uploads: [] }))
         : message
           ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
           : { entry: again?.entry ?? answerOpening(judged?.part), uploads: [], toldRunIds: [] },
+      recordRunUnavailableTools(orgId, runId, tools.unavailable),
     ]);
     const history = [...before, ...tail];
     if (late) {
@@ -393,6 +412,7 @@ async function prepareAndStart(
       catalogue: surroundings.catalogue,
       skills: surroundings.skills,
       notes: answerer.notes,
+      leftOut: tools.leftOut,
     });
     const events = new Map(proposals ? [["proposals", proposals]] : []);
     if (untold.length > 0) {
@@ -428,26 +448,27 @@ async function prepareAndStart(
       slot,
       author,
       conversation: conversationRef,
-      runId,
-      // A role preview brings nothing of the person's own.
-      ...(assistant && state
-        ? {
-            assistant: {
-              memory: state.memoryEnabled,
-              asks,
-              run: {
-                id: runId,
-                ...scope,
-                packageId: assistant.packageId,
-                userId: user.id,
-                endUserId: null,
-                ofAssistant: true,
-                messageSessionId: chatSessionId,
-              },
-            },
-          }
-        : {}),
-      ceiling,
+      run: {
+        id: runId,
+        ...scope,
+        packageId: runAgentIdentity({
+          packageId: assistant?.packageId ?? null,
+          agentScope: null,
+          agentName: null,
+        }),
+        versionRef: "draft",
+        actor: { type: "user", id: user.id },
+        userId: user.id,
+        endUserId: null,
+        apiKeyId: null,
+        ofAssistant: true,
+        runOrigin: "platform",
+        resolvedConnections: tools.resolved,
+        resolvedIntegrationVersions: tools.integrationVersions,
+        platformCeiling: ceiling,
+        messageSessionId: chatSessionId,
+      },
+      tools,
       picked,
       model,
       ...(choices.inlineRunsUseChatModel === true
@@ -459,8 +480,9 @@ async function prepareAndStart(
       toldRunIds: [...opened.toldRunIds, ...untold.map((run) => run.id)],
       system: systemPrompt({
         capabilities: reach.capabilities,
-        memory: state ? state.memoryEnabled : null,
-        asks,
+        tools: tools.names,
+        memoryOff: state?.memoryEnabled === false,
+        takesIntegrations: typeof tools.leftOut !== "string",
         instructions: state?.instructions ?? "",
         skills: surroundings.skills,
       }),
@@ -620,11 +642,10 @@ interface Answerer {
 async function loadAnswerer({ user, org, viewAs }: MessageAuthor): Promise<Answerer> {
   const left = () => forbidden("You are no longer a member of this organization.");
   if (viewAs !== undefined) {
-    const assistant = await findAssistant(org.id, user.id);
-    if (assistant) return { scope: assistant.scope, assistant, state: null, notes: [] };
     const space = await db.transaction((tx) => ensurePersonalSpace(tx, org.id, user.id));
     if (!space) throw left();
-    return { scope: { orgId: org.id, spaceId: space.id }, assistant, state: null, notes: [] };
+    const scope = { orgId: org.id, spaceId: space.id };
+    return { scope, assistant: null, state: null, notes: [] };
   }
   const assistant = await ensureAssistant(org.id, user.id);
   if (!assistant) throw left();

@@ -26,6 +26,7 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import {
+  PROPOSAL_ACCEPTED_REASON,
   RUNS_ENDED_REASON,
   type AgentAnswerPart,
   type PublicTranscriptEntry,
@@ -48,7 +49,7 @@ import {
 } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import { shownRunOf } from "./run-events.ts";
-import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
+import { isNoticeTurn, parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
 
 /** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
@@ -128,9 +129,8 @@ function isTurnEnd(entry: PublicTranscriptEntry): entry is StepEntry {
   return entry.kind === "step" && entry.type === "turn_end";
 }
 
-/** A run's notice: posted after a message, it is none itself. */
 function isNotice(entry: PublicTranscriptEntry): boolean {
-  return isTurnEnd(entry) && parseTurnEnd(entry.data).runNotice !== undefined;
+  return isTurnEnd(entry) && isNoticeTurn(parseTurnEnd(entry.data));
 }
 
 /** The last message `entries` hold, `null` when they hold none. */
@@ -290,7 +290,9 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
       ...(agentQuestions.length > 0 && { agentQuestions }),
     });
     // A notice posted since leaves the question open.
-    if (!reply.end?.runNotice) asking = asked && { runId: reply.turnId, ...asked };
+    if (!reply.end || !isNoticeTurn(reply.end)) {
+      asking = asked && { runId: reply.turnId, ...asked };
+    }
     reply = null;
   };
   const say = (entry: PublicTranscriptEntry, parts: readonly UserPart[]) => {
@@ -470,9 +472,14 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
   return source?.role === "assistant" ? source.end : null;
 }
 
+const OPENED_BY_PLATFORM: ReadonlySet<unknown> = new Set([
+  RUNS_ENDED_REASON,
+  PROPOSAL_ACCEPTED_REASON,
+]);
+
 /**
- * Whether the reply behind `message` answers no user message above it: ended runs started it
- * (`chat-messages/wake.ts` of the API).
+ * Whether the reply behind `message` answers no user message above it: ended runs or an accepted
+ * change of settings started it (`chat-messages/wake.ts` of the API).
  */
 export function startedUnwritten(message: unknown): boolean {
   const source = chatSourceOf(message);
@@ -482,7 +489,7 @@ export function startedUnwritten(message: unknown): boolean {
       (entry) =>
         entry.kind === "step" &&
         entry.type === "reprompt" &&
-        asRecordOrNull(entry.data)?.reason === RUNS_ENDED_REASON,
+        OPENED_BY_PLATFORM.has(asRecordOrNull(entry.data)?.reason),
     )
   );
 }

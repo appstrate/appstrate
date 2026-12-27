@@ -353,16 +353,52 @@ parent's space. In another space (`otherSpace`, `services/run-tree-launch.ts`):
 - **The person's rights there, read now** under the run's ceiling (`ceilingReach`,
   `lib/run-bearer.ts`). A space out of reach, one that does not exist and one whose role launches
   nothing answer the same `forbidden`.
-- **Nothing is inherited but the model and generation settings**, the payer and the tree: the child
-  is no part of what its parent holds, so `childScopeRefusal`, the imposed connections and the
-  imposed `api_call` limits do not apply. Its connections come from the ordinary cascade in its
-  space, `connection_overrides` included. An inline child takes the right to compose one there, and
-  every package its manifest names must be placed there and readable by the person (`ownScope`).
+- **A saved agent holds its own scope**, with the connections the ordinary cascade gives it there,
+  `connection_overrides` included. It inherits the model and generation settings, the payer and the
+  tree.
+- **An inline child holds at most its parent's integrations** (next section). It takes the right to
+  compose one there, and every package its manifest names must be placed there and readable by the
+  person (`ownScope`).
 - **Its workspace is its own**: `workspace: "shared"` is refused, `separate` is the default.
 - **The space is recorded on the conversation** the run came from, if any, before the launch.
 - **Following, waiting for and cancelling a child** read each member in its own space
   (`watchRunTree`, `cancelDescendantRun`). Admission, deadline, cascade and watchdog walk the parent
   edge, which knows no space.
+
+## An inline run launched apart from its launcher
+
+An inline run is launched apart from its launcher when a run launches it in another space, and when
+a request of a loop launches it outside a tree: the `start_run` and `invoke_operation` of a chat
+message, the `invoke_operation` of a run, a call a run makes to this instance through an integration.
+`loopRunId` (`services/request-run-launch.ts`) knows the launcher by its bearer or by the origin of
+an in-process dispatch. What a person, an API key or an application launches has no launcher, and
+holds what it declares.
+
+- **`childScopeRefusal` judges it too**, before any row, with `ParentScope.apart`: integrations,
+  tools, `api_call` limits and connections are compared; skills and versions are not, since they
+  belong to the space, nor are the integrations that are part of every run (`@appstrate/sandbox`,
+  `@appstrate/platform`).
+- **What its manifest leaves out is its launcher's** (`apartScope`, `services/run-tree-launch.ts`):
+  tools, `api_call` limit and connections, written before the judgment. A manifest that names no
+  integration holds none.
+- **One that answers a question is held the same way**, by the loop that answers. It keeps what the
+  run that asked was launched with, less the connections its launcher is not bound to now
+  (`answeringLaunch`, `services/asked-run.ts`): those are its launcher's.
+- **Two things a launcher goes without cannot be written, and refuse the launch where the run would
+  have them**: a tool withheld from a launcher that holds every other, in a space that does not
+  withhold it (`run_tree_tool_not_held`: the manifest lists the tools the run needs), and the
+  account of an integration it uses without one, in a space where the person has one
+  (`run_tree_connection_not_held`).
+- **The launcher's facts are in the memory of the process that hosts its loop** (`holdRunTreeScope`,
+  a chat message's too): its integrations with their versions, connections, tools and limits.
+  Without them, a run that names an integration is refused (`run_tree_parent_not_hosted`).
+- **A connection is never replaced by another**: a manifest that names another refuses the launch
+  (`run_tree_connection_not_held`), and so does a space that binds its own to every run. One that
+  cannot be used in the target space, or that the space does not allow, is refused as for any
+  launch (`missing_integration_connection`).
+- **A tool the launcher's space blocks stays out of reach** in a space that does not block it.
+- **An inline run a loop asks for is executed by the platform**: `POST /api/runs/remote` refuses it,
+  since nothing there would hold it to the launcher's tools.
 
 ## A run that acts in Appstrate
 

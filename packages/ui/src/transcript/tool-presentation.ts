@@ -26,7 +26,7 @@ import {
 import {
   APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID,
-  platformToolName,
+  platformOwnName,
 } from "@appstrate/core/integration";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
@@ -60,6 +60,7 @@ function stringField(input: unknown, key: string): string | undefined {
 /** The tools of the platform's integration that the chat has too: a run's call reads as the chat's. */
 const CHAT_TOOLS: ReadonlySet<string> = new Set([
   "start_run",
+  "continue_run",
   "note",
   "edit_note",
   "pin",
@@ -68,22 +69,6 @@ const CHAT_TOOLS: ReadonlySet<string> = new Set([
   ASK_USER_TOOL_NAME,
   ...APPSTRATE_TOOL_NAMES,
 ]);
-
-const PLATFORM_TOOL_PREFIX = platformToolName("");
-
-/** The platform's own name of a tool, which a hosted run is given under its integration's namespace. */
-export function platformOwnName(toolName: string): string {
-  return toolName.startsWith(PLATFORM_TOOL_PREFIX)
-    ? toolName.slice(PLATFORM_TOOL_PREFIX.length)
-    : toolName;
-}
-
-/** `call_integration_tool`'s tool, without its `{namespace}__` (no namespace holds `__`). */
-function integrationToolName(input: unknown): string | undefined {
-  const id = stringField(input, "tool");
-  const cut = id?.indexOf("__") ?? -1;
-  return id && cut > 0 ? id.slice(cut + 2) : id;
-}
 
 /** A `describe` given `ids`: every id it names, in order. */
 function describedIds(input: unknown): string | undefined {
@@ -126,8 +111,6 @@ function ownTarget(
     case "start_run":
     case "continue_run":
       return { Icon: PlayIcon, target: runCallLabel(input, packageId) };
-    case "call_integration_tool":
-      return { Icon: PlugIcon, target: integrationToolName(input) };
     case "import_package_file":
       return { Icon: UploadIcon, target: stringField(input, "file_uri") };
     case "search":
@@ -225,9 +208,9 @@ function targetPath(request: unknown): string | undefined {
 }
 
 /**
- * A label reads « domain · what »: « Agents · Lecture » for an operation, « Gmail · Lecture » or
- * « Gmail · 3 requêtes » for a proxied request, « GitHub · Search issues » for a remote tool (a
- * proxied request's own English label is never shown), else the tool's own name. A sandbox call is
+ * A label reads « domain · what »: « Agents · Lecture » for an operation, « Gmail · Lecture » for a
+ * proxied request, « GitHub · Search issues » for a remote tool (a proxied request's own English
+ * label is never shown), else the tool's own name. A sandbox call is
  * identified by its command, pattern or path, and a command the model described reads as that
  * sentence: what the model says it does, so the command is always given with it. A run calling the
  * platform's own tools reads as the chat calling them. An external tool reads as its own name,
@@ -272,14 +255,8 @@ export function showCall(
     }
     case "proxied_request": {
       const method = p.method?.toUpperCase();
-      const requests = asRecordOrNull(asRecordOrNull(call.args)?.arguments)?.requests;
-      const path =
-        method && p.requests === 1 && Array.isArray(requests) ? targetPath(requests[0]) : undefined;
-      const what = method
-        ? verbOf(method, t)
-        : p.requests !== undefined && p.requests > 1
-          ? t("tool.requests", { count: p.requests })
-          : t("tool.name.call_integration_tool");
+      const path = targetPath(call.args);
+      const what = method ? verbOf(method, t) : t("tool.name.call_integration_tool");
       return {
         Icon: (method ? methodIcon(method) : undefined) ?? own.Icon,
         label: `${subjectName(p.subject)} · ${what}`,

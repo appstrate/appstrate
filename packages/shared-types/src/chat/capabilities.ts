@@ -34,30 +34,10 @@ export interface TurnCapabilities {
    * the caller's connected integrations in a space — `GET /api/me/context` reads the same grant for them.
    */
   readonly readsConnections: boolean;
-  /**
-   * The integration tools (`search`'s `integration_tool` kind, `call_integration_tool`) are offered: in at least one of the
-   * turn's spaces, `mcp:invoke` and a credential-proxy permission hold and the space leaves the
-   * proxy open (`credentialProxyOpen`) — the MCP server's per-space `proxies`, unioned org-wide.
-   */
-  readonly callsIntegrationTools: boolean;
-  /**
-   * Dispatch ∧ `integrations:connect`: the turn may mint a connect session
-   * (`initiateIntegrationConnect`), whose link the chat draws as the user's connect button.
-   */
-  readonly connectsIntegrations: boolean;
 }
 
-const PROXY_PERMISSIONS = ["credential-proxy:call", "credential-proxy:call-own"];
-
-/**
- * `has` is the turn's set; `spaces` are the turn's spaces, each acting with its own permissions
- * within that set. A judgement that names none (the web shell's, which judges no turn) counts no
- * integration tool, so it says so with `[]`.
- */
-export function turnCapabilities(
-  has: (permission: string) => boolean,
-  spaces: readonly Pick<ReachableSpaceGrant, "permissions" | "credentialProxyOpen">[],
-): TurnCapabilities {
+/** `has` is the turn's set. */
+export function turnCapabilities(has: (permission: string) => boolean): TurnCapabilities {
   const transport = has("mcp:read");
   const invokes = transport && has("mcp:invoke");
   return {
@@ -67,14 +47,6 @@ export function turnCapabilities(
     authorsPackages: invokes && PACKAGE_WRITE_PERMISSIONS.some(has),
     readsSkills: transport && has("skills:read"),
     readsConnections: transport && has("integrations:read"),
-    callsIntegrationTools:
-      invokes &&
-      spaces.some((space) => {
-        const holds = (permission: string) =>
-          has(permission) && space.permissions.includes(permission);
-        return space.credentialProxyOpen && holds("mcp:invoke") && PROXY_PERMISSIONS.some(holds);
-      }),
-    connectsIntegrations: invokes && has("integrations:connect"),
   };
 }
 
@@ -85,27 +57,28 @@ export function turnCapabilities(
  */
 export function spaceActsInTurn(
   has: (permission: string) => boolean,
-  space: Pick<ReachableSpaceGrant, "permissions" | "credentialProxyOpen">,
+  space: Pick<ReachableSpaceGrant, "permissions">,
 ): SpaceAct[] {
   const holds = (permission: string) => has(permission) && space.permissions.includes(permission);
-  const capabilities = turnCapabilities(holds, [space]);
+  const capabilities = turnCapabilities(holds);
   return spaceActs({
     invoke_operations: capabilities.invokes,
     run_agents: reaches(capabilities.runLevel, "run"),
     inline_runs: reaches(capabilities.runLevel, "compose"),
-    call_integration_tools: capabilities.callsIntegrationTools,
+    // An agent uses the integrations of its own list, in no space it could name.
+    call_integration_tools: false,
     create_packages: capabilities.authorsPackages,
   });
 }
 
 /** Creating packages from the chat: the shell's access row. */
 export function canAuthorPackages(has: (permission: string) => boolean): boolean {
-  return has("chat:write") && turnCapabilities(has, []).authorsPackages;
+  return has("chat:write") && turnCapabilities(has).authorsPackages;
 }
 
 /** Composing inline runs from the chat: the composer's inline-run model switch. */
 export function canComposeInlineRuns(has: (permission: string) => boolean): boolean {
-  return has("chat:write") && turnCapabilities(has, []).runLevel === "compose";
+  return has("chat:write") && turnCapabilities(has).runLevel === "compose";
 }
 
 /**

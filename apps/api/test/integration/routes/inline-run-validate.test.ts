@@ -693,6 +693,7 @@ describe("an inline run selecting no tool of @appstrate/platform", () => {
       specs: [],
       dropped: [{ integrationId: PLATFORM, reason: "no_tools_selected" }],
       unavailable: [],
+      apiAddresses: new Map(),
     });
   });
 });

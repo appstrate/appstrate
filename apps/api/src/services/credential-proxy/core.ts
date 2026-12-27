@@ -279,7 +279,11 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     ...(input.upload ? { upload: true as const } : {}),
     ...(input.run
       ? { run: input.run }
-      : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
+      : {
+          reach: input.reach,
+          ...(input.version ? { version: input.version } : {}),
+          beforeActivation: input.beforeActivation,
+        }),
   };
   let resolved;
   let declaredUris: readonly string[];

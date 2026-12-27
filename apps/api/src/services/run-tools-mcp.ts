@@ -650,14 +650,19 @@ const RUN_TOOLS: RunTool[] = [
     assistantOnly: true,
     description:
       "Propose a change of your own settings: your instructions, the skills you always load, your " +
-      "model, your memory, and the integrations and schedules of the runs you make while the person " +
-      "is away. Call it when the person asks for such a change, or for work to be done regularly. " +
+      "model, your memory, your integrations, in this conversation and in your runs, and the " +
+      "schedules of the runs you make while the person is away. Call it when the person asks for " +
+      "such a change, for work to be done regularly, or when the work needs an integration you lack. " +
       "The person gets a card with the old and new values and decides: nothing changes before they " +
-      "accept, and their answer comes with their next message. After the call, say in one sentence " +
-      "what you proposed, never that it is done.\n\n" +
+      "accept. When they accept a card that gives you more on an integration and holds no schedule, " +
+      "the conversation goes on by itself: a new message tells you so, and you hold the new tools. Any " +
+      "other answer comes with their next message. After the call, say in one sentence what you " +
+      "will do once they accept, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
-      "the schedule. A tool that can change something needs " +
-      '`access: "write"`: ask for it only when the work needs it.\n\n' +
+      "the schedule. A tool you add that can change something needs " +
+      '`access: "write"`: ask for it only when the work needs it. For an integration you hold ' +
+      "no tool of, `search` first: it says whether an account comes before the proposal. " +
+      "Accepting also switches the integration on in the person's space when it is off.\n\n" +
       "A scheduled run has your instructions, your skills, your memory and the integrations of your " +
       "list with the tools named there, and nothing else you have in this conversation: it cannot " +
       "look anything up on Appstrate, neither runs, files, agents nor schedules, nor change it, and a " +
@@ -694,19 +699,32 @@ const RUN_TOOLS: RunTool[] = [
  */
 const APPSTRATE_TOOL_DESCRIPTIONS: Record<AppstrateToolName, string> = {
   get_me: "Read who the run acts for: their role, their spaces and their connections.",
-  search: "Find an agent, a skill, an integration tool or an operation of Appstrate.",
+  search:
+    "Find an agent, a skill, an operation of Appstrate, or an integration the agent could be given.",
   describe: "Read how to use what `search` found; an operation is described before it is invoked.",
   invoke_operation: "Perform an operation of the Appstrate API that the person may perform.",
-  call_integration_tool:
-    "Call a tool of the person's connected integrations, the agent's own dependencies or not.",
   list_files: "List the files the person can see, those that runs produced included.",
   read: "Read one of these files, or a file of a skill.",
   validate_package_file: "Check the archive of an agent, a skill or an integration.",
   import_package_file: "Import an agent, a skill or an integration from its archive.",
 };
 
+/**
+ * What a message goes without: its person reads its progress and its answer, and the runs it
+ * launches are not its children.
+ */
+const NOT_FOR_A_MESSAGE: ReadonlySet<string> = new Set(["log", "notify", "cancel_run"]);
+
 const RUN_TOOL_DESCRIPTIONS = new Map([
-  ...RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description] as const),
+  ...RUN_TOOLS.map(
+    ({ descriptor: { name, description } }) =>
+      [
+        name,
+        NOT_FOR_A_MESSAGE.has(name)
+          ? `${description} A personal assistant goes without it in a chat conversation.`
+          : description,
+      ] as const,
+  ),
   ...Object.entries(APPSTRATE_TOOL_DESCRIPTIONS),
   // The model is told how to use it; who chooses the tools, which agent is given it.
   [
@@ -745,11 +763,17 @@ const ASSISTANT_ONLY: ReadonlySet<string> = new Set(
 );
 
 /**
- * Whether this server leaves the tool `name` out of a run, which is told nothing: the run's loop
- * serves the one that asks itself, and only an assistant is served an `assistantOnly` one.
+ * Whether `run` goes without the tool `name` of this module though its agent selects it, and is
+ * told nothing. Only an assistant is served an `assistantOnly` one; the loop serves the one that
+ * asks itself, and the chat its messages a `start_run` of its own (`chat-messages/run-tools.ts`).
  */
-export const runGoesWithout = (run: Pick<RunToolsRun, "ofAssistant">, name: string): boolean =>
-  name === ASK_USER_TOOL_NAME || (!run.ofAssistant && ASSISTANT_ONLY.has(name));
+export const runGoesWithout = (
+  run: Pick<RunToolsRun, "ofAssistant" | "messageSessionId">,
+  name: string,
+): boolean =>
+  name === ASK_USER_TOOL_NAME ||
+  (!run.ofAssistant && ASSISTANT_ONLY.has(name)) ||
+  (!!run.messageSessionId && (name === "start_run" || NOT_FOR_A_MESSAGE.has(name)));
 
 /** The tools bound to `run`, whose actor decides the default persistence scope. */
 export function buildRunTools(

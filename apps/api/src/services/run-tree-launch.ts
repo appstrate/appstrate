@@ -60,6 +60,7 @@ import {
   type RunLaunchDoor,
 } from "./run-launch.ts";
 import { recordAudit } from "./audit.ts";
+import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { listOrgModels, loadModel } from "./org-models.ts";
 import { readPlatformCeiling } from "./platform-ceiling.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
@@ -71,8 +72,10 @@ import {
   descendantIds,
   hostedRunTreeScope,
   inheritDependencies,
+  loopHoldings,
   secondsLeft,
   undeclaredByParent,
+  type ParentScope,
   type RunTreeLaunch,
   type RunTreeScope,
 } from "./run-tree.ts";
@@ -109,9 +112,9 @@ interface ChildPlace {
   spaceId: string;
   held: ReadonlySet<string>;
   /**
-   * Set in another space than its parent's, to what the actor holds in each space it reaches. Such
-   * a child is one the actor could launch there itself: nothing of its parent's scope bounds it, and
-   * nothing is given to it either.
+   * Set in another space than its parent's, to what the actor holds in each space it reaches. A
+   * saved agent is then one the actor could launch there itself; an inline child has the actor's
+   * rights there, and no integration its parent lacks ({@link apartScope}).
    */
   reach?: readonly SpaceGrant[];
 }
@@ -132,8 +135,6 @@ async function loadParent(caller: RunTreeCaller) {
       modelId: runs.modelId,
       generationConfig: runs.generationConfig,
       runSize: runs.runSize,
-      resolvedConnections: runs.resolvedConnections,
-      resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
       dependencyOverrides: runs.dependencyOverrides,
       platformCeiling: runs.platformCeiling,
     })
@@ -318,7 +319,7 @@ async function assertChildModel(
 function treeLaunch(
   { caller, parent: { hosted }, place }: LaunchContext,
   request: ChildRunRequest,
-  parentScope: RunTreeScope | null,
+  parentScope: ParentScope | null,
 ): RunTreeLaunch {
   if (place.reach && request.workspace === "shared") {
     throw invalidRequest(
@@ -536,25 +537,11 @@ function inheritedScope(
   written: Record<string, unknown>,
   inheritedBefore: Record<string, string>,
 ) {
-  const parentScope: RunTreeScope = {
-    integrationVersions: parent.resolvedIntegrationVersions ?? {},
-    tools: parent.hosted.tools,
-    apiAccess: parent.hosted.apiAccess,
-    skills: parent.hosted.skills,
-    connections: parent.resolvedConnections,
-  };
+  const { hosted: parentScope } = parent;
   const drafts = Object.entries(parent.dependencyOverrides ?? {}).filter(
     ([, version]) => version === VERSION_SELECTOR_DRAFT,
   );
-  const completed = inheritDependencies(
-    written,
-    {
-      ...parentScope,
-      configuration: parent.hosted.configuration,
-      agentSkills: parent.hosted.agentSkills,
-    },
-    new Set(drafts.map(([id]) => id)),
-  );
+  const completed = inheritDependencies(written, parentScope, new Set(drafts.map(([id]) => id)));
   // What the child inherits of its parent's working copies, it runs as its parent does: its stored
   // manifest names what the run it answers inherited.
   const inherited = (["integrations", "skills"] as const).flatMap((kind) => {
@@ -582,9 +569,46 @@ function inheritedScope(
   };
 }
 
-/** What an inline child of another space holds: what its manifest declares, as the actor may there. */
+/**
+ * What an inline run launched apart (`ParentScope.apart`) by the loop of `launcherId` holds: the
+ * integrations its manifest names, used as its launcher uses them where the manifest says nothing
+ * (tools, `api_call` limit, accounts). What it says stays as written, for `childScopeRefusal` to
+ * judge; an integration its launcher lacks is refused here.
+ */
+export function apartScope(
+  launcherId: string,
+  written: unknown,
+  connectionOverrides: ConnectionOverrides | undefined,
+) {
+  const apart = new Set(listRuntimeBoundSystemIntegrationIds());
+  const named = dependencyIds(written, "integrations").filter((id) => !apart.has(id));
+  if (named.length === 0 || !isPlainObject(written)) {
+    return { parentScope: null, manifest: written, connectionOverrides };
+  }
+  const { configuration = {}, ...held } = loopHoldings(launcherId);
+  const parentScope: ParentScope = { ...held, apart };
+  const refusal = undeclaredByParent(parentScope, named, []);
+  if (refusal) throw refusal;
+  const completed = inheritDependencies(
+    written,
+    {
+      ...parentScope,
+      tools: new Map([...held.tools].filter(([id]) => !apart.has(id))),
+      configuration,
+      agentSkills: new Map(),
+    },
+    new Set(),
+  );
+  return {
+    parentScope,
+    manifest: imposeApiAccess(completed, parentScope),
+    connectionOverrides: imposedConnections(completed, parentScope, connectionOverrides),
+  };
+}
+
+/** What an inline child of another space holds, for an actor who may compose one there. */
 function ownScope(
-  { caller: { orgId }, place: { spaceId, held }, connectionOverrides }: LaunchContext,
+  { caller: { runId, orgId }, place: { spaceId, held }, connectionOverrides }: LaunchContext,
   written: Record<string, unknown>,
 ) {
   if (!canComposeInline((permission) => held.has(permission))) {
@@ -596,9 +620,7 @@ function ownScope(
     });
   }
   return {
-    parentScope: null,
-    manifest: written,
-    connectionOverrides,
+    ...apartScope(runId, written, connectionOverrides),
     dependencyOverrides: undefined,
     authorizeDependencies: async (manifest: unknown) => {
       for (const [kind, type] of [
@@ -649,7 +671,7 @@ async function launchComposedChild(
         getPlatformRunLimits().timeout_ceiling_seconds,
         childDeadline(parent.hosted.deadlineAt),
       ),
-      ...scope.manifest,
+      ...asRecord(scope.manifest),
     },
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
@@ -698,6 +720,7 @@ async function launchAnswerChild(
     asked,
     agent,
     launch.connectionOverrides,
+    () => parent.hosted,
   );
   if (agent) {
     return launchChildOfAgent(launch, request, agent, {
@@ -714,17 +737,8 @@ async function launchAnswerChild(
   const { timeout: _past, ...definition } = manifest;
   const { modelId } = options;
   const usable = modelId && (await loadModel(caller.orgId, modelId, parent.hosted.payerUserId));
-  // A pick made under another run of the exchange stands while this one is bound to it.
-  const picks = Object.entries(options.connection_overrides ?? {}).filter(
-    ([id, connectionIds]) =>
-      place.reach ||
-      launch.connectionOverrides?.[id] ||
-      connectionIds.every((connectionId) =>
-        parent.resolvedConnections?.[id]?.some((bound) => bound.connectionId === connectionId),
-      ),
-  );
   return launchComposedChild(
-    { ...launch, connectionOverrides: presentOrUndefined(Object.fromEntries(picks)) },
+    { ...launch, connectionOverrides: options.connection_overrides },
     {
       kind: "inline",
       manifest: definition,

@@ -54,7 +54,6 @@ import {
   openSandboxSession,
   type SandboxSession,
 } from "../../../src/services/run-loop/sandbox-session.ts";
-import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import { startFakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { withEnv } from "../../helpers/env.ts";
@@ -185,6 +184,7 @@ async function seedRunFor(
     userId: withActor ? ctx.user.id : null,
     endUserId: null,
     ofAssistant: false,
+    messageSessionId: null,
     runOrigin: origin,
     actor: withActor ? actorFromIds(ctx.user.id, null) : null,
     apiKeyId: null,
@@ -2909,13 +2909,6 @@ describe("api_upload tool source", () => {
   // The integration's own server lists tools named like the platform's: they never take the
   // platform's names, with a workspace (`api_upload` served) or without one (it is not).
   describe("a local server listing tools named api_call and api_upload", () => {
-    const bundle: AppstrateRunPlan["bundle"] = {
-      bundleFormatVersion: "1.0",
-      root: "@acme/agent@1.0.0" as never,
-      packages: new Map(),
-      integrity: "sha256-stub",
-    };
-
     async function openLocal(
       toolAllowlist: string[] | undefined,
       withWorkspace: boolean,
@@ -2950,15 +2943,11 @@ describe("api_upload tool source", () => {
             session = await openSandboxSession({
               runId: host.id,
               plan: {
-                bundle,
                 runToken: "run-token",
                 timeout: 60,
                 resources: defaultTestAgentResources(),
-                llmConfig: {
-                  contextWindow: null,
-                  maxTokens: null,
-                } as AppstrateRunPlan["llmConfig"],
               },
+              workspace: false,
               specs,
               signal: new AbortController().signal,
               backend: fake.backend,
@@ -3066,12 +3055,6 @@ describe("api_upload tool source", () => {
 });
 
 describe("a local source announced from its manifest", () => {
-  const bundle: AppstrateRunPlan["bundle"] = {
-    bundleFormatVersion: "1.0",
-    root: "@acme/agent@1.0.0" as never,
-    packages: new Map(),
-    integrity: "sha256-stub",
-  };
   const SEARCH_SCHEMA = {
     type: "object" as const,
     properties: { query: { type: "string" } },
@@ -3122,12 +3105,11 @@ describe("a local source announced from its manifest", () => {
           session = await openSandboxSession({
             runId: host.id,
             plan: {
-              bundle,
               runToken: "run-token",
               timeout: 60,
               resources: defaultTestAgentResources(),
-              llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
             },
+            workspace: false,
             specs,
             signal: new AbortController().signal,
             backend: fake.backend,

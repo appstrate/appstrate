@@ -46,12 +46,12 @@ const pending = async (promise: Promise<unknown>): Promise<boolean> => {
 };
 
 const forwarded = () =>
-  createCallPresentations(new Set(["invoke_operation", "call_integration_tool", "search"]));
+  createCallPresentations(new Set(["invoke_operation", "describe", "search"]));
 
 describe("presentedCalls", () => {
   it("stamps each call once the platform has announced them all", async () => {
     const calls = forwarded();
-    const entry = message(["c1", "invoke_operation"], ["c2", "call_integration_tool"]);
+    const entry = message(["c1", "invoke_operation"], ["c2", "describe"]);
     const stamped = presentedCalls(entry, calls) as Promise<AssistantEntry>;
     calls.heard("c1", announcement(OPERATION));
     expect(await pending(stamped)).toBe(true);
@@ -110,7 +110,7 @@ describe("presentedCalls", () => {
     calls.heard("dup", announcement(OPERATION));
     calls.ended("dup");
     expect(((await first) as AssistantEntry).parts[1]).toMatchObject({ presentation: OPERATION });
-    const again = presentedCalls(message(["dup", "call_integration_tool"]), calls);
+    const again = presentedCalls(message(["dup", "describe"]), calls);
     expect(await pending(again as Promise<AssistantEntry>)).toBe(true);
     calls.heard("dup", announcement(REMOTE));
     expect(((await again) as AssistantEntry).parts[1]).toMatchObject({ presentation: REMOTE });

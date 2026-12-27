@@ -13,6 +13,7 @@
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { platformToolName } from "@appstrate/core/integration";
 import type { AskedQuestion, QuestionReply } from "@appstrate/core/question";
 import type { AgentAnswerPart, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { askingColumns, assertAwaits, notAwaitingAnswer } from "../run-answer.ts";
@@ -139,7 +140,7 @@ export async function judgeAgentAnswer(
  * result: they are not repeated among the user's.
  */
 export function repliedText({ runId, agent, reply }: AgentAnswerPart): string {
-  const head = `[The user replied on the card of the agent ${JSON.stringify(agent)} (run \`${runId}\`). Pass it on with \`continue_run\`: the agent gets it as they gave it.]`;
+  const head = `[The user replied on the card of the agent ${JSON.stringify(agent)} (run \`${runId}\`). Pass it on with \`${platformToolName("continue_run")}\`: the agent gets it as they gave it.]`;
   return "skipped" in reply
     ? `${head}\nNo answer: the agent goes on without one.`
     : `${head}\n${answersText(reply.answers)}`;

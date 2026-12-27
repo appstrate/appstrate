@@ -11,7 +11,6 @@ import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { transcriptEntries } from "@appstrate/db/schema";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   ASK_USER_TOOL_NAME,
@@ -93,17 +92,13 @@ export const ASK_USER_TOOL: ClientTool = {
   parameters: askUserParameters,
 };
 
-/** Whether an agent selects the tool: by its name, neither `"*"` nor the default selection holds it. */
-export const selectsAskUser = (manifest: Record<string, unknown>): boolean =>
-  parseManifestIntegrations(manifest).some(
-    ({ id, tools }) =>
-      id === PLATFORM_INTEGRATION_ID && Array.isArray(tools) && tools.includes(ASK_USER_TOOL_NAME),
-  );
-
-/** The same of a run, by the tools it holds: one its space blocks is not among them. */
+/**
+ * Whether a run holding `tools` may ask: its agent selects the tool by its name, neither `"*"` nor the
+ * default selection holding it, and its space does not block it.
+ */
 export function holdsAskUser(tools: ToolHoldings): boolean {
   const held = tools.get(PLATFORM_INTEGRATION_ID);
-  return held !== undefined && held !== "*" && held.has(ASK_USER_TOOL_NAME);
+  return held instanceof Set && held.has(ASK_USER_TOOL_NAME);
 }
 
 export interface Question {

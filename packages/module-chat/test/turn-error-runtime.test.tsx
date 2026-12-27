@@ -13,32 +13,42 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ComponentType } from "react";
 import { renderToString } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThreadPrimitive } from "@assistant-ui/react";
 import { ApiError, conflict } from "@appstrate/core/api-errors";
 
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
-import { MessageError } from "../src/ui/message-error.tsx";
+import { MessageError, RefusalAlert } from "../src/ui/message-error.tsx";
 import { turnRefusalOf } from "@appstrate/shared-types/chat/turn-error";
 import type { ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { ThreadRuntime, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 /** A member: no `billing:manage`, so billing refusals send them to an admin. */
-const member = testHost({ can: () => false });
+const member = testHost({
+  can: () => false,
+  assistantSettings: <a href="/assistant" />,
+  t: (key, params) => (params?.integration ? `${key}(${params.integration})` : key),
+});
 
 /** Holds `billing:manage`: billing refusals link to the billing page instead. */
 const billingManager: ChatHost = { ...member, can: (p) => p === "billing:manage" };
 
-function renderTurn(messages: readonly ChatThreadMessage[], host: ChatHost = member): string {
+function renderTurn(
+  messages: readonly ChatThreadMessage[],
+  host: ChatHost = member,
+  AssistantMessage: ComponentType = MessageError,
+): string {
   return renderToString(
-    <ChatHostProvider value={host}>
-      <ThreadRuntime messages={messages}>
-        <ThreadPrimitive.Messages
-          components={{ UserMessage: () => null, AssistantMessage: MessageError }}
-        />
-      </ThreadRuntime>
-    </ChatHostProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ChatHostProvider value={host}>
+        <ThreadRuntime messages={messages}>
+          <ThreadPrimitive.Messages components={{ UserMessage: () => null, AssistantMessage }} />
+        </ThreadRuntime>
+      </ChatHostProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -73,6 +83,15 @@ const usageRefusal = (code: string) =>
     detail: "English prose for API consumers.",
   }).toProblemDetail("req_1");
 
+/** The error the host throws for a send refused for want of an integration's account. */
+const integrationRefusal = (connect_url?: string) =>
+  Object.assign(new Error("English prose for API consumers."), {
+    name: "ApiError",
+    status: 409,
+    code: "missing_integration_connection",
+    errors: [{ field: "integrations.@acme/docs", code: "not_connected", connect_url }],
+  });
+
 describe("a failed chat turn, through the real assistant-ui runtime", () => {
   it("names an exhausted credit quota, with no retry", () => {
     const html = renderTurn(refusedSend(usageRefusal("quota_exceeded")));
@@ -96,6 +115,36 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
     expect(html).toContain("turn.error.needsReconnection");
     expect(html).not.toContain("turn.error.unknown");
     expect(html).not.toContain("common:btn.retry");
+  });
+
+  it("names the integration a send was refused for, links its connection, and offers a retry", () => {
+    const connectUrl = "https://app.example.com/connect/start?token=t";
+    const refused = refusedSend(integrationRefusal(connectUrl));
+    const html = renderTurn(refused);
+    expect(html).toContain("turn.error.integrationRequired(@acme/docs)");
+    expect(html).toContain(`href="${connectUrl}" target="_blank"`);
+    expect(html).toContain("turn.error.connectIntegration");
+    expect(html).toContain("common:btn.retry");
+    expect(html).not.toContain('href="/assistant"');
+    // An answer on its card, or a new version of a message, says the same of the same refusal.
+    const refusal = turnRefusalOf(integrationRefusal(connectUrl));
+    expect(
+      renderTurn(refused, member, () => <RefusalAlert refusal={refusal} onRetry={() => {}} />),
+    ).toBe(html);
+  });
+
+  it("links the assistant's page, beside the conversation, when nothing can be connected", () => {
+    for (const messages of [
+      refusedSend(integrationRefusal()),
+      failedTurn({ error_integration: "@acme/docs", error_retryable: true }),
+    ]) {
+      const html = renderTurn(messages);
+      expect(html).toContain("(@acme/docs)");
+      expect(html).toContain('href="/assistant" target="_blank"');
+      expect(html).toContain("composer.assistantSettings");
+      expect(html).toContain("common:btn.retry");
+      expect(renderTurn(messages, { ...member, assistantSettings: null })).not.toContain("<a ");
+    }
   });
 
   it("says the chat is full, not the model rate-limited, and offers a retry", () => {

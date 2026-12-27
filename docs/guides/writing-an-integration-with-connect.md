@@ -235,7 +235,7 @@ the variable; the block declares the credential without having the platform inje
 
 The agent writes `{{device_key}}` in the `api_call` target
 (`https://push.example.com/{{device_key}}/send`), or in the body with substitution turned on:
-`substitute_body` in the chat and over MCP, `substituteBody` in a run. Name the field in
+`substituteBody` in a run and in the chat, `substitute_body` over MCP. Name the field in
 `INTEGRATION.md`: a run does not list the fields of a credential. Such a call must match
 `authorized_uris` even when the auth sets `allow_all_uris`, and a redirect that leaves the list is
 refused. `integration-telegram` and `integration-webhooks` in `scripts/system-packages/` are the

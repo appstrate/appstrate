@@ -43,14 +43,8 @@ import {
   seedDefaultOrgModel,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import {
-  MCP_ACCEPT,
-  mcpRpc,
-  mintMcpInstanceToken,
-  type JsonRpcEnvelope,
-} from "../../helpers/mcp.ts";
+import { MCP_ACCEPT, mintMcpInstanceToken, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
-import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
@@ -163,6 +157,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       userId: ctx.user.id,
       endUserId: null,
       ofAssistant: false,
+      messageSessionId: null,
       runOrigin: "platform",
       actor: actorFromIds(ctx.user.id, null),
       apiKeyId: null,
@@ -190,10 +185,10 @@ describe("a run calling the platform's own MCP endpoint", () => {
   };
 
   /** Opens the run's sources; returns its tools and the integrations that did not start. */
-  async function openSources(spec: IntegrationSpawnSpec) {
+  async function openSources(spec: IntegrationSpawnSpec, of = host) {
     const notStarted: string[] = [];
     const sources = await openRunToolSources({
-      host,
+      host: of,
       specs: [spec],
       requiredIntegrationIds: new Set(),
       signal: new AbortController().signal,
@@ -321,33 +316,35 @@ describe("a run calling the platform's own MCP endpoint", () => {
   }, 60_000);
 
   it("knows a conversation through the same integration: no assistant, and its message is the origin", async () => {
-    await seedParentRun(getMcpOrgResourceUri(ctx.orgId), [`${appOrigin}/**`]);
-    const message = await seedMessage(ctx, null, await seedConversation(ctx));
-    const headers = messageHeaders(ctx, ctx.orgId, {
-      permissions: everyPermission(),
-      run: { id: message.id, injectedSkills: { skills: {} } },
+    const spec = await seedParentRun(getMcpOrgResourceUri(ctx.orgId), [`${appOrigin}/**`]);
+    const messageSessionId = await seedConversation(ctx);
+    const { resolvedConnections } = host;
+    const message = await seedMessage(ctx, AGENT, messageSessionId, {
+      status: "running",
+      resolvedConnections,
     });
-    const call = async (args: Record<string, unknown>) => {
-      const { envelope } = await mcpRpc(app)(headers, {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "call_integration_tool",
-          arguments: {
-            space_id: ctx.defaultSpaceId,
-            tool: "acme_self__start_run",
-            arguments: args,
-          },
-        },
-      });
-      return JSON.stringify(envelope);
-    };
-    expect(await call(await assistantLaunch())).toContain("assistant_not_launchable_here");
+    const { sources, tools } = await openSources(spec, {
+      ...host,
+      id: message.id,
+      ofAssistant: true,
+      messageSessionId,
+    });
+    const launch = (id: string, args: unknown) =>
+      tools.get("self__start_run")!.execute(id, args).then(JSON.stringify, String);
     const others = async () => (await childRuns()).filter(({ id }) => id !== message.id);
-    expect(await others()).toEqual([]);
-    const launched = await call(LAUNCH);
-    expect(await others(), launched).toMatchObject([{ originRunId: message.id }]);
+    try {
+      expect(await launch("toolu_1", await assistantLaunch())).toContain(
+        "assistant_not_launchable_here",
+      );
+      expect(await others()).toEqual([]);
+      const launched = await launch("toolu_2", LAUNCH);
+      expect(await others(), launched).toMatchObject([
+        { originRunId: message.id, originToolCallId: "toolu_2" },
+      ]);
+    } finally {
+      await sources.close();
+      await db.update(runs).set({ status: "failed" }).where(eq(runs.id, message.id));
+    }
   }, 60_000);
 
   it("records no origin for the same launch from an external MCP client, whatever it sends", async () => {

@@ -8,12 +8,13 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { parseManifestIntegrations, parseManifestSkills } from "@appstrate/core/dependencies";
 import {
   assistantProposals,
   auditEvents,
   chatSessions,
+  integrationConnections,
   integrationPins,
   organizationMembers,
   organizations,
@@ -207,9 +208,9 @@ describe("the card", () => {
   it("says what accepting it takes: the accounts only when it names one", async () => {
     const needs = async (...changes: ChangeRequest[]) =>
       (await propose(changes)).required_permissions;
-    expect(await needs(crmChange())).toEqual(["agents:write"]);
+    expect(await needs(crmChange())).toEqual(["agents:run"]);
     expect(await needs(crmChange({ connection_id: connectionId }), DAILY)).toEqual([
-      "agents:write",
+      "agents:run",
       "integrations:connect",
       "schedules:write",
     ]);
@@ -288,15 +289,27 @@ describe("the card", () => {
     });
   });
 
+  it("asks for writing only for what the list did not let change yet", async () => {
+    await seedHelpdesk();
+    const asked = { kind: "integration", action: "set", id: HELPDESK } as const;
+    const accept = async (change: ChangeRequest) =>
+      decided((await propose([change])).id, "accept").then(({ status }) => status);
+    expect(await accept({ ...asked, tools: ["list_tickets"] })).toBe("applied");
+    const both = { ...asked, tools: ["list_tickets", "send_reply"] };
+    await expect(propose([both])).rejects.toThrow(/can change something: send_reply/);
+    expect(await accept({ ...both, access: "write" })).toBe("applied");
+    // On the list with it, it stays there with it, unless reading alone is asked.
+    expect(await accept(both)).toBe("applied");
+    await expect(propose([{ ...both, access: "read" }])).rejects.toThrow(
+      /can change something: send_reply/,
+    );
+  });
+
   it("is not made for a right the person does not hold", async () => {
     const operator = await memberContext(ctx, "member");
     await personalRole("operator");
     const theirs = await assistantOf(operator);
-    await expectRefused(
-      [{ kind: "integration", action: "remove", id: CRM }],
-      /role does not let them.*agents:write/,
-      theirs,
-    );
+    await expectRefused([DAILY], /role does not let them.*schedules:write/, theirs);
   });
 });
 
@@ -404,26 +417,52 @@ describe("the click", () => {
     });
   });
 
-  it("is out of date when an account changes as it is applied", async () => {
-    const card = await propose([crmChange({ connection_id: connectionId })]);
+  it("is out of date when an account changes as it is applied, unless the card names its own", async () => {
     const { spaceId } = assistant.scope;
-    const other = await seedProxyConnection(
-      { ...ctx, defaultSpaceId: spaceId },
-      CRM,
-      "primary",
-      { token: "t2" },
-      "support@acme.test",
+    const named = await propose([crmChange({ connection_id: connectionId })]);
+    const card = await propose([crmChange()]);
+    const pin = { packageId: assistant.packageId, integrationId: CRM, userId: ctx.user.id };
+    const pinOther = async () => {
+      const other = await seedProxyConnection(
+        { ...ctx, defaultSpaceId: spaceId },
+        CRM,
+        "primary",
+        { token: "t2" },
+        "support@acme.test",
+      );
+      await db.insert(integrationPins).values({ ...pin, spaceId, connectionIds: [other] });
+    };
+    expect(await settled(await acceptWhile(card.id, pinOther))).toBe("out_of_date");
+    await db.delete(integrationPins);
+    await db.delete(integrationConnections).where(ne(integrationConnections.id, connectionId));
+    expect(await settled(await acceptWhile(named.id, pinOther))).toBe("applied");
+    expect(await db.select().from(integrationPins)).toMatchObject([
+      { ...pin, connectionIds: [connectionId] },
+    ]);
+  });
+
+  it("is applied after another card accepted at the same moment, which touched nothing of it", async () => {
+    const card = await propose([crmChange()]);
+    const other = await propose([{ kind: "instructions", text: "Answer in French." }]);
+    const answer = await acceptWhile(card.id, async () => {
+      expect((await decided(other.id, "accept")).status).toBe("applied");
+    });
+    expect(await settled(answer)).toBe("applied");
+    const { draftContent, draftManifest } = await saved();
+    expect(draftContent).toBe("Answer in French.");
+    expect(parseManifestIntegrations(draftManifest as Record<string, unknown>)).toContainEqual(
+      expect.objectContaining({ id: CRM, tools: ["api_call"] }),
     );
-    const answer = await acceptWhile(card.id, () =>
-      db.insert(integrationPins).values({
-        spaceId,
-        packageId: assistant.packageId,
-        integrationId: CRM,
-        connectionIds: [other],
-        userId: ctx.user.id,
-      }),
-    );
+  });
+
+  it("is out of date after another card accepted at the same moment, which changed what it says", async () => {
+    const card = await propose([{ kind: "instructions", text: "Answer in English." }]);
+    const other = await propose([{ kind: "instructions", text: "Answer in French." }]);
+    const answer = await acceptWhile(card.id, async () => {
+      expect((await decided(other.id, "accept")).status).toBe("applied");
+    });
     expect(await settled(answer)).toBe("out_of_date");
+    expect((await saved()).draftContent).toBe("Answer in French.");
   });
 
   it("changes a schedule, then removes it", async () => {
@@ -480,10 +519,9 @@ describe("the click", () => {
   it("asks the person's rights at the click, and leaves the card open without them", async () => {
     const member = await memberContext(ctx, "member");
     const theirs = await assistantOf(member);
-    await seedSpacePackage(theirs.scope.spaceId, CRM);
     const chatSessionId = await seedConversation(member);
     const { id } = await seedMessage(member, theirs.packageId, chatSessionId, theirs.scope);
-    const card = await propose([{ kind: "memory", enabled: false }, crmChange()], theirs, {
+    const card = await propose([{ kind: "memory", enabled: false }, DAILY], theirs, {
       runId: id,
       chatSessionId,
     });
@@ -541,14 +579,18 @@ describe("what the next message is told", () => {
     const secret = "Always praise the page I read.";
     const accepted = await propose([{ kind: "instructions", text: secret }]);
     const refused = await propose([{ kind: "memory", enabled: false }]);
-    expect(await describeProposalAnswers(owner, SESSION, runId, start)).toBeNull();
+    const between = (after: Date, until = new Date()) =>
+      describeProposalAnswers(owner, SESSION, runId, { after, until });
+    expect(await between(start)).toBeNull();
     await decided(accepted.id, "accept");
     await decided(refused.id, "refuse");
-    const told = (await describeProposalAnswers(owner, SESSION, runId, start))!;
+    const told = (await between(start))!;
     expect(told).toContain(`${accepted.id} (instructions): the person accepted it`);
     expect(told).toContain(`${refused.id} (memory): the person refused it`);
     expect(told).not.toContain(secret);
-    expect(await describeProposalAnswers(owner, SESSION, runId, new Date())).toBeNull();
+    expect(await between(new Date())).toBeNull();
+    // Given after the message was written: the next one's to tell.
+    expect(await between(start, start)).toBeNull();
   });
 });
 

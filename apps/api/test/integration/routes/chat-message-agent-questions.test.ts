@@ -72,7 +72,7 @@ describe("a question of an agent the assistant launched", () => {
     const agent: ModelRequest[] = [];
     let turn = 0;
     script((request): CompletionAnswer => {
-      if (toolNames(request).includes("continue_run")) {
+      if (toolNames(request).includes("appstrate_platform__continue_run")) {
         assistant.push(request);
         if (request.messages.at(-1)!.role === "tool") return "Bien.";
         return (calls[turn++] ?? "Bien.") as CompletionAnswer;
@@ -86,7 +86,7 @@ describe("a question of an agent the assistant launched", () => {
     return { assistant, agent };
   }
   const start = (answerTo: "user" | "you", over: Record<string, unknown> = {}): Call => ({
-    name: "start_run",
+    name: "appstrate_platform__start_run",
     arguments: {
       kind: "agent",
       scope: `@${ctx.org.slug}`,
@@ -98,7 +98,7 @@ describe("a question of an agent the assistant launched", () => {
     },
   });
   const goOn = (over: Record<string, unknown> = {}): Call => ({
-    name: "continue_run",
+    name: "appstrate_platform__continue_run",
     arguments: { agent: "comptable", answer_to: "user", ...over },
   });
   const launched = () =>
@@ -192,7 +192,7 @@ describe("a question of an agent the assistant launched", () => {
         ],
       });
       const read = lastUserText(assistant[1]!);
-      expect(read).toContain("Pass it on with `continue_run`");
+      expect(read).toContain("Pass it on with `appstrate_platform__continue_run`");
       expect(read).toEndWith("1. Chosen: Par mois\nWritten: depuis janvier");
       expect(readByAgent(agent)).toBe(
         "Answered.\n1. Sur quelle période ?\nChosen: Par mois\nWritten: depuis janvier",
@@ -207,7 +207,7 @@ describe("a question of an agent the assistant launched", () => {
       [
         "start_run answering otherwise",
         (runId) => ({
-          name: "start_run",
+          name: "appstrate_platform__start_run",
           arguments: {
             kind: "answer",
             previous_response_id: runId,
@@ -223,7 +223,7 @@ describe("a question of an agent the assistant launched", () => {
       [
         "the API's own operation",
         (runId) => ({
-          name: "invoke_operation",
+          name: "appstrate_platform__invoke_operation",
           arguments: {
             operation_id: "answerRun",
             space_id: ctx.defaultSpaceId,
@@ -360,7 +360,7 @@ describe("a question of an agent the assistant launched", () => {
       const last = (await launched()).at(-1)!;
       expect(last.status).toBe("input_required");
       converse([PERIOD], {
-        name: "invoke_operation",
+        name: "appstrate_platform__invoke_operation",
         arguments: {
           operation_id: "cancelRun",
           space_id: ctx.defaultSpaceId,
@@ -403,7 +403,7 @@ describe("a question of an agent the assistant launched", () => {
     const QUARTER = { answers: [{ choices: ["Par trimestre"] }] };
     const other = { answers: [{ text: "au pif" }] };
     const inline = (prompt: string): Call => ({
-      name: "start_run",
+      name: "appstrate_platform__start_run",
       arguments: {
         kind: "inline",
         manifest: { display_name: "comptable", ...ASKS },
@@ -459,7 +459,7 @@ describe("a question of an agent the assistant launched", () => {
       const { first, last } = await twoAsked(twoSaved());
       let calls = 0;
       script((request): CompletionAnswer => {
-        if (!toolNames(request).includes("continue_run")) return "Noté.";
+        if (!toolNames(request).includes("appstrate_platform__continue_run")) return "Noté.";
         calls += 1;
         if (calls === 1) return goOn({ answer_to: "you" });
         return calls === 2 ? goOn({ message: "et en PDF ?", answer_to: "you" }) : "Bien.";
@@ -485,7 +485,7 @@ describe("a question of an agent the assistant launched", () => {
         expect(await ofChat()).toHaveLength(2);
 
         const named = converse([PERIOD], {
-          name: "start_run",
+          name: "appstrate_platform__start_run",
           arguments: {
             kind: "answer",
             previous_response_id: first.id,
@@ -617,7 +617,7 @@ describe("a question of an agent the assistant launched", () => {
       const { run } = await asked([PERIOD]);
       const assistant: ModelRequest[] = [];
       script((request): CompletionAnswer => {
-        if (!toolNames(request).includes("continue_run"))
+        if (!toolNames(request).includes("appstrate_platform__continue_run"))
           return { name: "ask_user", arguments: { questions: [FORMAT] } };
         assistant.push(request);
         return request.messages.at(-1)!.role === "tool"

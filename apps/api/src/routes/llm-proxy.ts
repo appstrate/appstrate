@@ -60,7 +60,7 @@ import type { Context } from "hono";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { invalidRequest } from "../lib/errors.ts";
-import { assertBearerOnly, bearerCaller } from "../lib/bearer-only.ts";
+import { assertBearerOnly } from "../lib/bearer-only.ts";
 import { proxyStatusMarker } from "../lib/proxy-status.ts";
 import {
   LLM_PROXY_PRESET_PARAM,
@@ -100,7 +100,7 @@ async function handleProxy(
   apiShape: ProxiedApiShape,
   limits: LlmProxyLimits,
 ): Promise<Response> {
-  assertBearerOnly(bearerCaller(c), "llm-proxy");
+  assertBearerOnly(c.get("authMethod"), "LLM proxy");
 
   const apiKeyId = c.get("apiKeyId");
   const orgId = c.get("orgId");

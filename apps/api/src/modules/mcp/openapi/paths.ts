@@ -59,7 +59,8 @@ const MCP_TOOLS_DESCRIPTION =
   "- `validate_package_file`: the grants of `import_package_file` or of an inline run.\n" +
   "- `call_integration_tool`, with the `integration_tool` kind of `search` and `describe`: " +
   "`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer " +
-  "credential the credential proxy accepts.\n\n" +
+  "credential the credential proxy accepts, that of a run or of a chat message excepted. For " +
+  "these the kind lists the integrations their agent could be given.\n\n" +
   "Together they let an MCP client discover and call platform API operations, " +
   "launch agent runs and follow them, and call third-party APIs through the caller's own " +
   "connections (and those shared into the space, for a caller holding " +

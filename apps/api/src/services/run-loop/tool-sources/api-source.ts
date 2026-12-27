@@ -43,6 +43,7 @@ import {
   type UploadProtocol,
 } from "@appstrate/afps-runtime/resolvers/upload";
 import {
+  RESOURCE_BLOB_MAX_BYTES,
   stoppedOutcome,
   UPSTREAM_HEADER_ALLOWLIST,
   UPSTREAM_META_KEY,
@@ -77,6 +78,7 @@ import {
   requireRunBoundConnection,
   type RunIntegrationAccessRun,
 } from "../../run-integration-access.ts";
+import { READ_AS_FILE_DESCRIPTION, responseFile } from "../../response-file.ts";
 import { exposeSpecTools, upstreamTool } from "./exposure.ts";
 
 /** The run an `api_call` acts for, as its access rule and journal read it. */
@@ -104,6 +106,7 @@ const apiCallDescriptor = (
   spec: IntegrationSpawnSpec,
   cfg: ApiCallSpec,
   surface: ApiCallSurface,
+  readsFiles: boolean,
 ): Tool => ({
   name: cfg.toolName,
   description:
@@ -111,7 +114,21 @@ const apiCallDescriptor = (
     "credential-injecting proxy. Supply method, target URL, optional headers and body. The " +
     "target must match the integration auth's authorized_uris." +
     (cfg.apiAccess ? ` This agent's api_call ${describeApiAccess(cfg.apiAccess)}.` : ""),
-  inputSchema: narrowApiCallSchema(surface.inputSchema as Tool["inputSchema"], cfg.apiAccess),
+  inputSchema: narrowApiCallSchema(
+    readsFiles
+      ? readingFiles(surface.inputSchema as Tool["inputSchema"])
+      : (surface.inputSchema as Tool["inputSchema"]),
+    cfg.apiAccess,
+  ),
+});
+
+/** `schema` with `read_as_file`, for a model that is handed the file. */
+const readingFiles = (schema: Tool["inputSchema"]): Tool["inputSchema"] => ({
+  ...schema,
+  properties: {
+    ...schema.properties,
+    read_as_file: { type: "boolean", description: READ_AS_FILE_DESCRIPTION },
+  },
 });
 
 type ApiCallArgs = z.infer<typeof inlineApiCallRequestSchema>;
@@ -194,8 +211,10 @@ export function apiToolSource(input: {
    * `responseMode.toFile` writes to it. `null`: the inline arguments only.
    */
   workspace: WorkspacePort | null;
+  /** `read_as_file` is taken: the run's model is handed the files its results embed. */
+  readsFiles: boolean;
 }): ToolSource {
-  const { spec, run, workspace } = input;
+  const { spec, run, workspace, readsFiles } = input;
   const surface = apiCallSurface(workspace);
   /** Each `api_upload` by its upstream name, with a workspace only. */
   const uploads = new Map<string, ApiUploadTool>();
@@ -210,7 +229,7 @@ export function apiToolSource(input: {
     (spec.apiCalls ?? []).flatMap((cfg) => {
       const upload = uploads.get(apiUploadToolNameFor(cfg.toolName));
       return [
-        upstreamTool(apiCallDescriptor(spec, cfg, surface)),
+        upstreamTool(apiCallDescriptor(spec, cfg, surface, readsFiles)),
         ...(upload ? [upstreamTool(upload.descriptor)] : []),
       ];
     }),
@@ -223,12 +242,17 @@ export function apiToolSource(input: {
     callSignal: AbortSignal,
     toolCallId: string | undefined,
   ): Promise<CallToolResult> => {
+    const { read_as_file, ...sent } = args;
+    const asFile = readsFiles && read_as_file === true;
     // A file body is read from the workspace, and `responseMode` taken off for the result.
-    const planned = await surface.plan(args, callSignal);
+    const planned = await surface.plan(readsFiles ? sent : args, callSignal);
     if ("error" in planned) throw new Error(planned.error);
     // The arguments the announced schema admits, and nothing else.
     const parsed = inlineApiCallRequestSchema.safeParse(planned.args);
     if (!parsed.success) throw new Error(invalidApiCallArguments(parsed.error));
+    if (asFile && (parsed.data.method ?? "GET") !== "GET") {
+      throw new Error("read_as_file requires a GET.");
+    }
     // Past the run's ceiling the call waits its turn; the run's abort takes it out of the queue.
     const slot = await input.inFlight.acquire(callSignal);
     const toFile = planned.responseToFile;
@@ -240,10 +264,14 @@ export function apiToolSource(input: {
         input.cookies,
         callSignal,
         toolCallId,
-        workspace && toFile !== undefined
-          ? (bytes, upstream) =>
-              saveApiCallResponse(bytes, upstream, { workspace, toFile, signal: callSignal })
-          : (bytes, upstream) => inlineResponse(spec.integrationId, bytes, upstream),
+        asFile
+          ? fileResponse
+          : workspace && toFile !== undefined
+            ? (bytes, upstream) =>
+                saveApiCallResponse(bytes, upstream, { workspace, toFile, signal: callSignal })
+            : (bytes, upstream) => inlineResponse(spec.integrationId, bytes, upstream),
+        // One file is read whole up to what a resource carries.
+        asFile ? RESOURCE_BLOB_MAX_BYTES : Infinity,
       );
     } finally {
       slot.release();
@@ -334,6 +362,7 @@ async function callApi(
   signal: AbortSignal,
   toolCallId: string | undefined,
   deliver: DeliverResponse,
+  maxBytes: number,
 ): Promise<CallToolResult> {
   const integrationId = spec.integrationId;
   const { value: body, contentType: bodyContentType } = await requestBody(
@@ -351,7 +380,7 @@ async function callApi(
   // A run with no actor reads no credential.
   const actor = requireRunActor(integrationId, run.actor);
   const method = args.method ?? "GET";
-  const maxResponseBytes = getCredentialProxyLimits().max_response_bytes;
+  const maxResponseBytes = Math.min(maxBytes, getCredentialProxyLimits().max_response_bytes);
   const started = Date.now();
   const journal = (connectionId: string, outcome: string) =>
     void trackAudit(
@@ -463,6 +492,25 @@ async function callApi(
     journal(result.connectionId, stoppedOutcome(signal) ?? failed.code);
     throw new Error(`${failed.code}: ${failed.message}`, { cause: err });
   }
+}
+
+/** The body as a file the model is handed, or why it is none: an error's body is not shown. */
+function fileResponse(bytes: Uint8Array, upstream: UpstreamMeta): CallToolResult {
+  const contentType = upstream.headers["content-type"] ?? "";
+  const read = responseFile({
+    status: upstream.status,
+    contentType,
+    bytes,
+    truncated: upstream.truncated === true,
+  });
+  const told = { mime_type: normalizeMime(contentType), bytes: bytes.byteLength };
+  const text = (value: unknown) => ({ type: "text" as const, text: JSON.stringify(value) });
+  return {
+    ...("error" in read
+      ? { content: [text({ ...told, error: { code: read.error } })], isError: true }
+      : { content: [text(told), read.file] }),
+    _meta: { [UPSTREAM_META_KEY]: upstream },
+  };
 }
 
 /** The body for the model, its status on `_meta` for the run's result finisher. */

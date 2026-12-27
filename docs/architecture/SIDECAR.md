@@ -343,11 +343,11 @@ is aborted and the records still queued are dropped and counted in a log line.
 That deadline and the sandbox backends' `SIGTERM` grace nest in
 `@appstrate/core/sidecar-types`: 4 s < 5 s.
 
-The run is `running`, so the tail is drained before the run leaves it: the platform calls `POST /calls/flush` (`flushCalls`, `sandbox-session.ts`, bounded at 4.5 s, best-effort, a lost sandbox not asked) in the loop's own terminal, after the outputs sweep and before the terminal is written, for a sandbox that has opened.
+The run is `running`, so the tail is drained before the run leaves it: the platform calls `POST /calls/flush` (`flushCalls`, `sandbox-session.ts`, bounded at 4.5 s, best-effort, a lost sandbox not asked) in the loop's own terminal, after the outputs sweep and before the terminal is written, for a sandbox that has opened. A chat message does the same once its entries are stored (`endMessage`, `chat-messages/loop.ts`).
 
 A run sharing the sandbox names itself on that request, which then waits for its records alone, sent first, and at its deadline drops no other run's (`drainRun`). The loop of a run that failed or timed out gets its terminal after its sandbox session closed, which flushes once more before stopping the sandbox (`SIGTERM` + grace).
 
-The exception is a run whose terminal something else writes first (a cancel, the run watchdog, the platform stopping): the batch the sidecar sends after that is refused (`403 Run is not running`) and the calls it still holds, at most its last flush interval, are dropped.
+The exception is a run whose terminal something else writes first (a cancel, the run watchdog, the platform stopping), and a chat message its person stops, which waits for no drain: the batch the sidecar sends after that is refused (`403 Run is not running`) and the calls it still holds, at most its last flush interval, are dropped.
 
 Under Firecracker the host's stop is a `SendCtrlAltDel` that the guest supervisor turns into a stop of the sidecar (`routeStopToSupervisor`, `modules/firecracker/guest/supervisor.ts`), killing it after 6 s (`SIDECAR_STOP_GRACE_MS`, past the 5 s SIGTERM grace); where that routing is unavailable the VM ends at once and the records the sidecar still holds — at most its last flush interval — are lost. Each journal POST is bounded at 3 s, so a dead platform cannot hold a teardown past the grace.
 
@@ -482,7 +482,7 @@ The runner reads it (`readToolIntegration`) when it registers the Pi tool, and t
 **Tool-result keys** (`packages/mcp-transport/src/upstream-meta.ts`):
 
 - `dev.appstrate/upstream` (`UPSTREAM_META_KEY`) — set by the platform's `api_call` tool source (`tool-sources/api-source.ts`), read by `readUpstreamMeta()` (`packages/runner-pi/src/api-call-files.ts`). Carries `{ status, headers, truncated? }`. **MUST be present on every `api_call` `CallToolResult` that holds the body** (one written to a file answers its descriptor instead) — `readUpstreamMeta()` throws on a missing payload. `headers` is re-filtered through `UPSTREAM_HEADER_ALLOWLIST` on parse.
-- `dev.appstrate/relayed` — set to `true` by `markRelayedResult` on a third-party result the platform relays as is (a remote MCP server's own result, through `call_integration_tool`; read with `isRelayedResult`), so a client that trusts the platform's own payloads trusts none of it.
+- `dev.appstrate/relayed` — set to `true` by `markRelayedResult` on a third-party result the platform relays as is (a remote MCP server's own result, through `call_integration_tool`), and in a chat message on what a tool of an integration returned (`finishIntegrationResult`, `packages/runner-pi/src/platform-result.ts`; read with `isRelayedResult`), so a client that trusts the platform's own payloads trusts none of it.
 
 A failed `api_call` carries no result key: the platform's tool source throws `<code>: <message>`, and the CLI path (`--integrations=local`, `packages/runner-pi/src/api-call-bridge.ts`) leads the thrown error with `[api_call status=0 code=<code>]` (`apiCallStatusLine`). A third-party result relayed outside a run loses every reserved `_meta` key, the `dev.appstrate/` ones and MCP's own, on the result and on each content block (`stripReservedResultMeta`, `sanitize.ts`).
 

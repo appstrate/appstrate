@@ -3389,7 +3389,7 @@
             }
           },
           "403": {
-            "description": "`inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write.",
+            "description": "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n- `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.\n\nAny other 403 is an insufficient permission or a draft the caller cannot write.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3486,7 +3486,7 @@
         },
         "tags": ["Runs"],
         "summary": "Validate an inline manifest without firing a run",
-        "description": "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`.\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.",
+        "description": "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`.\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -3621,7 +3621,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write.",
+            "description": "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n- `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.\n\nAny other 403 is an insufficient permission or a draft the caller cannot write.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3646,7 +3646,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer.",
+            "description": "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5916,7 +5916,7 @@
                 }
               }
             },
-            "description": "`inline_run_not_allowed_in_space` when a `kind: \"inline\"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). Otherwise insufficient permissions — including `draft_not_writable` when `stage: \"draft\"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and \"not yours\" and \"not there\" must read the same. The 403 therefore only concerns a package the caller can already reach."
+            "description": "`inline_run_not_allowed_in_space` when a `kind: \"inline\"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). A plain `forbidden` when a run or a message of a conversation posts one: its inline runs are launched on the platform, with `POST /api/runs/inline`.\n\nOtherwise insufficient permissions — including `draft_not_writable` when `stage: \"draft\"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and \"not yours\" and \"not there\" must read the same. The 403 therefore only concerns a package the caller can already reach."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -21871,7 +21871,7 @@
         },
         "tags": ["Organizations"],
         "summary": "Apply a change the caller's assistant proposed",
-        "description": "Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
+        "description": "Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned.\n\nWhen an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, or posts a notice in it when none can be opened. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.",
         "parameters": [
           {
             "$ref": "#/components/parameters/OrgIdPath"
@@ -50448,7 +50448,7 @@
         "name": "X-Appstrate-Connect-Offers",
         "in": "header",
         "required": false,
-        "description": "Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it.",
+        "description": "Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection` (a run's or a chat message's), each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it.",
         "schema": {
           "type": "string",
           "enum": ["1"]
@@ -58618,7 +58618,7 @@
       },
       "AssistantIntegrationAccess": {
         "type": "object",
-        "description": "What a scheduled run of the assistant may do with an integration, worked out by the platform.",
+        "description": "What the assistant may do with an integration, in a conversation and in its scheduled runs alike, worked out by the platform.",
         "required": ["id", "display_name", "tools", "api_access", "accounts"],
         "properties": {
           "id": {
@@ -58842,6 +58842,11 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "switches_on": {
+                      "type": "boolean",
+                      "enum": [true],
+                      "description": "The integration is off in the person's personal space, and accepting switches it on there. Absent when it is already on."
                     }
                   }
                 },
@@ -62484,7 +62489,7 @@
         }
       },
       "RunAdmissionConflict": {
-        "description": "The run cannot start now.\n\n- `idempotency_in_progress`: a request with the same `Idempotency-Key` is still being processed. Wait, then retry.\n- `org_deleting`: the organization is being deleted. A retry will not succeed.\n- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`.",
+        "description": "The run cannot start now.\n\n- `idempotency_in_progress`: a request with the same `Idempotency-Key` is still being processed. Wait, then retry.\n- `org_deleting`: the organization is being deleted. A retry will not succeed.\n- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`.\n- `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.",
         "headers": {
           "Request-Id": {
             "$ref": "#/components/headers/RequestId"

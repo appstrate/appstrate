@@ -29,12 +29,13 @@ import {
   chatOf,
   fileMessage,
   lastUserText,
+  emptyBase,
   platformTextOf,
   systemTextOf,
   textOf,
   useChatScript,
 } from "../../helpers/chat.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
+import { db } from "../../helpers/db.ts";
 import { createOrgModel, waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { PNG, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
@@ -62,7 +63,7 @@ describe("a message of the chat", () => {
   const script = useChatScript();
 
   beforeEach(async () => {
-    await truncateAll();
+    await emptyBase();
     ctx = await createTestContext();
     chat = chatOf(ctx);
     modelId = await seedScriptedModel(ctx.orgId);

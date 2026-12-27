@@ -14,6 +14,8 @@ import { describe, it, expect } from "bun:test";
 import {
   httpPlacementRefusal,
   integrationManifestSchema,
+  platformOwnName,
+  platformToolName,
   type IntegrationManifest,
   API_CALL_TOOL_NAME,
   getAppstrateOAuthMeta,
@@ -3973,5 +3975,17 @@ describe("getDeclaredLocalToolDefinitions / findInvalidLocalToolSchemas", () => 
       ),
     ).toEqual([]);
     expect(findPartlyDeclaredToolSchemas(baseManifest())).toEqual([]);
+  });
+});
+
+describe("platformOwnName", () => {
+  it("gives one name for the two a transcript records, and leaves another integration's whole", () => {
+    expect(platformToolName("start_run")).toBe("appstrate_platform__start_run");
+    for (const name of ["start_run", platformToolName("start_run")]) {
+      expect(platformOwnName(name)).toBe("start_run");
+    }
+    for (const name of ["acme_crm__start_run", "x__appstrate_platform__start_run"]) {
+      expect(platformOwnName(name)).toBe(name);
+    }
   });
 });

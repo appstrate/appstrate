@@ -94,3 +94,19 @@ describe("resolveCallSpace — personal first", () => {
     expect(destination("createRemoteRun", registry, team.id)).toBe(team.id);
   });
 });
+
+describe("resolveCallSpace — integration_tool", () => {
+  const args = { kind: "integration_tool", id: "@acme/mail" };
+
+  it("asks an agent for no space, its person's integrations being of none it could name", () => {
+    const agent = [
+      orgSpace("spc_personal", "Perso", "admin", true, [], "own_list"),
+      orgSpace("spc_team", "Équipe", "admin", false, [], "own_list"),
+    ];
+    expect(resolveCallSpace("describe", args, { reachable: agent })).toEqual({ kind: "none" });
+  });
+
+  it("keeps an external client's choice", () => {
+    expect(resolveCallSpace("describe", args, { reachable }).kind).toBe("space");
+  });
+});

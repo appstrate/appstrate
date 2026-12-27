@@ -422,6 +422,15 @@ describe("GET /api/integrations/:packageId", () => {
         body.tool_catalog.find((entry) => entry.name === name)!.description;
       expect(told("propose_settings")).toContain("any other agent");
       expect(told("ask_user")).toContain("until then the work waits");
+      // And which ones a conversation goes without; the chat has a `start_run` of its own.
+      const withoutInChat = body.tool_catalog.filter((tool) =>
+        tool.description!.includes("goes without it in a chat conversation"),
+      );
+      expect(withoutInChat.map((tool) => tool.name).sort()).toEqual([
+        "cancel_run",
+        "log",
+        "notify",
+      ]);
     } finally {
       restore();
     }

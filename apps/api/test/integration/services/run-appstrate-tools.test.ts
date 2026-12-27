@@ -9,22 +9,26 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, eq, ne } from "drizzle-orm";
 import {
+  API_META_KEY,
   APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID as PLATFORM,
-  type IntegrationManifest,
 } from "@appstrate/core/integration";
 import {
-  connectionCalls,
+  integrationConnections,
   organizationMembers,
   packages,
   runs,
   spaceMembers,
+  spacePackages,
   spaces,
   type RunPlatformCeiling,
 } from "@appstrate/db/schema";
 import * as platformApp from "../../../src/lib/platform-app.ts";
 import { openRunBearer, type RunBearer } from "../../../src/lib/run-bearer.ts";
-import { openAppstrateToolSource } from "../../../src/services/run-loop/tool-sources/appstrate-source.ts";
+import {
+  appstrateToolSource,
+  openRunConnection,
+} from "../../../src/services/run-loop/tool-sources/appstrate-source.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -48,20 +52,21 @@ import {
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { db } from "../../helpers/db.ts";
+import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
-import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { mcpRpc, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
 import {
   seedPackageShare,
+  seedPublishedVersion,
   seedRun,
   seedSchedule,
   seedSpace,
   seedSpaceMember,
 } from "../../helpers/seed.ts";
-import { warningSteps } from "../../helpers/transcript.ts";
+import { runTranscript, warningSteps } from "../../helpers/transcript.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -123,7 +128,6 @@ describe("Appstrate's tools in a run", () => {
     return launched.id;
   }
 
-  const journal = () => db.select().from(connectionCalls);
   const rowOf = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0]!;
   const actingTools = (turn: Turn) =>
     turn.offered.filter((name) => (APPSTRATE_TOOL_NAMES as readonly string[]).includes(name));
@@ -334,49 +338,17 @@ describe("Appstrate's tools in a run", () => {
     expect(JSON.parse(turns.alice!.at(-1)!.results[1]!)).toMatchObject({ status: 200 });
   });
 
-  it("calls an integration of the person's own, journaled as a call of the run", async () => {
-    const home = { ...person, defaultSpaceId: personal };
-    await seedProxyIntegration(home, {
-      ...localIntegrationManifest({
-        name: "@acting/crm",
-        auths: { api: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
-      }),
-      _meta: { "dev.appstrate/api": { auths: { api: {} } } },
-    } as IntegrationManifest);
-    const connection = await seedProxyConnection(home, "@acting/crm", "api", { token: "tok-1" });
-    serve({
-      alice: [
-        () => ({
-          name: "call_integration_tool",
-          arguments: {
-            tool: "acting_crm__api_call",
-            arguments: {
-              requests: [{ method: "GET", target: "https://1.1.1.1/contacts" }],
-            },
-            space_id: personal,
-          },
-        }),
-        () => "Trois contacts.",
-      ],
-    });
-    const scripted = globalThis.fetch;
-    globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-      String(input instanceof Request ? input.url : input).startsWith("https://1.1.1.1/")
-        ? Promise.resolve(Response.json({ contacts: 3 }))
-        : scripted(input, init)) as typeof fetch;
-    const id = await launch(await seedAssistant("alice"));
+  it("goes without a direct integration call, and says nothing of it, when its selection names one", async () => {
+    serve({ alice: [() => "Bonjour."] });
+    const tools = ["get_me", "log", "call_integration_tool"];
+    const id = await launch(await seedAssistant("alice", { tools }));
     expect((await runEnded(id)).status).toBe("success");
-    expect(turns.alice![1]!.results[0]).toContain('"contacts":3');
-    await waitUntil("the call journaled", async () => (await journal()).length > 0);
-    const journaled = await journal();
-    expect(journaled).toHaveLength(1);
-    expect(journaled[0]).toMatchObject({
-      connectionId: connection,
-      runId: id,
-      chatSessionId: null,
-      authMethod: "run-tools",
-      toolCallId: expect.any(String),
-    });
+    const { offered, body } = turns.alice![0]!;
+    expect(offered).toEqual(expect.arrayContaining(["get_me", "log"]));
+    expect(offered).not.toContain("call_integration_tool");
+    expect(body).not.toContain("call_integration_tool");
+    const told = await runTranscript(id);
+    expect(told.filter((entry) => entry.kind === "step" && entry.type === "warning")).toEqual([]);
   });
 
   describe("the person's rights, read at each call", () => {
@@ -481,7 +453,7 @@ describe("Appstrate's tools in a run", () => {
       });
     });
 
-    it("compose an inline child there with what its manifest declares, nothing inherited", async () => {
+    it("compose an inline child there with no integration when its manifest names none", async () => {
       serve({
         alice: [
           () => ({
@@ -503,6 +475,79 @@ describe("Appstrate's tools in a run", () => {
       expect(child).toMatchObject({ spaceId: team, rootRunId: root, status: "success" });
       const { offered } = turns["Sort them"]![0]!;
       expect(offered.sort()).toEqual(["log", "publish_file", "read_resource"]);
+    });
+
+    it("compose an inline child there with their integrations at most, used as they use them", async () => {
+      const crm = "@acting/crm";
+      await seedProxyIntegration(
+        owner,
+        apiIntegrationManifest({
+          name: crm,
+          apiCall: { authKey: "primary" },
+          auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+        }),
+      );
+      await db.insert(spacePackages).values({ enabled: true, spaceId: personal, packageId: crm });
+      const own = await seedProxyConnection(person, crm, "primary", { token: "t" });
+      await db.update(integrationConnections).set({ spaceId: null });
+      const child = (integration: string) => ({
+        name: "start_run",
+        arguments: {
+          kind: "inline",
+          space_id: team,
+          manifest: {
+            display_name: "Tri",
+            dependencies: { integrations: { [integration]: "^1.0.0" } },
+          },
+          prompt: "Sort them",
+        },
+      });
+      serve({
+        alice: [() => [child(crm), child("@acting/mail")], () => "Fini."],
+        "Sort them": [() => "Trié."],
+      });
+      const agent = await seedAssistant("alice", withStart);
+      const ofAgent = eq(packages.id, agent);
+      const [{ manifest }] = (await db
+        .select({ manifest: packages.draftManifest })
+        .from(packages)
+        .where(ofAgent)) as [{ manifest: Record<string, Record<string, unknown>> }];
+      const configuration = {
+        tools: ["api_call"],
+        _meta: { [API_META_KEY]: { methods: ["GET"] } },
+      };
+      const withCrm = {
+        ...manifest,
+        version: "1.1.0",
+        dependencies: {
+          integrations: { ...(manifest.dependencies!.integrations as object), [crm]: "^1.0.0" },
+        },
+        integrations_configuration: {
+          ...manifest.integrations_configuration,
+          [crm]: configuration,
+        },
+      };
+      await db.update(packages).set({ draftManifest: withCrm }).where(ofAgent);
+      await seedPublishedVersion(agent, "1.1.0");
+
+      const root = await launch(agent);
+      expect((await runEnded(root)).status).toBe("success");
+      const [held, off] = turns.alice![1]!.results;
+      expect(held).toContain("Trié.");
+      expect(off).toContain("run_tree_integration_not_held");
+      const children = await db.select().from(runs).where(eq(runs.originRunId, root));
+      expect(children).toHaveLength(1);
+      expect(children[0]).toMatchObject({
+        spaceId: team,
+        resolvedConnections: { [crm]: [{ connectionId: own }] },
+      });
+      const [stored] = await db
+        .select({ manifest: packages.draftManifest })
+        .from(packages)
+        .where(eq(packages.id, children[0]!.packageId!));
+      expect(stored!.manifest).toMatchObject({
+        integrations_configuration: { [crm]: configuration },
+      });
     });
 
     it("wait for a child elsewhere, and cancel it", async () => {
@@ -589,7 +634,14 @@ describe("Appstrate's tools in a run", () => {
       userId: person.user.id,
       status: "running",
     });
-    const opened = await openAppstrateToolSource({
+    const { signal } = new AbortController();
+    const connection = await openRunConnection({
+      run: { id: run.id, orgId: owner.orgId, spaceId: personal, userId: person.user.id },
+      ceiling: { permissions: null, spaceIds: null, chatSessionId: null },
+      signal,
+      connectDeadlineMs: 10_000,
+    });
+    const { source } = appstrateToolSource({
       spec: {
         integrationId: PLATFORM,
         namespace: "platform",
@@ -597,23 +649,22 @@ describe("Appstrate's tools in a run", () => {
         manifest: { name: PLATFORM, version: "1.0.0", server: { platformEndpoint: true } },
         spawnEnv: {},
         toolAllowlist: ["get_me"],
-      } as Parameters<typeof openAppstrateToolSource>[0]["spec"],
-      run: { id: run.id, orgId: owner.orgId, spaceId: personal, userId: person.user.id },
-      ceiling: { permissions: null, spaceIds: null, chatSessionId: null },
-      signal: new AbortController().signal,
-      connectDeadlineMs: 10_000,
+      },
+      runId: run.id,
+      connection,
+      signal,
       finishResult: async () => ({ content: [], details: undefined }),
     });
     try {
-      expect(opened.source.announced.map(({ descriptor }) => descriptor.name)).toEqual([
+      expect(source.announced.map(({ descriptor }) => descriptor.name)).toEqual([
         "platform__get_me",
       ]);
-      const getMe = () => opened.source.call("platform__get_me", {}, undefined, "call_1");
+      const getMe = () => source.call("platform__get_me", {}, undefined, "call_1");
       expect(JSON.stringify(await getMe())).toContain(person.user.email);
       await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, run.id));
       await expect(getMe()).rejects.toThrow("no longer active");
     } finally {
-      await opened.close();
+      await connection.close();
     }
   });
 

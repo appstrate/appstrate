@@ -144,6 +144,49 @@ describe("turnErrorState", () => {
     ).toMatchObject({ text: "turn.error.credentialUnavailableMember", retryable: false });
   });
 
+  it("names the required integration that did not start, and offers the retry", () => {
+    const failure = turn({
+      finish_reason: "error",
+      error_category: "unknown",
+      error_retryable: true,
+      error_integration: "@acme/docs",
+    });
+    expect(turnErrorState(failure, t, member, true)).toMatchObject({
+      text: { sentence: "turn.error.integrationRequired", integration: "@acme/docs" },
+      retryable: true,
+      assistantPage: true,
+    });
+  });
+
+  it("names the required integration a send was refused for, and links what fixes it", () => {
+    const refused = (status: number, error: object) =>
+      turnErrorState(
+        failed({
+          status,
+          code: "whatever",
+          errors: [{ field: "integrations.@acme/docs", ...error }],
+        }),
+        t,
+        member,
+        true,
+      );
+    const said = {
+      text: { sentence: "turn.error.integrationRequired", integration: "@acme/docs" },
+      retryable: true,
+      requestId: undefined,
+    };
+    for (const status of [409, 422]) {
+      expect(refused(status, {})).toEqual({ ...said, assistantPage: true });
+    }
+    const href = "https://app.example.com/connect/start?token=t";
+    expect(refused(409, { connect_url: href })).toEqual({
+      ...said,
+      action: { label: "turn.error.connectIntegration", href, newTab: true },
+    });
+    // About something else: no sentence with a hole in it.
+    expect(refused(409, { field: "skills.@acme/notes" })!.text).toBe("turn.error.unknown");
+  });
+
   it("names a runtime-version refusal without a retry", () => {
     // The provider refused the model for the client version the SDK announces
     // (#2148): only a platform release clears it, so neither a retry nor a

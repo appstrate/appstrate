@@ -122,7 +122,6 @@ export const runBearerStrategy: AuthStrategy = {
       ...(permissions ? { scopeCeiling: permissions } : {}),
       spaceIds,
       spaceIdsRestricted: limit !== null,
-      serverMinted: true,
       extra: {
         ...(run ? { [RUN_EXTRA]: run } : {}),
         // Read by `adoptViewAs`, which applies it to the request.

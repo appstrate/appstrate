@@ -305,25 +305,28 @@ export function scheduleVersion(schedule: { updatedAt: string }): number {
 export interface FiringAgent {
   agent: LoadedPackage;
   packageSettings: PackageSettingsInForce;
+  /** The integrations switched on in its space with it. */
+  activating: ReadonlySet<string>;
 }
 
 /**
  * A schedule of `agent` as the caller asks for it, judged whole: what it runs, the model it
  * spends, the person it acts as and the connections it uses. It writes nothing: `write` goes to
- * `insertSchedule`, which checks again what can move meanwhile. `settings`: those the agent will
- * have ({@link FiringAgent}).
+ * `insertSchedule`, which checks again what can move meanwhile. `firing`: what the agent will have
+ * ({@link FiringAgent}).
  */
 export async function prepareScheduleCreate(
   c: Context<AppEnv>,
   agent: LoadedPackage,
   data: z.output<typeof createScheduleSchema>,
-  settings?: PackageSettingsInForce,
+  firing?: Omit<FiringAgent, "agent">,
 ): Promise<{ actor: Actor; write: NewSchedule; warnings: ResolutionFieldError[] | null }> {
   const scope = getSpaceScope(c);
   // Request-local refusals first — no lookup needed to answer them.
   assertFirable(data.cron_expression, data.timezone);
 
-  const packageSettings = settings ?? (await getPackageSettingsInForce(scope, agent.id));
+  const packageSettings =
+    firing?.packageSettings ?? (await getPackageSettingsInForce(scope, agent.id));
   // A creation chooses every selector it carries, so each is judged.
   await assertDraftSelectorAllowed(c, agent.id, data.version_override);
   const effectiveAgent = (await resolveAgentRunVersion(agent, data.version_override)).agent;
@@ -386,6 +389,7 @@ export async function prepareScheduleCreate(
     caller: getActor(c),
     connectionOverrides: data.connection_overrides ?? null,
     dependencyOverrides: data.dependency_overrides ?? null,
+    activating: firing?.activating,
   });
   const warnings = await assertScheduleConnectionsChosen({
     agent: effectiveAgent,
@@ -395,6 +399,7 @@ export async function prepareScheduleCreate(
     caller: getActor(c),
     connectionOverrides,
     dependencyOverrides: data.dependency_overrides ?? null,
+    activating: firing?.activating,
   });
 
   return {
@@ -623,6 +628,7 @@ export async function prepareScheduleUpdate(
         caller: getActor(c),
         connectionOverrides: nextOverrides,
         dependencyOverrides: effectiveDependencyOverrides ?? null,
+        activating: firing?.activating,
       });
       if (named !== nextOverrides) connectionOverrides = nextOverrides = named;
       const judged = await assertScheduleConnectionsChosen({
@@ -633,6 +639,7 @@ export async function prepareScheduleUpdate(
         caller: getActor(c),
         connectionOverrides: nextOverrides,
         dependencyOverrides: effectiveDependencyOverrides ?? null,
+        activating: firing?.activating,
       });
       if (resolutionMoved) warnings = judged;
     }

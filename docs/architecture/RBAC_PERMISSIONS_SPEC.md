@@ -2228,13 +2228,10 @@ are closed.
 - It is no dashboard session: `requireDashboardSession` refuses it.
 - It declares `principalKind: "user"`: it is the person by another transport, so personal spaces and
   per-principal grants answer as they do for them.
-- It declares `serverMinted` (`@appstrate/core/module`): it never reached a browser, so the
-  credential proxy accepts it like an allowlisted bearer (`lib/bearer-only.ts`). The run thus gets the
-  MCP integration tools on the same rule as any MCP client: `mcp:invoke`, a proxy permission and the
-  space's `credential_proxy_open`. `call_integration_tool` re-enters the proxy routes with the same
-  bearer.
-- The LLM proxy refuses it: a loop's own model calls enter the proxy inside the process, with no
-  credential to replay (`apps/api/src/services/llm-proxy/call.ts`).
+- Neither the credential proxy nor the LLM proxy accepts it (`lib/bearer-only.ts`). A loop reaches an
+  integration only with the tools its agent holds of it, whose calls enter the credential proxy core
+  inside the process, as its model calls enter the LLM proxy
+  (`apps/api/src/services/llm-proxy/call.ts`).
 
 ---
 

@@ -12,7 +12,6 @@ export function reachableSpace(over: Partial<ReachableSpaceGrant> = {}): Reachab
     name: "Test",
     role: "member",
     permissions: [],
-    credentialProxyOpen: false,
     isDefault: false,
     personal: false,
     ...over,

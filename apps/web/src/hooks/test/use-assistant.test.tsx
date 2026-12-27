@@ -18,6 +18,7 @@ const { testSpace } = await import("../../test/space-context.ts");
 const {
   assistantKey,
   assistantMemoriesKey,
+  useAnswerProposal,
   useAssistant,
   useAssistantModel,
   useClearAssistantMemories,
@@ -143,6 +144,18 @@ describe("its memory", () => {
     current().mutate(7);
     await settle();
     expect(current().isError).toBe(true);
+  });
+});
+
+describe("a proposal accepted", () => {
+  it("has the verdict on its integrations read again", async () => {
+    const { current, settle, queryClient } = await use(() => useAnswerProposal("prop_1"));
+    const verdict = ["get", "/api/agents/{scope}/{name}/connection-readiness", {}];
+    queryClient.setQueryData(verdict, {});
+    spyOn(client, "POST").mockResolvedValue(answer({ status: "applied" }));
+    current().mutate("accept");
+    await settle();
+    expect(queryClient.getQueryState(verdict)!.isInvalidated).toBe(true);
   });
 });
 

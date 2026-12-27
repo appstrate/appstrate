@@ -113,6 +113,14 @@ describe("turnRefusalOf", () => {
     ).toEqual({ status: 402, code: "quota_exceeded", requestId: "req_abc123" });
   });
 
+  it("keeps what the refusal names, and reads the same off what it kept", () => {
+    const errors = [{ field: "integrations.@acme/docs", code: "not_connected" }];
+    const refusal = turnRefusalOf(refused({ status: 409, code: "conflict", errors }));
+    expect(refusal).toEqual({ status: 409, code: "conflict", errors });
+    expect(turnRefusalOf(refusal)).toEqual(refusal!);
+    expect(turnRefusalOf(refused({ status: 409, errors: "none" }))).toEqual({ status: 409 });
+  });
+
   it("keeps only a request id's shape, and no empty code", () => {
     expect(
       turnRefusalOf(refused({ status: 500, code: "", requestId: "<b>not an id</b>" })),

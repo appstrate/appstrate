@@ -1,30 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `BuildPlatformMcpToolsOptions.fetch` — the seam that keeps the tool layer's
- * platform hops IN-PROCESS.
+ * The platform hops of a message's tools stay IN-PROCESS: the MCP handshake and calls, and the
+ * launch and polls of `start_run`, all ride the injected `fetch`.
  *
- * The MCP handshake has always ridden it. `start_run` did not: its ctx took
- * no transport and closed over the global `fetch`, so the launch POST and the
- * whole poll loop opened real loopback sockets back into this same process —
- * on the tool that makes by far the most hops (two handshake calls on a turn
- * whose surface is not cached, one lazy `server/discover` on a cached turn that
- * calls a tool, versus one launch plus a poll per ~55 s of wait, per run).
- *
- * The stub origin here is deliberately `http://127.0.0.1:1`, a port nothing
- * listens on: a hop that escapes the seam does not silently succeed against a
- * live server, it throws ECONNREFUSED out of `execute`. So "the injected fetch
- * saw the launch and the poll" and "no hop escaped" are the same assertion.
+ * The stub origin is `http://127.0.0.1:1`, a port nothing listens on: a hop that escapes the seam
+ * throws ECONNREFUSED out of `execute` instead of reaching a live server.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
 import { toolResultFailed, unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import { chatToolResponse } from "../../../../src/services/chat-messages/tool-response.ts";
+import * as toolSources from "../../../../src/services/run-loop/tool-sources/index.ts";
+import type { RunToolSources } from "../../../../src/services/run-loop/tool-sources/index.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
+import { heldTools } from "./held-tools.ts";
 import { platformToolsOf } from "./pi-turn.ts";
 import { MESSAGE, requestOf } from "./turn-fixture.ts";
 
@@ -57,10 +51,10 @@ function seamFetch(forwarded: string[] = []) {
   const tool = (descriptor: Record<string, unknown> & { name: string }) => ({
     descriptor: { inputSchema: { type: "object" as const }, ...descriptor },
     handler: async (_args: unknown, extra: { signal: AbortSignal }) => {
-      if (descriptor.name === "held") {
+      if (descriptor.name === "get_me") {
         // Answers only once the request is cancelled: its signal is the one the client aborts.
         await new Promise((resolve) => extra.signal.addEventListener("abort", resolve));
-        cancelled.push("held");
+        cancelled.push("get_me");
       }
       return { content: [{ type: "text" as const, text: "{}" }] };
     },
@@ -116,7 +110,7 @@ function seamFetch(forwarded: string[] = []) {
 /** One turn's tool layer over `transport`. */
 const buildTurn = (
   transport: ReturnType<typeof seamFetch>,
-  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel" | "surfaceKey"> &
+  extra?: Pick<Parameters<typeof platformToolsOf>[0], "inlineRunModel" | "surfaceKey" | "host"> &
     Partial<Pick<TurnSpaces, "requireInFlight" | "touch">>,
 ) => {
   const { requireInFlight, touch, ...options } = extra ?? {};
@@ -140,7 +134,7 @@ const buildTurn = (
   });
 };
 
-describe("buildPlatformMcpTools fetch seam", () => {
+describe("the transport of a message's tools", () => {
   it("routes the start_run launch AND poll through the injected fetch", async () => {
     const transport = seamFetch();
     const built = await buildTurn(transport);
@@ -282,20 +276,39 @@ describe("buildPlatformMcpTools fetch seam", () => {
   });
 
   it("cancels a tool call in flight when its signal aborts", async () => {
-    const transport = seamFetch(["held"]);
+    const transport = seamFetch(["get_me"]);
     const built = await buildTurn(transport);
 
     try {
-      const held = built.tool("held");
+      const held = built.tool("get_me");
       const stop = new AbortController();
       const call = held.execute("call_1", {}, stop.signal);
       while (transport.toolCalls.length === 0) await new Promise((r) => setTimeout(r, 1));
       stop.abort(new Error("stopped"));
       await expect(call).rejects.toThrow();
       while (transport.cancelled.length === 0) await new Promise((r) => setTimeout(r, 1));
-      expect(transport.cancelled).toEqual(["held"]);
+      expect(transport.cancelled).toEqual(["get_me"]);
     } finally {
       await built.close();
+    }
+  });
+
+  it("closes the sources it opened when something fails after them", async () => {
+    const closed = mock(async () => {});
+    const open = spyOn(toolSources, "openRunToolSources").mockResolvedValue({
+      get announced(): never {
+        throw new Error("failed after opening");
+      },
+      close: closed,
+    } as unknown as RunToolSources);
+    try {
+      await buildTurn(seamFetch()).then(
+        () => expect.unreachable(),
+        (error: Error) => expect(error.message).toBe("failed after opening"),
+      );
+      expect(closed).toHaveBeenCalledTimes(1);
+    } finally {
+      open.mockRestore();
     }
   });
 
@@ -316,8 +329,10 @@ describe("buildPlatformMcpTools fetch seam", () => {
     const transport = seamFetch(["invoke_operation"]);
     const asked: string[] = [];
     const touched: string[] = [];
+    const { host } = await heldTools();
     const built = await buildTurn(transport, {
       surfaceKey,
+      host: { ...host, id: MESSAGE },
       touch: async (spaceId) => void touched.push(spaceId),
       requireInFlight: async (runId) => {
         asked.push(runId);

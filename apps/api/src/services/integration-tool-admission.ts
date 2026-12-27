@@ -42,7 +42,7 @@ async function admissionPlan(
   tools: readonly ListedDefinition[],
   listedKeys: ReadonlySet<string>,
 ) {
-  const query = toolPolicyQueries(executor, { orgId, spaceId: null }, packageId);
+  const query = toolPolicyQueries(executor, { orgId, spaceId: null }, [packageId]);
   const [rule, approvals, blocked] = await Promise.all([
     readToolAdmission(orgId, packageId, executor),
     query.approvals({

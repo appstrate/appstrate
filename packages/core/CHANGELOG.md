@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/transcript` exports `PROPOSAL_ACCEPTED_REASON`: the `reason` of the `reprompt` step a chat turn opens on when the platform starts it because the person accepted a change of settings that gives their assistant more on an integration (#2884).
+- `@appstrate/core/integration` exports `platformOwnName`: the platform's own name of a tool, given that name or the exposed one that `platformToolName` builds; another integration's tool keeps its whole name (#2884).
 - `integrationManifestSchema` (`@appstrate/core/integration`) accepts `delivery.http.in: "query"` on an `api_key` or `custom` auth (#2867). It refuses it on `oauth2` and `basic`, and `cookie` everywhere, with a message that gives the header to write instead. `AUTH_TYPE_HTTP_PLACEMENTS` lists the placements of each auth type; `httpPlacementRefusal` gives that message for an unvalidated block (`UNKNOWN_HTTP_PLACEMENT` for a placement that does not exist). The published `schema/integration.schema.json` offers `header` and `query` only.
 - `RunStatus`, `runStatusValues`, `TerminalRunStatus` and `terminalRunStatusValues` (`@appstrate/core/run-status`) gain `input_required`: the run ended on a question to the person, neither a success nor a failure. A `Record` keyed on the statuses needs the new key. `reportedRunStatusValues` and `ReportedRunStatus` are those a runner outside the platform may report, without it (#2865).
 - `takesWords` (`@appstrate/core/input-resolution`): whether a launch may put a person's words in an input field, one that is declared, left open by the space, and not a file (#2865).
@@ -169,6 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING** — `ReachableSpaceGrant.credentialProxyOpen` (`@appstrate/core/module`): what a message is served does not depend on a space's direct-access switch (#2884).
+- **BREAKING** — `AuthResolution.serverMinted` (`@appstrate/core/module`): the credential proxy admits its allowlisted bearers alone, and an agent reaches an integration only with the tools it holds (#2884).
 - **BREAKING** — `ReachedSpaces.confined` (`@appstrate/core/module`): a route that serves no credential confined to spaces mounts `http.requireDashboardSession` (#2863).
 - **BREAKING** — the members of `PlatformServices` (`@appstrate/core/module`) that let a module host a conversation's turn: `inProcess`, `resolveChatModel`, `recordChatUsage`, `resolveChatAttachment`, `readChatAttachment`, `cleanupSessionFiles`, `checkUsageAllowed`. The platform answers a message itself: call `chatMessages` (#2863).
 - **BREAKING** — `ChatModelResolution`, `SubscriptionChatModel`, `ChatUsageRecord`, `ChatAttachmentRequest`, `ChatAttachmentRead`, `ChatAttachmentContent`, `ResolvedChatAttachment` and `OPERATION_INDEX_HEADING` (`@appstrate/core/chat-contract`): what those members took and gave, which the platform alone reads now (#2863).

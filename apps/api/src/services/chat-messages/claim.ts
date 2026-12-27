@@ -55,6 +55,8 @@ type ModelColumns = Pick<
 
 export interface MessageClaim {
   runId: string;
+  /** When its launch began: what changed after it is the next message's to tell. */
+  startedAt: Date;
   /** The person's own space, where their assistant runs. */
   scope: SpaceScope;
   userId: string;
@@ -68,6 +70,11 @@ export interface MessageClaim {
   packageId: string | null;
   agentScope: string | null;
   agentName: string | null;
+  /** The accounts and versions its tools were prepared with, which each of its calls is held to. */
+  connections: Pick<
+    typeof runs.$inferInsert,
+    "resolvedConnections" | "resolvedIntegrationVersions" | "integrationsUnbound"
+  >;
   model: ModelColumns;
   ceiling: RunPlatformCeiling;
   choices: RunMessageChoices;
@@ -218,7 +225,6 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
       });
     }
 
-    const now = new Date();
     const message = tx.$with("message").as(
       tx
         .insert(runs)
@@ -233,8 +239,8 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           agentName: claim.agentName,
           // Nothing prepares a message: its loop starts with it, so no boot deadline holds it.
           status: "running",
-          startedAt: now,
-          lastHeartbeatAt: now,
+          startedAt: claim.startedAt,
+          lastHeartbeatAt: new Date(),
           toolCallCount: 0,
           messageSessionId: claim.chatSessionId,
           messageChoices: claim.choices,
@@ -242,6 +248,7 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           previousRunId,
           conversationId: sql`(SELECT coalesce(continued.conversation_id, continued.id)
             FROM ${runs} continued WHERE continued.id = ${previousRunId})`,
+          ...claim.connections,
           ...claim.model,
         })
         .returning({ id: runs.id }),
