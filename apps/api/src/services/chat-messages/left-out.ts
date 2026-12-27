@@ -27,7 +27,7 @@ const ON_THE_PAGE = "The user settles it on their assistant's page, under its in
 export const LEFT_OUT_HEADING = "## Integrations missing from your list";
 
 /** Why a message holds no integration, whatever the list. */
-const NONE_HELD = {
+export const NONE_HELD = {
   role_preview:
     "This message previews a role: it holds none of the user's integrations, by design, only Appstrate's own tools.",
   no_agents_run:
@@ -49,12 +49,13 @@ export function leftOutSection(leftOut: LeftOut): string {
 /**
  * Left out on the verdict of a launch: a package that does not load, an error of the connection
  * cascade, or a gap a run starts without. Never its `message`, which may carry an account's label
- * or a manifest's own text. `proposes`: the message holds `propose_settings`.
+ * or a manifest's own text. `proposes`: the message holds `propose_settings`, which may give tools
+ * of it as far as its manifest says; whether they wait for an approval is read by the search alone.
  */
 export function leftOutOnConnection(item: ResolutionFieldError, proposes: boolean): string {
   const chosenBy = (first: string) =>
     proposes
-      ? `${first} propose it with \`${platformToolName("propose_settings")}\`: its \`connection_id\` is that of one of the \`accounts\` the search lists for it.`
+      ? `${first} propose it with \`${platformToolName("propose_settings")}\`, unless the search says that its tools wait for an approval: its \`connection_id\` is that of one of the \`accounts\` the search lists for it.`
       : ON_THE_PAGE;
   switch (item.code) {
     case "not_connected":

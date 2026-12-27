@@ -19,6 +19,7 @@ import { getEnv } from "@appstrate/env";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import { ApiError } from "../../lib/errors.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { beyondProposal, mayTakeIntegrations } from "../addable-integrations.ts";
 import { withoutMemoryTools } from "../agent-memory.ts";
 import { refuseMissingConnections, resolveIntegrationReadiness } from "../agent-readiness.ts";
 import { NEW_ASSISTANT_INTEGRATIONS } from "../assistant/assistant.ts";
@@ -29,6 +30,7 @@ import {
   translateResolutionError,
   type ConnectionSnapshot,
 } from "../integration-connection-resolver.ts";
+import { sourceKindOrNone } from "../integration-manifest-helpers.ts";
 import {
   fetchIntegrationManifest,
   resolveRunIntegrationVersions,
@@ -40,6 +42,7 @@ import {
   type DroppedIntegration,
   type UnavailableSelectedTool,
 } from "../integration-spawn-resolver.ts";
+import { declaredToolNames } from "../integration-tool-catalog.ts";
 import { assertSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import { requireResolvedVersions } from "../run-integration-versions.ts";
 import { appstrateToolsOf } from "../run-loop/tool-sources/appstrate-source.ts";
@@ -102,8 +105,8 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
   const entries = parseManifestIntegrations(listed).filter(
     ({ id }) => id !== PLATFORM_INTEGRATION_ID,
   );
-  const mayRun = input.permissions.has("agents:run");
-  const others = assistant && mayRun ? entries : [];
+  const mayTake = mayTakeIntegrations(input.permissions);
+  const others = assistant && mayTake ? entries : [];
   const required = new Set(others.filter((entry) => entry.required).map(({ id }) => id));
   const manifestCache: IntegrationManifestCache = new Map();
   const leftOut: LeftOutIntegrations = new Map();
@@ -179,6 +182,17 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
         },
   );
   const names = platformNames(specs, input.chatSessionId);
+  // In the list's order, whatever left each out: the text moves only with what it says.
+  const told = new Map<string, string>();
+  for (const { id } of others) {
+    const why = leftOut.get(id);
+    if (typeof why === "string") told.set(id, why);
+    else if (why) {
+      const proposes =
+        names.has("propose_settings") && (await maySomeToolBeProposed(id, manifestCache));
+      told.set(id, leftOutOnConnection(why, proposes));
+    }
+  }
   return {
     ...connections,
     resolved: withoutLeftOut(connections.resolved, leftOut),
@@ -187,19 +201,7 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
     requiredIntegrationIds: required,
     sandboxWorkspace: await holdsWorkspace(specs, manifestCache),
     unavailable,
-    // In the list's order, whatever left each out: the text moves only with what it says.
-    leftOut: !assistant
-      ? "role_preview"
-      : !mayRun
-        ? "no_agents_run"
-        : new Map(
-            others.flatMap(({ id }): [string, string][] => {
-              const why = leftOut.get(id);
-              if (why === undefined) return [];
-              const proposes = names.has("propose_settings");
-              return [[id, typeof why === "string" ? why : leftOutOnConnection(why, proposes)]];
-            }),
-          ),
+    leftOut: !assistant ? "role_preview" : !mayTake ? "no_agents_run" : told,
     names,
   };
 }
@@ -358,6 +360,23 @@ function withoutLeftOut(
     ([id, bound]) => bound.length === 0 || !leftOut.has(id),
   );
   return kept.length > 0 ? Object.fromEntries(kept) : null;
+}
+
+/** Whether a proposal may give tools of `id` ({@link beyondProposal}), as far as its manifest says. */
+async function maySomeToolBeProposed(
+  id: string,
+  manifestCache: IntegrationManifestCache,
+): Promise<boolean> {
+  const loaded = await fetchIntegrationManifest(id, manifestCache);
+  if (!loaded.ok) return false;
+  const { manifest } = loaded;
+  return (
+    beyondProposal({
+      source: sourceKindOrNone(manifest),
+      tools: declaredToolNames(manifest),
+      pendingTools: 0,
+    }) === null
+  );
 }
 
 async function holdsWorkspace(

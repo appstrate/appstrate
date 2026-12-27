@@ -508,6 +508,20 @@ describe("the integrations of an assistant's list in a message", () => {
       expect(missingOf(request!)).not.toContain("propose_settings");
     });
 
+    it("several accounts of a local one that declares no tool, which no card could give", async () => {
+      const local = localIntegrationManifest({
+        name: SHELL,
+        auths: { primary: bearerApiKeyAuth(["https://api.example.com/**"]) },
+        allow_undeclared_tools: true,
+      });
+      await seedProxyIntegration(home, local);
+      await giveIntegration(ctx, SHELL, { tools: "*" });
+      await connected(SHELL, "one");
+      await connected(SHELL, "two");
+      const [request] = await expectTold(SHELL, "several accounts", "assistant's page");
+      expect(missingOf(request!)).not.toContain("propose_settings");
+    });
+
     it("switched off in the person's own space", async () => {
       await giveRemote(serve().url);
       await connected(DOCS);

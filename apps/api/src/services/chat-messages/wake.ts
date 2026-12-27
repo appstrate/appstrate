@@ -66,7 +66,7 @@ const SWEEP_MIN_AGE_MS = 30_000;
 /** What an accepted card is told with: the platform part of the same message says which it was. */
 const ACCEPTED =
   "The user accepted a change of your settings, as your context says above. You hold the tools it " +
-  "gives you from this message on, unless your context names their integration among the missing ones.";
+  "gives you from this message on, unless you are told that their integration is missing.";
 
 /**
  * What opens a message the conversation is held for: the results of the runs it is owed, and the

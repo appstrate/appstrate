@@ -8,14 +8,15 @@
 
 import type { PresentationSubject } from "@appstrate/core/mcp-presentation";
 import {
+  beyondProposal,
   howToAdd,
-  howToConnect,
-  howToPutBack,
+  howToServe,
   lacksAccount,
+  TELL_TO_APPROVE,
   type AddableIntegration,
   type AddableIntegrations,
-  type AssistantMeans,
 } from "../../services/addable-integrations.ts";
+import { NONE_HELD } from "../../services/chat-messages/left-out.ts";
 import { integrationSubject } from "../../services/tool-presentation.ts";
 import { rankByKeywords } from "./search.ts";
 import type { Refusal } from "./tool-results.ts";
@@ -48,7 +49,11 @@ export const OWN_INTEGRATION_DESCRIBED =
   "whether it is on your list and, if not, how it is added.";
 
 /** What the agent does about an integration, in one line. */
-function nextStep(integration: AddableIntegration, assistant: AssistantMeans | null): string {
+function nextStep(
+  integration: AddableIntegration,
+  { assistant, takesIntegrations }: Omit<AddableIntegrations, "integrations">,
+): string {
+  if (assistant && !takesIntegrations) return NONE_HELD.no_agents_run;
   const { onList, held, active, account } = integration;
   const lacks = lacksAccount(integration);
   if (onList) {
@@ -70,13 +75,12 @@ function nextStep(integration: AddableIntegration, assistant: AssistantMeans | n
         : []),
     ];
     if (missing.length === 0) {
+      if (beyondProposal(integration) === "to_approve") {
+        return `It is on your list, but you hold no tool of it: ${TELL_TO_APPROVE}.`;
+      }
       return "It is on your list, but you hold no tool of it in this message. Why, and what puts it back, is what you were told of it; if you were told nothing, it was added since, and the next message has it.";
     }
-    const steps = [
-      lacks ? howToConnect(integration, assistant) : null,
-      howToPutBack(integration, assistant),
-    ].filter((step) => step !== null);
-    return `It is on your list, ${missing.join(" and ")}: ${steps.join(", then ")}.`;
+    return `It is on your list, ${missing.join(" and ")}: ${howToServe(integration, assistant)}.`;
   }
   if (!assistant) {
     return "Say in your answer that you need it and what for: the person adds it to your list.";
@@ -84,7 +88,7 @@ function nextStep(integration: AddableIntegration, assistant: AssistantMeans | n
   return howToAdd(integration, assistant);
 }
 
-function item(integration: AddableIntegration, assistant: AssistantMeans | null) {
+function item(integration: AddableIntegration, means: Omit<AddableIntegrations, "integrations">) {
   const {
     integration_package_id: id,
     display_name,
@@ -103,7 +107,7 @@ function item(integration: AddableIntegration, assistant: AssistantMeans | null)
     active,
     account,
     // Another agent's run is read by others than the person, whose accounts these are.
-    ...(assistant && accounts.length > 1
+    ...(means.assistant && accounts.length > 1
       ? {
           accounts: accounts.map(({ id, label, needsReconnection }) => ({
             id,
@@ -113,13 +117,13 @@ function item(integration: AddableIntegration, assistant: AssistantMeans | null)
         }
       : {}),
     ...(pendingTools > 0 ? { pending_approval: pendingTools } : {}),
-    next_step: nextStep(integration, assistant),
+    next_step: nextStep(integration, means),
   };
 }
 
 /** The section of a search, ranked by `tokens`; an integration's tools the query names come first. */
 export function searchOwnIntegrations(
-  { integrations, assistant }: AddableIntegrations,
+  { integrations, ...means }: AddableIntegrations,
   { tokens, limit }: { tokens: readonly string[]; limit: number },
 ): { section: Record<string, unknown>; subjects: PresentationSubject[] } {
   const matches = rankByKeywords(integrations, tokens, (integration) => ({
@@ -141,7 +145,7 @@ export function searchOwnIntegrations(
         })).map((match) => match.item.name);
         const names = new Set([...named, ...integration.tools.map((tool) => tool.name)]);
         return {
-          ...item(integration, assistant),
+          ...item(integration, means),
           tools: [...names].slice(0, MAX_NAMED_TOOLS),
           ...(names.size > MAX_NAMED_TOOLS ? { tool_count: names.size } : {}),
         };
@@ -155,7 +159,7 @@ export function searchOwnIntegrations(
 
 /** One integration in full, or the refusal of an id a search does not list. */
 export function describeOwnIntegration(
-  { integrations, assistant }: AddableIntegrations,
+  { integrations, ...means }: AddableIntegrations,
   id: string,
 ): { described: Record<string, unknown> } | { refusal: Refusal } {
   const integration = integrations.find((candidate) => candidate.integration_package_id === id);
@@ -171,7 +175,7 @@ export function describeOwnIntegration(
   return {
     described: {
       kind: "integration_tool",
-      ...item(integration, assistant),
+      ...item(integration, means),
       tools: integration.tools.slice(0, MAX_DESCRIBED_TOOLS).map(({ name, description }) => ({
         name,
         ...(description ? { description: excerpt(description) } : {}),

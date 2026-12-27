@@ -24,7 +24,8 @@ import { invalidRequest } from "../../lib/errors.ts";
 import {
   accountFacts,
   assistantMeans,
-  howToAdd,
+  beyondProposal,
+  howToGetTools,
   lacksAccount,
   readAddableFacts,
   type AccountFacts,
@@ -248,8 +249,12 @@ export async function planChanges(
     for (const change of integrationChanges) {
       if (change.action === "set") {
         const facts = integrations.facts.get(change.id)!;
-        assertToolsUsable(change, facts, after, runId);
-        assertWritingAsked(change, integrations.current.get(change.id), before, after);
+        const entry = integrations.current.get(change.id);
+        assertToolsUsable(change, facts, after, {
+          onList: entry !== undefined,
+          means: assistantMeans(runId),
+        });
+        assertWritingAsked(change, entry, before, after);
       }
       shown.set(change, {
         kind: "integration",
@@ -478,17 +483,17 @@ function assertToolsUsable(
   change: RequestOf<"integration">,
   facts: AddableFacts,
   after: AssistantAccess,
-  runId: string | undefined,
+  asked: Parameters<typeof howToGetTools>[1],
 ): void {
   const usable = after.usable.get(change.id) ?? new Map<string, boolean>();
   const named = after.integrations.get(change.id)?.tools ?? [];
   const unknown = named.filter(({ name }) => !usable.has(name)).map(({ name }) => name);
   if (
     usable.size === 0 &&
-    (lacksAccount(facts) || facts.source !== "remote" || facts.pendingTools > 0)
+    (lacksAccount(facts) || beyondProposal({ ...facts, tools: [] }) !== null)
   ) {
     throw invalidRequest(
-      `No tool of '${change.id}' can be used yet. ${howToAdd({ ...facts, tools: [] }, assistantMeans(runId))}`,
+      `No tool of '${change.id}' can be used yet. ${howToGetTools(facts, asked)}`,
       "id",
     );
   }

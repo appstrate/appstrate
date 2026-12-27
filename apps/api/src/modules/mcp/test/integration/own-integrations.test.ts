@@ -9,7 +9,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { desc, eq } from "drizzle-orm";
-import { integrationConnections, packages, runs } from "@appstrate/db/schema";
+import { integrationConnections, organizations, packages, runs } from "@appstrate/db/schema";
 import { assistantOf, runHeaders } from "../../../../../test/helpers/assistant.ts";
 import {
   createTestContext,
@@ -244,6 +244,22 @@ describe("integrations, for an agent", () => {
   }
   const find = (items: Item[], id: string) => items.find((item) => item.id === id);
 
+  /** What the last message seeded is refused when it proposes `change`; `null`: a card is made. */
+  async function refusalOf(change: Record<string, unknown>): Promise<string | null> {
+    const [asking] = await db.select().from(runs).orderBy(desc(runs.startedAt)).limit(1);
+    return createProposal(
+      await assistantOf(member),
+      { runId: asking!.id, chatSessionId: asking!.messageSessionId! },
+      proposeSettingsSchema.parse({
+        changes: [{ kind: "integration", action: "set", ...change }],
+        reason: "They asked for it",
+      }),
+    ).then(
+      () => null,
+      (err: Error) => err.message,
+    );
+  }
+
   const initialize = async (headers: Record<string, string>, query = "") =>
     String(
       (
@@ -423,21 +439,9 @@ describe("integrations, for an agent", () => {
       })) {
         const headers = await message([], limit);
         const items = await search(headers);
-        const [asking] = await db.select().from(runs).orderBy(desc(runs.startedAt)).limit(1);
-        const assistant = await assistantOf(member);
         outcomes[who] = [];
         for (const id of ids.map((name) => `@acme/${name}`)) {
-          const refusal = await createProposal(
-            assistant,
-            { runId: asking!.id, chatSessionId: asking!.messageSessionId! },
-            proposeSettingsSchema.parse({
-              changes: [{ kind: "integration", action: "set", id, tools: ["api_call"] }],
-              reason: "They asked for it",
-            }),
-          ).then(
-            () => null,
-            (err: Error) => err.message,
-          );
+          const refusal = await refusalOf({ id, tools: ["api_call"] });
           const item = find(items, id);
           const label = `${who}, ${id}: ${refusal}`;
           // Nothing it can give is refused as unknown, and nothing else is accepted.
@@ -702,6 +706,112 @@ describe("integrations, for an agent", () => {
       expect(box.tools).toEqual([]);
       expect(box.next_step).toContain("the page of their assistant");
       expect(box.next_step).not.toContain("propose_settings");
+    });
+
+    describe("on the list with no tool known to be usable, as the refusal of its proposal says", () => {
+      const box = () =>
+        ({
+          ...localIntegrationManifest({ name: "@acme/box", auths }),
+          allow_undeclared_tools: true,
+        }) as IntegrationManifest;
+      /** The next step of `id`, on the list of a message holding none of it, and that refusal. */
+      async function told(id: string, change: Record<string, unknown> = {}) {
+        const next = await step(await message([id], {}, undefined, []), id);
+        const refused = (await refusalOf({ id, ...change }))!;
+        expect(refused).toStartWith(`No tool of '${id}' can be used yet. `);
+        for (const text of [next, refused]) {
+          expect(text).not.toMatch(/propose|adds? it|adding it/);
+        }
+        return { next, refused };
+      }
+
+      it("a local one that declares none, switched off", async () => {
+        await seedIntegration(box(), personal, false);
+        await connect("@acme/box");
+        const { next, refused } = await told("@acme/box");
+        const act = "ell the person to switch it on, on the integration's page";
+        expect(next).toContain(`switched off in the personal space: t${act}`);
+        expect(refused).toContain(`T${act}`);
+      });
+
+      it("the same, on, with two accounts", async () => {
+        await seedIntegration(box(), personal);
+        await connect("@acme/box", "sales@acme.test");
+        const connection_id = await connect("@acme/box", "support@acme.test");
+        const { refused } = await told("@acme/box", { connection_id });
+        expect(refused).toContain("Tell the person to choose the account to use on their");
+      });
+
+      it("the same, nothing else being missing", async () => {
+        await seedIntegration(box(), personal);
+        await connect("@acme/box");
+        const { refused } = await told("@acme/box", { tools: ["run"] });
+        expect(refused).toContain("Tell the person to choose its tools on their **My assistant**");
+      });
+
+      for (const enabled of [false, true]) {
+        it(`a remote one whose tools wait for an approval, ${enabled ? "on" : "off"}`, async () => {
+          await seedIntegration(
+            remoteIntegrationManifest({
+              name: "@acme/closed",
+              url: `http://127.0.0.1:${upstream.port}/mcp`,
+              auths,
+            }),
+            personal,
+            enabled,
+          );
+          const connectionId = await connect("@acme/closed");
+          await snapshotTools({ orgId: member.orgId, packageId: "@acme/closed" }, [tool("wipe")], {
+            connectionId,
+          });
+          const { next, refused } = await told("@acme/closed");
+          for (const text of [next, refused]) {
+            expect(text).toContain("ell the person that every tool its server lists waits");
+          }
+        });
+      }
+
+      it("but a remote one never listed is still proposed, once an account serves it", async () => {
+        await seedIntegration(remote("@acme/docs", "Docs"), personal, false);
+        expect(await step(await message(["@acme/docs"]), "@acme/docs")).toMatch(
+          /offer to connect one.*, then propose it with/,
+        );
+        expect(await refusalOf({ id: "@acme/docs", tools: ["find"] })).toMatch(
+          /yet\. Offer to connect one.*, then propose it with/,
+        );
+        await seedIntegration(remote("@acme/on", "On"), personal);
+        await message(["@acme/on"]);
+        expect(await refusalOf({ id: "@acme/on", tools: ["find"] })).toMatch(
+          /yet\. Offer to connect one.*, then propose this change again\.$/,
+        );
+      });
+    });
+
+    it("promises no card to a person whose role in their own space refuses it", async () => {
+      await seedIntegration(api("@acme/new", "New"), personal);
+      await seedIntegration(api("@acme/listed", "Listed"), personal, false);
+      await connect("@acme/new");
+      await db
+        .update(organizations)
+        .set({ personalSpacePresetRole: "viewer" })
+        .where(eq(organizations.id, member.orgId));
+      const items = await search(await message(["@acme/listed"], {}, undefined, []));
+      for (const id of ["@acme/new", "@acme/listed"]) {
+        expect(find(items, id)!.next_step).toContain("no `agents:run` in their personal space");
+        expect(find(items, id)!.next_step).not.toMatch(/propose|My assistant/);
+        expect(await refusalOf({ id, tools: ["api_call"] })).toContain("agents:run");
+      }
+      expect(items).toHaveLength(2);
+      // Another agent's run proposes nothing: its person's right to is not its concern.
+      expect((await search(await run()))[0]!.next_step).toContain("Say in your answer");
+    });
+
+    it("still proposes under a credential that carries less than the person holds", async () => {
+      await seedIntegration(api("@acme/new", "New"), personal);
+      await connect("@acme/new");
+      const permissions = everyPermission().filter((p) => p !== "agents:run");
+      expect(await step(await message([], { permissions }), "@acme/new")).toStartWith("Propose");
+      expect(await refusalOf({ id: "@acme/new", tools: ["api_call"], access: "read" })).toBeNull();
     });
 
     it("sends the assistant to its tools of an integration of the list only when it holds them", async () => {

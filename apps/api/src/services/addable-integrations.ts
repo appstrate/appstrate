@@ -91,6 +91,8 @@ export interface AddableIntegrations {
   integrations: AddableIntegration[];
   /** Set when the run that asks is of its person's assistant. */
   assistant: AssistantMeans | null;
+  /** {@link mayTakeIntegrations}, of that person. */
+  takesIntegrations: boolean;
 }
 
 /** What an assistant does by itself for an integration it lacks; the person does the rest. */
@@ -100,6 +102,12 @@ export interface AssistantMeans {
   /** It holds `invoke_operation`, which offers a connection. */
   connects: boolean;
 }
+
+/**
+ * Whether an assistant is given the integrations of its list, by what its person holds in their own
+ * space: what a card that changes that list asks of them too.
+ */
+export const mayTakeIntegrations = (own: ReadonlySet<string>): boolean => own.has("agents:run");
 
 /** The {@link AssistantMeans} of the assistant's run `runId`; none without a run. */
 export function assistantMeans(runId: string | undefined): AssistantMeans {
@@ -117,20 +125,25 @@ export async function readAddableIntegrations(
   const ceiling = c.get("scopeCeiling");
   // A role preview acts as nobody: it has no personal space.
   const [standing, agent] = await Promise.all([
-    c.get("viewAs")
-      ? null
-      : personStanding(orgId, userId, { permissions: ceiling ? [...ceiling] : null }),
+    c.get("viewAs") ? null : personStanding(orgId, userId),
     readAgentList(orgId, runId),
   ]);
   const assistant = agent.ofAssistant ? assistantMeans(runId) : null;
   const personal = standing?.spaces.find((space) => space.personal);
-  if (!personal?.permissions.has("integrations:read")) return { integrations: [], assistant };
+  const own: ReadonlySet<string> = personal?.permissions ?? new Set();
+  // The person's right, as a card asks it of them: the request's limit bears on what it reads alone.
+  const takesIntegrations = mayTakeIntegrations(own);
+  const permissions = ceiling ? own.intersection(ceiling) : own;
+  if (!personal || !permissions.has("integrations:read")) {
+    return { integrations: [], assistant, takesIntegrations };
+  }
   const facts = await readAddableFacts({ orgId, spaceId: personal.space.id }, userId, {
-    permissions: personal.permissions,
+    permissions,
     spaces: await placementAccessSpaces(c),
   });
   return {
     assistant,
+    takesIntegrations,
     integrations: facts.map((integration) => ({
       ...integration,
       onList: agent.list.has(integration.integration_package_id),
@@ -278,8 +291,29 @@ function naming(integration: Accounts): string | null {
   return integration.accounts.length > 1 ? "the `connection_id` of one of its `accounts`" : null;
 }
 
+/**
+ * Why a proposal of an integration is refused whatever account serves it, no tool of it being known
+ * to be usable: those its server lists wait for an approval, or it declares none and only a run
+ * lists them. `null`: a proposal may give its tools, a remote server being listed for it.
+ */
+export function beyondProposal({
+  source,
+  tools,
+  pendingTools,
+}: Pick<AddableFacts, "source" | "pendingTools"> & { tools: readonly unknown[] }):
+  "to_approve" | "undeclared" | null {
+  if (tools.length > 0) return null;
+  if (pendingTools > 0) return "to_approve";
+  return source === "remote" ? null : "undeclared";
+}
+
+export const TELL_TO_APPROVE =
+  "tell the person that every tool its server lists waits for the approval of someone who manages the organization's integrations";
+
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+
 /** How an assistant gets an account to serve an integration that {@link lacksAccount}. */
-export function howToConnect(
+function howToConnect(
   integration: Accounts & Pick<AddableFacts, "connectIn"> & { onList?: boolean },
   { connects }: AssistantMeans,
 ): string {
@@ -310,11 +344,10 @@ export function howToAdd(
   integration: Accounts & Pick<AddableFacts, "connectIn" | "source" | "tools" | "pendingTools">,
   means: AssistantMeans,
 ): string {
-  const { account, accounts, source, tools, pendingTools } = integration;
-  if (tools.length === 0 && pendingTools > 0) {
-    return "Every tool its server lists waits for the approval of someone who manages the organization's integrations: tell the person.";
-  }
-  if (tools.length === 0 && source !== "remote") {
+  const { account, accounts } = integration;
+  const beyond = beyondProposal(integration);
+  if (beyond === "to_approve") return sentence(TELL_TO_APPROVE);
+  if (beyond === "undeclared") {
     return "Its tools are not declared: the person adds it themselves, on the page of their assistant.";
   }
   const { proposes, connects } = means;
@@ -330,25 +363,25 @@ export function howToAdd(
     return `${gap}: tell the person to add it ${ON_ASSISTANT_PAGE} and ${connecting(integration)} there, and what you will do with it.`;
   }
   const add = proposes
-    ? `propose adding it with \`${PROPOSE_TOOL}\`${named ? ` and ${named}` : ""}: once the person accepts, its tools are yours from the next message.`
-    : `tell the person to add it ${ON_ASSISTANT_PAGE}, and what you will do with it.`;
-  return lacks
-    ? `${gap}: ${howToConnect(integration, means)}, then ${add}`
-    : add.charAt(0).toUpperCase() + add.slice(1);
+    ? `propose adding it with \`${PROPOSE_TOOL}\`${named ? ` and ${named}` : ""}: once the person accepts, its tools are yours from the next message`
+    : `tell the person to add it ${ON_ASSISTANT_PAGE}, and what you will do with it`;
+  return lacks ? `${gap}: ${howToConnect(integration, means)}, then ${add}.` : sentence(add);
 }
+
+type Listed = Accounts &
+  Pick<AddableFacts, "active" | "connectIn" | "source" | "tools" | "pendingTools">;
 
 /**
  * What is left to do for an integration of the list once an account can serve it: to choose that
  * account, to switch the integration on. `null`: nothing.
  */
-export function howToPutBack(
-  integration: Accounts & Pick<AddableFacts, "active">,
-  { proposes }: AssistantMeans,
-): string | null {
+function howToPutBack(integration: Listed, { proposes }: AssistantMeans): string | null {
   const { active } = integration;
+  const beyond = beyondProposal(integration);
+  if (beyond === "to_approve") return TELL_TO_APPROVE;
   const named = naming(integration);
   if (active && !named) return null;
-  if (proposes) {
+  if (proposes && beyond === null) {
     return `propose it with \`${PROPOSE_TOOL}\`${named ? ` and ${named}` : ""}: accepting ${active ? "chooses that account" : "switches it on"}, and its tools are yours from the next message`;
   }
   const acts = [
@@ -356,6 +389,34 @@ export function howToPutBack(
     ...(active ? [] : ["switch it on, on the integration's page in their personal space"]),
   ];
   return `tell the person to ${acts.join(" and to ")}`;
+}
+
+/** What an integration of the list lacks to serve: an account, then {@link howToPutBack}, else `last`. */
+export function howToServe(
+  integration: Listed,
+  means: AssistantMeans,
+  last: string | null = null,
+): string {
+  return [
+    lacksAccount(integration) ? howToConnect({ ...integration, onList: true }, means) : null,
+    howToPutBack(integration, means) ?? last,
+  ]
+    .filter((step) => step !== null)
+    .join(", then ");
+}
+
+/** The next step a refused proposal gives, no tool of the integration being usable yet. */
+export function howToGetTools(
+  facts: AddableFacts,
+  { onList, means }: { onList: boolean; means: AssistantMeans },
+): string {
+  const integration = { ...facts, tools: [] };
+  if (!onList) return howToAdd(integration, means);
+  const last =
+    beyondProposal(integration) === null
+      ? "propose this change again"
+      : `tell the person to choose its tools ${ON_ASSISTANT_PAGE}`;
+  return sentence(howToServe(integration, means, last));
 }
 
 /** The integrations the agent of `runId` is given, and whether it is its person's assistant. */

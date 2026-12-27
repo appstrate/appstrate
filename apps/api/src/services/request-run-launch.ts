@@ -229,8 +229,9 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
 }
 
 /**
- * Judges the inline run of `body` as {@link launchInlineRun} would, every invalid field at once and
- * nothing launched: a loop is refused here what the run would hold past it.
+ * Judges the inline run of `body` and launches nothing: the run it continues, its manifest with its
+ * input and accounts, every invalid field at once, and what it would hold past the loop asking. Not
+ * its model, nor whether the instance has the sandbox it needs: {@link launchInlineRun} alone does.
  */
 export async function validateInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   await requestedContinuation(c, body.previous_response_id);
