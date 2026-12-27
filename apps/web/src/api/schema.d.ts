@@ -4922,7 +4922,9 @@ export interface paths {
         put?: never;
         /**
          * Apply a change the caller's assistant proposed
-         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. When an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, which uses it. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned.
+         *
+         *     When an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, or posts a notice in it when none can be opened. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
          */
         post: operations["acceptAssistantProposal"];
         delete?: never;
@@ -7244,7 +7246,7 @@ export interface paths {
         put?: never;
         /**
          * Validate an inline manifest without firing a run
-         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.
+         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is held to what its launcher holds, as at launch.
          *
          *     Returns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.
          *
@@ -13113,6 +13115,7 @@ export interface components {
          *     - `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.
          *     - `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.
          *     - `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.
+         *     - `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.
          */
         RunAdmissionConflict: {
             headers: {
@@ -40438,7 +40441,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write. */
+            /**
+             * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
+             *     - `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.
+             *
+             *     Any other 403 is an insufficient permission or a draft the caller cannot write.
+             */
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -40565,7 +40573,12 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write. */
+            /**
+             * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
+             *     - `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.
+             *
+             *     Any other 403 is an insufficient permission or a draft the caller cannot write.
+             */
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -40576,7 +40589,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer. */
+            /** @description As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -40585,8 +40598,19 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description `dependency_unresolved`, asked by a run or a conversation's message: an integration's version range resolves to no published version. */
+            422: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
+            503: components["responses"]["EncryptionKeyUnavailable"];
         };
     };
     markAllRunsRead: {

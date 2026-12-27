@@ -47,6 +47,12 @@ const runConnectionOverrides = {
 const inlineRunPermission =
   "\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
 
+/** The 403 of launching an inline run, and of validating one. */
+const inlineRunForbidden =
+  "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n" +
+  "- `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.\n\n" +
+  "Any other 403 is an insufficient permission or a draft the caller cannot write.";
+
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
 const runSinkUnauthorized = {
   description:
@@ -968,8 +974,7 @@ const canonicalRunsPaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
-          description:
-            "`inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write.",
+          description: inlineRunForbidden,
           headers: REQUEST_ID_ONLY_HEADERS,
           content: inlineRunForbiddenContent,
         },
@@ -1030,7 +1035,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Validate an inline manifest without firing a run",
       description:
-        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
+        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is held to what its launcher holds, as at launch.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -1131,15 +1136,24 @@ const canonicalRunsPaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
-          description:
-            "`inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write.",
+          description: inlineRunForbidden,
           headers: REQUEST_ID_ONLY_HEADERS,
           content: inlineRunForbiddenContent,
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer.",
+            "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
+        "422": {
+          description:
+            "`dependency_unresolved`, asked by a run or a conversation's message: an integration's version range resolves to no published version.",
+          headers: REQUEST_ID_ONLY_HEADERS,
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1148,6 +1162,7 @@ const canonicalRunsPaths = {
         },
         "429": { $ref: "#/components/responses/RateLimited" },
         "500": { $ref: "#/components/responses/InternalServerError" },
+        "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
       },
     },
   },

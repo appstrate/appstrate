@@ -242,10 +242,11 @@ describe("an inline run launched by a request", () => {
     space: string,
     manifest: unknown,
     extra: Record<string, unknown> = {},
+    path = "/api/runs/inline",
   ) {
     const { headers, env } = await door(space);
     const response = await app.request(
-      "/api/runs/inline",
+      path,
       {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
@@ -256,6 +257,10 @@ describe("an inline run launched by a request", () => {
     const body = (await response.json()) as { id?: string; code?: string; detail?: string };
     return { status: response.status, code: body.code, detail: body.detail ?? "", id: body.id };
   }
+
+  /** What the validation of that launch answers. */
+  const validate = (door: Door, space: string, manifest: unknown, extra = {}) =>
+    launch(door, space, manifest, extra, "/api/runs/inline/validate");
 
   /** What the run holds: its row, and the manifest it was launched with. */
   async function launched(id: string | undefined) {
@@ -351,6 +356,46 @@ describe("an inline run launched by a request", () => {
           ).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
         });
 
+        it("is validated as it is launched", async () => {
+          const other = await account(CRM, "other");
+          type Integrations = Parameters<typeof manifestOf>[0];
+          await holds([apiSpec(READ)]);
+          const lacking = manifestOf({ [DOCS]: { tools: ["search"] } });
+          expect(await validate(door, spaceOf(), lacking)).toMatchObject({
+            status: 403,
+            code: "run_tree_integration_not_held",
+          });
+          await holds([spec(DOCS, ["search"]), apiSpec(READ)]);
+          const refusals: [string, Integrations, object?][] = [
+            ["run_tree_tool_not_held", { [DOCS]: { tools: ["search", "write"] } }],
+            [
+              "run_tree_api_access_not_held",
+              { [CRM]: { tools: ["api_call"], ...limited({ methods: ["POST"] }) } },
+            ],
+            [
+              "run_tree_connection_not_held",
+              { [CRM]: {} },
+              { connection_overrides: { [CRM]: [other] } },
+            ],
+          ];
+          for (const [code, integrations, extra] of refusals) {
+            const manifest = manifestOf(integrations);
+            const launchedAs = await launch(door, spaceOf(), manifest, { ...extra });
+            expect(launchedAs).toMatchObject({ status: 403, code });
+            expect(await validate(door, spaceOf(), manifest, extra)).toEqual(launchedAs);
+          }
+          // Several accounts exist: only its launcher's makes the manifest valid.
+          const within: Integrations[] = [
+            { [CRM]: {}, [DOCS]: {} },
+            { [DOCS]: { tools: ["search"] } },
+          ];
+          for (const integrations of within) {
+            const { status, detail } = await validate(door, spaceOf(), manifestOf(integrations));
+            expect({ status, detail }).toEqual({ status: 200, detail: "" });
+          }
+          expect(await db.$count(runs)).toBe(1);
+        });
+
         it("takes the sandbox and a skill its launcher lacks", async () => {
           await holds([]);
           const sandbox = useFakeSandboxBackend({ tools: { [SANDBOX]: [{ name: "bash" }] } });
@@ -422,6 +467,10 @@ describe("an inline run launched by a request", () => {
       status: 409,
       code: "run_tree_parent_not_hosted",
     });
+    expect(await validate(byMessage, personal, manifestOf({ [CRM]: {} }))).toMatchObject({
+      status: 409,
+      code: "run_tree_parent_not_hosted",
+    });
     expect((await launch(byMessage, personal, manifestOf({}))).status).toBe(201);
   });
 
@@ -488,6 +537,7 @@ describe("an inline run launched by a request", () => {
         connection_overrides: { [CRM]: [crmAccount] },
       });
       expect({ status, detail }).toEqual({ status: 201, detail: "" });
+      expect((await validate(async () => ({ headers }), team, manifest)).status).toBe(200);
     }
   });
 

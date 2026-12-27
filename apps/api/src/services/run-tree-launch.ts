@@ -22,6 +22,7 @@ import {
 import { canComposeInline, packagePermission } from "@appstrate/core/permissions";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
+import { getEnv } from "@appstrate/env";
 import {
   ApiError,
   conflict,
@@ -62,8 +63,12 @@ import {
   type RunLaunchDoor,
 } from "./run-launch.ts";
 import { recordAudit } from "./audit.ts";
+import type { InlineRunPreflightResult } from "./inline-run-preflight.ts";
+import { resolveRunConnectionsOrError } from "./integration-connection-resolver.ts";
 import { listReachableConnections } from "./integration-connections.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
+import { resolveIntegrationSpawns } from "./integration-spawn-resolver.ts";
+import { freezeRunSpawnDependencies } from "./run-integration-versions.ts";
 import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import type { AgentManifest } from "../types/index.ts";
@@ -73,11 +78,14 @@ import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits, getPlatformRunLimits } from "./run-limits.ts";
 import {
   childDeadline,
+  childScopeRefusal,
   descendantIds,
   hostedRunTreeScope,
   inheritDependencies,
   loopHoldings,
   secondsLeft,
+  specApiAccess,
+  specTools,
   undeclaredByParent,
   type ParentScope,
   type RunTreeLaunch,
@@ -675,6 +683,60 @@ export async function requestedInlineScope(
     .limit(1);
   const recorded = row ?? { resolvedConnections: null, resolvedIntegrationVersions: null };
   return apartScope({ ...recorded, runId: launcherId }, launch, written);
+}
+
+/**
+ * Refuses an inline run holding what its launcher does not, from what its launch would resolve: the
+ * refusal of the pipeline (`prepareAndExecuteRun`), for a run nobody launches.
+ */
+export async function assertHeldByLauncher(
+  parentScope: ParentScope,
+  {
+    orgId,
+    spaceId,
+    actor,
+    agent,
+    launchOverrides,
+    manifestCache,
+  }: { orgId: string; spaceId: string; actor: Actor } & Pick<
+    InlineRunPreflightResult,
+    "agent" | "launchOverrides" | "manifestCache"
+  >,
+): Promise<void> {
+  const agentManifest = agent.manifest as Record<string, unknown>;
+  const integrationVersions = await freezeRunSpawnDependencies({ agent, orgId, manifestCache });
+  const bound = await resolveRunConnectionsOrError(
+    {
+      agentManifest,
+      packageId: agent.id,
+      actor,
+      scope: { orgId, spaceId },
+      launchOverrides,
+      manifestCache,
+    },
+    VERSION_SELECTOR_DRAFT,
+  );
+  if (!bound.ok) throw bound.error;
+  const { specs } = await resolveIntegrationSpawns({
+    orgId,
+    spaceId,
+    actor,
+    agentManifest,
+    resolvedConnections: bound.resolved,
+    servedWithoutConnection: bound.servedWithoutConnection.map((served) => served.integrationId),
+    integrationVersions,
+    sandboxEgress: getEnv().SANDBOX_EGRESS,
+    manifestCache,
+  });
+  const refusal = childScopeRefusal(parentScope, {
+    integrationVersions,
+    tools: specTools(specs),
+    apiAccess: specApiAccess(specs),
+    // A run launched by a request is not judged on its skills (`ParentScope.apart`).
+    skills: new Set(),
+    connections: bound.resolved,
+  });
+  if (refusal) throw refusal;
 }
 
 /**

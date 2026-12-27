@@ -244,7 +244,7 @@ export const assistantPaths = {
       ...ownAssistant,
       tags: ["Organizations"],
       summary: "Apply a change the caller's assistant proposed",
-      description: `Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its \`required_permissions\`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes \`out_of_date\`. A proposal already answered keeps its answer, which is returned. When an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, which uses it. ${SESSION_NOTE}`,
+      description: `Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its \`required_permissions\`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes \`out_of_date\`. A proposal already answered keeps its answer, which is returned.\n\nWhen an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, or posts a notice in it when none can be opened. ${SESSION_NOTE}`,
       parameters: [orgPath, proposalId],
       responses: {
         "200": answers("AssistantProposal", "The proposal as answered: read its `status`"),

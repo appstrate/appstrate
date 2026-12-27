@@ -28,6 +28,7 @@ import { getSpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
+import { runInlinePreflight } from "./inline-run-preflight.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
@@ -47,7 +48,7 @@ import {
   type RunDefinition,
 } from "./run-launch.ts";
 import type { ParentScope } from "./run-tree.ts";
-import { requestedInlineScope } from "./run-tree-launch.ts";
+import { assertHeldByLauncher, requestedInlineScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
 
 /**
@@ -209,11 +210,7 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   const scope = await inlineScope(c, body);
   const definition = await inlineDefinition(
     {
-      body: {
-        ...body,
-        manifest: scope.manifest,
-        connection_overrides: scope.connectionOverrides,
-      },
+      body: scope.body,
       ...getSpaceScope(c),
       actor: getActor(c),
       connectOffers: connectOfferPolicyFromRequest(c),
@@ -231,26 +228,50 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   );
 }
 
-/** What the inline run of `body` holds: at most what the loop launching it does; else what it declares. */
-async function inlineScope(
-  c: Context<AppEnv>,
-  { manifest, connection_overrides: connectionOverrides }: InlineRunBody,
-) {
+/**
+ * Judges the inline run of `body` as {@link launchInlineRun} would, every invalid field at once and
+ * nothing launched: a loop is refused here what the run would hold past it.
+ */
+export async function validateInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
+  await requestedContinuation(c, body.previous_response_id);
+  const scope = await inlineScope(c, body);
+  const launch = { ...getSpaceScope(c), actor: getActor(c) };
+  const preflight = await runInlinePreflight({
+    ...launch,
+    body: scope.body,
+    mode: "accumulate",
+    authorizeDependencies: scope.authorizeDependencies,
+  });
+  if (scope.parentScope) {
+    await assertHeldByLauncher(scope.parentScope, { ...launch, ...preflight });
+  }
+  return preflight;
+}
+
+/** The body of the inline run asked by `body`: held to the loop launching it, else as written. */
+async function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
   const authorizePackages = (launched: AgentManifest) =>
     assertLaunchDependenciesAccessible(c, launched);
   const launcherId = loopRunId(c);
   if (launcherId === undefined) {
-    return {
-      parentScope: undefined,
-      manifest,
-      connectionOverrides,
-      authorizeDependencies: authorizePackages,
-    };
+    return { parentScope: undefined, body, authorizeDependencies: authorizePackages };
   }
-  return requestedInlineScope(
-    { launcherId, ...getSpaceScope(c), actor: getActor(c), connectionOverrides, authorizePackages },
-    manifest,
-  );
+  const { parentScope, manifest, connectionOverrides, authorizeDependencies } =
+    await requestedInlineScope(
+      {
+        launcherId,
+        ...getSpaceScope(c),
+        actor: getActor(c),
+        connectionOverrides: body.connection_overrides,
+        authorizePackages,
+      },
+      body.manifest,
+    );
+  return {
+    parentScope,
+    body: { ...body, manifest, connection_overrides: connectionOverrides },
+    authorizeDependencies,
+  };
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */
