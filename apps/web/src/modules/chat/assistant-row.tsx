@@ -10,12 +10,14 @@ export function NoRow({ children }: { children: ReactNode }) {
 }
 
 /**
- * `detailTitle`: what the detail sums up, itself when omitted. `below`: at the row's end where there
- * is room, on a line of its own on a phone.
+ * `badge`: beside the name, below it where the name leaves no room. `detailTitle`: what the detail
+ * sums up, itself when omitted. `below`: at the row's end where there is room, on a line of its own
+ * on a phone.
  */
 export function Row({
   icon,
   name,
+  badge,
   detail,
   detailTitle,
   to,
@@ -24,6 +26,7 @@ export function Row({
 }: {
   icon?: ReactNode;
   name: string;
+  badge?: ReactNode;
   detail: ReactNode;
   detailTitle?: string;
   to: string | undefined;
@@ -34,19 +37,22 @@ export function Row({
     <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-sm">
       {icon}
       <div className="flex min-w-0 flex-1 flex-col">
-        {to ? (
-          <Link
-            to={to}
-            title={name}
-            className="focus-visible:ring-ring max-w-full self-start truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2"
-          >
-            {name}
-          </Link>
-        ) : (
-          <span className="truncate font-medium" title={name}>
-            {name}
-          </span>
-        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+          {to ? (
+            <Link
+              to={to}
+              title={name}
+              className="focus-visible:ring-ring max-w-full truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2"
+            >
+              {name}
+            </Link>
+          ) : (
+            <span className="max-w-full truncate font-medium" title={name}>
+              {name}
+            </span>
+          )}
+          {badge}
+        </div>
         <span
           className="text-muted-foreground truncate text-xs"
           title={detailTitle ?? (typeof detail === "string" ? detail : undefined)}

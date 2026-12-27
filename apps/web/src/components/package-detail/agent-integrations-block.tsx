@@ -29,6 +29,7 @@ import { Waiting } from "../loading-skeletons";
 import { TableRowActions } from "../table-row-actions";
 import { useOrgPinEditor, useSpacePinEditor } from "../integration-detail/use-pin-editor";
 import { InheritedBadge } from "../integration-detail/inherited-badge";
+import { RequiredBadge } from "../integration-detail/required-badge";
 import { isInherited, pinRowActions } from "./pin-row-actions";
 import {
   OrganizationPinNote,
@@ -583,7 +584,6 @@ function IntegrationIdentity({
   /** Absent across spaces: the access methods are read from the working space. */
   state?: DetailState;
 }) {
-  const { t } = useTranslation("agents");
   return (
     <div className="min-w-0 flex-1">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -594,15 +594,7 @@ function IntegrationIdentity({
             {displayName}
           </span>
         </span>
-        {required && (
-          <Badge
-            variant="secondary"
-            className="shrink-0 text-[0.6rem]"
-            data-testid={`integration-required-${packageId}`}
-          >
-            {t("detail.integrationRequiredBadge")}
-          </Badge>
-        )}
+        {required && <RequiredBadge testId={`integration-required-${packageId}`} />}
         {apiAccess && <ApiAccessBadge packageId={packageId} access={apiAccess} />}
       </div>
       <div className="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 text-xs">

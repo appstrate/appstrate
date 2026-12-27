@@ -71,7 +71,7 @@ let refusal: Error | null;
 let reads: string[];
 /** The assistant's agent, and what its space answers of the integrations it is given. */
 let agent: { home_writable: boolean; dependencies: { integrations: object[] } };
-let placed: object[];
+let placed: object[] | Error;
 let details: Record<string, object>;
 let readiness: { errors: object[]; integrations: object[] };
 /** Holds or refuses that answer. */
@@ -118,7 +118,10 @@ beforeEach(() => {
         if (refused) throw refused;
         return ok(readiness);
       }
-      if (path === "/api/integrations") return ok({ data: placed });
+      if (path === "/api/integrations") {
+        if (placed instanceof Error) throw placed;
+        return ok({ data: placed });
+      }
       if (path === "/api/integrations/{packageId}") {
         return ok(details[init.params!.path!.packageId!]);
       }
@@ -257,7 +260,12 @@ describe("My assistant, opened", () => {
 });
 
 describe("its integrations", () => {
-  const READER = [...OWNER, "integrations:read", "spaces:read"];
+  const READER = [...OWNER, "agents:run", "integrations:read", "spaces:read"];
+  const PLATFORM = (tools?: string[] | "*") => ({
+    id: "@appstrate/platform",
+    version: "^1.0.0",
+    tools,
+  });
   const GMAIL = "@appstrate/gmail";
   const tool = (name: string, status = "available") => ({ name, status });
   /** One integration it is given, as each read of its space tells it. */
@@ -415,14 +423,39 @@ describe("its integrations", () => {
     expect((await open(READER)).text()).toContain("Cette instance n'a pas de sandbox");
   });
 
-  it("are asked for in the chat when there is none", async () => {
-    const page = await open(READER);
-    expect(page.text()).toContain("Aucune intégration");
-    expect(page.text()).toContain("demandez-le-lui dans le chat");
+  it("ask nothing of the server when there is none", async () => {
+    expect((await open(READER)).text()).toContain("Aucune intégration");
     expect(reads.some((path) => path.endsWith("/connection-readiness"))).toBe(false);
   });
 
-  it("are edited by who may write the agent, the others being sent to the chat", async () => {
+  it("are asked for in the chat where the assistant proposes and its person may accept", async () => {
+    const ASK = "demandez-le-lui dans le chat";
+    const said = async (tools: string[] | "*" | undefined, permissions = READER) => {
+      agent.dependencies.integrations = [PLATFORM(tools)];
+      const page = (await open(permissions)).text();
+      unmount();
+      expect(page).toContain("Ce que votre assistant peut utiliser");
+      return page.includes(ASK);
+    };
+    expect(await said(["log", "propose_settings"])).toBe(true);
+    expect(await said("*")).toBe(true);
+    expect(await said(["log"])).toBe(false);
+    expect(await said(undefined)).toBe(false);
+    const mayNotRun = READER.filter((permission) => permission !== "agents:run");
+    expect(await said(["log", "propose_settings"], mayNotRun)).toBe(false);
+  });
+
+  it("say which the assistant does not answer without", async () => {
+    give();
+    expect((await open(READER)).text()).not.toContain("Requise");
+    unmount();
+    give({ entry: { required: true }, ...without("not_connected") });
+    const page = await open(READER);
+    expect(page.text()).toContain("GmailRequise");
+    expect(page.text()).toContain("Aucun compte connecté");
+  });
+
+  it("are edited by who may write the agent", async () => {
     give();
     const EDIT = "Modifier les intégrations";
     const edit = linksOf(await open(READER)).find(([said]) => said === EDIT);
@@ -432,10 +465,9 @@ describe("its integrations", () => {
     const page = await open([...CHAT, "agents:run", "integrations:read", "spaces:read"]);
     expect(page.text()).toContain("Gmail");
     expect(page.text()).not.toContain(EDIT);
-    expect(page.text()).toContain("demandez-le-lui dans le chat");
   });
 
-  it("keep their place while they are read, and say why they cannot be", async () => {
+  it("keep their place while they are read", async () => {
     give();
     verdict = new Promise<never>(() => {});
     const waiting = await open(READER);
@@ -443,11 +475,36 @@ describe("its integrations", () => {
     expect(waiting.elements().some((node) => node.attributes.get("aria-busy") === "true")).toBe(
       true,
     );
-    unmount();
+  });
+
+  it("stay when their state cannot be read, which is said and tried again on demand", async () => {
+    const UNREAD = "L’état de ces intégrations n’a pas pu être lu.";
+    give(without("not_connected"));
     verdict = new ApiError("internal_error", "boom", 500);
-    const failed = await open(READER);
-    expect(failed.text()).toContain("Une erreur interne est survenue.");
-    expect(failed.text()).not.toContain("boom");
+    const page = await open(READER);
+    expect(page.text()).toContain("2 outils");
+    expect(page.text()).toContain(UNREAD);
+    expect(page.text()).not.toContain("boom");
+
+    verdict = new Promise<never>(() => {});
+    await page.press("Réessayer");
+    expect(page.text()).toContain("Gmail");
+    unmount();
+
+    verdict = new ApiError("internal_error", "boom", 500);
+    const again = await open(READER);
+    verdict = null;
+    await again.press("Réessayer");
+    expect(again.text()).toContain("Aucun compte connecté");
+    expect(again.text()).not.toContain(UNREAD);
+  });
+
+  it("say why they cannot be read themselves", async () => {
+    give();
+    placed = new ApiError("internal_error", "boom", 500);
+    const page = await open(READER);
+    expect(page.text()).toContain("Une erreur interne est survenue.");
+    expect(page.text()).not.toContain("Gmail");
   });
 });
 

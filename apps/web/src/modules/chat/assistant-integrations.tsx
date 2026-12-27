@@ -22,9 +22,11 @@ import {
   requiredNoneLabel,
   unboundLabel,
 } from "../../components/integration-connect/integration-run-readiness";
+import { RequiredBadge } from "../../components/integration-detail/required-badge";
 import { AssistantRowsSkeleton } from "../../components/loading-skeletons";
 import { PackageIcon } from "../../components/package-icon";
 import { ErrorState } from "../../components/page-states";
+import { RetryAlert } from "../../components/retry-alert";
 import { SettingsGroup } from "../../components/settings/setting-row";
 import { SkeletonLine } from "../../components/skeleton-line";
 import type { Assistant } from "../../hooks/use-assistant";
@@ -67,14 +69,21 @@ function IntegrationsSection({ assistant: { id, spaceId } }: { assistant: Assist
   const { data: agent, error } = useQuery(
     packageDetailQueryOptions("agent", { orgId, spaceId }, id),
   );
-  const entries = agent?.dependencies.integrations.filter(
-    (entry) => entry.id !== PLATFORM_INTEGRATION_ID,
-  );
+  const given = agent?.dependencies.integrations;
+  const entries = given?.filter((entry) => entry.id !== PLATFORM_INTEGRATION_ID);
+  // Accepting what the assistant proposes takes the right to run it.
+  const accepts = useRowSpaceGrants()(spaceId, "agents:run");
   return (
     <SettingsGroup
       as="h2"
       title={t("assistant.integrations")}
-      description={t("assistant.integrationsHint")}
+      description={
+        <>
+          {t("assistant.integrationsHint")}
+          {accepts && given && proposesSettings(given) && ` ${t("assistant.integrationsAsk")}`}
+          {accepts && !given && !error && <SkeletonLine className="w-3/4" />}
+        </>
+      }
       aside={
         !agent && !error ? (
           <Skeleton className="ml-auto h-8 w-40 max-sm:h-10" />
@@ -125,9 +134,9 @@ function IntegrationRows({
     spaceId,
   );
   if (entries.length === 0) return <NoRow>{t("assistant.integrationsEmpty")}</NoRow>;
-  const error = list.error ?? readiness.error;
-  if (error) return <ErrorState error={error} compact />;
-  if (list.isLoading || list.isPlaceholderData || readiness.isLoading) {
+  if (list.error) return <ErrorState error={list.error} compact />;
+  // Once it failed, trying again leaves the rows in place.
+  if (list.isLoading || list.isPlaceholderData || (readiness.isLoading && !readiness.isFetched)) {
     return <AssistantRowsSkeleton icon />;
   }
   const noSandbox = readiness.data?.errors.find(({ code }) => code === "sandbox_backend_missing");
@@ -150,6 +159,14 @@ function IntegrationRows({
       </ul>
       {noSandbox && (
         <p className="text-warning border-t px-4 py-3 text-xs">{refusalMessage(noSandbox)}</p>
+      )}
+      {readiness.isFetched && !readiness.isSuccess && (
+        <div className="border-t p-4">
+          <RetryAlert
+            message={t("assistant.integrationsStateUnreadable")}
+            onRetry={() => void readiness.refetch()}
+          />
+        </div>
       )}
     </>
   );
@@ -213,6 +230,7 @@ function IntegrationRow({
     <Row
       icon={<PackageIcon type="integration" size="sm" icon={row?.manifest.icon} />}
       name={row?.manifest.display_name ?? entry.id}
+      badge={entry.required && <RequiredBadge testId={`integration-required-${entry.id}`} />}
       detail={isLoading ? <SkeletonLine className="w-32" /> : given.filter(Boolean).join(" · ")}
       detailTitle={tools.names?.join(", ")}
       to={page}
@@ -235,6 +253,12 @@ function IntegrationRow({
       }
     />
   );
+}
+
+/** Whether the assistant may propose a change of its own settings, an integration included. */
+function proposesSettings(given: readonly AgentIntegrationEntry[]): boolean {
+  const tools = given.find(({ id }) => id === PLATFORM_INTEGRATION_ID)?.tools;
+  return tools === "*" || !!tools?.includes("propose_settings");
 }
 
 /** Why the server's verdict leaves the integration without an account, and the deed that settles it. */
