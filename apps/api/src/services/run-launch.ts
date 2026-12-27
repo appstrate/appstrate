@@ -54,7 +54,7 @@ import {
   type RunPipelineParams,
 } from "./run-pipeline.ts";
 import { openingResponse, questionOf } from "./run-question.ts";
-import { repliedInMessage } from "./chat-messages/agent-answer.ts";
+import { personsReply } from "./chat-messages/agent-answer.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { assertAssistantLaunch } from "./assistant/launch.ts";
 
@@ -196,8 +196,8 @@ interface RunRequest extends Pick<
 }
 
 /**
- * `request`, for a launch that comes from a message holding the person's reply to the run it
- * continues: that reply is its answer, whatever the model of the message wrote in its place.
+ * `request`, for a launch that comes from a message of a conversation where the person replied on
+ * the card of the run it continues: that reply is its answer, whatever the model wrote in its place.
  */
 async function withPersonsReply(
   { caller: { orgId }, launchOrigin }: RunLaunchDoor,
@@ -205,7 +205,7 @@ async function withPersonsReply(
 ): Promise<RunRequest> {
   const turn = request.continuation && continuedTurn(request.continuation);
   if (!launchOrigin || turn?.status !== "input_required") return request;
-  const replied = await repliedInMessage(orgId, launchOrigin.runId, turn.runId);
+  const replied = await personsReply(orgId, launchOrigin.runId, turn.runId);
   if (!replied) return request;
   const { replayed: _replayed, ...own } = request;
   return { ...own, input: undefined, answer: replied.reply };

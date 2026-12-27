@@ -89,8 +89,9 @@ type AnswerTo = (typeof ANSWER_TO_VALUES)[number];
 
 /**
  * What a call launches, by the arguments of `start_run`, who its answer is for and the files of the
- * user's message it goes without, or why it launches nothing. `recompose` is what a launch refused as
- * composed gives the model to go on from the same run with a `start_run` of its own.
+ * user's message it goes without, or why it launches nothing. `earlierReply` is what the agent is
+ * given in place of what the call says ({@link earlierReplyTo}). `recompose` is what a launch refused
+ * as composed gives the model to go on from the same run with a `start_run` of its own.
  */
 type RunPlan =
   | { refusal: Payload }
@@ -99,6 +100,7 @@ type RunPlan =
       at: LaunchSpace;
       answerTo: AnswerTo;
       filesNotSent?: FileNotSent[];
+      earlierReply?: QuestionReply | undefined;
       recompose?: Payload;
     };
 
@@ -180,27 +182,40 @@ function launchSpace(
 }
 
 /**
+ * What the user replied on the card of the run `runId` in an earlier message than the one answered:
+ * it is their answer (`withPersonsReply`), and what they say since is not given with it.
+ */
+const earlierReplyTo = (
+  { userParts }: RunToolsContext,
+  runId: string,
+  asked: AskedOfConversation | undefined,
+): QuestionReply | undefined =>
+  userParts.some((part) => part.type === "agent_answer" && part.runId === runId)
+    ? undefined
+    : asked?.replied;
+
+/**
  * `space_id` and `answer_to` are the chat's own: the shared launch refuses what it does not declare.
  * An answer goes where the run that asked is.
  */
 async function planStart(
-  { organization }: RunToolsContext,
+  ctx: RunToolsContext,
   { space_id: explicit, answer_to: answerTo, ...args }: Payload,
 ): Promise<RunPlan> {
+  const { organization } = ctx;
   const inline = args.kind === "inline";
-  const askedId = args.kind === "answer" ? args.previous_response_id : undefined;
-  const asked =
-    explicit === undefined && typeof askedId === "string"
-      ? await organization.asked(askedId)
-      : undefined;
+  const continued = args.previous_response_id;
+  const asked = typeof continued === "string" ? await organization.asked(continued) : undefined;
   const spaceId =
     explicit !== undefined
       ? explicit
-      : asked
+      : asked && args.kind === "answer"
         ? asked.spaceId
         : defaultMcpSpaceId(organization.spaces, organization.originSpaceId, inline);
   const at = launchSpace(organization, spaceId, inline);
-  return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo };
+  if ("refusal" in at) return at;
+  const earlierReply = earlierReplyTo(ctx, String(continued), asked);
+  return { args, at, answerTo: answerTo as AnswerTo, earlierReply };
 }
 
 /**
@@ -276,15 +291,15 @@ function textInput(
   };
 }
 
-/** What an answer to `run` is, in the words of the user or of the model; none for a text it cannot be. */
+/** What an answer to a run is, in the words of the user or of the model; none for a text it cannot be. */
 function replyTo(
   { questions, replied }: AskedOfConversation,
   ctx: RunToolsContext,
   { answer, message }: { answer: QuestionReply | undefined; message: string | undefined },
 ): QuestionReply | undefined {
-  // The reply on a card, which a message that ended before passing it on may have brought. One this
-  // message brings takes the place of `answer` as the run is launched (`withPersonsReply`).
-  if (answer ?? replied) return answer ?? replied;
+  // The reply on a card is the answer, whatever is written since: the launch holds every door to it
+  // (`withPersonsReply`).
+  if (replied ?? answer) return replied ?? answer;
   const answers =
     message !== undefined &&
     questions.length === 1 &&
@@ -416,6 +431,7 @@ async function planContinue(
       args: { kind: "answer", previous_response_id: run.id, answer: reply },
       at,
       answerTo: call.answer_to,
+      earlierReply: earlierReplyTo(ctx, run.id, asked),
       filesNotSent: ctx.userParts.flatMap((part) =>
         part.type === "file"
           ? [{ file: part.name ?? part.uri, reason: "an answer to a question holds no file" }]
@@ -483,7 +499,10 @@ const RECOMPOSE_NOTE = `To continue that run composed otherwise, use ${START_RUN
 const SHOWN_QUESTION_NOTE = `The user sees this question on the agent's card and answers it there or in a message: do not ask it again and add nothing about it. Their next message brings the answer, for ${CONTINUE_RUN}.`;
 
 /** The same, when the user must also be told what the call left out. */
-const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\` or \`warnings\` says.`;
+const QUESTION_AND_MORE_NOTE = `${SHOWN_QUESTION_NOTE} Tell them only what \`files_not_sent\`, \`reply_sent\` or \`warnings\` says.`;
+
+/** What an agent given the reply of an earlier message tells the model, whose words it did not get. */
+const REPLY_SENT_NOTE = `The agent was given this, which the user replied on its card before, and nothing of what they wrote since. If their last message adds to that reply or corrects it, send it with the \`message\` of ${CONTINUE_RUN} once this run has ended.`;
 
 /** What a question that comes back to the model asks of it. */
 export const OWN_QUESTION_NOTE = `The agent asks you, and the user does not see it: answer with the \`answer\` of ${CONTINUE_RUN} what you know, and ask the user for what only they know, with \`${ASK_USER_TOOL_NAME}\` when you have it.`;
@@ -518,15 +537,17 @@ interface ToUser {
 }
 
 /**
- * Whether the user must be told no more than what the run gave: every file of their message went to
- * the agent, and no integration was warned about. The warnings about the run itself are for the
+ * Whether the user must be told no more than what the run gave: the agent got their message and every
+ * file of it, and no integration was warned about. The warnings about the run itself are for the
  * agent's author.
  */
 function saysItAll(payload: Payload): boolean {
   const warnings = (payload.warnings ?? []) as { code?: string }[];
   const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
   return (
-    payload.files_not_sent === undefined && warnings.every(({ code }) => aboutRun.includes(code))
+    payload.files_not_sent === undefined &&
+    payload.reply_sent === undefined &&
+    warnings.every(({ code }) => aboutRun.includes(code))
   );
 }
 
@@ -627,6 +648,10 @@ function runToolExtension(
         }
         if (planned.filesNotSent?.length) {
           finalPayload = { ...finalPayload, files_not_sent: planned.filesNotSent };
+        }
+        if (planned.earlierReply && typeof finalPayload.id === "string") {
+          const replySent = { ...planned.earlierReply, note: REPLY_SENT_NOTE };
+          finalPayload = { ...finalPayload, reply_sent: replySent };
         }
         const recompose = refusedAsComposed(finalPayload) ? planned.recompose : undefined;
         if (recompose) finalPayload = { ...finalPayload, ...recompose };
