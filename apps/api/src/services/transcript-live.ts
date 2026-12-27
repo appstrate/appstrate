@@ -142,7 +142,10 @@ export interface TranscriptLiveHost {
   close(): Promise<void>;
 }
 
-/** Open the live side of `owner`'s turn `turnId` in this process. */
+/**
+ * Open the live side of `owner`'s turn `turnId` in this process. Refused its snapshot channel, the
+ * turn streams all the same: only the requests for its message in progress go unanswered.
+ */
 export async function openTranscriptLive(
   owner: TranscriptReadOwner,
   turnId: string,
@@ -161,7 +164,11 @@ export async function openTranscriptLive(
     if (storing.delete(key)) sendSnapshot();
   };
 
-  const stopAnswering = await listen(pubsub, snapshotChannel(owner), sendSnapshot);
+  const stopAnswering = await listen(pubsub, snapshotChannel(owner), sendSnapshot).catch(
+    (err: unknown) => {
+      logger.warn("transcript live: no snapshot channel", { turnId, error: getErrorMessage(err) });
+    },
+  );
 
   return {
     delta(piece) {
@@ -194,7 +201,7 @@ export async function openTranscriptLive(
       const key = current?.message;
       current = null;
       if (key) settled(key);
-      await stopAnswering();
+      await stopAnswering?.();
     },
   };
 }

@@ -26,7 +26,7 @@ import {
 import { buildRunTools, type RunToolsRun } from "../run-tools-mcp.ts";
 import { abortLocalRun, trackRun, untrackRun } from "../run-tracker.ts";
 import { RunClosedError, warningStep } from "../state/transcript.ts";
-import { openTranscriptLive } from "../transcript-live.ts";
+import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
 import type { MessageAuthor } from "./author.ts";
 import { storeMessageEntry, tellEnds, type ConversationRef } from "./conversation.ts";
 import type {
@@ -116,8 +116,10 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     user: author.user,
     conversationSpaces: reach.spaces.map((space) => space.id),
   });
+  let live: TranscriptLiveHost | undefined;
   try {
-    const sink = await messageSink(input);
+    live = await openTranscriptLive({ chatSessionId: sessionId }, runId);
+    const sink = messageSink(input, live);
     if (picked.passedOver && lastModel(input.history) !== picked.model.id) {
       await sink.append(
         warningStep(
@@ -165,6 +167,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     logger.error("chat message teardown failed", { runId, err: getErrorMessage(err) });
     return undefined;
   } finally {
+    await live?.close();
     bearer.close();
     slot.release();
     hosted.release();
@@ -195,19 +198,10 @@ const STATUS_OF: Record<MessageEnding["finishReason"], TerminalRunResult["status
 };
 
 /** Where the loop's entries go: the run's transcript, which the conversation reads. */
-async function messageSink({
-  hosted,
-  conversation,
-  runId,
-  model,
-  toldRunIds,
-}: AnswerInput): Promise<MessageSink> {
-  const live = await openTranscriptLive({ chatSessionId: conversation.sessionId }, runId).catch(
-    (err: unknown) => {
-      logger.warn("chat message live channel unavailable", { runId, err: getErrorMessage(err) });
-      return undefined;
-    },
-  );
+function messageSink(
+  { hosted, conversation, runId, model, toldRunIds }: AnswerInput,
+  live: TranscriptLiveHost,
+): MessageSink {
   let opened: Promise<InProcessEventSink> | undefined;
   const events = () =>
     (opened ??= openInProcessEventSink(runId).catch((err: unknown) => {
@@ -269,6 +263,6 @@ async function messageSink({
         if (!(err instanceof ApiError && err.status === 404)) throw err;
       }
     },
-    ...(live ? { live } : {}),
+    live,
   };
 }

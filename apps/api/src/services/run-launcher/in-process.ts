@@ -60,7 +60,8 @@ import {
 import { bounded } from "../../lib/bounded.ts";
 import { logger } from "../../lib/logger.ts";
 import { actorFromIds } from "../../lib/actor.ts";
-import { hostRun, type StartHeartbeat } from "../run-loop/hosted-run.ts";
+import type { startRunHeartbeat } from "../run-heartbeat.ts";
+import { hostRun } from "../run-loop/hosted-run.ts";
 import { acquireRunSeat, runGateStats, type RunSeat } from "../run-loop/run-gate.ts";
 import { bindLoopModel, loopModelOptions, type ModelTokenDeps } from "../run-loop/loop-model.ts";
 import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
@@ -161,7 +162,7 @@ export interface InProcessRunDeps extends ModelTokenDeps {
   /** How long a workspace request answered `workspace_busy` is resent (`openSandboxSession`'s default otherwise). */
   workspaceBusyRetryMs?: number;
   /** The loop's heartbeat pump (`startRunHeartbeat` otherwise). */
-  startHeartbeat?: StartHeartbeat;
+  startHeartbeat?: typeof startRunHeartbeat;
 }
 
 interface InProcessRunInput {
@@ -710,12 +711,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       // before the run's release, which is what lets the cancel's finalize close the sink.
       await bounded(ordered.drain(), SINK_DRAIN_BUDGET_MS);
     } else for (const step of input.launchSteps ?? []) await recordRunStep({ orgId }, runId, step);
-    await live?.close().catch((err) => {
-      logger.warn("in-process run: closing its live transcript failed", {
-        runId,
-        error: getErrorMessage(err),
-      });
-    });
+    await live?.close();
     clearTimeout(safetyNet);
     clearTimeout(deadline);
     void hosted.quiet();

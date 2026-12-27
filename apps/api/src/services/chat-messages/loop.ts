@@ -91,7 +91,7 @@ export interface MessageSink {
   metric?(event: RunEvent): void;
   /** Ends the message's run; every entry handed before is stored. */
   end(ending: MessageEnding): Promise<void>;
-  live?: TranscriptLiveHost;
+  live: Pick<TranscriptLiveHost, "delta" | "storeMessage">;
 }
 
 export interface MessageLoopInput {
@@ -336,7 +336,6 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       .catch((err) => {
         logger.error("chat message end failed", { runId: input.runId, err: String(err) });
       });
-    await sink.live?.close().catch(() => {});
   };
 
   /** Stores one entry of the loop, as the conversation shows it. */
@@ -349,7 +348,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       // A promise until the platform says how its calls are shown: the message keeps its place.
       const storeAnswer = (answer: typeof entry) =>
         append(mcpTools ? presentedCalls(answer, mcpTools.callPresentations) : answer);
-      return sink.live ? sink.live.storeMessage(entry, storeAnswer) : storeAnswer(entry);
+      return sink.live.storeMessage(entry, storeAnswer);
     }
     if (entry.kind === "message" && entry.role === "tool") {
       const callId = entry.parts[0]?.id;
@@ -534,7 +533,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: (delta) => {
         timings.firstDeltaMs ??= Date.now() - startedAt;
-        sink.live?.delta(delta);
+        sink.live.delta(delta);
       },
       toolCallStamp: (toolName) => (tools.lookupTools.has(toolName) ? { lookup: true } : undefined),
       toolResponse: (_toolName, result, isError, toolCallId) => {

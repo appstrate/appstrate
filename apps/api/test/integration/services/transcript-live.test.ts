@@ -5,8 +5,10 @@
  * nothing of the next one, which a subscriber would otherwise see before the entry it follows.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { TranscriptLiveFrame } from "@appstrate/core/transcript";
+import { getPubSub } from "../../../src/infra/index.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import {
   openTranscriptLive,
   requestTranscriptSnapshot,
@@ -176,5 +178,28 @@ describe("the live side of a turn", () => {
     ]);
     await host.close();
     await stop();
+  });
+
+  it("streams all the same, warning once, when it cannot be asked for its message in progress", async () => {
+    const { published, stop } = await subscribe();
+    const warn = spyOn(logger, "warn");
+    const refused = spyOn(await getPubSub(), "subscribe").mockRejectedValueOnce(new Error("down"));
+    try {
+      const host = await openTranscriptLive(owner, "turn");
+      host.delta(text("one"));
+      const only = hand(host);
+      await only.answered();
+
+      expect(await published(only.key)).toEqual([
+        ["delta", only.key, 1],
+        ["settled", only.key, 0],
+      ]);
+      await host.close();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      refused.mockRestore();
+      warn.mockRestore();
+      await stop();
+    }
   });
 });

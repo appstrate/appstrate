@@ -55,6 +55,7 @@ describe("orderedRunSink", () => {
     const { sink, stored, drain } = recordingSink();
     const ordered = orderedRunSink(sink, RUN, {
       launchSteps: [transcriptStep("log", "info", { message: "launch" })],
+      live: await openTranscriptLive({ runId: RUN }, RUN),
     });
 
     await ordered.handle(step("early"));
@@ -81,6 +82,7 @@ describe("orderedRunSink", () => {
     const { sink, stored, drain } = recordingSink();
     const ordered = orderedRunSink(sink, RUN, {
       launchSteps: [transcriptStep("log", "info", { message: "launch" })],
+      live: await openTranscriptLive({ runId: RUN }, RUN),
     });
     await ordered.handle(step("early"));
 

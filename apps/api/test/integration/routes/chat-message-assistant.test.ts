@@ -5,7 +5,7 @@
  * memory, and nothing at all under a role preview.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   modelProviderCredentials,
@@ -16,9 +16,11 @@ import {
 } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import { getPubSub } from "../../../src/infra/index.ts";
 import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
+import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, changeAssistant } from "../../helpers/assistant.ts";
@@ -38,6 +40,7 @@ import { END, said, seedConversation, seedMessage } from "../../helpers/message-
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
+import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const app = getTestApp();
 
@@ -388,6 +391,24 @@ describe("a conversation and its author's assistant", () => {
       const third = await chat.say(id, "trois");
       const last = (await chat.transcript(id)).filter((entry) => entry.turn_id === third.id);
       expect(last).toHaveLength(3);
+    });
+
+    it("leaves no live channel behind when that cannot be stored", async () => {
+      const { requests } = script(() => "Oui.");
+      const id = chat.newId();
+      const first = await chat.say(id, "un", { modelId: other });
+      await hostedRunReleased(first.id);
+      await db.delete(orgModels).where(eq(orgModels.id, other));
+      const left = spyOn(await getPubSub(), "unsubscribe");
+      await failTranscriptInsert("model_fallback", "40001");
+      try {
+        await hostedRunReleased(await chat.accepted(id, "deux"));
+        expect(left.mock.calls).toEqual([[`transcript:snapshot:chat:${id}`]]);
+        expect(requests).toHaveLength(1);
+      } finally {
+        await clearTranscriptFault();
+        left.mockRestore();
+      }
     });
   });
 
