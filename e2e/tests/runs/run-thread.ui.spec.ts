@@ -203,12 +203,12 @@ test("a thread opens on its run alone, and each side comes without moving what i
     .toBeLessThanOrEqual(1);
   await expect(part(page, "quatrieme")).toBeFocused();
 
-  // A run gone to stands on its head.
+  // A run gone to from the thread moves nothing: only the mark does.
+  const { scrolled } = await standing(page, "quatrieme");
   await part(page, "quatrieme").getByRole("link", { name: "Run #54", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${studio(journal("quatrieme"))}$`));
-  await expect
-    .poll(async () => Math.abs((await standing(page, "quatrieme")).offset))
-    .toBeLessThanOrEqual(1);
+  await expect(line(page, "quatrieme")).toContainText("Ce run");
+  expect((await standing(page, "quatrieme")).scrolled).toBe(scrolled);
   await expect(shown(page)).toHaveCount(4);
 
   // Its page alone scrolls nothing: the thread does.

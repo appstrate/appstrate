@@ -276,6 +276,22 @@ describe("a thread opened on a run", () => {
     expect(scrollTop).toBe(300);
   });
 
+  it("moves for another run only when its line is out of view", () => {
+    const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 100, "-c": 20, c: 1000 });
+    scroll.open("a", null, "top");
+    scrollTo(300);
+    scroll.open("b", null, "head");
+    expect(scrollTop).toBe(300);
+    scroll.open("a", null, "top");
+    expect(scrollTop).toBe(0);
+    scroll.open("c", null, "head");
+    expect(scrollTop).toBe(760);
+    // It goes on, or waits for the reader: there is something to follow.
+    scrollTo(300);
+    scroll.open("b", null, "end");
+    expect(scrollTop).toBe(1260);
+  });
+
   it("goes to the end for the next run, sent from where the reader stood", () => {
     const scroll = attached({ a: 1000, b: 1000 });
     scroll.open("b", null, "head");

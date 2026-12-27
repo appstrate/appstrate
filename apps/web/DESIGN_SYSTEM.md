@@ -960,8 +960,8 @@ picks a model uses this component.
     address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread stands at the entry its address names, else on the card of the question its run waits
     on (its title at the top when it is taller than the view), else at its end when its run goes on,
-    else at the head of its run, or at the top when that run is the first drawn; the reader's own
-    scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
+    else at the head of its run, or at the top when that run is the first drawn, and where it is when
+    that run's line is already on screen; the reader's own scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
     move nothing in view: the line of the run under the button keeps its place, or takes the button's
     when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
     question first. Until a part comes near the screen its run's line is drawn over the skeletons of its

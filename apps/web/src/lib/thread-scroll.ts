@@ -93,6 +93,12 @@ export function createThreadScroll() {
     }
   };
 
+  /** The line of run `runId` is on screen: the reader has the run before them. */
+  const inView = (runId: string) => {
+    const line = byId(threadLineId(runId))();
+    return !!line && top(line) >= 0 && top(line) < scroller!.clientHeight;
+  };
+
   const settle = () => {
     if (!scroller) return;
     const el = stand === "end" ? null : stand.find();
@@ -158,7 +164,8 @@ export function createThreadScroll() {
     },
     /**
      * Stands on the line a link names (`itemId`), else at the `start` of the run opened, when it is
-     * another. A run followed to its end is followed to the question it stops on.
+     * another: its head only when it is out of view. A run followed to its end is followed to the
+     * question it stops on.
      */
     open(runId: string, itemId: string | null, start: ThreadStart) {
       const before = opened;
@@ -166,12 +173,13 @@ export function createThreadScroll() {
       const another = before?.runId !== runId;
       const version = another && asked?.in() ? asked : null;
       const stops = start === "question" && before?.start !== "question" && stand === "end";
+      const seen = !!before && (start === "head" || start === "top") && inView(runId);
       if (itemId !== null) {
         if (another || before?.itemId !== itemId) {
           const line = `[data-item-id="${CSS.escape(itemId)}"]`;
           place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
         }
-      } else if (another ? !version : stops) place(standOf(start, runId));
+      } else if (another ? !version && !seen : stops) place(standOf(start, runId));
       settle();
       if (version) focusVersionStep(version.in(), version.step);
       // The link that led here went away with the focus.
