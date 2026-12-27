@@ -112,6 +112,11 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   await expect(
     part(page, "variante").getByRole("link", { name: "Run #53", exact: true }),
   ).toHaveAttribute("href", studio(journal("variante")));
+  // A run's line opens its part: what the person said is under it.
+  const top = async (of: Locator) => (await of.boundingBox())!.y;
+  expect(await top(part(page, "variante").getByRole("link", { name: "Run #53" }))).toBeLessThan(
+    await top(part(page, "variante").getByText("Plus formel", { exact: true })),
+  );
   // The page's own run is named, not linked.
   await expect(part(page, "dernier").getByRole("link", { name: "Run #55" })).toHaveCount(0);
 

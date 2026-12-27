@@ -380,7 +380,7 @@ export function useAnswerRun(run: ExchangeRun) {
         qc.invalidateQueries({ queryKey: runKeys.detail(orgId, run.spaceId, run.id) }),
       ]);
     },
-    // Settled first elsewhere, or by this answer when its response was lost: the page reads how.
+    // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
     onError: () => void refreshRuns(qc),
   });
   const launcher = useLauncher<QuestionReply>(

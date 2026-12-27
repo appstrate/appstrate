@@ -19,6 +19,7 @@ import { joinSpace, registerUser } from "../../helpers/seed.ts";
 const journal = (agent: string, run: string) => `${runRest(agent, run)}#journal`;
 const form = (page: Page) => page.getByTestId("run-question");
 const parts = (page: Page) => page.getByRole("main").getByRole("article");
+const following = (page: Page) => page.getByRole("link", { name: /^Suite dans le run #/ });
 const answer = (page: Page) => page.getByRole("button", { name: "Répondre", exact: true });
 
 test("from the notification to the answer, then to the next run and the next message", async ({
@@ -60,12 +61,12 @@ test("from the notification to the answer, then to the next run and the next mes
     expect(await card!.evaluate((el) => el.isConnected)).toBe(true);
     await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
     await expect(form(page)).toContainText(FOLDER.question);
-    await expect(form(page)).toContainText("Clients");
-    await expect(form(page)).toContainText(`Par ${auth.name}`);
+    // The answer opens the run it launched: the card says nothing of it.
+    await expect(form(page)).not.toContainText(`Par ${auth.name}`);
     const next = parts(page).nth(1);
     await expect(next.getByText("Rangé dans Clients.", { exact: true })).toBeInViewport();
-    // The answer is on the card alone.
-    await expect(next).not.toContainText(FOLDER.question);
+    await expect(next).toContainText(`${FOLDER.question}Clients`);
+    await expect(next).toContainText(`Par ${auth.name}`);
     await expect(bell).not.toHaveAccessibleName(/1/);
 
     const box = page.getByRole("textbox", { name: "Message à Rangement", exact: true });
@@ -94,15 +95,11 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(page.getByText("Je continue.", { exact: true })).toBeInViewport();
     await expect(box).toHaveValue("");
 
-    // The page of the run that asked keeps the question and its answer.
+    // The page of the run that asked keeps the question, and leads to its answer.
     await page.goto(at.studio(journal(agent, asking)));
     await expect(parts(page)).toHaveCount(1);
     await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
-    await expect(form(page)).toContainText("Clients");
-    await parts(page)
-      .locator("..")
-      .getByRole("link", { name: /^Suite dans le run #/ })
-      .click();
+    await following(page).click();
     await expect(page).toHaveURL(/#journal$/);
     await expect(parts(page)).toHaveCount(2);
     // The link followed is gone: a keyboard goes on from the run it led to.
@@ -152,7 +149,7 @@ test("who comes to answer sees the start of a card taller than the view", async 
   });
 });
 
-test("answered elsewhere while it is being filled in, it shows that answer", async ({
+test("answered elsewhere while it is being filled in, it leads to that answer", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -167,12 +164,14 @@ test("answered elsewhere while it is being filled in, it shows that answer", asy
 
     const elsewhere = await apiClient.post(`/runs/${asking}/answer`, { skipped: true });
     expect(elsewhere.status(), await elsewhere.text()).toBe(201);
-    await expect(form(page)).toContainText("Passé, sans réponse.");
-    await expect(page.getByRole("link", { name: /^Suite dans le run #/ })).toBeVisible();
+    await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
+    await expect(form(page).getByRole("textbox")).toHaveCount(0);
+    await following(page).click();
+    await expect(parts(page).nth(1)).toContainText("Passé, sans réponse.");
   });
 });
 
-test("answered elsewhere as this page answers, the click says so and shows that answer", async ({
+test("answered elsewhere as this page answers, the click says so and leads to that answer", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -197,12 +196,13 @@ test("answered elsewhere as this page answers, the click says so and shows that 
 
     await answer(page).click();
     await expect(page.getByText("Cette question a déjà reçu une réponse.")).toBeVisible();
-    await expect(form(page)).toContainText("octobre.pdf");
     expect(refused).toBe(409);
+    await following(page).click();
+    await expect(parts(page).nth(1)).toContainText("octobre.pdf");
   });
 });
 
-test("an answer the server took is shown, though nothing came back of it", async ({
+test("an answer the server took is led to, though nothing came back of it", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -221,8 +221,8 @@ test("an answer the server took is shown, though nothing came back of it", async
 
     await answer(page).click();
     await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
-    await expect(form(page)).toContainText("factures-2026.pdf");
-    await expect(page.getByRole("link", { name: /^Suite dans le run #/ })).toBeVisible();
+    await following(page).click();
+    await expect(parts(page).nth(1)).toContainText("factures-2026.pdf");
   });
 });
 

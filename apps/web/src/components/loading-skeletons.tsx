@@ -35,7 +35,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurn, THREAD_WIDTH_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
 import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
@@ -352,13 +352,17 @@ export function ThreadSkeleton() {
   return (
     <Waiting className="flex flex-col gap-8">
       {["w-2/5", "w-1/3"].map((width) => (
-        <div key={width} className="flex flex-col gap-3">
-          <UserTurnSkeleton width={width} />
-          <div className="flex items-center gap-3">
+        <div key={width} className="flex flex-col gap-1">
+          <div className="flex items-center gap-3 pt-2">
             <SkeletonBadge className="w-16" />
             <SkeletonLine className="w-40 text-xs" />
           </div>
-          <ThreadAnswerSkeleton />
+          <UserTurn>
+            <UserTurnSkeleton width={width} />
+          </UserTurn>
+          <AgentTurn>
+            <ThreadAnswerSkeleton />
+          </AgentTurn>
         </div>
       ))}
     </Waiting>

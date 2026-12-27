@@ -14,8 +14,9 @@ const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
  */
 type Stand = "end" | { find: () => Element | null; at: number | "center"; or?: "end" };
 
-/** What of the thread a run holds: its own part, or the card of the question it asked. */
+/** What of the thread a run holds: its part, the switch between its versions, the card of the question it asked. */
 export const threadPartId = (runId: string) => `part-${runId}`;
+export const threadVersionsId = (runId: string) => `versions-${runId}`;
 export const threadQuestionId = (runId: string) => `question-${runId}`;
 
 const byId = (id: string) => () => document.getElementById(id);
@@ -170,12 +171,13 @@ export function createThreadScroll() {
       place(standOf("question", runId));
       settle();
     },
-    /** Before a version takes the place of another: `to` will stand where `from` is, the focus on `step`. */
+    /** Before run `to` takes the place of run `from`: its switch will stand where the other's is, the focus on `step`. */
     hold(from: string, to: string, step: VersionStep) {
-      const el = byId(from)();
+      const el = byId(threadVersionsId(from))();
       if (!el || !scroller) return;
-      place({ find: byId(to), at: top(el) });
-      asked = { step, in: byId(to) };
+      const find = byId(threadVersionsId(to));
+      place({ find, at: top(el) });
+      asked = { step, in: find };
     },
     /** « Follow the end », or stay where the reader is. */
     follow(end: boolean) {

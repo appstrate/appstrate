@@ -921,35 +921,38 @@ picks a model uses this component.
   (`run-thread/run-thread.tsx`): the runs it continues, then it, then « Suite dans le run #66 » for
   each run that continues it. It is drawn as the chat's exchange and never as a second one: the
   thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart. A run alone is one part.
-  - The person's side is `UserTurn`: files, then `UserBubble`. It holds what a person said and nothing
-    else: the value of the message field its agent names (`runSaid`, whatever the type), an
-    inline run's prompt. The input of a task is on its overview. One past its retention is said in words
-    in its place; one the reader's role does not show, once, on the first part.
-  - Under it the run's line, muted, breaking between two figures: status, « Run #42 » (the one link to
-    that run, absent on the page's own), duration, tools, cost with its sub-runs'. A run alone has none.
-    Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
+  - A part opens on its run's line, muted, breaking between two figures: status, « Run #42 » (the one
+    link to that run, absent on the page's own), duration, tools, cost with its sub-runs'. A run alone
+    has none.
+  - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
+    nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
+    inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
+    question muted over what was answered, and who gave it. The input of a task is on its overview. One
+    past its retention is said in words in its place; one the reader's role does not show, once, on the
+    first part.
+  - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the output, the files, and a failure as an `Alert` where the answer would be, said once.
   - What the platform wrote to the agent (its instructions, the launch message) is one folded line each
     (`InstructionsBlock`), on the page's own run alone.
-  - **A question** (`run-question.tsx`) is one card where the agent asked it, in its turn:
+  - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its turn:
     `pendingQuestion` says which of its cases the reader is in, the form (`QuestionForm` of
-    `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once answered the
-    same card holds the answer and who gave it, and the next part says nothing of it; when the run that
-    asked is not on the page, the next part opens on the answer. What the card says is what the server
-    holds: a reply or an « Abandonner » that fails reads the run again. « Répondre » in the header
-    opens the Journal from another tab, « Aller au plus récent » leads back to the card from higher in
-    the thread; the questions of the reader's assistant are answered in the chat, by that same
-    « Répondre ».
+    `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once settled
+    the same card holds the questions and their choices, never the answer, which the next run opens on;
+    it only says that one was given when the run that gave it is not the reader's to know. What the card
+    says is what the server holds: a reply or an « Abandonner » that fails reads the run again.
+    « Répondre » in the header opens the Journal from another tab, « Aller au plus récent » leads back
+    to the card from higher in the thread; the questions of the reader's assistant are answered in the
+    chat, by that same « Répondre ».
   - A gap is a rule across the column with its words in the middle, above the part that follows it.
-  - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble, or
-    in the head of the card for an answer. It replaces the address, so Back leaves the page; the version
-    chosen stands where the other was, the focus on the switch.
+  - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the
+    person's side, a message or an answer. It replaces the address, so Back leaves the page; the
+    switch stays where it was on screen, with the focus.
   - The thread stands at the entry its address names, else on the card of the question its run waits
     on (its title at the top when it is taller than the view), else at its end when its run goes on,
     else at the head of its run; the reader's own scroll takes over (`createThreadScroll`, the one
     controller of its scroll). The focus of a link that goes away once followed lands on the run opened,
-    on its question first. Until a part comes near the screen its run's line is drawn over a
-    skeleton.
+    on its question first. Until a part comes near the screen its run's line is drawn over the
+    skeletons of its two sides.
   - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
     the thread, which stays under them, in the same `ThreadScroller`: followed, and opened on an entry,
     alike.

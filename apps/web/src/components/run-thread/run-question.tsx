@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -8,10 +8,9 @@ import { useStore } from "zustand";
 import type { AskedQuestion } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
-import { GivenAnswer, QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
+import { QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
-import { useAnswerOf } from "../../hooks/use-given-answer";
 import { useAnswerRun, useCancelRun } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
@@ -23,29 +22,22 @@ import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { ConfirmModal } from "../confirm-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
-import { SkeletonLine } from "../skeleton-line";
 import { useAnswerDraft } from "./thread-drafts";
 
 /**
- * The question run `run` asks, in its agent's turn: the form for who answers it, or whom it waits for;
- * once it is settled, what was answered, and by whom.
+ * The question run `run` asks, in its agent's turn: the form for who answers it, or whom it waits
+ * for. The answer is what the next run was given: it is drawn there.
  */
 export function RunQuestion({
   run: { id: runId, answered: isAnswered },
   read: run,
   questions,
-  next,
-  versions,
 }: {
   run: MessageRun;
   /** The run's detail, `undefined` until it is read. */
   read: EnrichedRun | undefined;
   /** As its call asks them, or as the run keeps them. */
   questions: readonly AskedQuestion[];
-  /** The run its answer opens, when it is drawn under it. */
-  next: MessageRun | undefined;
-  /** The other answers it was given. */
-  versions?: ReactNode;
 }) {
   const { t } = useTranslation("agents");
   const viewerId = useStore(authStore, (s) => s.user?.id);
@@ -71,44 +63,25 @@ export function RunQuestion({
       tabIndex={-1}
       title={t(waits ? "run.question.title" : "run.question.titleAsked", { count })}
       heading="h2"
-      actions={versions}
       data-testid="run-question"
       className="my-2 outline-none"
     >
       {run && pending === "answer" ? (
         <AnswerForm run={run} questions={questions} />
-      ) : run && pending ? (
-        <WaitingQuestion run={run} questions={questions} pending={pending} />
-      ) : run && answered ? (
-        <GivenReply run={run} questions={questions} next={next} />
       ) : (
-        <QuestionAnswers questions={questions} outcome={undefined} />
+        <>
+          {questions.length > 0 && <QuestionAnswers questions={questions} outcome={undefined} />}
+          {run && pending && <Awaited run={run} pending={pending} />}
+          {/* By a run its reader is not told of, nothing else on the page would say it. */}
+          {run?.answered && !run.answered_by_run_id && (
+            <p className="text-muted-foreground">
+              {/* Only the chat answers the assistant. */}
+              {t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable")}
+            </p>
+          )}
+        </>
       )}
     </QuestionFrame>
-  );
-}
-
-/** What was answered. */
-function GivenReply({
-  run,
-  questions,
-  next,
-}: {
-  run: EnrichedRun;
-  questions: readonly AskedQuestion[];
-  next: MessageRun | undefined;
-}) {
-  const { outcome, by, loading } = useAnswerOf(run, next);
-  if (!outcome && loading) return <SkeletonLine className="w-2/3" />;
-  return (
-    <>
-      {outcome ? (
-        <GivenAnswer questions={questions} outcome={outcome} />
-      ) : (
-        <QuestionAnswers questions={questions} outcome={undefined} />
-      )}
-      {by && <p className="text-muted-foreground text-xs">{by}</p>}
-    </>
   );
 }
 
@@ -147,16 +120,8 @@ function AnswerForm({ run, questions }: { run: EnrichedRun; questions: readonly 
   );
 }
 
-/** The question, and what its reader may do but answer it here. */
-function WaitingQuestion({
-  run,
-  questions,
-  pending,
-}: {
-  run: EnrichedRun;
-  questions: readonly AskedQuestion[];
-  pending: PendingQuestion;
-}) {
+/** Whom the question waits for, and what its reader may do but answer it here. */
+function Awaited({ run, pending }: { run: EnrichedRun; pending: PendingQuestion }) {
   const { t } = useTranslation("agents");
   const chat = useChatPath();
   const conversationId = run.message_session_id ?? run.origin_chat_session_id;
@@ -170,7 +135,6 @@ function WaitingQuestion({
   }[pending];
   return (
     <>
-      {questions.length > 0 && <QuestionAnswers questions={questions} outcome={undefined} />}
       <p className="text-muted-foreground">{said}</p>
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {pending === "conversation" && conversationId && (

@@ -50,7 +50,7 @@ describe("the parts of a thread", () => {
     const runs = [message(1, null, { tool_call_count: 3 }), message(2, 1), message(3, 2)];
     const page = await view(runs, { at: "run_2" });
     expect(page.said()).toMatch(
-      /Question 1.*Run #1.*4,2.*3 outils.*0,0100.*Réponse 1.*Question 2.*Run #2.*Réponse 2.*Suite dans le run #3$/,
+      /Run #1.*4,2.*3 outils.*0,0100.*Question 1.*Réponse 1.*Run #2.*Question 2.*Réponse 2.*Suite dans le run #3$/,
     );
     // The page's own run links nowhere.
     expect(page.hrefs()).toEqual([agentPage("run_1"), agentPage("run_3")]);
@@ -365,6 +365,18 @@ describe("what is read again as a run ends", () => {
       expect(page.reads.filter((read) => read === "run run_1")).toHaveLength(again);
     }
   });
+
+  it("is not the run that asked, read for its questions while it is off screen", async () => {
+    const page = await view([asking(settled), message(2, 1, { input: null })], {
+      transcripts: { run_1: ASKS, run_2: ANSWERS },
+      near: [],
+    });
+    expect(page.said()).toContain("Quel format ?PDFPar Alice");
+    expect(page.reads.filter((read) => read.endsWith("run_1"))).toEqual(["run run_1"]);
+    page.reads.length = 0;
+    await page.moves(() => {});
+    expect(page.reads).not.toContain("run run_1");
+  });
 });
 
 describe("where a thread opens", () => {
@@ -429,50 +441,91 @@ const settled = {
 };
 
 describe("a question", () => {
-  it("is drawn where it is asked, with its answer and who gave it, said nowhere else", async () => {
-    const page = await view([asking(settled), message(2, 1, { input: null })], {
-      transcripts: { run_1: ASKS, run_2: ANSWERS },
-    });
-    expect(page.said()).toMatch(
-      /Je m’en occupe\..*L’agent a posé une question.*Quel format \?PDFPar Alice.*Run #2.*Réponse 2/,
-    );
-    expect(page.said().match(/PDF/g)).toHaveLength(1);
-    expect(page.said().match(/Quel format/g)).toHaveLength(1);
-  });
+  /** What the cards of the questions say. */
+  const cards = (page: Awaited<ReturnType<typeof view>>) =>
+    page
+      .elements()
+      .filter((at) => at.attributes.get("data-testid") === "run-question")
+      .map((at) => at.textContent);
+  const CARD = "L’agent a posé une questionQuel format ?PDFWord";
+  const transcripts = { run_1: ASKS, run_2: ANSWERS };
 
-  it("tells its answer on the page of the run that asked too", async () => {
+  it.each(["spc_a", "all"] as const)(
+    "ends the run that asked, its answer opening the next (%s), each run read once",
+    async (space) => {
+      const page = await view([asking(settled), message(2, 1, { input: null })], {
+        space,
+        transcripts,
+      });
+      expect(cards(page)).toEqual([CARD]);
+      expect(page.said()).toMatch(
+        /Run #1.*Question 1.*Je m’en occupe\..*Quel format \?PDFWord.*Run #2.*Quel format \?PDFPar Alice.*Réponse 2/,
+      );
+      // Out of a space, the page's own run is first read to know which it is in.
+      const located = space === "all" ? ["run run_2"] : [];
+      expect([...page.reads].sort()).toEqual([
+        "exchange",
+        "run run_1",
+        "run run_2",
+        ...located,
+        "transcript run_1",
+        "transcript run_2",
+      ]);
+    },
+  );
+
+  it("leads to its answer from the page of the run that asked, which does not read it", async () => {
     const page = await view([asking(settled), message(2, 1, { input: null })], {
       at: "run_1",
-      transcripts: { run_1: ASKS, run_2: ANSWERS },
+      transcripts,
     });
-    expect(page.said()).toMatch(/Quel format \?PDFPar Alice.*Suite dans le run #2$/);
+    expect(cards(page)).toEqual([CARD]);
+    expect(page.said()).toMatch(/Quel format \?PDFWordSuite dans le run #2$/);
+    expect(page.reads.filter((read) => read.endsWith("run_2"))).toEqual([]);
   });
 
-  it("answered by a message, leaves the message to the person's side", async () => {
+  it("answered by a message, has it open the next run, and nothing more said", async () => {
     const page = await view([asking(settled), message(2, 1)], {
       transcripts: { run_1: ASKS, run_2: [answered({ in_message: true }), said("Bien.", "2")] },
     });
-    expect(page.said()).toMatch(/Quel format \?.*Répondu par un message.*Question 2.*Run #2.*Bien/);
+    expect(cards(page)).toEqual([CARD]);
+    expect(page.said()).toMatch(/Run #2[^Q]*Question 2Message de l’agentBien\.$/);
+  });
+
+  it("answered twice, has the versions under the answer", async () => {
+    const again = message(3, 1, { input: null });
+    const page = await view([asking(settled), message(2, 1, { input: null }), again], {
+      transcripts: { ...transcripts, run_3: [answered({ skipped: true }), said("Réponse 3", "2")] },
+    });
+    expect(cards(page)).toEqual([CARD]);
+    expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3$/);
+    await page.press("Version précédente");
+    await page.settle();
+    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2$/);
+  });
+
+  it("of an inline run, does not have its prompt said again with the answer", async () => {
+    const inline = { package_ephemeral: true, packageId: "@inline/x", inline_prompt: "Range tout" };
+    const runs = [asking({ ...settled, ...inline }), message(2, 1, inline)];
+    const waits = await view(runs, {
+      transcripts: { ...transcripts, run_2: () => new Promise(() => {}) },
+    });
+    expect(waits.said()).toMatch(/Range tout.*PDFWord[^P]*$/);
+    expect(waits.said().match(/Range tout/g)).toHaveLength(1);
+    expect(waits.skeletons()).toBeGreaterThan(0);
+    const page = await view(runs, { transcripts });
+    expect(page.said().match(/Range tout/g)).toHaveLength(1);
+    expect(page.said()).toMatch(/Range tout.*Quel format \?PDFPar Alice.*Réponse 2/);
   });
 
   it("whose run is not there leaves its answer to open the next", async () => {
     const deleted = { previous_response_id: null, previous_run: null, input: null };
-    const page = await view([message(2, 1, deleted)], { transcripts: { run_2: ANSWERS } });
-    expect(page.said()).toMatch(/Run supprimé.*PDF.*Par Alice.*Réponse 2/);
+    const page = await view([message(2, 1, deleted)], { transcripts });
+    expect(page.said()).toMatch(/Run supprimé.*Run #2.*PDFPar Alice.*Réponse 2/);
   });
 
-  it("does not take for its answer the one another question was given, after a gap", async () => {
-    const deleted = { previous_response_id: null, previous_run: null, input: null };
-    const page = await view(
-      [asking({ ...settled, answered_by_run_id: null }), message(3, 2, deleted)],
-      {
-        transcripts: { run_1: ASKS, run_3: ANSWERS },
-      },
-    );
-    expect(page.said()).toMatch(/Quel format \?PDFWord.*Run supprimé.*PDFPar Alice.*Réponse 2/);
-  });
-
-  it("answered by a run its reader is not told of, says so in place of the answer", async () => {
+  it("answered by a run its reader is not told of, says so", async () => {
     const unknown = { ...settled, answered_by_run_id: null };
     const transcripts = { run_1: ASKS };
     const elsewhere = await view([asking(unknown)], { transcripts });
@@ -777,9 +830,9 @@ describe("going on from the Journal", () => {
       expect(page.parts()[0]).toBe(part);
       expect(page.waits()).toBe(opening);
       expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
-      // Its detail says who answered.
+      // Its detail says that it was answered.
       expect(page.reads.slice(before).filter((read) => read === "run run_1")).toHaveLength(1);
-      expect(page.said()).toMatch(/Quel format \?.*Run #2/);
+      expect(page.said()).toMatch(/Quel format \?PDFWord.*Run #2.*Quel format \?PDFPar Alice/);
     },
   );
 
@@ -840,16 +893,17 @@ describe("a question settled from here", () => {
   const free = { asked: { call_id: "c1", questions } };
   const call = { type: "tool_call", id: "c1", name: "ask_user", question: true };
   const asks = { ...said(""), parts: [{ ...call, arguments: { questions } }] };
-  const elsewhere = answered({ answers: [{ text: "octobre.pdf" }] });
   /** The page once its reader wrote a name; the server does what `settle` does, then fails. */
   const written = async (settle: (run: EnrichedRun) => void, failure: Error) => {
     const run = asking({ question: question({ ...free, can_answer: true, can_abandon: true }) });
+    const runs = [run];
     const posted: string[] = [];
-    const page = await view([run], {
-      transcripts: { run_1: [asks], run_2: [elsewhere] },
+    const page = await view(runs, {
+      transcripts: { run_1: [asks] },
       post: (path) => {
         posted.push(path);
         settle(run);
+        if (run.answered) runs.push(message(2, 1, { input: null }));
         throw failure;
       },
     });
@@ -873,8 +927,7 @@ describe("a question settled from here", () => {
       await page.reply();
       await page.settle();
       expect(page.area()).toBeUndefined();
-      expect(page.said()).toContain("octobre.pdf");
-      expect(page.said()).not.toContain("factures.pdf");
+      expect(page.said()).toMatch(/L’agent a posé une questionQuel nom \?Suite dans le run #2$/);
     }
     const page = await written((run) => void Object.assign(run, over), LOST);
     await page.abandon();

@@ -3,7 +3,12 @@
 /** Where a thread stands as its content grows and its reader scrolls, in a card of 500px. */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { createThreadScroll, threadPartId, threadQuestionId } from "../thread-scroll.ts";
+import {
+  createThreadScroll,
+  threadPartId,
+  threadQuestionId,
+  threadVersionsId,
+} from "../thread-scroll.ts";
 
 /** The heights of the parts, by run, in order. */
 let heights: Record<string, number> = {};
@@ -93,13 +98,15 @@ beforeAll(() => {
       get activeElement() {
         return focused || "body";
       },
-      // The card of the question `b` asks is a part of its own here, at its end.
+      // The card of the question `b` asks is a part of its own here, at its end; a switch, its part.
       getElementById: (elementId: string) =>
         partOf(
           Object.keys(heights).find((id) =>
-            [threadPartId(id), id.replace(/^\?(.*)/, (_, run) => threadQuestionId(run))].includes(
-              elementId,
-            ),
+            [
+              threadPartId(id),
+              threadVersionsId(id),
+              id.replace(/^\?(.*)/, (_, run) => threadQuestionId(run)),
+            ].includes(elementId),
           ) ?? "",
         ),
       // What stands under the top of the card.
@@ -383,7 +390,7 @@ describe("a version taking the place of another", () => {
     const scroll = attached({ a: 1000, b: 700 });
     scroll.open("b", null, "end");
     expect(scrollTop).toBe(1200);
-    scroll.hold(threadPartId("b"), threadPartId("c"), "next");
+    scroll.hold("b", "c", "next");
     heights = { a: 1000, c: 100 };
     // The browser cannot stand past the end of a shorter thread.
     card.scrollTop = scrollTop;
@@ -398,7 +405,7 @@ describe("a version taking the place of another", () => {
     const scroll = attached({ a: 1000, b: 700, c: 700 });
     scroll.open("b", "7", "head");
     scrollTo(1100);
-    scroll.hold(threadPartId("b"), threadPartId("d"), "next");
+    scroll.hold("b", "d", "next");
     scroll.open("b", null, "head");
     expect([scrollTop, focused]).toEqual([1100, ""]);
     heights = { a: 1000, d: 900 };
@@ -409,11 +416,11 @@ describe("a version taking the place of another", () => {
   it("leaves the focus on the button pressed, or on the other at an end", () => {
     const scroll = attached({ a: 1000, b: 700, c: 700 });
     scroll.open("b", null, "head");
-    scroll.hold(threadPartId("b"), threadPartId("c"), "next");
+    scroll.hold("b", "c", "next");
     scroll.open("c", null, "head");
     expect(focused).toBe("next");
     steps[1]!.enabled = false;
-    scroll.hold(threadPartId("c"), threadPartId("b"), "next");
+    scroll.hold("c", "b", "next");
     scroll.open("b", null, "head");
     expect(focused).toBe("previous");
   });

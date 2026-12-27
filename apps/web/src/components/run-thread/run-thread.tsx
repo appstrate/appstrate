@@ -59,11 +59,11 @@ export function RunThread({
   const turns = exchange.known
     ? conversationThread(runs, run.id)
     : [{ message: run, gap: null, choices: [run] }];
-  const choose: ChooseVersion = (to, step, held) => {
+  const choose: ChooseVersion = (from, to, step) => {
     const version = newestOfBranch(runs, to);
     const href = version && threadLink(version);
     if (!href) return;
-    scroll.hold(held.from, held.at, step);
+    scroll.hold(from, to, step);
     void navigate(href, { replace: true });
   };
 
@@ -81,7 +81,6 @@ export function RunThread({
               key={id}
               turn={turn}
               above={turns[index - 1]}
-              below={turns[index + 1]}
               alone={turns.length === 1 && !turn.gap}
               current={isCurrent ? current : undefined}
               following={

@@ -99,7 +99,7 @@ A run read by its id says all this in `question`: what was `asked`, whom the run
 
 **Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter, which the web app calls **To do**.
 
-**In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it, and **Answer** at the top of the page leads to it from the other tabs, and from a search or a filter; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question. When someone answers first, the page says that what you were writing was not sent, and shows it with the answer that was kept.
+**In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it, and **Answer** at the top of the page leads to it from the other tabs; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question. Once it is settled, the question keeps its choices, and the answer opens the next run; on the page of the run that asked, a link leads there. When someone answers first, the page says so, and the same link leads to the answer that was kept.
 
 ## Continue an inline run
 
@@ -167,16 +167,16 @@ It is `null` for a run that belongs to no conversation. The runs a chat launched
 
 In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the page of its latest run (Preview). The **Journal** of a run shows the runs it continues, oldest first, then the run itself. Each of them shows:
 
-- **what the person said**, with the files sent: the value of the [message field](/features/agents#an-agent-people-talk-to), or the prompt of an inline run. The input of any other run stays in its overview;
 - **the run**: its status, duration, tool calls and cost, its child runs' included, and a link to [its page](/features/runs#the-run-page);
+- **what the person said**, with the files sent: the value of the [message field](/features/agents#an-agent-people-talk-to), the prompt of an inline run, or [the answer](#answer-a-run-that-asked) to the question of the run above, with who gave it. The input of any other run stays in its overview;
 - **what the agent did**, folded, then its answer, its structured output and the files it published. A run that failed says why there;
-- **what the agent asked**, with [the answer](#answer-a-run-that-asked) and who gave it.
+- **what the agent asked**, when the run ended on a question, with the choices it gave.
 
 The Journal opens on its own run: on its question when it waits for an answer, at the end when it is in progress. Under it, a link leads to each run that continues it. A run that belongs to no conversation shows what its agent did alone.
 
 **Go on with it.** Under the last run of an exchange you hold with a saved agent, a box sends the next message, at the version that run executed, and the page moves to the new run. It is there when the agent has a text message field and needs no other input, and waits while a run is in progress.
 
-**Several runs continue the same one.** The Journal shows one branch at a time. A **1 / 2** under a message, or on the question for an answer, says that others compete for its place, and its arrows switch to them.
+**Several runs continue the same one.** The Journal shows one version at a time. A **1 / 2** under a message or an answer says that others compete for its place, and its arrows switch to them.
 
 **A run is missing.** A line says **Run deleted**, or **Run you cannot read**, above the run that continued it. A missing run that nothing you may read continues leaves no trace.
 

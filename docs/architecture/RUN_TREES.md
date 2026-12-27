@@ -163,6 +163,9 @@ continue it. The page of its latest run is therefore the whole of its branch.
 - **The run of a part above is read once it is settled, and never again** (`onceSettled` of `useRun`):
   the end of a run re-reads every run on screen, and those before it did not move.
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
+- **The answer to a question is drawn by the run it opens**, as what the person gave it: off that run's
+  own transcript, under the questions, which the run that asked holds and the thread reads once. The
+  run that asked reads nothing of its answer: it links to the run that holds it.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.

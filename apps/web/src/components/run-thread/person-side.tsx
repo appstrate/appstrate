@@ -8,6 +8,7 @@ import { extractFileIds } from "@appstrate/core/file-uri";
 import { FileChip } from "@appstrate/ui/components/file-chip";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
 import { UserBubble, UserTurnFiles } from "@appstrate/ui/transcript/turn";
+import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import type { useFiles } from "../../hooks/use-files";
 import { useGivenAnswerFacts } from "../../hooks/use-given-answer";
 import { usePermissions } from "../../hooks/use-permissions";
@@ -16,7 +17,7 @@ import { roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
 import { runSaid } from "../../lib/run-said";
 import { MessageFiles } from "./message-files";
 
-/** What the person said to launch `run`, its detail (`runSaid`); nothing when they said nothing. */
+/** What the person gave to launch `run`, its detail (`runSaid`): nothing when they gave nothing. */
 export function PersonSide({
   run,
   answer,
@@ -24,21 +25,24 @@ export function PersonSide({
   saysRefusal,
 }: {
   run: EnrichedRun;
-  /** The answer it opens on, when the question it is given to is not drawn. */
+  /** The answer it opens on. */
   answer: QuestionOutcome | undefined;
   files: ReturnType<typeof useFiles>;
   /** Whether a message the reader's role does not show is said to be; else nothing stands for it. */
   saysRefusal: boolean;
 }) {
   const { t } = useTranslation("agents");
-  const said = runSaid(run, usePermissions().can("agents:read"));
+  const canReadAgent = usePermissions().can("agents:read");
   // Its message is what was said.
   const reply = answer && !("in_message" in answer) ? answer : undefined;
+  // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
+  const said = reply && run.package_ephemeral ? null : runSaid(run, canReadAgent);
   const given = useGivenAnswerFacts(run, !!reply);
   const withheld = said?.gone === "withheld" && saysRefusal && !reply;
   const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
   const inlineFileNames = said?.inlineFileNames ?? [];
 
+  if (reply && given.loading) return <UserTurnSkeleton width="w-2/5" />;
   return (
     <>
       {said && (run.file_counts.input > 0 || inlineFileNames.length > 0) && (
