@@ -340,8 +340,15 @@ describe("a question asked by a run that is no message", () => {
   ];
   const sent = {
     localId: "l1",
-    parts: [],
-    answer: { runId: "run_1", outcome },
+    parts: [
+      {
+        type: "agent_answer" as const,
+        runId: "run_1",
+        agent: "",
+        questions: [FORMAT],
+        reply: outcome,
+      },
+    ],
     userEntryId: null,
   };
   const questions = (messages: readonly ChatThreadMessage[]) =>
@@ -364,39 +371,46 @@ describe("a question asked by a run that is no message", () => {
     expect(questions(threadOf([...asking, ...notice]))).toMatchObject([{ phase: "open" }]);
   });
 
-  it("holds the answer given on its card, from its sending to the reply it opens", () => {
+  it("is answered by a message of the person, from its sending to the reply it opens", () => {
     const steps = [
       threadOf(asking, { pending: [sent], running: true }),
-      threadOf([...asking, ...answer], { running: true }),
-      threadOf([...asking, ...opened], { running: true }),
+      // The answer came before the step the server names it by: it is not drawn twice.
+      threadOf([...asking, ...answer], { pending: [sent], running: true }),
+      threadOf([...asking, ...opened], {
+        pending: [{ ...sent, userEntryId: "4" }],
+        running: true,
+      }),
       threadOf([
         ...asking,
         ...opened,
         ...inTurn("trn_a", assistantEntry("5", "noté"), turnEndEntry("6")),
       ]),
     ];
-    const answered = { phase: "answered", outcome, answeredBy: "trn_a" };
-    expect(steps.map(questions)).toMatchObject([
-      [{ phase: "sending", outcome }],
-      [answered],
-      [answered],
-      [answered],
-    ]);
     for (const messages of steps) {
-      expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
+      expect(questions(messages)).toEqual([{ runId: "run_1", phase: "answered" }]);
+      expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
+      expect(messages[2]).toMatchObject({ parts: sent.parts });
       expect(reply(messages, 1).running).toBe(false);
     }
-    expect(steps.map((messages) => reply(messages, 2).running)).toEqual([true, true, true, false]);
-    // One reply all along: another id would mount it again.
-    expect(new Set(steps.map((messages) => reply(messages, 2).id)).size).toBe(1);
-    expect(startedUnwritten(steps[3]![2])).toBe(true);
+    expect(steps.map((messages) => messages[2]!.turnId)).toEqual([null, "trn_a", "trn_a", "trn_a"]);
+    expect(steps.map((messages) => reply(messages, 3).running)).toEqual([true, true, true, false]);
+    // One reply from the stored answer on: another id would mount it again.
+    expect(new Set(steps.slice(1).map((messages) => reply(messages, 3).id)).size).toBe(1);
+  });
+
+  it("answered, keeps the same message while the reply is written", () => {
+    const build = createChatThread();
+    const input = { entries: [...asking, ...opened], live: [], pending: [], running: true };
+    const [, , before] = build(input);
+    const more = inTurn("trn_a", assistantEntry("5", "noté"));
+    expect(build({ ...input, entries: [...input.entries, ...more] })[2]).toBe(before!);
   });
 
   it("is answered by a plain message, or closed by one that went on without", () => {
     const said = inTurn("trn_b", userEntry("4", "en PDF"));
     const inMessage = inTurn("trn_b", answerEntry("3", "c1", { in_message: true }));
     expect(questions(threadOf([...asking, ...inMessage, ...said]))).toMatchObject([
-      { phase: "answered", outcome: { in_message: true } },
+      { phase: "answered" },
     ]);
     expect(questions(threadOf([...asking, ...said]))).toMatchObject([{ phase: "closed" }]);
   });
@@ -457,29 +471,24 @@ describe("a question of an agent the assistant launched", () => {
     expect(agentsAloneAnswer(threadOf(asking()).at(-1))).toBe(true);
   });
 
-  it("holds the reply given on its card, whose message has no bubble", () => {
-    const sent = {
-      localId: "l1",
-      parts: [],
-      answer: { runId: "run_1", outcome: reply },
-      userEntryId: null,
-    };
+  it("is answered by the message that holds the reply, in the place it had while sent", () => {
+    const parts = [{ ...part, runId: "run_1" }];
     const messages = threadOf([...asking(), ...replying("run_1")]);
-    const sending = threadOf(asking(), { pending: [sent], running: true });
-    expect(sending.at(-1)!.id).toBe(messages.at(-1)!.id);
-    expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
-    expect(asksOf(messages)).toMatchObject([
-      { phase: "answered", outcome: reply, answeredBy: "trn_a" },
-    ]);
-    // The reply to it is said again from the card, never from the message above.
-    expect(startedUnwritten(messages.at(-1))).toBe(true);
+    const sending = threadOf(asking(), {
+      pending: [{ localId: "l1", parts, userEntryId: null }],
+      running: true,
+    });
+    for (const shown of [sending, messages]) {
+      expect(shown.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
+      expect(shown[2]).toMatchObject({ parts });
+      expect(asksOf(shown)).toEqual([{ runId: "run_1", phase: "answered" }]);
+    }
+    expect(convertChatMessage(messages[2]!).content).toEqual([{ type: "text", text: "Mois" }]);
   });
 
-  it("leaves its bubble to a message that replies to an agent asked elsewhere", () => {
+  it("stays open past the reply given to another agent", () => {
     const other = threadOf([...asking(), ...replying("run_9")]);
-    expect(other.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
     expect(asksOf(other)).toMatchObject([{ phase: "open" }]);
-    expect(convertChatMessage(other[2]!).content).toEqual([{ type: "text", text: "Mois" }]);
   });
 });
 

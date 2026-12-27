@@ -128,8 +128,14 @@ const factsById = (rows: readonly RunUpdate[]): ReadonlyMap<string, RunFacts> =>
 const factsOfReads = (reads: UseQueryResult<RunUpdate | null>[]) =>
   factsById(reads.flatMap(({ data }) => (data ? [data] : [])));
 
-/** The rows of the runs `calls` launched, by id, as {@link useRunStatus} reads them: no request. */
-export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunFacts> {
+/** Whether the run that asked waits for no answer any more, as its row says: it was answered, or abandoned. */
+export const isSettled = (facts: RunFacts | undefined): boolean =>
+  facts !== undefined && (facts.answered === true || facts.status !== "input_required");
+
+/** The rows of the runs `calls` name, by id, as {@link useRunStatus} reads them: no request. */
+export function useRunFacts(
+  calls: readonly Pick<RunCall, "runId" | "status">[],
+): ReadonlyMap<string, RunFacts> {
   const transport = useChatTransport();
   const client = useQueryClient();
   return useQueries({

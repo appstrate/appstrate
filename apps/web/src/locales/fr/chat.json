@@ -180,7 +180,6 @@
   "question.skip": "Passer",
   "question.sending": "Envoi de la réponse…",
   "question.noAnswer": "Sans réponse",
-  "question.elsewhere": "Réponse donnée dans un autre onglet.",
   "question.change": "Changer la réponse",
   "question.agentTitle_one": "{{agent}} vous pose une question",
   "question.agentTitle_other": "{{agent}} vous pose {{count}} questions",

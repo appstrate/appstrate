@@ -37,6 +37,8 @@ import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
   AgentTurn,
   AgentTurnBody,
@@ -98,13 +100,15 @@ import {
 } from "./message-queue.ts";
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
-import { chatSourceOf } from "./chat-thread.ts";
+import { AnswerEdit } from "./answer-edit.tsx";
+import { answerIn, chatSourceOf, settledBy } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
 import { IconButton } from "./icon-button.tsx";
 import { MessageEdit } from "./message-edit.tsx";
 import { useMessageEdit } from "./use-message-edit.ts";
+import { isSettled, useRunFacts } from "./use-run-status.ts";
 import { MessageError, RefusalAlert } from "./message-error.tsx";
 import { OwnMessageActions } from "./own-message-actions.tsx";
 import { useChangeAnnouncement } from "./use-change-announcement.ts";
@@ -142,7 +146,8 @@ export function Thread({
   const { viewport, keeping, thread } = useThreadPlace();
   const seededDraft = React.useRef(false);
   const [agentSeeded, setAgentSeeded] = React.useState(false);
-  const { t } = useChatHost();
+  const { t, lang } = useChatHost();
+  const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
   // The whole thread is the drop target, welcome screen and transcript alike; a reader gets none.
@@ -202,7 +207,9 @@ export function Thread({
                 data-thread-viewport=""
                 autoScroll={keeping ? false : undefined}
               >
-                <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+                <TranscriptTextContext value={text}>
+                  <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+                </TranscriptTextContext>
                 {/* The wake answers as the author: a reader's conversation gets none. */}
                 {canWrite && activeRuns > 0 ? (
                   <AuiIf condition={(s) => !s.thread.isRunning}>
@@ -744,9 +751,16 @@ export function UserMessage() {
   // Plain values from the selectors, never a derived object. See `turn-error-state.ts`.
   const hasBubble = useAuiState(({ message }) => hasBubbleContent(message));
   const source = useAuiState((s) => chatSourceOf(s.message));
-  const { turnId, refused } = source?.role === "user" ? source : { turnId: null };
-  const edit = useMessageEdit(refused);
+  const said = source?.role === "user" ? source : undefined;
+  const turnId = said?.turnId ?? null;
+  const given = said && answerIn(said.parts);
+  // An agent is answered once: what it went on from is read, never changed.
+  const settled = isSettled(useRunFacts(given ? [given] : []).get(given?.runId ?? ""));
+  const refused = settled ? undefined : said?.refused;
+  const final = settled || (given !== undefined && settledBy(refused?.refusal) !== undefined);
+  const edit = useMessageEdit(final ? undefined : refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
+  const turn = useFocusWhenDrawn<HTMLDivElement>();
   const { resend } = useConversationPath();
 
   if (resume) {
@@ -767,7 +781,17 @@ export function UserMessage() {
   if (edit.editing && turnId !== null) {
     return (
       <MessagePrimitive.Root className={cn("flex flex-col py-2", THREAD_WIDTH_CLASS)}>
-        <MessageEdit turnId={turnId} refused={edit.refusedEdit} onClosed={editButton.ask} />
+        {given ? (
+          <AnswerEdit
+            turnId={turnId}
+            given={given}
+            refused={edit.refusedEdit}
+            final={final}
+            onClosed={final ? turn.ask : editButton.ask}
+          />
+        ) : (
+          <MessageEdit turnId={turnId} refused={edit.refusedEdit} onClosed={editButton.ask} />
+        )}
       </MessagePrimitive.Root>
     );
   }
@@ -779,7 +803,7 @@ export function UserMessage() {
   );
   return (
     <MessagePrimitive.Root asChild>
-      <UserTurn {...turnAnchor(turnId)}>
+      <UserTurn ref={turn.attach} tabIndex={-1} className="outline-none" {...turnAnchor(turnId)}>
         {/* Sent attachments render ABOVE the bubble, in their own right-aligned
             wrap-row. They live on `message.attachments` (the converter's file-part
             routing), not in the bubble's Parts. Guarded so an attachment-less
@@ -791,9 +815,13 @@ export function UserMessage() {
         </MessagePrimitive.If>
         {/* The text bubble. Guarded on content so an attachment-only or agent-only message (no
             text part) doesn't paint an empty grey pill. A white card, like the thread's other surfaces. */}
-        {hasBubble && (
+        {(hasBubble || given) && (
           <UserBubble>
-            <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
+            {given ? (
+              <GivenAnswer questions={given.questions} outcome={given.reply} />
+            ) : (
+              <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
+            )}
           </UserBubble>
         )}
         {/* Always there on touch, on hover under a mouse. */}
@@ -802,9 +830,9 @@ export function UserMessage() {
         ) : (
           <OwnMessageActions
             turnId={turnId}
-            className={USER_ACTION_BAR_CLASS}
+            final={final}
             copy={copy}
-            editLabel={t("version.edit")}
+            editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}
             onEdit={edit.open}
           />

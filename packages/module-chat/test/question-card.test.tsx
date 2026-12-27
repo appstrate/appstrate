@@ -2,7 +2,8 @@
 
 /**
  * A question in the thread, the assistant's and that of an agent it launched, in every state the
- * transcript can hold it, and what the person's own messages offer beside it. Static markup: the clicks and the keyboard are in
+ * transcript can hold it, and what the person's own messages offer, an answer's among them. Static
+ * markup: the clicks are in `answer-edit.test.tsx`, the keyboard and the focus in
  * `e2e/tests/chat/question-card.ui.spec.ts` and `go-back.ui.spec.ts`.
  */
 
@@ -105,8 +106,15 @@ function render(
       </ChatHostProvider>
     </QueryClientProvider>,
   );
-  const card = /<section[^>]*data-testid="question-card".*?<\/section>/s.exec(html)?.[0] ?? "";
-  return { html, card, phase: /data-phase="(\w+)"/.exec(card)?.[1] };
+  const cards = /<section[^>]*data-testid="question-card".*?<\/section>/gs;
+  const card = cards.exec(html)?.[0] ?? "";
+  // The person's last message.
+  const said = html
+    .replaceAll(cards, "")
+    .split("group flex flex-col items-end")
+    .at(-1)!
+    .split("group flex flex-col py-2")[0]!;
+  return { html, card, said, phase: /data-phase="(\w+)"/.exec(card)?.[1] };
 }
 
 const buttonNamed = (html: string, name: string) =>
@@ -116,8 +124,15 @@ const buttonNamed = (html: string, name: string) =>
 
 const answerSent = (over: Partial<PendingTurn> = {}): PendingTurn => ({
   localId: "l1",
-  parts: [],
-  answer: { runId: "trn_q", outcome: { answers: [{ choices: ["Word"] }] } },
+  parts: [
+    {
+      type: "agent_answer",
+      runId: "trn_q",
+      agent: "",
+      questions: [FORMAT],
+      reply: { answers: [{ choices: ["Word"] }] },
+    },
+  ],
   userEntryId: null,
   ...over,
 });
@@ -198,17 +213,17 @@ describe("a question that waits", () => {
 });
 
 describe("a question answered", () => {
-  it("shows at once what is being sent", () => {
-    const { card, phase, html } = render(asks, { pending: [answerSent()], running: true });
-    expect(phase).toBe("sending");
-    expect(card).toContain("Word");
-    expect(card).toContain("question.sending");
+  it("shows at once what is being sent, as the person's message", () => {
+    const { card, said, phase } = render(asks, { pending: [answerSent()], running: true });
+    expect(phase).toBe("answered");
+    expect(card).toContain("question.titleAsked");
     expect(card).not.toContain("<form");
-    // The answer is on the card alone: no bubble repeats it.
-    expect(html.match(/data-turn=/g)).toHaveLength(1);
+    expect(said).toContain("Quel format ?");
+    expect(said).toContain("Word");
+    expect(said).not.toContain("question.change");
   });
 
-  it("reads each choice, free words, and what was left out", () => {
+  it("reads each choice, free words, and what was left out, under its question", () => {
     const entries = [
       ...asked(FORMAT, MONTHS, NAME),
       ...inTurn("trn_q", turnEndEntry("3")),
@@ -217,16 +232,17 @@ describe("a question answered", () => {
       }),
       ...inTurn("trn_a", assistantEntry("6", "noté"), turnEndEntry("7")),
     ];
-    const { card, phase, html } = render(entries);
+    const { card, said, phase, html } = render(entries);
     expect(phase).toBe("answered");
-    expect(card).toContain("question.titleAsked");
-    expect(card).toContain("Mai, Juin");
-    expect(card).toContain("et août");
-    expect(card).toContain("question.noAnswer");
-    expect(card).toContain('data-turn="trn_a"');
-    expect(buttonNamed(card, "question.change")).toBeDefined();
-    // On the title's line: a row of their own would stay empty while a message runs.
-    expect(card.indexOf("question.change")).toBeLessThan(card.indexOf("Mai, Juin"));
+    // The card keeps the question and its choices, never the answer, nor what is done with it.
+    expect(card).toContain("Juin");
+    for (const absent of ["Mai, Juin", "et août", "question.noAnswer", "<button", "data-turn"])
+      expect(card).not.toContain(absent);
+    for (const present of ["Quels mois ?", "Mai, Juin", "et août", "question.noAnswer"])
+      expect(said).toContain(present);
+    expect(html.match(/data-turn="trn_a"/g)).toHaveLength(1);
+    for (const name of ["question.change", "version.tryAgain", "common:btn.copy"])
+      expect(buttonNamed(said, name)).toBeDefined();
     expect(html).toContain("noté");
     // Neither what the model reads, nor the step beside the answer.
     expect(html).not.toContain("FOR THE MODEL");
@@ -234,21 +250,25 @@ describe("a question answered", () => {
     expect(html).not.toContain("transcript.step.reprompt");
   });
 
-  it("says a skipped one", () => {
-    const { card, phase } = render([...asks, ...answered({ skipped: true })]);
+  it("says a skipped one, with nothing to copy", () => {
+    const { card, said, phase } = render([...asks, ...answered({ skipped: true })]);
     expect(phase).toBe("answered");
-    expect(card).toContain("transcript.question.skipped");
+    expect(card).not.toContain("transcript.question.skipped");
+    expect(said).toContain("transcript.question.skipped");
+    expect(buttonNamed(said, "question.change")).toBeDefined();
+    expect(buttonNamed(said, "common:btn.copy")).toBeUndefined();
   });
 
-  it("answered by a message leaves it to that message to change", () => {
+  it("answered by a message, is that message and nothing more", () => {
     const entries = [
       ...asks,
       ...inTurn("trn_a", answerEntry("4", "c1", { in_message: true }), userEntry("5", "en PDF")),
     ];
-    const { card, html } = render(entries);
-    expect(card).toContain("transcript.question.inMessage");
-    expect(card).not.toContain("question.change");
-    expect(html).toContain("en PDF");
+    const { card, said, html } = render(entries);
+    expect(html).not.toContain("transcript.question.inMessage");
+    expect(card).not.toContain("<button");
+    expect(said).toContain("en PDF");
+    expect(buttonNamed(said, "version.edit")).toBeDefined();
     expect(html.match(/data-turn="trn_a"/g)).toHaveLength(1);
   });
 
@@ -293,7 +313,7 @@ describe("a question nobody can answer any more", () => {
   it("answered in another conversation, says so without naming an agent", () => {
     const refused = answerSent({ refusal: { status: 409, code: "run_already_answered" } });
     const { card, phase } = render(asked(FORMAT), { pending: [refused] });
-    expect(phase).toBe("answered");
+    expect(phase).toBe("elsewhere");
     expect(card).toContain("common:apiError.run_already_answered");
     expect(card).not.toContain("question.inConversation");
     expect(card).not.toContain("<form");
@@ -344,8 +364,7 @@ describe("a question of an agent the assistant launched", () => {
     assistantEntry("6", "C’est envoyé."),
     turnEndEntry("7"),
   );
-  const replySent = (over: Partial<PendingTurn> = {}) =>
-    answerSent({ answer: { runId: "run_1", outcome: reply }, ...over });
+  const replySent = (over: Partial<PendingTurn> = {}) => answerSent({ parts: [part], ...over });
   const wentOn = { id: "run_1", status: "input_required", answered: true } as const;
   const abandoned = { id: "run_1", status: "cancelled" } as const;
 
@@ -375,50 +394,58 @@ describe("a question of an agent the assistant launched", () => {
     expect(render([...shown(), ...later]).phase).toBe("open");
   });
 
-  it("answered, holds the reply the person gave, which no message repeats", () => {
-    const { html, card, phase } = render([...shown(), ...replied]);
+  it("answered, keeps the question, the reply being a message of the person", () => {
+    const { html, card, said, phase } = render([...shown(), ...replied]);
     expect(phase).toBe("answered");
     expect(card).toContain("question.agentTitleAsked:1/@acme/digest");
-    expect(card).toContain("Word");
+    expect(card).toContain("Quel format ?");
+    expect(card).not.toContain("<button");
     expect(html.match(/en couleur/g)).toHaveLength(1);
-    expect(buttonNamed(card, "question.change")).toBeDefined();
+    expect(said).toContain("en couleur");
+    expect(buttonNamed(said, "question.change")).toBeDefined();
     expect(html).toContain("C’est envoyé.");
   });
 
   it.each([
     ["went on", wentOn],
     ["was abandoned", abandoned],
-  ])(
-    "whose agent %s, keeps the reply it had and its versions, with no way to change it",
-    (_, row) => {
-      const versions = [{ turn_id: "trn_a", turn_ids: ["trn_a", "trn_c"] }];
-      const refused = replySent({
-        replaces: "trn_a",
-        refusal: { status: 429, code: "chat_capacity" },
-      });
-      const { card, phase } = render([...shown(), ...replied], {
-        rows: [row],
-        pending: [refused],
-        actions: { versions },
-      });
-      expect(phase).toBe("answered");
-      expect(card).toContain("en couleur");
-      expect(buttonNamed(card, "version.next")).toBeDefined();
-      for (const name of ["question.change", "version.tryAgain", "common:btn.retry"])
-        expect(buttonNamed(card, name)).toBeUndefined();
-    },
-  );
+  ])("whose agent %s, leaves its reply and its versions, with no way to change it", (_, row) => {
+    const versions = [{ turn_id: "trn_a", turn_ids: ["trn_a", "trn_c"] }];
+    const refused = replySent({
+      replaces: "trn_a",
+      refusal: { status: 429, code: "chat_capacity" },
+    });
+    const { said, phase } = render([...shown(), ...replied], {
+      rows: [row],
+      pending: [refused],
+      actions: { versions },
+    });
+    expect(phase).toBe("answered");
+    expect(said).toContain("en couleur");
+    for (const name of ["version.next", "common:btn.copy"])
+      expect(buttonNamed(said, name)).toBeDefined();
+    for (const name of ["question.change", "version.tryAgain", "common:btn.retry"])
+      expect(buttonNamed(said, name)).toBeUndefined();
+  });
+
+  it("changed too late, says so under the reply it had", () => {
+    const refusal = { status: 409, code: "run_already_answered" };
+    const pending = [replySent({ replaces: "trn_a", refusal })];
+    const { said } = render([...shown(), ...replied], { pending });
+    expect(said).toContain("common:apiError.run_already_answered");
+    for (const name of ["question.change", "version.tryAgain", "common:btn.retry"])
+      expect(buttonNamed(said, name)).toBeUndefined();
+  });
 
   it("is answered at once by the reply being sent", () => {
-    const pending = [replySent()];
-    const { card, phase } = render(shown(), { pending, running: true });
-    expect(phase).toBe("sending");
-    expect(card).toContain("Word");
+    const { said, phase } = render(shown(), { pending: [replySent()], running: true });
+    expect(phase).toBe("answered");
+    expect(said).toContain("en couleur");
   });
 
   it("answered in the conversation without the card, says so and takes no reply", () => {
     const { card, phase } = render(shown(), { rows: [wentOn] });
-    expect(phase).toBe("answered");
+    expect(phase).toBe("elsewhere");
     expect(card).toContain("question.inConversation");
     expect(card).not.toContain("<button");
   });
@@ -453,7 +480,7 @@ describe("a question of an agent the assistant launched", () => {
   });
 
   it.each([
-    ["run_already_answered", "answered"],
+    ["run_already_answered", "elsewhere"],
     ["run_not_awaiting_answer", "closed"],
   ])("takes the server's word for it: %s", (code, expected) => {
     const pending = [replySent({ refusal: { status: 409, code } })];
@@ -511,6 +538,7 @@ describe("the person's own message", () => {
     const refused: PendingTurn = {
       localId: "l1",
       parts: [{ type: "text", content: "bonjour" }],
+      again: true,
       replaces: "trn_1",
       userEntryId: null,
       refusal: { status: 409, code: "chat_head_moved" },

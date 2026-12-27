@@ -257,7 +257,7 @@ function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
 }
 
 /** Whether `step` opens the message that a person's answer to a question starts. */
-export function opensOnAnswer(step: StepEntry): boolean {
+function opensOnAnswer(step: StepEntry): boolean {
   return step.type === "reprompt" && asRecordOrNull(step.data)?.reason === QUESTION_ANSWERED_REASON;
 }
 

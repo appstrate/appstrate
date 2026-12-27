@@ -180,7 +180,6 @@
   "question.skip": "Skip",
   "question.sending": "Sending the answer…",
   "question.noAnswer": "No answer",
-  "question.elsewhere": "Answered in another tab.",
   "question.change": "Change the answer",
   "question.agentTitle_one": "{{agent}} asks you a question",
   "question.agentTitle_other": "{{agent}} asks you {{count}} questions",

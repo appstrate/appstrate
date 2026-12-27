@@ -45,28 +45,32 @@ test("one click replies to it, and the reply can be changed until the agent goes
     answer: { runId: "run_asks", answers: [{ choices: ["Par mois"] }] },
   });
   await expect(page.getByText("C'est noté.")).toBeVisible();
-  // Read on its card alone.
-  await expect(page.getByText("Par mois", { exact: true })).toHaveCount(1);
+  // Asked on the card, answered in the message.
+  await expect(page.getByText("Par mois", { exact: true })).toHaveCount(2);
+  await expect(page.locator('[data-turn="trn_2"]')).toContainText("Par mois");
+  await expect(card.getByRole("button")).toHaveCount(0);
 
   await page.reload();
   await expect(card).toHaveAttribute("data-phase", "answered");
-  await card.getByRole("button", { name: "Changer la réponse" }).click();
-  await expect(card.getByRole("radio", { name: /^Par mois/ })).toBeChecked();
-  await card.getByText("Par trimestre", { exact: true }).click();
+  await page.getByRole("button", { name: "Changer la réponse" }).click();
+  const form = page.getByRole("group", { name: "Changer la réponse" });
+  await expect(form.getByRole("radio", { name: /^Par mois/ })).toBeChecked();
+  await form.getByText("Par trimestre", { exact: true }).click();
   await expect.poll(() => chat.sends.length).toBe(2);
   expect(chat.sends[1]).toMatchObject({
     replaces_turn_id: "trn_2",
     answer: { runId: "run_asks", answers: [{ choices: ["Par trimestre"] }] },
   });
-  await expect(card.getByText("2 / 2")).toBeVisible();
+  await expect(page.getByText("2 / 2")).toBeVisible();
 
   answered = true;
   await page.reload();
-  await card.getByRole("button", { name: "Version précédente" }).click();
-  await expect(card.getByText("1 / 2")).toBeVisible();
-  await expect(card).toContainText("Par mois");
+  await page.getByRole("button", { name: "Version précédente" }).click();
+  await expect(page.getByText("1 / 2")).toBeVisible();
+  const answer = page.locator('[data-turn="trn_2"]');
+  await expect(answer).toContainText("Par mois");
   for (const name of ["Changer la réponse", "Relancer"])
-    await expect(card.getByRole("button", { name, exact: true })).toHaveCount(0);
+    await expect(answer.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
 test("the keyboard fills several questions, on a phone, in the dark, and nothing overflows", async ({
@@ -118,7 +122,7 @@ test("a refused reply stays filled in; one the agent no longer takes closes the 
   await expect(card.getByRole("button")).toHaveCount(0);
 });
 
-test("another tab's reply is the one the card shows", async ({ authedPage: page, openChat }) => {
+test("another tab's reply is a message like one's own", async ({ authedPage: page, openChat }) => {
   const chat = await openChat(asking(PERIOD));
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAttribute("data-phase", "open");
@@ -126,8 +130,7 @@ test("another tab's reply is the one the card shows", async ({ authedPage: page,
     answer: { runId: "run_asks", skipped: true },
   });
   await expect(card).toHaveAttribute("data-phase", "answered");
-  await expect(card).toContainText("Passé, sans réponse.");
-  await expect(card.getByText("Réponse donnée dans un autre onglet.")).toHaveCount(1);
+  await expect(page.locator('[data-turn="trn_2"]')).toContainText("Passé, sans réponse.");
   expect(chat.sends).toHaveLength(0);
 });
 

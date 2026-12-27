@@ -9,7 +9,8 @@
 import { createContext, useContext, useEffect } from "react";
 import { useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
-import type { QuestionReply } from "@appstrate/core/question";
+import type { QuestionAnswer } from "@appstrate/core/question";
+import type { AgentAnswerPart } from "@appstrate/core/transcript";
 import type { ChatThreadMessage } from "./chat-thread.ts";
 import { conversationTools } from "./conversation-tools.ts";
 import { useLatest } from "./use-latest.ts";
@@ -18,6 +19,12 @@ import { useLatest } from "./use-latest.ts";
 export interface KeptDraft {
   text: string;
   attachments: readonly CompleteAttachment[];
+}
+
+/** The person's own words in the answers to a question; `null` for none. */
+export function ownWords(answers: readonly QuestionAnswer[]): KeptDraft | null {
+  const text = answers.flatMap(({ text }) => text?.trim() || []).join("\n\n");
+  return text ? { text, attachments: [] } : null;
 }
 
 export interface ConversationPathActions {
@@ -32,8 +39,8 @@ export interface ConversationPathActions {
   show: (turnId: string) => void;
   /** Says the message `turnId` again as it was. */
   tryAgain: (turnId: string) => void;
-  /** Answers the question the run `runId` ended on, or changes the answer it has. */
-  answer: (runId: string, answer: QuestionReply) => void;
+  /** Gives the answer `given`, in place of the message `replaces` when that one held another. */
+  answer: (given: AgentAnswerPart, replaces?: string) => void;
   /** Sends the refused send `localId` again. */
   resend: (localId: string) => void;
   /** Forgets the refused send `localId`. */

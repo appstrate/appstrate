@@ -107,6 +107,8 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
   org_deleting: { text: "turn.error.orgDeleting" },
   chat_turn_scope_changed: { text: "turn.error.scopeChanged" },
   chat_turn_in_flight: { text: "turn.error.turnInFlight" },
+  run_already_answered: { text: "common:apiError.run_already_answered" },
+  run_not_awaiting_answer: { text: "common:apiError.run_not_awaiting_answer" },
   model_credential_required: {
     text: "turn.error.modelCredentialRequired",
     orgProvidedText: "turn.error.modelCredentialRequiredOrg",

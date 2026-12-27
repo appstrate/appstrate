@@ -6,7 +6,7 @@
  * reply hands to the renderer (`useRunFacts`), its agent, link and files, and the turn's spark. A
  * live run the reader may not read says so rather than running forever. An answer the platform shows
  * the person as it is stands under the run's line, in a frame ({@link AgentAnswer}), and so does a
- * question the agent asks them (`AgentQuestionCard`).
+ * question the agent asks them (`QuestionCard`).
  */
 
 import * as React from "react";
@@ -27,7 +27,7 @@ import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { runReadAccess, useRunsBelow, useRunStatus } from "./use-run-status.ts";
 import { extractRunFiles, mergeRunFiles, shownRunOf, type ChatRunFile } from "./run-events.ts";
-import { AgentQuestionCard } from "./question-card.tsx";
+import { QuestionCard } from "./question-card.tsx";
 import { FileAttachment } from "./file-attachment.tsx";
 import { AgentGlyph } from "./agent-glyph.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
@@ -162,7 +162,7 @@ export function ChatRunBlock({
             ) : (
               fileChips
             )}
-            {question && <AgentQuestionCard {...question} agent={title} facts={facts} />}
+            {question && <QuestionCard {...question} agent={title} facts={facts} />}
           </>
         ),
         around: runId

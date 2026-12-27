@@ -190,14 +190,14 @@ function draw(node: ReactNode) {
 }
 
 describe("QuestionAnswers", () => {
-  const read = (outcome?: ComponentProps<typeof QuestionAnswers>["outcome"]) => {
-    return elementsOf(draw(<QuestionAnswers questions={[FORMAT, NAME]} outcome={outcome} />))
+  const read = (props: Pick<ComponentProps<typeof QuestionAnswers>, "outcome"> = {}) => {
+    return elementsOf(draw(<QuestionAnswers questions={[FORMAT, NAME]} {...props} />))
       .filter(({ tagName }) => tagName === "DT" || tagName === "DD")
       .map(({ textContent }) => textContent);
   };
 
   it("reads each question with its answer, or with the choices nobody took", () => {
-    expect(read({ answers: [{ choices: ["PDF"] }, {}] })).toEqual([
+    expect(read({ outcome: { answers: [{ choices: ["PDF"] }, {}] } })).toEqual([
       "Which format?",
       "PDF",
       "Which name?",
@@ -205,7 +205,7 @@ describe("QuestionAnswers", () => {
     ]);
     const unanswered = ["Which format?", "PDF", "Word", "Which name?"];
     expect(read()).toEqual(unanswered);
-    expect(read({ skipped: true })).toEqual(unanswered);
+    expect(read({ outcome: { skipped: true } })).toEqual(unanswered);
   });
 });
 

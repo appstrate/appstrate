@@ -23,7 +23,7 @@ export function QuestionAnswers({
   outcome,
 }: {
   questions: readonly AskedQuestion[];
-  outcome: QuestionOutcome | undefined;
+  outcome?: QuestionOutcome;
 }) {
   const answers = outcome && "answers" in outcome ? outcome.answers : null;
   return (

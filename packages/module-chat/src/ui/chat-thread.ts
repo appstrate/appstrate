@@ -10,9 +10,10 @@
  * them since the last `turn_end` (a run's notice) are a reply of their own. A message the model
  * is still writing joins the reply left open.
  *
- * A question the assistant asks is a card of the message that asked ({@link QuestionState}): the
- * entry that answers it opens the next message and is drawn on that card, never in the reply. So is
- * the question of an agent it launched, when it is the person's: its answer is a message of theirs.
+ * A question is a card of the reply that asked it ({@link QuestionState}), the assistant's or that of
+ * an agent it launched. The answer given on it is a message of the person like any other, made of one
+ * `agent_answer` part: stored as such for an agent's, as the tool entry that opens the next message
+ * for the assistant's.
  *
  * A reply is drawn by the shared transcript renderer, off its items ({@link replyItems}); its
  * assistant-ui content holds one part per item, in the same order, so a text item, or an agent's
@@ -24,19 +25,27 @@ import {
   type AppendMessage,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { RUNS_ENDED_REASON, type PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  RUNS_ENDED_REASON,
+  type AgentAnswerPart,
+  type PublicTranscriptEntry,
+} from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
   agentAnswerText,
-  opensOnAnswer,
   transcriptItems,
   type StepEntry,
   type TranscriptItem,
   type UserPart,
 } from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { askedQuestions, questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
+import {
+  askedQuestions,
+  questionOutcome,
+  type AskedQuestion,
+  type QuestionOutcome,
+} from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import { shownRunOf } from "./run-events.ts";
 import { parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
@@ -46,15 +55,13 @@ export interface QuestionState {
   /** The run that asked: the message, or the agent's. */
   runId: string;
   /**
-   * `waiting`: the message that asked still runs; `sending`: the answer is on its way; `closed`: nobody
-   * can answer any more, that message was stopped or failed, or another followed it. The transcript
-   * does not say that a run was abandoned, or answered without its card: the card of an agent's reads
-   * its row too, and the refusal of an answer tells the rest.
+   * `waiting`: the message that asked still runs; `answered`: by a message of this thread;
+   * `elsewhere`: without one; `closed`: nobody can answer any more, the message that asked was stopped
+   * or failed, or another followed it. The transcript does not say that a run was abandoned, or
+   * answered elsewhere: the card of an agent's reads its row too, and the refusal of an answer tells
+   * the rest.
    */
-  phase: "waiting" | "open" | "sending" | "answered" | "closed";
-  outcome?: QuestionOutcome;
-  /** The message the answer opened, when it was given on the card. */
-  answeredBy?: string;
+  phase: "waiting" | "open" | "answered" | "elsewhere" | "closed";
   /** The answer the server refused. */
   refused?: PendingTurn;
 }
@@ -78,8 +85,6 @@ export interface AssistantThreadMessage {
   question?: QuestionState;
   /** Those its agents ended on, for the person to answer. */
   agentQuestions?: readonly QuestionState[];
-  /** What it answers was given on an agent's card: no user message above it. */
-  repliesToCard?: true;
   /** The reply's assistant messages, tool responses and steps, in order. */
   entries: readonly PublicTranscriptEntry[];
   /** What the model is writing now. */
@@ -97,12 +102,12 @@ export type ChatThreadMessage = UserThreadMessage | AssistantThreadMessage;
 /** What was sent from this page: shown until its stored entry arrives. */
 export interface PendingTurn {
   localId: string;
-  /** What the person wrote; nothing for an answer given on a card. */
+  /** What the person wrote, or answered on a card. */
   parts: readonly UserPart[];
   /** The message this is another version of: it and all that follows it leave the thread. */
   replaces?: string;
-  /** The question answered on its card. */
-  answer?: { runId: string; outcome: QuestionOutcome };
+  /** The message said again as it was: refused, there is nothing of it to take up. */
+  again?: true;
   /** The message as the composer sent it: an edit the server refused is taken up from it. */
   append?: AppendMessage;
   /** The stored user entry, once the send was accepted. */
@@ -145,27 +150,29 @@ export function isStored(turn: PendingTurn, entries: readonly PublicTranscriptEn
 /** The question `entries`, of one message, end on: one refused in the same message was never asked. */
 function askedCall(
   entries: readonly PublicTranscriptEntry[],
-): { callId: string; count: number } | undefined {
+): { callId: string; questions: AskedQuestion[] } | undefined {
   let asked: ReturnType<typeof askedCall>;
   for (const entry of entries) {
     if (entry.kind !== "message" || entry.role === "user") continue;
     for (const part of entry.parts) {
       if (part.type === "tool_call" && part.question)
-        asked = { callId: part.id, count: askedQuestions(part.arguments).length };
+        asked = { callId: part.id, questions: askedQuestions(part.arguments) };
       if (part.type === "tool_call_response" && part.id === asked?.callId) asked = undefined;
     }
   }
   return asked;
 }
 
+/** The message whose question the assistant waits on. */
+const openQuestion = (messages: readonly ChatThreadMessage[]) =>
+  messages.find(
+    (message): message is AssistantThreadMessage =>
+      message.role === "assistant" && message.question?.phase === "open",
+  );
+
 /** How many questions the card nobody has answered yet asks; `0` without one. */
-export function questionsWaiting(messages: readonly ChatThreadMessage[]): number {
-  for (const message of messages) {
-    if (message.role === "assistant" && message.question?.phase === "open")
-      return askedCall(message.entries)?.count ?? 0;
-  }
-  return 0;
-}
+export const questionsWaiting = (messages: readonly ChatThreadMessage[]): number =>
+  askedCall(openQuestion(messages)?.entries ?? [])?.questions.length ?? 0;
 
 /** The questions the agents launched by the calls of `entries` ask the person. */
 function agentsAsking(entries: readonly PublicTranscriptEntry[]): QuestionState[] {
@@ -189,52 +196,47 @@ export function questionIn(
     : agentQuestions.find((asked) => asked.runId === runId);
 }
 
-/** The question the message `turnId` of the person answers on its card. */
-export function questionAnsweredBy(
-  messages: readonly ChatThreadMessage[],
-  turnId: string,
-): QuestionState | undefined {
-  for (const asking of messages) {
-    if (asking.role !== "assistant") continue;
-    const question = [asking.question, ...(asking.agentQuestions ?? [])].find(
-      (asked) => asked?.answeredBy === turnId,
-    );
-    if (question) return question;
-  }
-  return undefined;
-}
-
-/** `message` with `state` on the question of the run `runId`. */
-function withQuestion(
-  message: AssistantThreadMessage,
+/** Puts `state` on the open question of the run `runId`, wherever `messages` show it. Whether one was open. */
+function setOpen(
+  messages: ChatThreadMessage[],
   runId: string,
   state: Partial<QuestionState>,
-): AssistantThreadMessage {
-  const { question, agentQuestions } = message;
-  const set = (asked: QuestionState) => (asked.runId === runId ? { ...asked, ...state } : asked);
-  return {
-    ...message,
-    ...(question ? { question: set(question) } : {}),
-    ...(agentQuestions ? { agentQuestions: agentQuestions.map(set) } : {}),
+): boolean {
+  let found = false;
+  const set = (asked: QuestionState) => {
+    if (asked.runId !== runId || asked.phase !== "open") return asked;
+    found = true;
+    return { ...asked, ...state };
   };
+  for (const [at, message] of messages.entries()) {
+    if (message.role !== "assistant" || !questionIn(message, runId)) continue;
+    const { question, agentQuestions } = message;
+    messages[at] = {
+      ...message,
+      ...(question ? { question: set(question) } : {}),
+      ...(agentQuestions ? { agentQuestions: agentQuestions.map(set) } : {}),
+    };
+  }
+  return found;
 }
 
 /** What `entry` answers to the question the call `callId` put; `undefined` when it is no answer to it. */
-function answerIn(entry: PublicTranscriptEntry, callId: string): QuestionOutcome | undefined {
+function outcomeIn(entry: PublicTranscriptEntry, callId: string): QuestionOutcome | undefined {
   if (entry.kind !== "message" || entry.role !== "tool") return undefined;
   const part = entry.parts.find(({ id }) => id === callId);
   return part && questionOutcome(part.response);
 }
 
+/** The answer `parts`, of a message of the person, give to a question; `undefined` for a plain message. */
+export const answerIn = (parts: readonly UserPart[]): AgentAnswerPart | undefined =>
+  parts.find((part) => part.type === "agent_answer");
+
+/** By the entry that answers the assistant: the same parts each time, for its message to be the same. */
+const partsOfAnswer = new WeakMap<PublicTranscriptEntry, readonly UserPart[]>();
+
 function sameQuestion(a: QuestionState | undefined, b: QuestionState | undefined): boolean {
   if (!a || !b) return a === b;
-  return (
-    a.runId === b.runId &&
-    a.phase === b.phase &&
-    a.answeredBy === b.answeredBy &&
-    a.refused === b.refused &&
-    JSON.stringify(a.outcome) === JSON.stringify(b.outcome)
-  );
+  return a.runId === b.runId && a.phase === b.phase && a.refused === b.refused;
 }
 
 function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
@@ -256,25 +258,20 @@ function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
   );
 }
 
-/**
- * The stored entries as messages, each question's answer on the message that asked. `previous`: the
- * entry the next reply is named after, none that a card draws, so that a reply keeps its id from the
- * sending of an answer on.
- */
+/** The stored entries as messages. `previous`: the last of them, which the next reply is named after. */
 function storedMessages(entries: readonly PublicTranscriptEntry[]): {
   messages: ChatThreadMessage[];
   previous: string;
 } {
   const messages: ChatThreadMessage[] = [];
-  type Reply = Pick<AssistantThreadMessage, "id" | "end" | "repliesToCard"> & {
+  type Reply = Pick<AssistantThreadMessage, "id" | "end"> & {
     turnId: string;
     entries: PublicTranscriptEntry[];
   };
   let reply: Reply | null = null;
-  // The last message that asked and its call, until another one follows it.
-  let asking: { message: AssistantThreadMessage; callId: string } | undefined;
+  // The last message that asked, until another one follows it.
+  let asking: { runId: string; callId: string; questions: AskedQuestion[] } | undefined;
   let previous = "start";
-  let onCard = false;
   const closeReply = () => {
     if (!reply) return;
     const asked = askedCall(reply.entries);
@@ -282,7 +279,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
     // Without an end, a run that is no message, which the conversation goes on from.
     const ended = reply.end?.finishReason ?? "stop";
     const asks = ended === "stop" || ended === "deadline";
-    const message: AssistantThreadMessage = {
+    messages.push({
       ...reply,
       role: "assistant",
       live: [],
@@ -291,97 +288,73 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
         question: { runId: reply.turnId, phase: asks ? "open" : "closed" },
       }),
       ...(agentQuestions.length > 0 && { agentQuestions }),
-    };
-    messages.push(message);
+    });
     // A notice posted since leaves the question open.
-    if (!reply.end?.runNotice) asking = asked && { message, callId: asked.callId };
+    if (!reply.end?.runNotice) asking = asked && { runId: reply.turnId, ...asked };
     reply = null;
   };
-  const settle = (state: Partial<QuestionState>) => {
-    if (!asking) return;
-    const { message } = asking;
-    messages[messages.indexOf(message)] = {
-      ...message,
-      question: { ...message.question!, ...state },
-    };
-    asking = undefined;
-  };
-  /** Whether what the message `turnId` replies to an agent is drawn on that agent's card. */
-  const settleAgent = (parts: readonly UserPart[], turnId: string): boolean => {
-    const [given] = parts;
-    if (given?.type !== "agent_answer") return false;
-    for (const [at, message] of messages.entries()) {
-      if (message.role !== "assistant") continue;
-      if (!questionIn(message, given.runId)) continue;
-      const answered = { phase: "answered", outcome: given.reply, answeredBy: turnId } as const;
-      messages[at] = withQuestion(message, given.runId, answered);
-      return true;
-    }
-    return false;
+  const say = (entry: PublicTranscriptEntry, parts: readonly UserPart[]) => {
+    const given = answerIn(parts);
+    if (given) setOpen(messages, given.runId, { phase: "answered" });
+    messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts });
+    previous = entry.id;
   };
   for (const entry of entries) {
     if (reply && reply.turnId !== entry.turn_id) closeReply();
-    const follows = asking && entry.turn_id !== asking.message.turnId;
-    const answer = asking && follows && answerIn(entry, asking.callId);
-    if (answer) {
-      const onCard = !("in_message" in answer);
-      settle({
-        phase: "answered",
-        outcome: answer,
-        ...(onCard ? { answeredBy: entry.turn_id } : {}),
-      });
-      continue;
+    if (asking && entry.turn_id !== asking.runId && !isNotice(entry)) {
+      const { runId, callId, questions } = asking;
+      const outcome = outcomeIn(entry, callId);
+      // Anything else than an answer followed it: nobody can answer it any more.
+      setOpen(messages, runId, { phase: outcome ? "answered" : "closed" });
+      asking = undefined;
+      // Answered by a plain message: its own entry follows.
+      if (outcome && "in_message" in outcome) continue;
+      if (outcome) {
+        const parts = partsOfAnswer.get(entry) ?? [
+          { type: "agent_answer", runId, agent: "", questions, reply: outcome },
+        ];
+        partsOfAnswer.set(entry, parts);
+        say(entry, parts);
+        continue;
+      }
     }
-    // Anything else than an answer followed it: nobody can answer it any more.
-    if (follows && !isNotice(entry)) settle({ phase: "closed" });
     if (entry.kind === "message" && entry.role === "user") {
       closeReply();
-      onCard = settleAgent(entry.parts, entry.turn_id);
-      if (onCard) continue;
-      messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts: entry.parts });
+      say(entry, entry.parts);
     } else {
-      reply ??= {
-        id: `reply:${previous}`,
-        turnId: entry.turn_id,
-        entries: [],
-        end: null,
-        ...(onCard && { repliesToCard: true }),
-      };
-      onCard = false;
+      reply ??= { id: `reply:${previous}`, turnId: entry.turn_id, entries: [], end: null };
       reply.entries.push(entry);
       if (isTurnEnd(entry)) {
         reply.end = parseTurnEnd(entry.data);
         closeReply();
       }
+      previous = entry.id;
     }
-    previous = entry.id;
   }
   closeReply();
   return { messages, previous };
 }
 
-/** What a card becomes of an answer refused with one of these: it takes none any more. */
-const REFUSED_PHASE: Partial<Record<string, QuestionState["phase"]>> = {
+/** What a question became, for its answer to be refused so: it takes none any more. */
+const SETTLED: Partial<Record<string, "closed" | "elsewhere">> = {
   chat_question_closed: "closed",
   run_not_awaiting_answer: "closed",
-  run_already_answered: "answered",
+  run_already_answered: "elsewhere",
 };
+export const settledBy = (refusal: unknown) => SETTLED[refusalCode(refusal) ?? ""];
 
-/** `messages` with the state `turn`, an answer or a new version the server refused, gives one of them. */
+/** `messages` with `turn`, an answer or a new version the server refused, where it was sent from. */
 function withRefused(messages: ChatThreadMessage[], turn: PendingTurn): void {
-  const { answer, replaces } = turn;
-  const at = messages.findIndex((message) =>
-    answer
-      ? message.role === "assistant" && questionIn(message, answer.runId) !== undefined
-      : message.role === "user" && message.turnId === replaces,
-  );
-  const message = messages[at];
-  if (message?.role === "user") messages[at] = { ...message, refused: turn };
-  if (message?.role !== "assistant" || !answer) return;
-  // Answered in another tab meanwhile: what was refused here is no answer to that.
-  if (questionIn(message, answer.runId)?.answeredBy !== replaces) return;
-  const phase = REFUSED_PHASE[refusalCode(turn.refusal) ?? ""];
-  messages[at] = withQuestion(message, answer.runId, phase ? { phase } : { refused: turn });
+  const { replaces, parts, refusal } = turn;
+  if (replaces) {
+    const at = messages.findIndex((said) => said.role === "user" && said.turnId === replaces);
+    const said = messages[at];
+    if (said?.role === "user") messages[at] = { ...said, refused: turn };
+    return;
+  }
+  const given = answerIn(parts);
+  const phase = settledBy(refusal);
+  if (given) setOpen(messages, given.runId, phase ? { phase } : { refused: turn });
 }
 
 function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
@@ -395,29 +368,18 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
 
   for (const turn of pending) {
     const refused = turn.refusal !== undefined;
-    if (refused && (turn.answer || turn.replaces)) {
+    if (refused && (answerIn(turn.parts) || turn.replaces)) {
       withRefused(messages, turn);
       continue;
     }
     // The path already moved: the transcript brings what this one sent.
     if (turn.replaces && cut === -1) continue;
-    const { answer } = turn;
-    /** What is sent answers: a card's question, or a plain message the one the assistant waits on. */
-    const answeredIn = (message: AssistantThreadMessage) => {
-      const asked = answer ? questionIn(message, answer.runId) : message.question;
-      return asked?.phase === "open" ? asked.runId : undefined;
-    };
-    for (const [at, message] of refused ? [] : messages.entries()) {
-      if (message.role !== "assistant") continue;
-      const runId = answeredIn(message);
-      if (runId === undefined) continue;
-      const state = answer
-        ? ({ phase: "sending", outcome: answer.outcome } as const)
-        : ({ phase: "answered", outcome: { in_message: true } } as const);
-      messages[at] = withQuestion(message, runId, state);
-      break;
-    }
-    if (turn.answer) continue;
+    // What is sent answers: a card's question, or a plain message the one the assistant waits on.
+    const given = answerIn(turn.parts);
+    const answers = given?.runId ?? (refused ? undefined : openQuestion(messages)?.turnId);
+    const open = answers && setOpen(messages, answers, { phase: "answered" });
+    // The transcript brought the answer first: this one, or that of another tab.
+    if (given && !open) continue;
     messages.push({ id: turn.localId, role: "user", turnId: null, parts: turn.parts });
     if (refused) {
       messages.push({
@@ -435,13 +397,11 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
 
   const last = messages[messages.length - 1];
   const lastEntry = entries[entries.length - 1];
-  // Not a run the conversation goes on from, which has no end either: its answer follows it.
   const open =
     last?.role === "assistant" &&
     last.end === null &&
     !last.refused &&
-    last.turnId === lastEntry?.turn_id &&
-    last.question?.phase !== "sending";
+    last.turnId === lastEntry?.turn_id;
   if (input.running || input.live.length > 0) {
     if (open) {
       messages[messages.length - 1] = {
@@ -512,18 +472,17 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
 
 /**
  * Whether the reply behind `message` answers no user message above it: ended runs started it
- * (`chat-messages/wake.ts` of the API), or an answer given on a question's card.
+ * (`chat-messages/wake.ts` of the API).
  */
 export function startedUnwritten(message: unknown): boolean {
   const source = chatSourceOf(message);
-  if (source?.role !== "assistant") return false;
   return (
-    source.repliesToCard === true ||
+    source?.role === "assistant" &&
     source.entries.some(
       (entry) =>
         entry.kind === "step" &&
-        (opensOnAnswer(entry) ||
-          (entry.type === "reprompt" && asRecordOrNull(entry.data)?.reason === RUNS_ENDED_REASON)),
+        entry.type === "reprompt" &&
+        asRecordOrNull(entry.data)?.reason === RUNS_ENDED_REASON,
     )
   );
 }
@@ -648,7 +607,7 @@ function userMessage(message: UserThreadMessage): ThreadMessageLike {
       // The resume a connect card sent is read off the source message (`resume-metadata.ts`).
       case "integration_resumed":
         break;
-      // Drawn on the agent's card; in the message itself when the thread shows no such card.
+      // What copy reads: the bubble draws the answer under its questions (`thread.tsx`).
       case "agent_answer":
         if (!("skipped" in part.reply)) content.push({ type: "text", text: agentAnswerText(part) });
         break;

@@ -127,7 +127,7 @@ export async function stubConversation(
     const opening = sent.message
       ? [userEntryOf(sent.message)]
       : sent.answer
-        ? answerEntries(sent.answer, turnOf(sent.answer.runId))
+        ? answerEntries(sent.answer, held)
         : replaced!.entries.filter((entry) => entry.role === "user" || entry.role === "tool");
     const entries = inTurn(turn, opening).map(numbered);
     const user_entry_id = entries.at(-1)!.id;
@@ -214,14 +214,23 @@ function userEntryOf(message: NonNullable<ChatSend["message"]>): TranscriptEntry
   };
 }
 
-/** What opens a message that answers the question `asking` ends on; an agent's when no message asked it. */
+/** The questions the agent's run `runId` ended on, off the result of the call that launched it. */
+function askedByAgent(turns: readonly Turn[], runId: string): unknown {
+  const parts = turns.flatMap(({ entries }) => entries).flatMap((entry) => entry.parts ?? []);
+  for (const { response } of parts) {
+    const text = (response as { content?: { text: string }[] } | undefined)?.content?.[0]?.text;
+    if (text?.includes(`"id":"${runId}"`)) return JSON.parse(text).question.questions;
+  }
+}
+
+/** What opens a message that answers the question of `runId`: one of `turns`, else an agent's run. */
 function answerEntries(
   { runId, ...reply }: NonNullable<ChatSend["answer"]>,
-  asking: Turn | undefined,
+  turns: readonly Turn[],
 ): TranscriptEntry[] {
+  const asking = turns.find(({ id }) => id === runId);
   if (!asking) {
-    // The card reads what was asked off the run that asked.
-    const questions = [{ question: "Question ?" }];
+    const questions = askedByAgent(turns, runId);
     const part = { type: "agent_answer", runId, agent: "facturier", questions, reply };
     return [{ id: "0", turn_id: "", kind: "message", role: "user", parts: [part] }];
   }

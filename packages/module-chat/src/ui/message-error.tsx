@@ -71,7 +71,7 @@ function ErrorAlert({ state, onRetry }: { state: TurnErrorState; onRetry?: () =>
   );
 }
 
-/** What the server refused, said where it was sent from: an answer on its card, a new version. */
+/** What the server refused, said where it was sent from: a first answer on its card, a new version. */
 export function RefusalAlert({ refusal, onRetry }: { refusal: unknown; onRetry?: () => void }) {
   const { t, can, orgHref, modelId } = useChatHost();
   const membersProvide = useMembersProvide(modelId);

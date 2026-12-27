@@ -622,7 +622,7 @@ describe("the row of a run that asked", () => {
       return null;
     };
     const Reply = () => {
-      facts = useRunFacts([{ runId: RUN, launchFailed: false }]);
+      facts = useRunFacts([{ runId: RUN }]);
       return null;
     };
     mounted = new QueryClient({ defaultOptions: { queries: { retry: false } } });

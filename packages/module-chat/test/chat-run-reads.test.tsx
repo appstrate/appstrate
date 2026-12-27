@@ -13,6 +13,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { setActivityAutoOpenEnabled } from "@appstrate/ui/transcript/activity-auto-open";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { ChatReply } from "../src/ui/chat-reply.tsx";
 import {
@@ -88,11 +89,13 @@ function mountAt(entries: readonly PublicTranscriptEntry[], request: ChatRequest
       <QueryClientProvider client={client}>
         <ChatHostProvider value={host}>
           <ChatTransportProvider value={transport}>
-            <ThreadRuntime messages={threadOf(drawn, { running })} isRunning={running}>
-              <ThreadPrimitive.Messages
-                components={{ UserMessage: () => null, AssistantMessage: ChatReply }}
-              />
-            </ThreadRuntime>
+            <TranscriptTextContext value={{ t: host.t, locale: "en" }}>
+              <ThreadRuntime messages={threadOf(drawn, { running })} isRunning={running}>
+                <ThreadPrimitive.Messages
+                  components={{ UserMessage: () => null, AssistantMessage: ChatReply }}
+                />
+              </ThreadRuntime>
+            </TranscriptTextContext>
           </ChatTransportProvider>
         </ChatHostProvider>
       </QueryClientProvider>,

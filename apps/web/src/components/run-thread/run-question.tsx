@@ -70,7 +70,7 @@ export function RunQuestion({
         <AnswerForm run={run} questions={questions} />
       ) : (
         <>
-          {questions.length > 0 && <QuestionAnswers questions={questions} outcome={undefined} />}
+          {questions.length > 0 && <QuestionAnswers questions={questions} />}
           {run && pending && <Awaited run={run} pending={pending} />}
           {/* By a run its reader is not told of, nothing else on the page would say it. */}
           {run?.answered && !run.answered_by_run_id && (
