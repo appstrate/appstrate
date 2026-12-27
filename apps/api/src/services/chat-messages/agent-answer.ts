@@ -3,8 +3,9 @@
 /**
  * The reply of the person to a question of an agent their conversation launched, given on its card. It
  * is what their message holds, which goes on from the conversation like any other: its model passes the
- * reply on with `continue_run`. What the person gave reaches the agent as they gave it: the launch that
- * answers the run reads it here ({@link repliedInMessage}), not from what the model wrote.
+ * reply on with `continue_run`. What the person gave reaches the agent as they gave it, whichever
+ * message of the conversation passes it on, and whatever its model writes in its place: the launch that
+ * answers the run reads it here ({@link personsReply}).
  *
  * A message is judged on one path of the conversation (`path.ts`); the question is answered once
  * whatever the path: a reply that no run was given yet may be sent again, or changed.
@@ -59,9 +60,9 @@ export const agentAnswerIn = (entry: TranscriptEntryBody): AgentAnswerPart | und
     ? entry.parts.find((part) => part.type === "agent_answer")
     : undefined;
 
-/** The reply to the run `askedRunId` that the message `messageRunId` itself holds, if it is one. */
-export const repliedInMessage = (orgId: string, messageRunId: string, askedRunId: string) =>
-  repliedOn(sql`(SELECT ${messageRunId}::text)`, orgId, askedRunId);
+/** The reply to the run `askedRunId` that the message `messageRunId`, or one before it, holds. */
+export const personsReply = (orgId: string, messageRunId: string, askedRunId: string) =>
+  repliedOn(pathTo(orgId, messageRunId), orgId, askedRunId);
 
 /** What a run of the conversation asked, as its message's tools need it to answer. */
 export interface AskedOfConversation {

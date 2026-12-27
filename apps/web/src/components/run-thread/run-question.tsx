@@ -78,7 +78,7 @@ export function RunQuestion({
         onDrafts={setDrafts}
         disabled={pending !== "answer"}
         pending={answer.isPending}
-        onReply={(reply) => answer.launch(reply, row.spaceId)}
+        onReply={answer.reply}
         note={
           <div className="text-muted-foreground flex flex-col gap-1">
             <p className="text-xs">{t("chat:question.agentNote")}</p>

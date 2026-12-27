@@ -365,10 +365,23 @@ export const inForce = (value: object, description: string) =>
 
 /** A run another run's row names (`RelatedRun`): `origin_run` and `previous_run`. */
 const RELATED_RUN_SHAPE = {
-  required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
+  required: [
+    "id",
+    "runNumber",
+    "status",
+    "spaceId",
+    "packageId",
+    "agent_name",
+    "package_ephemeral",
+  ],
   properties: {
     id: { type: "string" },
     runNumber: { type: ["integer", "null"] },
+    status: {
+      type: "string",
+      enum: [...runStatusValues],
+      description: "As it is now, not as it was at launch.",
+    },
     spaceId: { type: "string" },
     packageId: {
       type: ["string", "null"],

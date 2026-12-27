@@ -107,7 +107,7 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
-import { awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
+import { assertSameAnswer, awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   continuedRunId,
   continuedTurn,
@@ -952,7 +952,12 @@ async function assertTurnsStored(
 async function holdContinuation(
   tx: DbTx,
   scope: SpaceScope,
-  { actor, launchOrigin }: Pick<CreateRunParams, "actor" | "launchOrigin">,
+  {
+    actor,
+    launchOrigin,
+    openingEntries: entries = [],
+    input,
+  }: Pick<CreateRunParams, "actor" | "launchOrigin" | "openingEntries" | "input">,
   continuation: RunContinuation,
   chatSessionId: string | null,
 ): Promise<void> {
@@ -969,6 +974,7 @@ async function holdContinuation(
   }
   const from = launchOrigin?.runId ?? null;
   await settleAskingRun(tx, scope, runId, { actor, runId: from, again, resends });
+  if (resends) await assertSameAnswer(tx, scope, runId, { entries, input });
 }
 
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */

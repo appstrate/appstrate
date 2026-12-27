@@ -226,9 +226,12 @@ test("the Trace is the page's run alone, and its search draws the matching lines
   await more(page, "Afficher le run précédent").click();
   await expect(part(page, "premier")).toBeVisible();
   await page.getByRole("tab", { name: "Trace" }).click();
+  const search = page.getByPlaceholder("Rechercher dans la Trace…");
+  await expect(search).toBeVisible();
+  // The Journal leaves a frame after the Trace is there.
+  await expect(thread(page)).toHaveCount(1);
   await expect(thread(page)).toContainText("Plus formel");
   await expect(thread(page)).not.toContainText("Résume la réunion");
-  const search = page.getByPlaceholder("Rechercher dans la Trace…");
   await search.fill("Paragraphe 24");
   await expect(thread(page)).toContainText("Version formelle.");
   await expect(thread(page)).not.toContainText("Plus formel");

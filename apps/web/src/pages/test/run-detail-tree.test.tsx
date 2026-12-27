@@ -28,6 +28,7 @@ const SPACES = [testSpace("spc_a", ["runs:read", "agents:read"])];
 const named = (id: string): RelatedRun => ({
   id,
   runNumber: 4,
+  status: "success",
   spaceId: "spc_a",
   packageId: "@acme/reporter",
   agent_name: id,

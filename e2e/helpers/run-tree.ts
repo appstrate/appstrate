@@ -105,7 +105,13 @@ export async function stubRunTree(
     ({
       origin_run_id: origin.id,
       root_run_id: "veille",
-      origin_run: { ...origin, spaceId, packageId: `@acme/${origin.id}`, package_ephemeral: false },
+      origin_run: {
+        ...origin,
+        status: "success",
+        spaceId,
+        packageId: `@acme/${origin.id}`,
+        package_ephemeral: false,
+      },
     }) satisfies Partial<RunRow>;
   const veille = { id: "veille", runNumber: 42, agent_name: "Veille concurrentielle" };
   const rapport = { id: "rapport", runNumber: 16, agent_name: "Rapport comparatif" };

@@ -11,6 +11,8 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import type { QuestionReply } from "@appstrate/core/question";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
+import { asRecord } from "@appstrate/core/safe-json";
+import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
@@ -30,14 +32,14 @@ import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
-import { answeringLaunch, type AskedRun } from "./asked-run.ts";
+import { askedVersion, continuedManifest, optionsInForce, type AskedRun } from "./asked-run.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
-import type { AnswerDoor } from "./run-answer.ts";
+import { assertAwaits, type AnswerDoor } from "./run-answer.ts";
 import {
   previousContextUnavailable,
   resolveRunContinuation,
@@ -51,7 +53,7 @@ import {
   type LaunchOptions,
   type RunDefinition,
 } from "./run-launch.ts";
-import { loopHoldings, type ParentScope } from "./run-tree.ts";
+import type { ParentScope } from "./run-tree.ts";
 import { apartScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
 
@@ -116,7 +118,7 @@ interface AgentRunLaunch {
    * those calls; a message answers it too.
    */
   application?: { tools: readonly ClientTool[]; results: readonly ClientToolResult[] };
-  /** The reply it gives the run it continues, whose options `body` then restates. */
+  /** The reply it gives the run it continues. */
   answer?: QuestionReply;
 }
 
@@ -127,7 +129,7 @@ export const continuesAs = (c: Context<AppEnv>) => ({
 });
 
 /** The conversation the request's launch joins, of `saved` or, without it, of an inline run. */
-export async function requestedContinuation(
+async function requestedContinuation(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
   how: { saved?: SavedAgentLaunch } & Pick<AnswerDoor, "again" | "resends"> = {},
@@ -153,9 +155,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
       "previous_response_id",
     );
   }
-  if (!answer) await assertExplicitModelExists(c.get("orgId"), body.modelId);
-  const options = launchOptions(body);
-  const { dependencyOverrides } = options;
+  await assertExplicitModelExists(c.get("orgId"), body.modelId);
 
   // Omitted ⇒ the latest PUBLISHED version. The working copy is
   // opt-in via `version=draft`, and only for a caller who can WRITE the
@@ -181,15 +181,20 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   const opening = application
     ? await openingResults(getSpaceScope(c), continuation, application.results)
     : { entries: [] };
+  const manifest = effectiveAgent.manifest as unknown as Record<string, unknown>;
+  const options = await optionsInForce(
+    getSpaceScope(c),
+    continuation,
+    manifest,
+    launchOptions(body),
+    replayed?.runId,
+  );
+  const { dependencyOverrides } = options;
   // A dependency opted into its working copy is the same act as
   // `version=draft` on the agent, one package down: the authority that
   // decides is the OVERRIDDEN package's, so ask it per entry — after the
   // effective manifest has said the key names a dependency at all.
-  await assertDependencyDraftOverridesAllowed(
-    c,
-    dependencyOverrides,
-    effectiveAgent.manifest as unknown as Record<string, unknown>,
-  );
+  await assertDependencyDraftOverridesAllowed(c, dependencyOverrides, manifest);
 
   const definition = await savedAgentDefinition({
     agent: effectiveAgent,
@@ -226,32 +231,54 @@ export async function launchInlineRun(
   body: InlineRunBody,
   answer?: QuestionReply,
 ) {
-  if (!answer) await assertExplicitModelExists(c.get("orgId"), body.modelId);
-  const { modelIdOverride, generationConfigOverride } = launchOptions(body);
-  const continuation = await requestedContinuation(c, body.previous_response_id);
-  const scope = inlineScope(c, body);
+  await assertExplicitModelExists(c.get("orgId"), body.modelId);
+  const { continuation, parentScope, modelIds, generationConfigOverride, preflight } =
+    await inlineAsked(c, body);
   const definition = await inlineDefinition(
     {
-      body: scope.body,
-      ...getSpaceScope(c),
-      actor: getActor(c),
+      ...preflight,
       connectOffers: connectOfferPolicyFromRequest(c),
       launchSpaces: launchSpacesLookup(c, ["agents:write", "agents:run"]),
-      authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
     },
-    { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
+    { modelIds, generationConfigOverride },
   );
   return launchForRequest(
     c,
     requestLaunchedFrom(c),
     definition,
     { input: body.input, continuation, answer },
-    scope.parentScope,
+    parentScope,
   );
 }
 
+/** What an inline `body` of the request asks for, judged alike for a launch and for its dry run. */
+export async function inlineAsked(c: Context<AppEnv>, body: InlineRunBody) {
+  const scope = getSpaceScope(c);
+  const continuation = await requestedContinuation(c, body.previous_response_id);
+  const stated = launchOptions(body);
+  const manifest = asRecord(body.manifest);
+  const options = await optionsInForce(scope, continuation, manifest, stated);
+  const { modelIdOverride, generationConfigOverride, dependencyOverrides } = options;
+  await assertDependencyDraftOverridesAllowed(c, dependencyOverrides, manifest);
+  const held = inlineScope(c, { ...body, connection_overrides: options.connectionOverrides });
+  return {
+    continuation,
+    parentScope: held.parentScope,
+    modelIds: modelIdOverride ? [modelIdOverride] : [],
+    generationConfigOverride,
+    preflight: {
+      ...scope,
+      body: held.body,
+      dependencyOverrides,
+      actor: getActor(c),
+      authorizeDependencies: (declared: Record<string, unknown>) =>
+        assertLaunchDependenciesAccessible(c, declared),
+    },
+  };
+}
+
 /** What an inline run is asked as: its body as written, or held to the loop that launches it. */
-export function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
+function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
   const launcherId = loopRunId(c);
   if (launcherId === undefined) return { parentScope: null, body };
   const { parentScope, manifest, connectionOverrides } = apartScope(
@@ -263,8 +290,9 @@ export function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
 }
 
 /**
- * Launch the run that answers `asked` with `reply`, for the request's caller: what that run ran, as
- * it ran it. `agent` is the saved agent the route's guards loaded; none for an inline run.
+ * Launch the run that answers `asked` with `reply`, for the request's caller: what that run ran, at
+ * its version. `agent` is the saved agent the route's guards loaded; none for an inline run. Whoever
+ * may not answer, or comes second, is refused first: they have nothing to fix in the rest.
  */
 export async function launchAnswer(
   c: Context<AppEnv>,
@@ -275,19 +303,15 @@ export async function launchAnswer(
     connectionOverrides,
   }: { reply: QuestionReply; connectionOverrides?: ConnectionOverrides },
 ) {
-  const launcherId = loopRunId(c);
-  const { version, manifest, options } = await answeringLaunch(
-    getSpaceScope(c),
-    continuesAs(c),
-    asked,
-    agent,
-    connectionOverrides,
-    launcherId === undefined ? undefined : () => loopHoldings(launcherId),
-  );
-  const body = { ...options, previous_response_id: asked.id };
+  await assertAwaits(db, c.get("orgId"), asked, continuesAs(c));
+  const body = { connection_overrides: connectionOverrides, previous_response_id: asked.id };
   return agent
-    ? launchAgentRun(c, { agent, version, body, answer: reply })
-    : launchInlineRun(c, { ...body, manifest, prompt: asked.prompt }, reply);
+    ? launchAgentRun(c, { agent, version: askedVersion(asked), body, answer: reply })
+    : launchInlineRun(
+        c,
+        { ...body, manifest: continuedManifest(asked.manifest), prompt: asked.prompt },
+        reply,
+      );
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */

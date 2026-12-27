@@ -263,6 +263,28 @@ describe("a question of an agent the assistant launched", () => {
       expect(readByAgent(agent)).toEndWith("2. Quel format ?\nWritten: PDF");
     });
 
+    for (const [door, call] of [
+      ["continue_run", () => goOn({ answer: { answers: [{ choices: ["Par trimestre"] }] } })],
+      ["a message of its own", () => goOn({ message: "Par trimestre" })],
+      ...otherDoors,
+    ] as [string, (runId: string) => Call][]) {
+      it(`reaches it unchanged when a later message passes it on by ${door}`, async () => {
+        const { run } = await asked([PERIOD], "Bien.");
+        await chat.open(id, { answer: replyTo(run.id) });
+        expect(await launched()).toHaveLength(1);
+        const { assistant, agent } = converse([PERIOD], call(run.id));
+        await chat.say(id, "alors ?");
+        const [, answering] = await launched();
+        await runEnded(answering!.id);
+        expect(readByAgent(agent)).toEndWith("Chosen: Par mois\nWritten: depuis janvier");
+        if (door.startsWith("the API")) return;
+        // What the model wrote in its place was not sent: it is told, and goes on.
+        const told = textOf(assistant.at(-1)!.messages.at(-1));
+        expect(told).toContain('"reply_sent"');
+        expect(told).toContain("depuis janvier");
+      });
+    }
+
     it("is refused when it does not fit, and the question stays open", async () => {
       const { run } = await asked([PERIOD], goOn());
       const refused = [
@@ -628,7 +650,9 @@ describe("a question of an agent the assistant launched", () => {
       const turn = await chat.open(id, { message });
       const told = textOf(assistant[1]!.messages.at(-1));
       expect(told).toContain("an answer to a question holds no file");
-      expect(told).toContain("Tell them only what `files_not_sent` or `warnings` says.");
+      expect(told).toContain(
+        "Tell them only what `files_not_sent`, `reply_sent` or `warnings` says.",
+      );
       expect(toolResult(await entriesOf(turn.id)).response).toMatchObject({ shownToUser: true });
       const [, next] = await launched();
       expect(next).toMatchObject({ previousRunId: run.id, status: "input_required" });

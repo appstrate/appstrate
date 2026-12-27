@@ -546,6 +546,7 @@ describe("run tree reads", () => {
     const described = (id: string, own: Record<string, unknown> = {}) => ({
       id,
       runNumber: null,
+      status: "success",
       spaceId: owner.defaultSpaceId,
       packageId: agentId,
       agent_name: null,
@@ -609,8 +610,12 @@ describe("run tree reads", () => {
       const hidden = await seedIn(elsewhere.id, launcher.user.id, { runNumber: 7 });
       const foreign = await seedIn(owner.defaultSpaceId, owner.user.id, { runNumber: 9 });
       const [oneSpace, everySpace] = bothLists("") as [string, string];
-      const hiddenRow = described(hidden, { spaceId: elsewhere.id, runNumber: 7 });
-      const foreignRow = described(foreign, { runNumber: 9 });
+      const hiddenRow = described(hidden, {
+        status: "pending",
+        spaceId: elsewhere.id,
+        runNumber: 7,
+      });
+      const foreignRow = described(foreign, { status: "pending", runNumber: 9 });
       for (const [originRunId, reads] of [
         [
           hidden,
@@ -663,12 +668,13 @@ describe("run tree reads", () => {
     it("names the run a run continues, on every read, beside the one that launched it", async () => {
       await db
         .update(runs)
-        .set({ runNumber: 41, agentName: "Root agent" })
+        .set({ runNumber: 41, agentName: "Root agent", status: "input_required" })
         .where(eq(runs.id, ids.root));
       await continuing(ids.root, { originRunId: ids.middle });
       const previous = {
         id: ids.root,
         runNumber: 41,
+        status: "input_required",
         spaceId: owner.defaultSpaceId,
         packageId: agentId,
         agent_name: "Root agent",

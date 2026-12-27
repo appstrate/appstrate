@@ -15,6 +15,7 @@ import {
   type QuestionOutcome,
 } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { DbOrTx } from "../lib/db-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 
 export interface Opening {
@@ -74,8 +75,9 @@ export const storedOpening = sql<Opening>`(
 export async function openingAnswer(
   { orgId }: OrgScope,
   runId: string,
+  executor: DbOrTx = db,
 ): Promise<QuestionOutcome | undefined> {
-  const [run] = await db
+  const [run] = await executor
     .select({ opening: storedOpening })
     .from(runs)
     .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));

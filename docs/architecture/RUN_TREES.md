@@ -400,8 +400,8 @@ holds what it declares.
   tools, `api_call` limit and connections, written before the judgment. A manifest that names no
   integration holds none.
 - **One that answers a question is held the same way**, by the loop that answers. It keeps what the
-  run that asked was launched with, less the connections its launcher is not bound to now
-  (`answeringLaunch`, `services/asked-run.ts`): those are its launcher's.
+  run that asked was launched with (`optionsInForce`, `services/asked-run.ts`), a connection its
+  launcher is not bound to now included: that one refuses the launch, which names the launcher's.
 - **Two things a launcher goes without cannot be written, and refuse the launch where the run would
   have them**: a tool withheld from a launcher that holds every other, in a space that does not
   withhold it (`run_tree_tool_not_held`: the manifest lists the tools the run needs), and the
@@ -553,12 +553,18 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   chat that is the route below; for a child, `launchAnswerChild` (`services/run-tree-launch.ts`)
   launches in process the saved agent or the inline definition the child was.
 - **An answered child is judged as a new one**, by what the run that answers holds: it may be a later
-  run of its parent's exchange, and hold less. An inline child keeps its model when it still loads and
-  the connections its new parent is bound to, and takes the time its new parent has left.
+  run of its parent's exchange, and hold less. An inline child keeps its model when it still loads,
+  its new parent's otherwise, and takes the time its new parent has left.
 - **The answer** is what the run that continues it brings ("Continuing a run"), or a reply sent to
-  the run itself (`POST /api/runs/{id}/answer`, `launchAnswer`), launched under what the first one was
-  launched with (`answeringLaunch`, `services/asked-run.ts`, for the route and a child). `answered` is
-  stored nowhere: a run continues it.
+  the run itself (`POST /api/runs/{id}/answer`, `launchAnswer`). `answered` is stored nowhere: a run
+  continues it.
+- **It goes on as it was launched**, by a reply or by a message, at every door, a child's included
+  (`optionsInForce`, `services/asked-run.ts`): the model, the generation settings, the connections and
+  the dependency overrides of the run that asked hold wherever the launch states none. A connection
+  that is gone is never replaced by another the person has: the launch is refused as any that names it
+  (`override_connection_unavailable`), the question stays open, and the answer comes again with the
+  connection to use. A model that is gone falls back to the agent's. A run that asked nothing is
+  continued under what the new launch states alone.
 - **Who answers** is one rule, narrower than who may continue a run. It is written once, in SQL
   (`askingColumns.awaits`, `services/run-answer.ts`), and read by the doors (`mayAnswer`), the run
   itself (`question.awaiting`), its notice and `awaiting_answer=me`. In this order: a message of the
@@ -571,8 +577,9 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
 - **Once**, whatever the version of the conversation. The run that asked is locked and judged again in
   the transaction that settles it (`settleAskingRun`): a launch, a message of the chat, or a cancel
   (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
-  answered continues it again, and so does an application whose answer started a run that did not
-  succeed, while nothing continues that one (`AnswerDoor.resends`).
+  answered continues it again, and so does an application that sends the same answer again
+  (`assertSameAnswer`), when its answer started a run that did not succeed and that nothing continues
+  (`AnswerDoor.resends`). Another answer is refused: a failure does not take the first one back.
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
   it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
   good: once the message that answered is taken back, or deleted with its conversation, the run waits

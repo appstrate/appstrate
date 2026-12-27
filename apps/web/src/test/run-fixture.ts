@@ -58,6 +58,7 @@ export function continuing(previous: Partial<RelatedRun> = {}) {
   const previous_run: RelatedRun = {
     id: "run_0",
     runNumber: 41,
+    status: "success",
     spaceId: "spc_a",
     packageId: "@acme/reporter",
     agent_name: null,

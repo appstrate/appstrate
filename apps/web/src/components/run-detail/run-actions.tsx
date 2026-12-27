@@ -10,7 +10,7 @@ import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
-import { replayLaunch } from "../../lib/run-launch";
+import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
 import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";
 import { RunLaunchRecovery } from "../run-launch-recovery";
@@ -45,6 +45,7 @@ export function RunActions({
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
   const isRunning = !isTerminalRunStatus(run.status);
+  const reviewsInput = canReadAgent && !gaveAnswer(run);
 
   // Only the caller that executes the run's external tools can send them, or their results, again.
   const clientToolsRefusal = run.client_tools === null ? null : "run.rerunClientTools";
@@ -79,14 +80,14 @@ export function RunActions({
         rerunPending={launcher.isPending}
         cancelPending={cancelRun.isPending}
         onRerun={() => {
-          if (canReadAgent) setRerunRequested(true);
-          // The API conceals resolved input from runners: replay that
-          // snapshot server-side, keeping its parameters.
+          if (reviewsInput) setRerunRequested(true);
+          // The API conceals resolved input from runners, and an answer is given again as it was:
+          // replay that snapshot server-side, keeping its parameters.
           else launcher.launch(replayLaunch(run, agent?.home_writable, null), spaceId);
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />
-      {agent && canReadAgent && (
+      {agent && reviewsInput && (
         <RunModal
           open={rerunRequested && canRerun && !rerunRefusal}
           onClose={() => setRerunRequested(false)}
