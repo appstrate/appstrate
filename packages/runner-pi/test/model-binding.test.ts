@@ -6,12 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPiCodingAgentSdk } from "../src/index.ts";
 import { PLATFORM_MODEL_COMPAT } from "../src/model-compat.ts";
+import type { SubscriptionModelRequests } from "../src/model-requests.ts";
 import { getPiModel, piModelDialect } from "../src/pi-model.ts";
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
-  piChatModelRuntimeOptions,
-  type SubscriptionChatModel,
+  piModelRuntimeOptions,
 } from "../src/model-binding.ts";
 
 const ORIGIN = "http://127.0.0.1:3400";
@@ -23,8 +23,8 @@ function orgModel(overrides: Partial<OrgModel> = {}): OrgModel {
     id: "preset_chat",
     modelId: "upstream-model-must-stay-behind-proxy",
     apiShape: "openai-completions",
-    pi_provider: "openai",
-    pi_dialect: null,
+    piProvider: "openai",
+    dialect: null,
     input: ["text"],
     contextWindow: 128_000,
     maxTokens: 8_192,
@@ -34,39 +34,40 @@ function orgModel(overrides: Partial<OrgModel> = {}): OrgModel {
   };
 }
 
-/** What the platform lists of a model's Pi record: its provider key and its dialect. */
-function listed(pi_provider: string, pi_dialect: OrgModel["pi_dialect"] = null) {
-  return { pi_provider, pi_dialect };
-}
-
 function dialectOf(piProvider: string, id: string, api: string) {
   return piModelDialect(getPiModel(piProvider, id, api)!);
 }
 
-/** The proxy binding of `model`, under the Pi key the platform listed for it. */
+/** The proxy binding of `model`, under the Pi key the platform resolved for it. */
 function proxyBinding(model: OrgModel, piProvider: string | null) {
   return createPiProxyModelBinding({
-    model: { ...model, pi_provider: piProvider },
+    model: { ...model, piProvider },
     origin: ORIGIN,
     dispatch: fetch,
   });
 }
 
-function oauthModel(overrides: Partial<SubscriptionChatModel> = {}): SubscriptionChatModel {
-  return {
-    modelId: "claude-sonnet-4-5",
-    apiShape: "anthropic-messages",
-    baseUrl: "https://api.anthropic.com",
-    input: ["text", "image"],
-    contextWindow: 200_000,
-    maxTokens: 16_384,
-    reasoning: true,
-    cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
-    ...overrides,
-  };
+/** The binding of an Anthropic subscription's model, `overrides` apart. */
+function oauthBinding(overrides: Partial<Parameters<typeof createPiOAuthModelBinding>[0]> = {}) {
+  return createPiOAuthModelBinding(
+    {
+      modelId: "claude-sonnet-4-5",
+      apiShape: "anthropic-messages",
+      piProvider: "anthropic",
+      dialect: null,
+      baseUrl: "https://api.anthropic.com",
+      input: ["text", "image"],
+      contextWindow: 200_000,
+      maxTokens: 16_384,
+      reasoning: true,
+      cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      ...overrides,
+    },
+    {} as SubscriptionModelRequests,
+  );
 }
 
-describe("Pi chat model binding", () => {
+describe("Pi model binding", () => {
   it("never reads the host's Pi CLI credential store", async () => {
     // A stored credential outranks the key the message registers: a Pi CLI login
     // in Pi's default store would answer for the org's own credential.
@@ -79,7 +80,7 @@ describe("Pi chat model binding", () => {
       );
       process.env.PI_CODING_AGENT_DIR = hostAgentDir;
       const { ModelRuntime } = await loadPiCodingAgentSdk();
-      const runtime = await ModelRuntime.create(piChatModelRuntimeOptions());
+      const runtime = await ModelRuntime.create(piModelRuntimeOptions());
       runtime.registerProvider("anthropic", { apiKey: "org-key" });
 
       expect((await runtime.getAuth("anthropic"))?.auth).toEqual({ apiKey: "org-key" });
@@ -91,13 +92,11 @@ describe("Pi chat model binding", () => {
   });
 
   it("gives every message its own credential store", () => {
-    expect(piChatModelRuntimeOptions().credentials).not.toBe(
-      piChatModelRuntimeOptions().credentials,
-    );
+    expect(piModelRuntimeOptions().credentials).not.toBe(piModelRuntimeOptions().credentials);
   });
 
   it("skips the redundant full-catalog refresh for an already resolved chat model", () => {
-    expect(piChatModelRuntimeOptions()).toMatchObject({
+    expect(piModelRuntimeOptions()).toMatchObject({
       modelsPath: null,
       allowModelNetwork: false,
       refreshOnCreate: false,
@@ -113,7 +112,6 @@ describe("Pi chat model binding", () => {
   it("keeps the backing's Pi provider key on the proxied model", () => {
     const binding = proxyBinding(orgModel({ modelId: "kimi-k2.6" }), "moonshotai");
 
-    expect(binding?.provider).toBe("moonshotai");
     expect(binding?.model.provider).toBe("moonshotai");
     expect(binding?.model.baseUrl).toBe(`${ORIGIN}/api/llm-proxy/openai-completions/v1`);
   });
@@ -125,29 +123,25 @@ describe("Pi chat model binding", () => {
       "image",
     ]);
     expect(proxyBinding(orgModel(), "openai")?.model.input).toEqual(["text"]);
-    expect(
-      createPiOAuthModelBinding(oauthModel({ input: null }), listed("anthropic")).model.input,
-    ).toEqual(["text", "image"]);
-    expect(
-      createPiOAuthModelBinding(oauthModel({ input: ["text"] }), listed("anthropic")).model.input,
-    ).toEqual(["text"]);
+    expect(oauthBinding({ input: null }).model.input).toEqual(["text", "image"]);
+    expect(oauthBinding({ input: ["text"] }).model.input).toEqual(["text"]);
   });
 
   // OpenCode Go is unknown to Pi's provider-level detection: the dialect comes
   // from Pi's record for the upstream model, never the wire id.
-  it("takes the dialect the platform listed, under the preset id", () => {
-    const pi_dialect = dialectOf("opencode-go", "deepseek-v4.1-flash", "openai-completions");
-    const bind = (listed: Partial<OrgModel>) =>
-      proxyBinding(orgModel({ modelId: "deepseek-v4.1-flash", ...listed }), "opencode-go")!.model;
+  it("takes the dialect the platform resolved, under the preset id", () => {
+    const dialect = dialectOf("opencode-go", "deepseek-v4.1-flash", "openai-completions");
+    const bind = (over: Partial<OrgModel>) =>
+      proxyBinding(orgModel({ modelId: "deepseek-v4.1-flash", ...over }), "opencode-go")!.model;
 
-    expect(bind({ pi_dialect })).toMatchObject({
+    expect(bind({ dialect })).toMatchObject({
       id: "preset_chat",
       provider: "opencode-go",
       reasoning: true,
       compat: { thinkingFormat: "deepseek", requiresReasoningContentOnAssistantMessages: true },
     });
-    expect(JSON.stringify(bind({ pi_dialect }))).not.toContain("deepseek-v4.1-flash");
-    // The chat reads no registry: a recorded id listed without a dialect gets none.
+    expect(JSON.stringify(bind({ dialect }))).not.toContain("deepseek-v4.1-flash");
+    // A binding reads no registry: a recorded id given without a dialect gets none.
     expect(bind({}).compat).toEqual({ ...PLATFORM_MODEL_COMPAT });
   });
 
@@ -160,7 +154,7 @@ describe("Pi chat model binding", () => {
       }),
       null,
     );
-    expect(binding?.provider).toBe("anthropic");
+    expect(binding?.model.provider).toBe("anthropic");
     expect(binding?.model.compat).toEqual({ ...PLATFORM_MODEL_COMPAT });
   });
 
@@ -176,7 +170,6 @@ describe("Pi chat model binding", () => {
       const binding = proxyBinding(orgModel({ apiShape }), provider);
       expect(binding).toMatchObject({
         authMode: "proxy",
-        provider,
         runtimeApiKey: "proxy",
         metering: { kind: "proxy" },
         model: { id: "preset_chat", api: apiShape, provider, baseUrl },
@@ -187,29 +180,25 @@ describe("Pi chat model binding", () => {
   });
 
   it("adapts Anthropic and Codex subscriptions to the same binding contract", () => {
-    const anthropic = createPiOAuthModelBinding(oauthModel(), listed("anthropic"));
-    const codex = createPiOAuthModelBinding(
-      oauthModel({
-        modelId: "gpt-5.3-codex",
-        apiShape: "openai-codex-responses",
-        baseUrl: "https://chatgpt.com/backend-api",
-      }),
-      listed("openai-codex"),
-    );
+    const anthropic = oauthBinding();
+    const codex = oauthBinding({
+      modelId: "gpt-5.3-codex",
+      apiShape: "openai-codex-responses",
+      piProvider: "openai-codex",
+      baseUrl: "https://chatgpt.com/backend-api",
+    });
 
     expect(anthropic).toMatchObject({
       authMode: "oauth2",
-      provider: "anthropic",
       runtimeApiKey: "subscription",
       metering: { kind: "inline" },
-      model: { id: "claude-sonnet-4-5", api: "anthropic-messages" },
+      model: { id: "claude-sonnet-4-5", api: "anthropic-messages", provider: "anthropic" },
     });
     expect(codex).toMatchObject({
       authMode: "oauth2",
-      provider: "openai-codex",
       runtimeApiKey: "subscription",
       metering: { kind: "inline" },
-      model: { id: "gpt-5.3-codex", api: "openai-codex-responses" },
+      model: { id: "gpt-5.3-codex", api: "openai-codex-responses", provider: "openai-codex" },
     });
   });
 
@@ -218,10 +207,7 @@ describe("Pi chat model binding", () => {
   it("gives a claude-code subscription the anthropic record's compat", () => {
     const record = getPiModel("anthropic", "claude-fable-5", "anthropic-messages")!;
     expect(record.compat).toHaveProperty("allowedFallbackModels");
-    const model = createPiOAuthModelBinding(
-      oauthModel({ modelId: "claude-fable-5" }),
-      listed("anthropic", piModelDialect(record)),
-    ).model;
+    const { model } = oauthBinding({ modelId: "claude-fable-5", dialect: piModelDialect(record) });
     expect(model.compat).toEqual({ ...record.compat, ...PLATFORM_MODEL_COMPAT });
     expect(model.compat).toMatchObject({ forceAdaptiveThinking: true, allowedFallbackModels: [] });
     expect(model.thinkingLevelMap).toEqual(record.thinkingLevelMap);
@@ -229,14 +215,13 @@ describe("Pi chat model binding", () => {
 
   it("gives a codex subscription the openai-codex record's compat", () => {
     const record = getPiModel("openai-codex", "gpt-5.6-sol", "openai-codex-responses")!;
-    const model = createPiOAuthModelBinding(
-      oauthModel({
-        modelId: "gpt-5.6-sol",
-        apiShape: "openai-codex-responses",
-        baseUrl: "https://chatgpt.com/backend-api",
-      }),
-      listed("openai-codex", piModelDialect(record)),
-    ).model;
+    const { model } = oauthBinding({
+      modelId: "gpt-5.6-sol",
+      apiShape: "openai-codex-responses",
+      piProvider: "openai-codex",
+      dialect: piModelDialect(record),
+      baseUrl: "https://chatgpt.com/backend-api",
+    });
     expect(model.provider).toBe("openai-codex");
     expect(model.compat).toEqual({ ...record.compat, ...PLATFORM_MODEL_COMPAT });
   });
@@ -244,11 +229,8 @@ describe("Pi chat model binding", () => {
   it("flags a model that declares no window, on both credential modes", () => {
     expect(proxyBinding(orgModel(), "openai")?.windowAssumed).toBeUndefined();
     expect(proxyBinding(orgModel({ contextWindow: null }), "openai")?.windowAssumed).toBe(true);
-    const anthropic = listed("anthropic");
-    expect(createPiOAuthModelBinding(oauthModel(), anthropic).windowAssumed).toBeUndefined();
-    expect(
-      createPiOAuthModelBinding(oauthModel({ contextWindow: null }), anthropic).windowAssumed,
-    ).toBe(true);
+    expect(oauthBinding().windowAssumed).toBeUndefined();
+    expect(oauthBinding({ contextWindow: null }).windowAssumed).toBe(true);
   });
 
   /**
@@ -263,8 +245,6 @@ describe("Pi chat model binding", () => {
   it("refuses long cache retention on both credential modes", () => {
     const compat = { supportsLongCacheRetention: false };
     expect(proxyBinding(orgModel(), "openai")?.model.compat).toMatchObject(compat);
-    expect(createPiOAuthModelBinding(oauthModel(), listed("anthropic")).model.compat).toMatchObject(
-      compat,
-    );
+    expect(oauthBinding().model.compat).toMatchObject(compat);
   });
 });

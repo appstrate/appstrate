@@ -17,15 +17,9 @@ export interface HostedRun {
   release(): void;
 }
 
-/** What starts a pump: `startRunHeartbeat`, or a test's own. */
-export type StartHeartbeat = (runId: string) => { stop(): Promise<void> | void };
-
-export function hostRun(
-  runId: string,
-  startHeartbeat: StartHeartbeat = startRunHeartbeat,
-): HostedRun {
+export function hostRun(runId: string, startHeartbeat = startRunHeartbeat): HostedRun {
   const unregister = registerHostedRun(runId);
-  let heartbeat: ReturnType<StartHeartbeat> | undefined;
+  let heartbeat: ReturnType<typeof startHeartbeat> | undefined;
   return {
     beat: () => void (heartbeat ??= startHeartbeat(runId)),
     quiet: async () => heartbeat?.stop(),

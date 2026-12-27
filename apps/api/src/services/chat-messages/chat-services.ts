@@ -15,6 +15,7 @@ import { turnUsesDrafts } from "@appstrate/shared-types/chat/turn-permissions";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../../lib/logger.ts";
 import type { AppEnv } from "../../types/index.ts";
+import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listServedEntries, NOTHING_WITHHELD } from "../state/transcript.ts";
 import { authorOfRequest } from "./author.ts";
 import { readChatCommands } from "./commands.ts";
@@ -22,7 +23,7 @@ import { deleteConversation } from "./delete.ts";
 import { judgeModelChoice } from "./model.ts";
 import { launchingSession, livingRunCounts } from "./owed-runs.ts";
 import { pathOf, readMessageTree } from "./path.ts";
-import { connectPlatformMcp, platformMcpAccess } from "./platform-connection.ts";
+import { platformMcpAccess } from "./platform-connection.ts";
 import { openAuthorBearer, reachOf } from "./reach.ts";
 import { replyOrigin } from "./reply.ts";
 import { warnIfDefaultChatConcurrency } from "./seats.ts";
@@ -46,7 +47,7 @@ async function chatCommands(c: Context<AppEnv>, spaceId: string | undefined): Pr
     return c.json(
       await readChatCommands(
         (signal) =>
-          connectPlatformMcp(platformMcpAccess(author.org.id, bearer.authorization), signal),
+          connectAppstrateMcp(platformMcpAccess(author.org.id, bearer.authorization), signal),
         {
           readsSkills: reach.callerPermissions.has("skills:read"),
           drafts: turnUsesDrafts(reach.callerPermissions),

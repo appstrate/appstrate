@@ -8,7 +8,7 @@ import {
   type ExtensionFactory,
   type Message,
 } from "../src/pi-sdk.ts";
-import { piChatModelRuntimeOptions } from "../src/model-binding.ts";
+import { piModelRuntimeOptions } from "../src/model-binding.ts";
 import { getPiModel, listPiModels } from "../src/pi-model.ts";
 
 export const GEMINI_API = "google-generative-ai";
@@ -108,7 +108,7 @@ export async function sendToGemini(
   refusal: Response = Response.json({}, { status: 400 }),
 ): Promise<{ contents: GeminiContent[]; error: string }> {
   const { ModelRuntime } = await loadPiCodingAgentSdk();
-  const runtime = await ModelRuntime.create(piChatModelRuntimeOptions());
+  const runtime = await ModelRuntime.create(piModelRuntimeOptions());
   await runtime.setRuntimeApiKey("google", "test-key");
   let body: { contents: GeminiContent[] } | undefined;
   const transport = async (_url: string | URL | Request, init?: RequestInit) => {

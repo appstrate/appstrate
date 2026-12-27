@@ -24,10 +24,9 @@
  * one of them told the reader to "check the result against the route declared
  * in apps/api/src/routes/llm-proxy.ts" — a manual step a shared table removes.
  *
- * This package is the shared home because all three readers already depend on
- * it (`apps/api`, `apps/cli` and `packages/module-chat` all import from
- * `@appstrate/runner-pi` today), and it already owns the neighbouring
- * api-shape ↔ provider mapping.
+ * This package is the shared home because its readers (`apps/api` and `apps/cli`)
+ * already depend on it, and it already owns the neighbouring api-shape ↔ provider
+ * mapping.
  *
  * Adding a shape: derive the row from that client's own path building, and
  * nothing else changes — the proxy route, the chat base URL and the CLI base

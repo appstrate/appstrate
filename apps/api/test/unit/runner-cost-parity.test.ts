@@ -15,6 +15,7 @@ import { piTokenCostUsd, type PiTokenCounts } from "@appstrate/runner-pi/pi-mode
 import { computeCostUsd } from "../../src/services/llm-proxy/metering.ts";
 import { cumulativeCostUsd } from "../../src/services/token-cost.ts";
 import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
+import { subscriptionRequests } from "./services/chat-messages/subscription-requests.ts";
 // The real accumulator the runner keeps on Pi's counters.
 import { createTranscriptDriver } from "@appstrate/runner-pi";
 
@@ -59,8 +60,10 @@ function hostedModel() {
       maxTokens: null,
       reasoning: false,
       input: null,
+      piProvider: "anthropic",
+      dialect: null,
     },
-    { pi_provider: "anthropic", pi_dialect: null },
+    subscriptionRequests("unused"),
   ).model;
 }
 

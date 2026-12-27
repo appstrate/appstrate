@@ -51,13 +51,19 @@ export const orgModel = (): OrgModel => ({
   id: "preset_live",
   modelId: "upstream-model-must-stay-behind-proxy",
   apiShape: "openai-completions",
-  pi_provider: "openai",
-  pi_dialect: null,
+  piProvider: "openai",
+  dialect: null,
   input: ["text"],
   contextWindow: 128_000,
   maxTokens: 4_096,
   cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
 });
+
+/** The live side of a message nobody watches. */
+export const NOT_STREAMED: MessageLoopInput["sink"]["live"] = {
+  delta: () => {},
+  storeMessage: (entry, store) => store(entry),
+};
 
 /** The message "dis bonjour" of a new conversation, with nothing to stop it; `over` is what its test is about. */
 export const messageLoopInput = (

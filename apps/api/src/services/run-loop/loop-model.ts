@@ -31,9 +31,9 @@ import { refuseReservedForDeletion, requireAttributableRun } from "../state/runs
 /** What a test replaces of a subscription's token door; production leaves both unset. */
 export interface ModelTokenDeps {
   /** The subscription token of an OAuth model's credential, refreshed when near its expiry. */
-  resolveOAuthToken?: (credentialId: string, orgId: string) => Promise<OAuthToken>;
+  resolveOAuthToken?: () => Promise<OAuthToken>;
   /** A new token for that credential, after the provider refused the last one. */
-  refreshOAuthToken?: (credentialId: string, orgId: string) => Promise<OAuthToken>;
+  refreshOAuthToken?: () => Promise<OAuthToken>;
 }
 
 export interface LoopModelInput {
@@ -65,26 +65,25 @@ export function bindLoopModel({
     aliased: model.aliased,
   });
   if (isBlockedEgressUrl(model.baseUrl)) throw blockedBaseUrl(model);
-  const listed = { pi_provider: model.piProvider, pi_dialect: model.dialect };
   if (delivery.route === "sidecar") {
     const { credentialId } = delivery;
     // The run's own door: its pin, its organization and its payer are checked at each read.
     const {
-      resolveOAuthToken = (id: string) => resolveRunOAuthToken(run.id, id),
-      refreshOAuthToken = (id: string) => refreshRunOAuthToken(run.id, id),
+      resolveOAuthToken = () => resolveRunOAuthToken(run.id, credentialId),
+      refreshOAuthToken = () => refreshRunOAuthToken(run.id, credentialId),
     } = deps;
     // The token is held in this loop's memory and never handed to a tool.
     const requests = subscriptionModelRequests({ orgId: run.orgId, credentialId }, model.modelId, {
-      read: () => resolveOAuthToken(credentialId, run.orgId),
-      refresh: () => refreshOAuthToken(credentialId, run.orgId),
+      read: resolveOAuthToken,
+      refresh: refreshOAuthToken,
       ...(onDead ? { onDead } : {}),
     });
-    return { ...createPiOAuthModelBinding(model, listed), requests };
+    return createPiOAuthModelBinding(model, requests);
   }
   // The llm-proxy serves the model the run or the message is pinned to, whatever id the request
   // names: here the one its readers know.
   const binding = createPiProxyModelBinding({
-    model: { ...model, ...listed, id: publicModelName(model) },
+    model: { ...model, id: publicModelName(model) },
     origin: IN_PROCESS_PLATFORM_ORIGIN,
     dispatch: inProcessLlmProxy({
       principal: { kind: "run", orgId: run.orgId },

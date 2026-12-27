@@ -57,7 +57,7 @@ export async function openAppstrateToolSource(input: {
   let listed: Tool[];
   try {
     const access = appstrateMcpAccess(run.orgId, bearer.authorization);
-    client = await connectAppstrateMcp(access, "appstrate-run", opening);
+    client = await connectAppstrateMcp(access, opening);
     ({ tools: listed } = await untilAborted(client.listTools({ signal: opening }), opening));
   } catch (err) {
     await close();

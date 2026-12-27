@@ -15,7 +15,7 @@
  * 4. It is answered in this process (`answer.ts`).
  */
 
-import { and, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { prefixedId } from "@appstrate/db/ids";
@@ -54,6 +54,7 @@ import { describeProposalAnswers } from "../assistant/proposals.ts";
 import { readAssistantState, type AssistantState } from "../assistant/settings.ts";
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
+import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
@@ -73,15 +74,12 @@ import { bindMessageModel, pickMessageModel, type MessageModel } from "./model.t
 import { untoldEnds } from "./owed-runs.ts";
 import {
   headMoved,
-  headOf,
   onCurrentPath,
-  onPath,
-  pathTo,
   readReplaced,
   turnInFlight,
   type ReplacedMessage,
 } from "./path.ts";
-import { connectPlatformMcp, platformMcpAccess, type OpenCaller } from "./platform-connection.ts";
+import { platformMcpAccess, type OpenCaller } from "./platform-connection.ts";
 import {
   normalizeChatLocale,
   platformPart,
@@ -205,22 +203,18 @@ async function prepareAndStart(
       : Promise.resolve(undefined),
     loadAnswerer(author),
     listOrgModels(orgId, user.id),
-    readTurns(conversationRef),
   ] as const;
   // A first message creates the conversation and the assistant here: a refusal by one of these is
   // answered once the others have ended, so that no write goes on behind it.
   await Promise.allSettled(reading);
-  const [conversation, read, replaced, answerer, models, turnsRead] = await Promise.all(reading);
+  const [conversation, read, replaced, answerer, models] = await Promise.all(reading);
   if (said) await refuseOffScreen(conversationRef, said, conversation, replaced);
   // Another version came on screen while the conversation's row was waited for: the message goes on
   // from that one, so that is what its model reads.
-  const [{ entries: before }, turns] =
+  const { entries: before } =
     "headRunId" in read && read.headRunId !== conversation.headRunId
-      ? await Promise.all([
-          readConversation(conversationRef, { to: sql`${conversation.headRunId}` }),
-          readTurns(conversationRef),
-        ])
-      : [read, turnsRead];
+      ? await readConversation(conversationRef, { to: sql`${conversation.headRunId}` })
+      : read;
   const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
   const question = openQuestion(before, previousRunId);
   if (answer) {
@@ -256,9 +250,14 @@ async function prepareAndStart(
   const openCaller =
     (spaces: readonly { id: string }[]): OpenCaller =>
     (signal) =>
-      connectPlatformMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal);
+      connectAppstrateMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal);
 
-  const [bound, surroundings, launch, proposals] = await Promise.all([
+  // The run it goes on from may still be storing its first entries.
+  const reads = readTurns(orgId, [
+    ...before.map((entry) => entry.turn_id),
+    ...(previousRunId ? [previousRunId] : []),
+  ]);
+  const [bound, surroundings, launch, turns, proposals] = await Promise.all([
     bindMessageModel(picked, { orgId, userId: user.id, chatSessionId, runId }),
     readSurroundings({
       conversation,
@@ -274,12 +273,15 @@ async function prepareAndStart(
     }),
     // Before the claim: a launch the server refuses leaves the conversation as it was.
     resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces)),
+    reads,
     state
-      ? describeProposalAnswers(
-          { orgId, userId: user.id },
-          chatSessionId,
-          previousRunId,
-          lastToldAt(before, turns),
+      ? reads.then((turns) =>
+          describeProposalAnswers(
+            { orgId, userId: user.id },
+            chatSessionId,
+            previousRunId,
+            lastToldAt(before, turns),
+          ),
         )
       : null,
   ]);
@@ -671,11 +673,8 @@ const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
     part.type === "text" && typeof part.text === "string" ? [part.text] : [],
   );
 
-/**
- * What served each message of a conversation, and each run its current path goes on from (one
- * replied to is no message of it), and whether it was sent under a role preview.
- */
-function readTurns({ orgId, sessionId }: ConversationRef) {
+/** What served each run among `turnIds`, and whether it is a message sent under a role preview. */
+async function readTurns(orgId: string, turnIds: readonly string[]) {
   return db
     .select({
       runId: runs.id,
@@ -684,15 +683,7 @@ function readTurns({ orgId, sessionId }: ConversationRef) {
       preview: sql<boolean>`${runs.platformCeiling} ->> 'viewAs' IS NOT NULL`,
     })
     .from(runs)
-    .where(
-      and(
-        eq(runs.orgId, orgId),
-        or(
-          eq(runs.messageSessionId, sessionId),
-          onPath(runs.id, pathTo(orgId, headOf(orgId, sessionId))),
-        ),
-      ),
-    );
+    .where(and(eq(runs.orgId, orgId), inArray(runs.id, [...new Set(turnIds)])));
 }
 
 /**

@@ -131,10 +131,7 @@ export async function titleFirstTurn(
       prompt: titlePrompt(input.userText, assistantText),
       // Sent as the turn's requests are.
       ...(binding.authMode === "proxy"
-        ? {
-            apiKey: binding.runtimeApiKey,
-            ...(binding.dispatch ? { fetch: binding.dispatch } : {}),
-          }
+        ? { apiKey: binding.runtimeApiKey, fetch: binding.dispatch }
         : { apiKey: await binding.requests.auth.current(), fetch: binding.requests.fetch }),
       maxTokens: TITLE_MAX_TOKENS,
       signal: AbortSignal.timeout(timeoutMs),

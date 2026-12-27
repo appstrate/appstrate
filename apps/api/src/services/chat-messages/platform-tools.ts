@@ -18,9 +18,9 @@
  * server (a skill's files, by `skill://` URI) through `resources/read`.
  */
 
-import { connectPlatformMcp } from "./platform-connection.ts";
 import {
   callAppstrateTool,
+  connectAppstrateMcp,
   type AppstrateMcpAccess,
 } from "../run-loop/tool-sources/appstrate-client.ts";
 import { runToolSource } from "../run-loop/tool-sources/platform-source.ts";
@@ -140,7 +140,7 @@ export async function buildPlatformMcpTools(
   opts: BuildPlatformMcpToolsOptions,
 ): Promise<PlatformMcpTools> {
   // The turn's signal (not a tool call's — a lazy connect is shared) keeps stop and deadline live.
-  const connect = () => connectPlatformMcp(opts, opts.signal);
+  const connect = () => connectAppstrateMcp(opts, opts.signal);
 
   const { surfaceKey } = opts;
   const cached = surfaceKey === undefined ? undefined : platformMcpSurfaceCache.peek(surfaceKey);

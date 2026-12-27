@@ -52,7 +52,7 @@ function model(apiShape: string): ReturnType<typeof pickModel> {
 
 /** The table routes it ⟺ it has a proxy binding. */
 function isProxyRouted(apiShape: string): boolean {
-  const binding = { model: model(apiShape), origin: ORIGIN, dispatch: fetch };
+  const binding = { model: { ...model(apiShape), dialect: null }, origin: ORIGIN, dispatch: fetch };
   return createPiProxyModelBinding(binding) !== null;
 }
 

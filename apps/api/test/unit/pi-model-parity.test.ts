@@ -43,6 +43,7 @@ import {
   registerModelProviders,
   resetModelProviders,
 } from "../../src/services/model-providers/registry.ts";
+import { subscriptionRequests } from "./services/chat-messages/subscription-requests.ts";
 import { seedTestModelProviders } from "../helpers/model-providers.ts";
 import { capturePayload } from "../../../../packages/runner-pi/src/pi-payload.ts";
 import { nativeModel } from "../../../../packages/runner-pi/test/pi-payload.ts";
@@ -85,35 +86,26 @@ function platformSpec(def: ModelProviderDefinition, modelId: string): PiModelSpe
  */
 function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> {
   const defaults = resolveCatalogDefaults(def.providerId, modelId);
-  const listed = { pi_provider: piProviderOf(def), pi_dialect: lookupCatalogDialect(def, modelId) };
   const resolved = {
+    modelId,
+    apiShape: def.apiShape,
+    piProvider: piProviderOf(def),
+    dialect: lookupCatalogDialect(def, modelId),
+    reasoning: defaults.reasoning ?? null,
     input: defaults.input ?? null,
     contextWindow: defaults.contextWindow ?? null,
     maxTokens: defaults.maxTokens ?? null,
     cost: defaults.cost ?? null,
   };
   const proxied = createPiProxyModelBinding({
-    model: {
-      ...listed,
-      ...resolved,
-      id: PRESET_ID,
-      modelId,
-      apiShape: def.apiShape,
-      reasoning: defaults.reasoning ?? null,
-    },
+    model: { ...resolved, id: PRESET_ID },
     origin: IN_PROCESS_PLATFORM_ORIGIN,
     dispatch: fetch,
   });
   if (proxied) return proxied.model;
   return createPiOAuthModelBinding(
-    {
-      ...resolved,
-      modelId,
-      apiShape: def.apiShape,
-      baseUrl: "https://subscription.test",
-      reasoning: defaults.reasoning ?? false,
-    },
-    listed,
+    { ...resolved, baseUrl: "https://subscription.test" },
+    subscriptionRequests("unused"),
   ).model;
 }
 

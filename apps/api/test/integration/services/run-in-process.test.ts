@@ -2835,7 +2835,7 @@ describe("a run whose plan holds a local source", () => {
       deps: {
         startHeartbeat: () => {
           order.push("beat");
-          return { stop: () => void order.push("stop") };
+          return { stop: async () => void order.push("stop") };
         },
       },
     });

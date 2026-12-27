@@ -33,11 +33,9 @@ export type AppstrateMcpAccess = ReturnType<typeof appstrateMcpAccess>;
  */
 export const connectAppstrateMcp = (
   { url, headers, fetch }: AppstrateMcpAccess,
-  name: "appstrate-run" | "appstrate-chat",
   signal: AbortSignal,
 ): Promise<AppstrateMcpClient> =>
   createMcpHttpClient(url, {
-    clientInfo: { name, version: "1.0" },
     era: "modern",
     extraHeaders: headers,
     signal,

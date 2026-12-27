@@ -4,8 +4,8 @@
  * How the model requests of a loop that runs in a host process leave it, on its own
  * `ModelRuntime`:
  *
- * - a transport (`fetch`): the platform app re-entered in process for the llm-proxy, so the
- *   request never opens a socket an HTTP proxy of the environment could see;
+ * - a transport (`fetch`): the llm-proxy called in process, so the request never opens a socket an
+ *   HTTP proxy of the environment could see;
  * - the subscription credential of the moment on every request; on an HTTP 401 one renewal and
  *   one replay; a credential that cannot be had now answered as a retryable failure, a dead one
  *   as a final one;

@@ -5,7 +5,6 @@
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
 import {
   appstrateMcpAccess,
-  connectAppstrateMcp,
   type AppstrateMcpAccess,
 } from "../run-loop/tool-sources/appstrate-client.ts";
 
@@ -18,9 +17,6 @@ export function platformMcpAccess(orgId: string, authorization: string): Appstra
   const access = appstrateMcpAccess(orgId, authorization);
   return { ...access, url: `${access.url}?renders_cards=true` };
 }
-
-export const connectPlatformMcp = (access: AppstrateMcpAccess, signal: AbortSignal) =>
-  connectAppstrateMcp(access, "appstrate-chat", signal);
 
 /** Opens a connection of the person's own, which its reader closes. */
 export type OpenCaller = (signal: AbortSignal) => Promise<AppstrateMcpClient>;

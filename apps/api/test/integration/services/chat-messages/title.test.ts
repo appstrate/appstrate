@@ -80,7 +80,6 @@ const provider = (async () => new Response()) as unknown as typeof fetch;
 const proxyBinding = {
   authMode: "proxy",
   model: { id: "preset_1", api: "openai-completions" },
-  provider: "openai",
   runtimeApiKey: "proxy",
   dispatch: platformApp,
   metering: { kind: "proxy" },
@@ -89,7 +88,6 @@ const proxyBinding = {
 const oauthBinding = {
   authMode: "oauth2",
   model: { id: "claude-sonnet", api: "anthropic-messages" },
-  provider: "anthropic",
   runtimeApiKey: "subscription",
   requests: subscriptionRequests("sk-ant-oat-read-again", { fetch: provider }),
   metering: { kind: "inline", cost: null },

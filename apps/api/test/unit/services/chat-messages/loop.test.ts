@@ -48,7 +48,7 @@ import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@apps
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import { withEnv } from "../../../helpers/env.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { orgModel, type OrgModel } from "./pi-turn.ts";
+import { NOT_STREAMED, orgModel, type OrgModel } from "./pi-turn.ts";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import {
   parseMcpPost,
@@ -632,6 +632,7 @@ async function runTurn(
         store(ending.step);
         endings.push(ending);
       },
+      live: NOT_STREAMED,
     }),
     readAttachment: turn.readAttachment ?? (async () => null),
     createSession: turn.createSession,
@@ -887,7 +888,7 @@ describe("runMessageLoop against a stub provider", () => {
       capture.bodies.length = 0;
       const readAttachment = mock(async () => ({ mime: "application/pdf", bytes: pdfBytes }));
       const { entries } = await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
+        model: { ...orgModel(), apiShape, piProvider, input: ["text", "image"] },
         text: "Read this document",
         files: [fileOf("pdf")],
         readAttachment,
@@ -933,7 +934,7 @@ describe("runMessageLoop against a stub provider", () => {
 
   describe("inline subscription usage", () => {
     function binding(window = 200_000, requests = subscriptionRequests("test-inline")) {
-      const oauth = createPiOAuthModelBinding(
+      return createPiOAuthModelBinding(
         {
           modelId: "claude-sonnet-4-5",
           apiShape: "anthropic-messages",
@@ -951,10 +952,11 @@ describe("runMessageLoop against a stub provider", () => {
               { inputTokensAbove: 100_000, input: 5, output: 5, cacheRead: 5, cacheWrite: 5 },
             ],
           },
+          piProvider: "anthropic",
+          dialect: null,
         },
-        { pi_provider: "anthropic", pi_dialect: null },
+        requests,
       );
-      return { ...oauth, requests };
     }
 
     it.each([{ truncated: false }, { truncated: true }])(
@@ -1238,7 +1240,7 @@ describe("runMessageLoop against a stub provider", () => {
       capture.bodies.length = 0;
       mcpSurface = connectorSurface([pdfResource]);
       const { entries } = await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
+        model: { ...orgModel(), apiShape, piProvider, input: ["text", "image"] },
       });
       expect(capture.bodies).toHaveLength(2);
       expect(capture.bodies[0]).not.toContain(toolPdfData);
@@ -1455,7 +1457,7 @@ describe("runMessageLoop against a stub provider", () => {
     const vision = (apiShape: OrgModel["apiShape"] = "openai-completions"): OrgModel => ({
       ...orgModel(),
       apiShape,
-      pi_provider: apiShape === "anthropic-messages" ? "anthropic" : "openai",
+      piProvider: apiShape === "anthropic-messages" ? "anthropic" : "openai",
       input: ["text", "image"],
     });
 
@@ -1764,11 +1766,13 @@ describe("runMessageLoop against a stub provider", () => {
             maxTokens: 4096,
             reasoning: false,
             input: ["text", "image"],
+            piProvider: "openai-codex",
+            dialect: null,
           },
-          { pi_provider: "openai-codex", pi_dialect: null },
+          subscriptionRequests(`test.${claims}.test`),
         );
         const { entries } = await runTurn({
-          binding: { ...binding, requests: subscriptionRequests(`test.${claims}.test`) },
+          binding,
           ...attaching("pdf"),
           readAttachment: readFiles,
         });
@@ -1826,9 +1830,9 @@ describe("runMessageLoop against a stub provider", () => {
     const alias: OrgModel = {
       ...orgModel(),
       modelId: "deepseek-flash",
-      pi_provider: "deepseek",
+      piProvider: "deepseek",
       // As the listing resolves them off the record: its dialect and its reasoning.
-      pi_dialect: piModelDialect(getPiModel("deepseek", "deepseek-flash", "openai-completions")!),
+      dialect: piModelDialect(getPiModel("deepseek", "deepseek-flash", "openai-completions")!),
       reasoning: true,
     };
     await runTurn({
@@ -1867,8 +1871,8 @@ describe("runMessageLoop against a stub provider", () => {
       model: {
         ...orgModel(),
         apiShape: "anthropic-messages",
-        pi_provider: "anthropic",
-        pi_dialect: piModelDialect(record!),
+        piProvider: "anthropic",
+        dialect: piModelDialect(record!),
       },
       origin: ORIGIN,
       dispatch: fetch,
@@ -1886,7 +1890,7 @@ describe("runMessageLoop against a stub provider", () => {
 
   it("sends inference through the binding's dispatch, never over a socket to its origin", async () => {
     // The origin never resolves: a request sent over the global fetch would fail the turn, so
-    // only the in-process seam (the platform app re-entered) can answer.
+    // only the in-process seam (the llm-proxy itself) can answer.
     capture.bodies.length = 0;
     const dispatched: string[] = [];
     const dispatch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -2008,7 +2012,7 @@ describe("runMessageLoop against a stub provider", () => {
       const liveModel = (over: Partial<OrgModel> = {}): OrgModel => ({
         ...orgModel(),
         apiShape,
-        pi_provider: piProvider,
+        piProvider,
         ...over,
       });
 
@@ -2191,7 +2195,7 @@ describe("runMessageLoop against a stub provider", () => {
         const { last, next } = await acrossTurns({
           model: liveModel({
             modelId: reasoning,
-            pi_dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
+            dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
             reasoning: true,
           }),
           generation: { reasoning_level: "medium" },
@@ -2331,7 +2335,7 @@ describe("runMessageLoop against a stub provider", () => {
         },
       ];
       await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider },
+        model: { ...orgModel(), apiShape, piProvider },
         history,
         text: "et alors ?",
       });
@@ -2465,7 +2469,7 @@ describe("runMessageLoop against a stub provider", () => {
         },
       ];
       await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider },
+        model: { ...orgModel(), apiShape, piProvider },
         history,
         modelName: "preset_live",
         aliased,
@@ -2484,7 +2488,7 @@ describe("runMessageLoop against a stub provider", () => {
       calls: step === 1 ? [{ id: "call_1", name: "echo", arguments: "{}" }] : [],
     });
     const { outcome, stored } = await runTurn({
-      model: { ...orgModel(), apiShape: GEMINI_API, pi_provider: "google" },
+      model: { ...orgModel(), apiShape: GEMINI_API, piProvider: "google" },
     });
     expect(stored.findLast((entry) => entry.kind === "message")).toMatchObject({
       role: "assistant",
@@ -2493,7 +2497,7 @@ describe("runMessageLoop against a stub provider", () => {
     expect(outcome.answerText).toBe("Je regarde.");
   }, 30_000);
 
-  it("stores its answer through the live channel, and closes it though the store fails", async () => {
+  it("stores its answer through the live channel, whatever the store answers", async () => {
     const calls: string[] = [];
     const refused: TranscriptEntryBody[] = [];
     const { outcome } = await runTurn({
@@ -2512,16 +2516,13 @@ describe("runMessageLoop against a stub provider", () => {
             calls.push("store");
             return store({ ...entry, message: "live_1" });
           },
-          close: async () => {
-            calls.push("close");
-          },
         },
       }),
     });
     expect(outcome.answerText).toBe(ANSWER);
     expect(refused).toMatchObject([{ message: "live_1" }]);
     expect(calls).toContain("delta");
-    expect(calls.slice(-2)).toEqual(["store", "close"]);
+    expect(calls.at(-1)).toBe("store");
   }, 30_000);
 
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {
@@ -2590,13 +2591,12 @@ describe("runMessageLoop against a stub provider", () => {
           maxTokens: 4_096,
           reasoning: false,
           input: null,
+          dialect: null,
         },
-        { pi_provider: null, pi_dialect: null },
+        subscriptionRequests("tok"),
       );
       const { entries } = await runTurn(
-        route === "a subscription"
-          ? { binding: { ...subscription, requests: subscriptionRequests("tok") } }
-          : {},
+        route === "a subscription" ? { binding: subscription } : {},
       );
       expect(turnEnd(entries)).toMatchObject({
         finish_reason: "error",
@@ -3053,7 +3053,7 @@ describe("runMessageLoop against a stub provider", () => {
       anthropicCompletion = (n) => ({ input: n === FULL ? 124_500 : 30_000, output: 4 });
 
       const { entries } = await runTurn({
-        model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+        model: { ...orgModel(), apiShape: "anthropic-messages", piProvider: "anthropic" },
       });
 
       expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
@@ -3242,7 +3242,7 @@ describe("runMessageLoop against a stub provider", () => {
     anthropicCompletion = (n) => ({ input: n === 1 ? 124_500 : 1_000, output: 4 });
     return runTurn({
       abortSignal: stop,
-      model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+      model: { ...orgModel(), apiShape: "anthropic-messages", piProvider: "anthropic" },
       sink: (base) => ({
         ...base,
         append: async (...entry) => {
@@ -3313,7 +3313,7 @@ describe("runMessageLoop against a stub provider", () => {
     const MODEL = {
       ...orgModel(),
       apiShape: "anthropic-messages" as const,
-      pi_provider: "anthropic",
+      piProvider: "anthropic",
     };
     /** Past the 123,904 tokens this model's context is summarized at. */
     const OVER = 124_500;
