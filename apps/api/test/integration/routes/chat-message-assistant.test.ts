@@ -28,6 +28,7 @@ import { authHeaders, memberContext, type TestContext } from "../../helpers/auth
 import {
   chatOf,
   lastUserText,
+  messageOf,
   platformTextOf,
   seedChat,
   systemTextOf,
@@ -742,5 +743,19 @@ describe("a conversation and its author's assistant", () => {
       expect(read).toContain(words);
     }
     expect(lastUserText(requests[0]!)).toEndWith("et le rapport ?");
+  });
+
+  it("refuses an agent chosen in the composer when the assistant launches none", async () => {
+    await changePlatformTools(ctx, (tools) => tools.filter((name) => name !== "start_run"));
+    const { requests } = script(() => "Vu.");
+    const message = messageOf("vas-y");
+    const chosen = { type: "data-agent-prompt", data: { name: "agent-prompt", title: "Rapport" } };
+    const response = await chat.post(chat.newId(), {
+      message: { ...message, parts: [...message.parts, chosen] },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "agent_launch_not_held" });
+    expect(requests).toEqual([]);
+    expect(await db.select().from(runs)).toEqual([]);
   });
 });

@@ -10,7 +10,6 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { logger } from "../lib/logger.ts";
-import { latestVersionSince } from "./integration-tool-snapshot-reads.ts";
 import { recordToolSnapshot } from "./integration-tool-snapshots.ts";
 import { getRunAttribution, recordRunUnavailableTools } from "./state/runs.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
@@ -32,8 +31,6 @@ export async function recordRunObservedTools(input: {
     truncated: boolean;
     /** Each tool's identity on its server, for a listing that comes sanitised. */
     fingerprints?: ReadonlyMap<string, string>;
-    /** The version it is of, a local server's: recorded only while no other is the latest. */
-    version?: string;
   };
 }): Promise<void> {
   const { run, integrationId, listing } = input;
@@ -52,13 +49,11 @@ export async function recordRunObservedTools(input: {
     ) {
       return;
     }
-    const { version, ...listed } = listing;
-    if (version !== undefined && !(await latestVersionSince(integrationId, version))) return;
     await recordToolSnapshot({
       orgId: run.orgId,
       packageId: integrationId,
       connectionId: input.connectionId,
-      ...listed,
+      ...listing,
     });
   } catch (err) {
     logger.warn("tools-observed: not recorded", {

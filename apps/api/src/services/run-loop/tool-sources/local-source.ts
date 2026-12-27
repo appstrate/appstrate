@@ -3,10 +3,10 @@
 /**
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
- * platform allocated. The tools announced come from the definitions its manifest declares, else, in a
- * chat message, from the version's stored listing when it gives any; its real definitions are the sidecar's
- * report (`GET /integrations`), which names every tool of the runner: the run's selection is
- * applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
+ * platform allocated. The tools announced come from the definitions its manifest declares, else, in
+ * a chat message, from the version's stored listing when it gives any; its real definitions are the
+ * sidecar's report (`GET /integrations`), which names every tool of the runner: the run's selection
+ * is applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
  *
  * A call is sent once: a stream cut midway is the call's error, never a retry. Cancelling a call
  * closes its stream, and the sidecar cancels the runner's call.
@@ -53,19 +53,6 @@ const REFUSED_NAMES_LOGGED = 20;
  */
 export class LocalServerError extends Error {}
 
-/**
- * Whether `spec` asks nothing of its server, which listed `tools`, but what is blocked: a start gives
- * none of it. A selection of named tools says so without any listing.
- */
-function asksOnlyBlocked(
-  { toolAllowlist, hiddenTools = [], blockedTools = [] }: IntegrationSpawnSpec,
-  tools: readonly UpstreamTool[],
-): boolean {
-  if (toolAllowlist) return toolAllowlist.every((name) => blockedTools.includes(name));
-  const offered = tools.map(({ tool }) => tool.name).filter((name) => !hiddenTools.includes(name));
-  return offered.length > 0 && offered.every((name) => blockedTools.includes(name));
-}
-
 export function localToolSource(input: {
   /** The spec under the namespace the platform allocated. */
   spec: IntegrationSpawnSpec;
@@ -76,8 +63,8 @@ export function localToolSource(input: {
   session: Promise<SandboxSession>;
   /** The listing a message stored of this version, on its connection if it binds one. */
   snapshot: ToolSnapshot | null;
-  /** The version whose stored listing its report becomes; absent, it is kept for nobody. */
-  listsVersion?: string;
+  /** Its report is stored for the next message. */
+  lists?: boolean;
   signal: AbortSignal;
   /**
    * The source's own bound on its start: the sidecar reports this integration started or failed
@@ -173,10 +160,9 @@ export function localToolSource(input: {
       integrationId,
       connectionId: spec.connection?.id ?? null,
       unavailable: exposure.unavailable,
-      ...(input.listsVersion !== undefined
+      ...(input.lists
         ? {
             listing: {
-              version: input.listsVersion,
               tools: exposure.listed.map(({ tool }) => withoutSelector(tool, label)),
               fingerprints: new Map(
                 exposure.listed.map(({ tool, fingerprint }) => [tool.name, fingerprint]),
@@ -210,6 +196,7 @@ export function localToolSource(input: {
 
   // The fingerprint of a declared definition is the one the server's own listing of it gets
   // (`toolDefinitionFingerprint` of the raw tool), so an unchanged server reports no drift.
+  const asksNothing = spec.toolAllowlist?.length === 0;
   const announcedTools: UpstreamTool[] | null = input.snapshot
     ? input.snapshot.tools.flatMap((entry) =>
         entry.definition
@@ -218,17 +205,14 @@ export function localToolSource(input: {
       )
     : spec.declaredTools
       ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
-      : // A message whose selection a start would add nothing to: no listing is waited for.
-        input.listsVersion !== undefined && !input.required && asksOnlyBlocked(spec, [])
+      : // A message that selects none of its tools waits for no listing.
+        input.lists && !input.required && asksNothing
         ? []
         : null;
   if (announcedTools) {
     const known = exposeSpecTools(spec, announcedTools, { from: "server" });
-    // A stored listing that gives no tool counts for none: this start lists anew, where a manifest's
-    // declaration changes with its version alone.
-    if (!input.snapshot || known.definitions.length > 0 || asksOnlyBlocked(spec, announcedTools)) {
-      exposed = known;
-    }
+    // A stored listing that gives no tool counts for none: this start lists anew.
+    if (!input.snapshot || known.definitions.length > 0 || asksNothing) exposed = known;
   }
   const announcedBeforeStart = exposed?.definitions ?? null;
 

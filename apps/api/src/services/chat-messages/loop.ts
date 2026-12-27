@@ -251,8 +251,6 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   let failure: ClientTurnError | undefined;
   /** The integration whose failure to start ended the message. */
   let failedIntegration: string | undefined;
-  /** That end, said by no step of the loop yet. */
-  let untoldFailure: RunError | undefined;
   let ending: Pick<LoopEnding, "finishReason"> | undefined;
 
   /** The failure of a turn that threw; the provider's own words stay in the server log. */
@@ -283,7 +281,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     const { error, context } = loop;
     // The loop knows a stop alone: one for want of an integration is the message's failure.
     const unmet = loop.finishReason === "cancelled" ? unavailableError() : undefined;
-    if (unmet) untoldFailure = describeFailure(unmet);
+    if (unmet) describeFailure(unmet);
     const finishReason = unmet ? "error" : loop.finishReason;
     ending = { finishReason };
     if (error && !failure) {
@@ -419,10 +417,6 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         });
         return append(entry);
       case "turn_end":
-        if (untoldFailure) {
-          const { context: data = {} } = untoldFailure;
-          await append({ kind: "step", type: "error", level: "error", data });
-        }
         return void (await endMessage(entry.data));
       default:
         return append(entry);

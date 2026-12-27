@@ -240,14 +240,14 @@ export function apiToolSource(input: {
 
   /** One `api_call`: its arguments planned against the workspace, then sent once. */
   const callApiTool = async (
-    { read_as_file: asked, ...sent }: Record<string, unknown>,
+    args: Record<string, unknown>,
     callSignal: AbortSignal,
     toolCallId: string | undefined,
   ): Promise<CallToolResult> => {
-    const args = readsFiles || asked === undefined ? sent : { ...sent, read_as_file: asked };
-    const asFile = readsFiles && asked === true;
+    const { read_as_file, ...sent } = args;
+    const asFile = readsFiles && read_as_file === true;
     // A file body is read from the workspace, and `responseMode` taken off for the result.
-    const planned = await surface.plan(args, callSignal);
+    const planned = await surface.plan(readsFiles ? sent : args, callSignal);
     if ("error" in planned) throw new Error(planned.error);
     // The arguments the announced schema admits, and nothing else.
     const parsed = inlineApiCallRequestSchema.safeParse(planned.args);

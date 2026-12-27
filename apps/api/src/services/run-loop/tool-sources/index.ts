@@ -148,8 +148,6 @@ export interface RunToolSources {
   absent: ReadonlyArray<{ integrationId: string; error: unknown }>;
   /** Why the listings announced from leave out tools the specs select. */
   unavailable: ReadonlyArray<{ integrationId: string; reason: UnavailableToolReason }>;
-  /** The remote servers whose first listing outlasted a message's wait, until it settles. */
-  unlisted: ReadonlySet<IntegrationSpawnSpec>;
   /** What the system prompt says of the Appstrate tools; absent when the run has none. */
   appstrateManual?: AppstrateManual;
   /**
@@ -292,30 +290,17 @@ async function openSources(
     const blocked = (spec.toolAllowlist ?? []).filter((name) => spec.blockedTools?.includes(name));
     return { unavailable: blocked.map((name) => ({ name, reason: "blocked_in_space" as const })) };
   };
-  const unlisted = new Set<IntegrationSpawnSpec>();
   /** Hosts `source` on what is known of its tools, else on its first listing, waited for. */
   const hostListed = async (
     opened: OpenedSpec,
     spec: IntegrationSpawnSpec,
     source: ListedToolSource,
   ): Promise<OpenedSpec> => {
-    if (source.announcedBeforeStart !== null) {
-      opened.unavailable = source.unavailable;
-      opened.hosted.push({ spec, source });
-      return opened;
-    }
     try {
-      const announced = input.message
-        ? await bounded(source.ready, input.message.firstWaitMs)
-        : await source.ready;
-      if (announced === "timeout") {
-        opened.late = true;
-        if (spec.sourceKind === "remote") {
-          unlisted.add(spec);
-          const settled = () => void unlisted.delete(spec);
-          source.ready.then(settled, settled);
-        }
-      }
+      const announced =
+        source.announcedBeforeStart ??
+        (await (input.message ? bounded(source.ready, input.message.firstWaitMs) : source.ready));
+      if (announced === "timeout") opened.late = true;
       opened.unavailable = source.unavailable;
       // A late one is hosted without a tool: a required one still holds every call of the loop.
       opened.hosted.push({
@@ -349,16 +334,15 @@ async function openSources(
     if (spec.sourceKind === "local" && input.startSandbox) {
       // Each version serves its own tools, and only a message lists for the next: any other run waits
       // for its sandbox's report, as a message on another version than the latest.
-      const listsVersion =
-        input.message && !spec.declaredTools
-          ? // A system package froze none: it has the one its manifest names.
-            (host.resolvedIntegrationVersions?.[spec.integrationId]?.version ??
-            spec.manifest.version)
-          : undefined;
       const since =
-        listsVersion === undefined
-          ? null
-          : await latestVersionSince(spec.integrationId, listsVersion);
+        input.message && !spec.declaredTools
+          ? await latestVersionSince(
+              spec.integrationId,
+              // A system package froze none: it has the one its manifest names.
+              host.resolvedIntegrationVersions?.[spec.integrationId]?.version ??
+                spec.manifest.version,
+            )
+          : null;
       const [snapshot] = since
         ? await readToolSnapshots({
             orgId: host.orgId,
@@ -372,7 +356,7 @@ async function openSources(
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
         session: sandbox.promise,
         snapshot: snapshot ?? null,
-        ...(listsVersion === undefined ? {} : { listsVersion }),
+        lists: since !== null,
         readinessDeadlineMs: input.sandboxReadinessMs ?? input.connectDeadlineMs,
         onLost: (error) => input.onRequiredFailure(spec.integrationId, error),
       });
@@ -531,7 +515,6 @@ async function openSources(
     ),
     absent,
     unavailable,
-    unlisted,
     ...(appstrate?.manual ? { appstrateManual: appstrate.manual } : {}),
     required,
     close: () =>

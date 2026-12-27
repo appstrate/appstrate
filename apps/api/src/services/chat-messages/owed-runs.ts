@@ -367,16 +367,11 @@ export async function runNotices(
  * Post the notices of the runs a conversation is owed, and one for its accepted cards, with why no
  * message could be opened on them, unless a message holds it or it waits for an answer. Behind the
  * lock of its row, which a starting message's claim contends on: nobody else tells what is read as
- * owed before this commits. Returns how many. `runsAlone`: a card accepted since the stop opens
- * a message of its own.
+ * owed before this commits. Returns how many.
  */
 export async function postOwedNotices(
   conversation: ConversationRef,
-  {
-    endedBefore,
-    runsAlone = false,
-    ...why
-  }: { endedBefore?: Date; runsAlone?: boolean } & NoMessageReason = {},
+  { endedBefore, ...why }: { endedBefore?: Date } & NoMessageReason = {},
 ): Promise<number> {
   const { orgId, sessionId } = conversation;
   const posted = await db.transaction(async (tx) => {
@@ -384,7 +379,7 @@ export async function postOwedNotices(
     if (!locked?.idle) return null;
     const { headRunId, userId } = locked;
     const owed = await owedRuns(conversation, endedBefore, tx);
-    const cards = runsAlone ? [] : await owedCards(conversation, endedBefore, tx);
+    const cards = await owedCards(conversation, endedBefore, tx);
     if (owed.length + cards.length === 0 || (await awaitsAnswer(orgId, headRunId, tx))) return null;
     await appendNotices(
       tx,

@@ -172,19 +172,12 @@ export type MessageLaunch =
 export async function launchMessage(request: MessageRequest): Promise<MessageLaunch> {
   // Opened as the author for what is read before the message acts, and closed with this call.
   const bearers: RunBearer[] = [];
-  const reads = new AbortController();
   try {
-    return await prepareAndStart(
-      request,
-      (bearer) => {
-        bearers.push(bearer);
-        return bearer.authorization;
-      },
-      reads.signal,
-    );
+    return await prepareAndStart(request, (bearer) => {
+      bearers.push(bearer);
+      return bearer.authorization;
+    });
   } finally {
-    // A refusal leaves reads in flight: stopped before the bearer they are made with closes.
-    reads.abort();
     for (const bearer of bearers) bearer.close();
   }
 }
@@ -192,7 +185,6 @@ export async function launchMessage(request: MessageRequest): Promise<MessageLau
 async function prepareAndStart(
   request: MessageRequest,
   held: (bearer: RunBearer) => string,
-  stop: AbortSignal,
 ): Promise<MessageLaunch> {
   // Read first: an answer to a proposal given from here on is the next message's to tell.
   const now = new Date();
@@ -257,12 +249,10 @@ async function prepareAndStart(
   });
   const authorizationOver = (spaces: readonly { id: string }[]) =>
     held(openAuthorBearer(author, reach, spaces));
-  const openCaller = (spaces: readonly { id: string }[]): OpenCaller =>
-    Object.assign(
-      (signal: AbortSignal) =>
-        connectPlatformMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal),
-      { stop },
-    );
+  const openCaller =
+    (spaces: readonly { id: string }[]): OpenCaller =>
+    (signal) =>
+      connectPlatformMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal);
 
   const holding = resolveMessageTools({
     scope,
@@ -275,7 +265,7 @@ async function prepareAndStart(
     restricted: conversation.restricted,
     connectOffers: request.connectOffers,
   });
-  const [bound, surroundings, launch, tools, proposals] = await Promise.all([
+  const preparing = [
     bindMessageModel(picked, { orgId, userId: user.id, chatSessionId, runId }),
     readSurroundings({
       conversation,
@@ -297,8 +287,11 @@ async function prepareAndStart(
           after: lastToldAt(before, previews),
           until: now,
         })
-      : null,
-  ]);
+      : Promise.resolve(null),
+  ] as const;
+  // A refusal waits for the others too: they read with bearers that close behind it.
+  await Promise.allSettled(preparing);
+  const [bound, surroundings, launch, tools, proposals] = await Promise.all(preparing);
   if ("rejection" in bound) {
     logger.info("chat message refused by admission gate", {
       code: bound.rejection.code,
@@ -331,6 +324,7 @@ async function prepareAndStart(
     extractRunAgentDenorm({ id: assistant.packageId, manifest: state.manifest });
   const taken = await claimMessage({
     runId,
+    startedAt: now,
     scope,
     userId: user.id,
     chatSessionId,
@@ -340,7 +334,6 @@ async function prepareAndStart(
     packageId: assistant?.packageId ?? null,
     agentScope: agent?.scope ?? null,
     agentName: agent?.name ?? null,
-    lockVersion: state?.lockVersion ?? null,
     connections: {
       resolvedConnections: tools.resolved,
       resolvedIntegrationVersions: tools.integrationVersions,

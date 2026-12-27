@@ -54,6 +54,8 @@ type ModelColumns = Pick<
 
 export interface MessageClaim {
   runId: string;
+  /** When its launch began: what changed after it is the next message's to tell. */
+  startedAt: Date;
   /** The person's own space, where their assistant runs. */
   scope: SpaceScope;
   userId: string;
@@ -67,8 +69,6 @@ export interface MessageClaim {
   packageId: string | null;
   agentScope: string | null;
   agentName: string | null;
-  /** The settings of the assistant its tools were prepared on (`packages.lockVersion`). */
-  lockVersion: number | null;
   /** The accounts and versions its tools were prepared with, which each of its calls is held to. */
   connections: Pick<
     typeof runs.$inferInsert,
@@ -85,8 +85,7 @@ export type ClaimOutcome =
       claimed: false;
       /**
        * `in_flight`: the head has not ended; `head_moved`: it is another one; `moved`: the
-       * conversation is gone or limited otherwise, or the assistant was deleted or its settings
-       * edited (its list of integrations with them).
+       * conversation is gone or limited otherwise, or the assistant was deleted.
        */
       reason: "in_flight" | "head_moved" | "moved";
     };
@@ -159,9 +158,9 @@ const ended = (status: LockedConversation["headStatus"]): boolean =>
  * deletion excludes a key share, and it goes on to the packages.
  *
  * Returns what the message records of the assistant the launch found, `null` once the person no longer
- * has it as it was read: deleted, or edited since, its tools would be another list's.
+ * has it: only its deletion ends that.
  */
-async function lockParents(tx: Tx, { scope, packageId, lockVersion }: MessageClaim) {
+async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
   // `= NULL` finds nothing: a message with no package holds the organization alone.
   const [[organization], [assistant]] = await sendTogether(
     tx
@@ -170,14 +169,13 @@ async function lockParents(tx: Tx, { scope, packageId, lockVersion }: MessageCla
       .where(eq(organizations.id, scope.orgId))
       .for("key share"),
     tx
-      .select({ interactionMode: savedInteractionMode, lockVersion: packages.lockVersion })
+      .select({ interactionMode: savedInteractionMode })
       .from(packages)
       .where(sql`${packages.id} = ${packageId}`)
       .for("key share"),
   );
   if (!organization) throw notFound("Organization not found");
-  if (packageId === null) return { interactionMode: null };
-  return assistant?.lockVersion === lockVersion ? assistant : null;
+  return assistant ?? (packageId === null ? { interactionMode: null } : null);
 }
 
 /** Take the conversation's turn for the message `claim`; a refusal writes nothing. */
@@ -209,7 +207,6 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
       return { claimed: false, reason: "moved" };
     }
 
-    const now = new Date();
     const message = tx.$with("message").as(
       tx
         .insert(runs)
@@ -225,8 +222,8 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           agentName: claim.agentName,
           // Nothing prepares a message: its loop starts with it, so no boot deadline holds it.
           status: "running",
-          startedAt: now,
-          lastHeartbeatAt: now,
+          startedAt: claim.startedAt,
+          lastHeartbeatAt: new Date(),
           toolCallCount: 0,
           messageSessionId: claim.chatSessionId,
           messageChoices: claim.choices,

@@ -13,7 +13,6 @@ import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
 import { flattenName } from "@appstrate/core/mcp-spaces";
 import { getMeResultSchema } from "@appstrate/core/me-context";
 import { logger } from "../../lib/logger.ts";
-import { warnReadFailed } from "./platform-connection.ts";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { compare } from "./space-acts.ts";
 
@@ -222,7 +221,7 @@ export async function readSpaceDetails(
     client.callTool({ name: "get_me", arguments: { space_id: space.id } }, { signal }).then(
       (result) => parseDetail(space, result),
       (err: unknown) => {
-        warnReadFailed(signal, "get_me of a space failed — left out", {
+        logger.warn("get_me of a space failed — left out", {
           spaceId: space.id,
           err: String(err),
         });

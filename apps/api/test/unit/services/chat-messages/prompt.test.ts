@@ -491,11 +491,10 @@ describe("the integrations of the assistant's list", () => {
     expect(rules(["start_run"])).not.toContain("do not launch a run");
   });
 
-  it("are found, connected, then proposed, and the conversation goes on by itself", () => {
+  it("are found, then proposed, and the conversation goes on by itself", () => {
     const text = rules();
     const steps = [
       `Find it with ${named("search")} and \`kinds: ["integration_tool"]\``,
-      "follow the item's `next_step`: with no account, connecting one comes first",
       PROPOSES,
       "the conversation then goes on by itself, with the new tools",
     ].map((step) => text.indexOf(step));
@@ -514,15 +513,14 @@ describe("the integrations of the assistant's list", () => {
     for (const without of [[], ["propose_settings"]]) {
       const text = rules(without, BUILDER, false);
       expect(text).toContain(`the reason your context gives under \`${LEFT_OUT_HEADING}\``);
-      for (const advice of [PAGE, PROPOSES, "next_step", "added first"]) {
+      for (const advice of [PAGE, PROPOSES, "Find it with", "added first"]) {
         expect(text).not.toContain(advice);
       }
     }
   });
 
-  it("are connected as the search says, the way depending on the conversation", () => {
-    expect(rules()).not.toContain("initiateIntegrationConnect");
-    expect(rules(["search"])).not.toContain("next_step");
+  it("are looked up only by a message that can search", () => {
+    expect(rules(["search"])).not.toContain("Find it with");
   });
 
   it("are all an inline run may declare, the sandbox apart", () => {

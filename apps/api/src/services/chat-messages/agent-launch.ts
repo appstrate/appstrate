@@ -7,7 +7,8 @@ import { badGateway, conflict, invalidRequest } from "@appstrate/core/api-errors
 import { platformToolName } from "@appstrate/core/integration";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { submittedText } from "@appstrate/shared-types/chat/message-text";
-import { warnReadFailed, withCallerClient, type OpenCaller } from "./platform-connection.ts";
+import { logger } from "../../lib/logger.ts";
+import { withCallerClient, type OpenCaller } from "./platform-connection.ts";
 import { START_RUN_TOOL } from "./run-tools.ts";
 
 const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
@@ -65,15 +66,15 @@ export async function resolveAgentLaunch(
             "message",
           );
         }
-        warnReadFailed(signal, "prompts/get failed — agent launch refused", {
+        logger.warn("prompts/get failed — agent launch refused", {
           name,
           err: String(err),
         });
         throw badGateway("The platform's MCP server could not read the agent.");
       }
     },
-    (err, signal) => {
-      warnReadFailed(signal, "agent launch connection unavailable", { name, err: String(err) });
+    (err) => {
+      logger.warn("agent launch connection unavailable", { name, err: String(err) });
       throw badGateway("The platform's MCP server could not be reached.");
     },
   );

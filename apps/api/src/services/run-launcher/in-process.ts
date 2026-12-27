@@ -576,6 +576,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),
       agentSkills: agentSkills(plan.bundle),
+      integrationVersions: host?.resolvedIntegrationVersions ?? {},
+      connections: host?.resolvedConnections ?? null,
       tools,
       apiAccess: specApiAccess(specs),
       configuration: asRecord(rootManifest(plan).integrations_configuration),

@@ -5,7 +5,7 @@
  * (`integration-tool-snapshots.ts`) so a reader does not depend on the review fan-out it triggers.
  */
 
-import { and, eq, gte, inArray, isNull, or, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import {
@@ -41,38 +41,26 @@ export async function latestVersionSince(packageId: string, version: string): Pr
   return tag?.since ?? null;
 }
 
-/**
- * The snapshots of the integration in the org: of the targets `connectionIds` names, or of every
- * target when it is absent.
- */
-export async function readToolSnapshots(
-  input: {
-    orgId: string;
-    packageId: string;
-    /**
-     * A connection's target, or `null` for the shared one. Named beside connections, the shared
-     * target stands in for them only when none of them has a snapshot.
-     */
-    connectionIds?: readonly (string | null)[];
-    /** Leaves out a listing made before it. */
-    since?: Date;
-  },
+interface SnapshotTargets {
+  orgId: string;
+  /**
+   * A connection's target, or `null` for the shared one; absent, every target. Named beside
+   * connections, the shared target stands in for them only when none of them has a snapshot.
+   */
+  connectionIds?: readonly (string | null)[];
+  /** Leaves out a listing made before it. */
+  since?: Date;
+}
+
+/** The snapshots of each of `packageIds` in the org; one with none is absent. */
+export async function readToolSnapshotsOf(
+  { orgId, packageIds, connectionIds, since }: SnapshotTargets & { packageIds: readonly string[] },
   executor: DbOrTx = db,
-): Promise<ToolSnapshot[]> {
-  const { connectionIds } = input;
-  let targets: SQL | undefined;
-  if (connectionIds !== undefined) {
-    const connections = connectionIds.filter((id): id is string => id !== null);
-    targets = or(
-      ...(connections.length > 0
-        ? [inArray(integrationToolSnapshots.connectionId, connections)]
-        : []),
-      ...(connectionIds.includes(null) ? [isNull(integrationToolSnapshots.connectionId)] : []),
-    );
-    if (!targets) return [];
-  }
-  const snapshots = await executor
+): Promise<Map<string, ToolSnapshot[]>> {
+  const connections = connectionIds?.filter((id) => id !== null) ?? [];
+  const rows = await executor
     .select({
+      packageId: integrationToolSnapshots.packageId,
       connectionId: integrationToolSnapshots.connectionId,
       listedAt: integrationToolSnapshots.listedAt,
       truncated: integrationToolSnapshots.truncated,
@@ -81,13 +69,32 @@ export async function readToolSnapshots(
     .from(integrationToolSnapshots)
     .where(
       and(
-        eq(integrationToolSnapshots.orgId, input.orgId),
-        eq(integrationToolSnapshots.packageId, input.packageId),
-        targets,
-        input.since && gte(integrationToolSnapshots.listedAt, input.since),
+        eq(integrationToolSnapshots.orgId, orgId),
+        inArray(integrationToolSnapshots.packageId, [...packageIds]),
+        connectionIds &&
+          or(
+            inArray(integrationToolSnapshots.connectionId, connections),
+            connectionIds.includes(null)
+              ? isNull(integrationToolSnapshots.connectionId)
+              : undefined,
+          ),
+        since && gte(integrationToolSnapshots.listedAt, since),
       ),
     );
-  if (connectionIds === undefined) return snapshots;
-  const ofConnections = snapshots.filter((s) => s.connectionId !== null);
-  return ofConnections.length > 0 ? ofConnections : snapshots;
+  const byPackage = Map.groupBy(rows, (row) => row.packageId);
+  if (connectionIds === undefined) return byPackage;
+  return new Map(
+    [...byPackage].map(([id, snapshots]) => {
+      const ofConnections = snapshots.filter((s) => s.connectionId !== null);
+      return [id, ofConnections.length > 0 ? ofConnections : snapshots];
+    }),
+  );
 }
+
+/** {@link readToolSnapshotsOf} of one integration. */
+export const readToolSnapshots = async (
+  { packageId, ...targets }: SnapshotTargets & { packageId: string },
+  executor?: DbOrTx,
+): Promise<ToolSnapshot[]> =>
+  (await readToolSnapshotsOf({ ...targets, packageIds: [packageId] }, executor)).get(packageId) ??
+  [];

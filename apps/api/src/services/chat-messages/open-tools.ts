@@ -9,10 +9,7 @@
 import type { AppstrateManual } from "@appstrate/afps-runtime/bundle";
 import { PLATFORM_INTEGRATION_ID, platformOwnName } from "@appstrate/core/integration";
 import { isLookupTool } from "@appstrate/core/mcp-presentation";
-import {
-  REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
-  type IntegrationSpawnSpec,
-} from "@appstrate/core/sidecar-types";
+import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import { untilAborted, type ExtensionFactory } from "@appstrate/runner-pi";
@@ -24,9 +21,7 @@ import {
 } from "@appstrate/runner-pi/platform-result";
 import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import type { AppstrateConnection } from "../run-loop/tool-sources/appstrate-source.ts";
-import { isShuttingDown } from "../../middleware/shutdown-gate.ts";
 import { signRunToken } from "../../lib/run-token.ts";
-import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
 import {
   assertSandboxBackend,
   getSandboxBackend,
@@ -46,10 +41,10 @@ import {
   type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
-import { listForNextMessage } from "./late-listing.ts";
 import { finishServerResult, messageResultOptions, type SentResult } from "./message-results.ts";
 import { openMessageConnection, type PlatformMcpAccess } from "./platform-connection.ts";
 import { noToolText, notStartedText } from "./left-out.ts";
+import type { MessageTools } from "./message-tools.ts";
 import { messageReadResource, type MessageLargeResults } from "./read-resource.ts";
 import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
 import type { PiTurnBudget } from "./tool-result.ts";
@@ -57,19 +52,18 @@ import type { TurnSpaces } from "./turn-spaces.ts";
 import type { UserEntryBody } from "./user-entry.ts";
 
 /** The longest integrations whose tools are unknown hold the first word of a message. */
-const FIRST_TOOLS_WAIT_MS = 10_000;
+export const FIRST_TOOLS_WAIT_MS = 10_000;
 
 /** What a message's tools are opened with, its loop aside. */
-export interface MessageToolsAccess extends PlatformMcpAccess {
+export interface MessageToolsAccess
+  extends
+    PlatformMcpAccess,
+    Pick<
+      MessageTools,
+      "specs" | "requiredIntegrationIds" | "servedWithoutConnection" | "sandboxWorkspace"
+    > {
   /** The message's run, as its tools act for it. */
   host: RunToolHost;
-  /** The integrations it holds (`resolveMessageTools`). */
-  specs: readonly IntegrationSpawnSpec[];
-  /** Those of them it cannot go without. */
-  requiredIntegrationIds: ReadonlySet<string>;
-  servedWithoutConnection: readonly ServedWithoutConnection[];
-  /** Its sandbox holds a workspace. */
-  sandboxWorkspace: boolean;
   /** Its sandbox starts: `gone` settles once it is removed, which the message does not wait for. */
   onSandbox: (gone: Promise<void>) => void;
   /** Test seam: how long unknown tools hold the message. Default {@link FIRST_TOOLS_WAIT_MS}. */
@@ -226,15 +220,13 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
       },
       sandboxReadinessMs: platformTimeoutBootGraceMs(),
     }));
-    const held = new Set(sources.announced.map(({ integrationId }) => integrationId));
     const told = new Set([
       PLATFORM_INTEGRATION_ID,
-      ...held,
-      ...sources.absent.map(({ integrationId }) => integrationId),
+      ...[...sources.announced, ...sources.absent].map(({ integrationId }) => integrationId),
     ]);
     const silent = new Set(input.specs.map(({ integrationId }) => integrationId)).difference(told);
     const notStarted = [
-      ...(sources.absent.length > 0 ? [notStartedText(sources.absent, held)] : []),
+      ...(sources.absent.length > 0 ? [notStartedText(sources.absent)] : []),
       ...[...silent].map((id) =>
         noToolText(
           id,
@@ -286,10 +278,6 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
       surfaceCached: connection.surfaceCached,
       flushCalls: async () => sandbox?.flushCalls(),
       close: async () => {
-        // Cut with the message, a slow server's first listing would start over at each one.
-        if (!input.signal.aborted && !isShuttingDown()) {
-          for (const spec of sources.unlisted) void listForNextMessage(host, spec);
-        }
         closing.abort(new Error("The message ended"));
         releaseSandboxOf?.();
         await Promise.all([sources.close(), connection.close()]);

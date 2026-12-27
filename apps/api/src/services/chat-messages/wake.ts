@@ -133,7 +133,7 @@ interface LastMessages {
   opened: number;
 }
 
-/** The messages at the end of the current path, back to the last one a person sent. */
+/** The messages at the end of the current path, back to the last one a person sent, or opened by accepting. */
 async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<LastMessages> {
   const entryOf = (predicate: ReturnType<typeof sql>) =>
     sql`EXISTS (SELECT 1 FROM transcript_entries e
@@ -145,31 +145,22 @@ async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<Last
     ceiling: RunPlatformCeiling | null;
     by_person: boolean;
     by_platform: boolean;
-    after_accept: boolean;
   }>(
     await db.execute(sql`
       WITH RECURSIVE chain AS (
-        SELECT r.id, r.previous_run_id, r.message_choices, r.platform_ceiling, r.started_at,
-          1 AS position
+        SELECT r.id, r.previous_run_id, r.message_choices, r.platform_ceiling, 1 AS position
         FROM chat_sessions s JOIN runs r ON r.id = s.head_run_id
         WHERE s.id = ${sessionId} AND s.org_id = ${orgId} AND r.message_session_id = s.id
         UNION ALL
-        SELECT r.id, r.previous_run_id, r.message_choices, r.platform_ceiling, r.started_at,
-          chain.position + 1
+        SELECT r.id, r.previous_run_id, r.message_choices, r.platform_ceiling, chain.position + 1
         FROM chain JOIN runs r ON r.id = chain.previous_run_id
         WHERE r.message_session_id = ${sessionId} AND chain.position <= ${MAX_OPENED_IN_A_ROW}
       )
       SELECT chain.message_choices AS choices, chain.platform_ceiling AS ceiling,
         ${entryOf(sql`((e.kind = 'message' AND e.entry ->> 'role' = 'user')
-          OR ${reprompted(QUESTION_ANSWERED_REASON)})`)} AS by_person,
-        ${entryOf(sql`(${reprompted(RUNS_ENDED_REASON)} OR ${reprompted(PROPOSAL_ACCEPTED_REASON)})`)}
-          AS by_platform,
-        chain.started_at > coalesce((
-          SELECT max(p.decided_at) FROM runs proposing
-          JOIN assistant_proposals p ON p.run_id = proposing.id
-          WHERE proposing.message_session_id = ${sessionId} AND proposing.org_id = ${orgId}
-            AND p.status = 'applied'
-        ), '-infinity'::timestamptz) AS after_accept
+          OR ${reprompted(QUESTION_ANSWERED_REASON)}
+          OR ${reprompted(PROPOSAL_ACCEPTED_REASON)})`)} AS by_person,
+        ${entryOf(reprompted(RUNS_ENDED_REASON))} AS by_platform
       FROM chain ORDER BY chain.position`),
   );
   const person = rows.findIndex((row) => row.by_person);
@@ -178,9 +169,7 @@ async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<Last
   return {
     choices,
     viewAs: sent?.ceiling?.viewAs,
-    opened: rows
-      .slice(0, person < 0 ? undefined : person)
-      .filter((row) => row.by_platform && row.after_accept).length,
+    opened: rows.slice(0, person < 0 ? undefined : person).filter((row) => row.by_platform).length,
   };
 }
 
@@ -224,7 +213,7 @@ async function openMessage(
   if (ended.length + cards.length === 0) return {};
   if (await awaitsAnswer(orgId, session.headRunId)) return {};
   const { choices, viewAs, opened } = await lastMessages(conversation);
-  if (opened >= MAX_OPENED_IN_A_ROW)
+  if (cards.length === 0 && opened >= MAX_OPENED_IN_A_ROW)
     return { refusal: { status: 403, why: { reason: "too_many" } } };
 
   let launched: MessageLaunch;
@@ -298,29 +287,24 @@ export function wakeConversation(
 
 /**
  * Once a message is answered: tells the conversation the runs that ended and the cards accepted
- * meanwhile. A person who stopped it gets no other on its runs, told by their notices: only a card
- * they accepted since they asked for the stop opens one.
+ * meanwhile. A person who stopped it gets no other at once: their notices tell the runs, their next
+ * message the cards.
  */
 export async function messageEnded(
   conversation: ConversationRef,
   { ended, signal }: Pick<StartedMessage, "ended" | "signal">,
 ): Promise<void> {
   await ended;
-  if (signal.aborted) {
-    await noticeOwed(conversation, { runsAlone: true });
-    // A run its notice did not tell, or that ended since, opens nothing here: it waits for the sweep.
-    const cards = await telling(conversation, () => owedCards(conversation));
-    if (!cards?.length) return;
-  }
-  await wakeConversation(conversation);
+  if (signal.aborted) await noticeOwed(conversation);
+  else await wakeConversation(conversation);
 }
 
-/** Tell it what `which` keeps of what it is owed, by notices alone. Never throws. */
+/** Tell it what it is owed since before `endedBefore`, or all of it, by notices alone. Never throws. */
 function noticeOwed(
   conversation: ConversationRef,
-  which: { endedBefore?: Date; runsAlone?: boolean },
+  endedBefore?: Date,
 ): Promise<number | undefined> {
-  return telling(conversation, () => postOwedNotices(conversation, which));
+  return telling(conversation, () => postOwedNotices(conversation, { endedBefore }));
 }
 
 /** Once a message is refused for capacity, no other is tried: the seats left are people's. */
@@ -339,7 +323,7 @@ export async function sweepOwedConversations(
     ...cardsOwed.filter(({ sessionId }) => !listed.has(sessionId)),
   ]) {
     if (full) {
-      await noticeOwed(conversation, { endedBefore: waitedTooLong() });
+      await noticeOwed(conversation, waitedTooLong());
       continue;
     }
     const refusal = await wakeConversation(conversation, launch);

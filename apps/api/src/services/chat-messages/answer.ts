@@ -130,8 +130,11 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
   });
   // What the inline runs it launches are held to: what the message is told it has.
   const releaseHoldings = holdRunTreeScope(runId, {
+    integrationVersions: tools.integrationVersions,
+    connections: tools.resolved,
     tools: specTools(tools.specs),
     apiAccess: specApiAccess(tools.specs),
+    skills: new Set(),
   });
   try {
     const sink = await messageSink(input);
