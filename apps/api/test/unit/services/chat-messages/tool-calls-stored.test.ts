@@ -111,8 +111,8 @@ describe("a turn's tool calls, as the transcript stores them", () => {
     },
     {
       id: "g1",
-      name: "call_integration_tool",
-      args: { tool: "acme_github__create_issue", arguments: { title: "Bug" } },
+      name: "acme_github__create_issue",
+      args: { title: "Bug" },
       result: {
         content: [{ type: "text", text: "403 Resource not accessible" }],
         details: {},
@@ -124,8 +124,8 @@ describe("a turn's tool calls, as the transcript stores them", () => {
     },
     {
       id: "m1",
-      name: "call_integration_tool",
-      args: { tool: "appstrate_gmail__api_call", arguments: { method: "GET", path: "/messages" } },
+      name: "appstrate_gmail__api_call",
+      args: { method: "GET", target: "/messages" },
       result: {
         content: text({ results: [{ index: 0, status: 200 }] }),
         details: {},
@@ -137,16 +137,8 @@ describe("a turn's tool calls, as the transcript stores them", () => {
   it("records each call's name and arguments, in the model's order", () => {
     expect(turn.calls.map((c) => [c.id, c.name, c.arguments])).toEqual([
       ["s1", "search", { query: "issues" }],
-      [
-        "g1",
-        "call_integration_tool",
-        { tool: "acme_github__create_issue", arguments: { title: "Bug" } },
-      ],
-      [
-        "m1",
-        "call_integration_tool",
-        { tool: "appstrate_gmail__api_call", arguments: { method: "GET", path: "/messages" } },
-      ],
+      ["g1", "acme_github__create_issue", { title: "Bug" }],
+      ["m1", "appstrate_gmail__api_call", { method: "GET", target: "/messages" }],
     ]);
   });
 

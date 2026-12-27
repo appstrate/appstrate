@@ -334,14 +334,12 @@ describe("platform MCP surface cache", () => {
       name: "Alpha",
       role: "operator",
       permissions: ["agents:run"],
-      credentialProxyOpen: true,
     });
     const beta = reachableSpace({
       id: "spc_b",
       name: "Beta",
       role: "admin",
       permissions: ["agents:write"],
-      credentialProxyOpen: true,
     });
 
     // The org id in the path reaches no descriptor.
@@ -357,7 +355,6 @@ describe("platform MCP surface cache", () => {
     expect(surfaceKey(org, perms, [alpha, { ...beta, permissions: ["agents:run"] }])).not.toBe(
       both,
     );
-    expect(surfaceKey(org, perms, [alpha, { ...beta, credentialProxyOpen: false }])).not.toBe(both);
     expect(surfaceKey(org, perms, [alpha, { ...beta, personal: true }])).not.toBe(both);
   });
 

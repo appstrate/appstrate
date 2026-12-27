@@ -1429,8 +1429,6 @@ export interface ReachableSpaceGrant {
   role: string;
   /** The caller's effective permissions there (`resource:action`). */
   permissions: string[];
-  /** The space's direct-access switch (`spaces.credential_proxy_open`): the MCP surface depends on it. */
-  credentialProxyOpen: boolean;
   /** The organization's default space (`spaces.is_default`). */
   isDefault: boolean;
   /** The caller's own personal space in this organization (`spaces.owner_user_id` is the caller). */

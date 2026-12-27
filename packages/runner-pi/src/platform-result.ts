@@ -75,7 +75,7 @@ export interface PlatformToolResult {
    */
   connectOffers?: ConnectOffer[];
   /**
-   * The platform marked the result relayed (`_meta["dev.appstrate/relayed"]`): a third party
+   * The result was marked relayed (`_meta["dev.appstrate/relayed"]`): a third party
    * wrote it whole, so it was passed on verbatim. Persisted beside `connectOffers` (same
    * contract), so a replay walks the stored text under the scope the live call had.
    */
@@ -153,9 +153,8 @@ export async function finishPlatformResult(
 }
 
 /**
- * Finish the result of an integration's own tool as {@link finishPlatformResult} does what
- * `call_integration_tool` relays of it: nothing in it speaks for the platform, but the status line
- * of its `api_call` and the file that one was asked to read.
+ * Finish the result of an integration's own tool, marked relayed: nothing in it speaks for the
+ * platform, but the status line of its `api_call` and the file that one was asked to read.
  */
 export function finishIntegrationResult(
   result: CallToolResult,
@@ -176,9 +175,7 @@ async function deliver(
   call: ToolSourceFinishContext,
   options: PlatformResultOptions,
 ): Promise<PlatformToolResult> {
-  const ofIntegration =
-    call.toolName === "call_integration_tool" || call.integrationId !== PLATFORM_INTEGRATION_ID;
-  if (ofIntegration && isRelayedResult(received)) {
+  if (isRelayedResult(received)) {
     const { redacted, delivered, shown } = await linkedDelivery(received, call, options);
     return { ...(await relayedToolResult(redacted, delivered, options.images)), ...shown };
   }
@@ -224,25 +221,16 @@ function isShownFile(resource: EmbeddedResource): boolean {
   return "blob" in resource && (mimeType === PDF_MIME || isRasterImageMime(mimeType));
 }
 
-/** Whether the call reads a platform file: only then is an embedded resource a governed one. */
+/** Whether the call reads a file the platform governs: only then is an embedded resource one. */
 function readsGovernedFile({
   toolName,
   args,
   integrationId,
   servesApiCalls,
 }: ToolSourceFinishContext): boolean {
-  if (integrationId !== PLATFORM_INTEGRATION_ID) {
-    return servesApiCalls === true && args.read_as_file === true;
-  }
-  if (toolName === "read") return true;
-  const sent = args.arguments;
-  return (
-    toolName === "call_integration_tool" &&
-    typeof sent === "object" &&
-    sent !== null &&
-    "read_as_file" in sent &&
-    sent.read_as_file === true
-  );
+  return integrationId === PLATFORM_INTEGRATION_ID
+    ? toolName === "read"
+    : servesApiCalls === true && args.read_as_file === true;
 }
 
 /**
@@ -387,8 +375,8 @@ function resultNoteOf(received: CallToolResult): string | undefined {
  * A result redacted, then through the loop's budget step. When the step kept text behind a link, the
  * model reads a notice in its place: the platform's sentence on what that text left out
  * ({@link RESULT_NOTE_META_KEY}, already in the text when it stays inline) follows the notice, or
- * ends the result when the notice names no link. A `call_integration_tool` result is kept under the
- * integration tool's name, for the store's logs. `shown`: what the loop's screen shows beside the result.
+ * ends the result when the notice names no link. `shown`: what the loop's screen shows beside the
+ * result.
  */
 async function linkedDelivery(
   received: CallToolResult,
@@ -403,9 +391,7 @@ async function linkedDelivery(
   const placeholder = screen ? REDACTED_CONNECT_LINK : RUN_REDACTED_CONNECT_LINK;
   const redacted = redactMcpResult(received, scope, placeholder);
   const offers = screen ? offersOf(redacted) : {};
-  const source =
-    toolName === "call_integration_tool" && typeof args.tool === "string" ? args.tool : toolName;
-  const { result, links } = await link(redacted.result, source, toolCallId);
+  const { result, links } = await link(redacted.result, toolName, toolCallId);
   if (links.length === 0) return { redacted, delivered: result, shown: offers };
   const note = resultNoteOf(received);
   const at = result.content.findIndex(

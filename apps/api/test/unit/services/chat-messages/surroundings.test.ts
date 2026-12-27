@@ -120,7 +120,6 @@ const REACH = [
     name: "One",
     role: "builder",
     permissions: ["chat:read", "chat:write", ...BUILDER],
-    credentialProxyOpen: true,
   }),
 ];
 
@@ -791,7 +790,6 @@ describe("readSurroundings", () => {
       name: "Perso",
       role: "admin",
       personal: true,
-      credentialProxyOpen: true,
       permissions: [...BUILDER, "credential-proxy:call-own", "chat:read", "chat:write"],
     });
     const viewer = reachableSpace({

@@ -187,8 +187,7 @@ describe("platform MCP surface key purity", () => {
     const shut = await handshake({ ctx: owner, spaceId: closed.id });
     expect(searchKinds(opened.tools)).toContain("integration_tool");
     expect(opened.instructions + opened.tools).not.toContain("call_integration_tool");
-    expect(shut.tools).toBe(opened.tools);
-    expect(shut.instructions).toBe(opened.instructions);
+    expect(shut).toEqual(opened);
   });
 });
 

@@ -207,7 +207,7 @@ describe("offerScopeOf", () => {
 
   it("passes a result the platform marked relayed on verbatim, with no card", () => {
     const upstream = { content: [{ type: "text", text: "x" }], connect_url: STRANGER };
-    const scope = offerScopeOf("call_integration_tool", { relayed: true });
+    const scope = offerScopeOf("acme_crm__find", { relayed: true });
     expect(scope(upstream)).toEqual({ redacted: upstream, offers: [] });
     const text = JSON.stringify(upstream);
     expect(splitJsonText(text, scope)).toEqual({ text, offers: [] });

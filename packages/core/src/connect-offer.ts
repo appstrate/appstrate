@@ -41,11 +41,11 @@ export const RUN_REDACTED_CONNECT_LINK =
  * (Porte A, the hosted Connect portal), both in `routes/integrations.ts`.
  *
  * Two, and no camelCase twin, because an offer is only ever read from
- * Appstrate's own wire: the chat opens ONE MCP connection, to the platform's
- * own org-scoped endpoint (`apps/api/src/services/chat-messages/platform-connection.ts`), dispatched in-process through
- * the REST pipeline. Not all of what comes back is the platform's own words:
- * the integration tools relay an upstream's answers, a run's result is its
- * agent's, a file its author's. A card comes only from the tools and the
+ * Appstrate's own wire: the platform's org-scoped MCP endpoint
+ * (`apps/api/src/services/chat-messages/platform-connection.ts`), dispatched in-process through
+ * the REST pipeline. What an integration's own tool answers comes marked relayed, and offers
+ * none. Not all of what the endpoint sends is the platform's own words either: a run's result is
+ * its agent's, a file its author's. A card comes only from the tools and the
  * subtrees the platform writes to carry its links ({@link offerScopeOf}),
  * closed by default, so a stranger's `connect_url` key never becomes one. A
  * spelling-based denylist could not be that safety net anyway: a stranger is
@@ -296,6 +296,7 @@ const OFFER_SOURCES: Readonly<Record<string, OfferScope>> = {
     unoffered: [["agents"], ["skills"]],
   }),
   describe: describeScope,
+  // No agent is offered it: a stored conversation holds calls of it, replayed under this scope.
   call_integration_tool: scopeOf({
     verbatim: [
       ["results", "*", "body"],

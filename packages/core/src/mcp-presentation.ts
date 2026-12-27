@@ -49,7 +49,7 @@ export const toolPresentationSchema = z.discriminatedUnion("call", [
     method: z.string().min(1),
     subject: presentationSubjectSchema.optional(),
   }),
-  /** `call_integration_tool` of an `{ns}__api_call`: the method when it holds one request, and how many it holds. */
+  /** An integration's `{ns}__api_call`: the method when it holds one request, and how many it holds. */
   z.object({
     call: z.literal("proxied_request"),
     method: z.string().min(1).optional(),
@@ -57,7 +57,7 @@ export const toolPresentationSchema = z.discriminatedUnion("call", [
     requests: z.number().int().min(1).optional(),
     subject: presentationSubjectSchema,
   }),
-  /** `call_integration_tool` of a remote server's tool: its title there, else its name there. */
+  /** A tool of an integration's server: its title there, else its name there. */
   z.object({
     call: z.literal("remote_tool"),
     title: z.string().min(1),

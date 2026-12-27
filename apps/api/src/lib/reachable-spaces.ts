@@ -145,17 +145,13 @@ async function resolveReachableSpaces(
 
 /** A reachable space as the wire names it: the role by its wire name, the set as an array. */
 export function toReachableSpaceGrant(
-  space: Pick<
-    ReachableSpace,
-    "id" | "name" | "role" | "permissions" | "credentialProxyOpen" | "isDefault" | "personal"
-  >,
+  space: Pick<ReachableSpace, "id" | "name" | "role" | "permissions" | "isDefault" | "personal">,
 ): ReachableSpaceGrant {
   return {
     id: space.id,
     name: space.name,
     role: toSpaceRoleReference(space.role).name,
     permissions: [...space.permissions],
-    credentialProxyOpen: space.credentialProxyOpen,
     isDefault: space.isDefault,
     personal: space.personal,
   };
