@@ -14,6 +14,7 @@ import {
   RUN_CONNECT_OFFERS_HEADER,
   startRunSteps,
   startRunStepsWithFiles,
+  type StartRunClientOptions,
 } from "../src/start-run-client.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION, agentManifestSchema } from "../src/validation.ts";
 
@@ -33,7 +34,7 @@ function fakeFetch(
 async function collectSteps(
   fetchImpl: typeof fetch,
   args: Record<string, unknown>,
-  opts: { maxMs?: number; backoffMs?: number; signal?: AbortSignal } = {},
+  opts: Pick<StartRunClientOptions, "maxMs" | "backoffMs" | "signal" | "launched"> = {},
 ): Promise<Record<string, unknown>[]> {
   const steps: Record<string, unknown>[] = [];
   for await (const step of startRunSteps(args, {
@@ -49,6 +50,26 @@ async function collectSteps(
 
 describe("start_run client", () => {
   afterEach(() => mock.restore());
+
+  it("follows the run of a call launched already, and launches nothing", async () => {
+    const asked: string[] = [];
+    const run = { id: "run_1", packageId: "@acme/writer" };
+    const fetchImpl = fakeFetch(async (input, init) => {
+      asked.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+      return jsonResponse({ ...run, status: asked.length === 1 ? "pending" : "success" });
+    });
+    const args = { kind: "agent", scope: "@acme", name: "writer" };
+    const launch = await launchStartRun(args, {
+      origin: "https://test.local",
+      headers: {},
+      fetch: fetchImpl,
+    });
+    if (!launch.ok) throw new Error("not launched");
+
+    const steps = await collectSteps(fetchImpl, args, { launched: launch.launch });
+    expect(steps).toMatchObject([{ id: "run_1" }, { id: "run_1", status: "success", done: true }]);
+    expect(asked).toEqual(["POST /api/agents/@acme/writer/run", "GET /api/runs/run_1"]);
+  });
 
   it("launches an agent run, yields the run id, then yields the terminal run", async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];

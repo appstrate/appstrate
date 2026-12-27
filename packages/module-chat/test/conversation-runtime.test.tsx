@@ -45,6 +45,8 @@ function Flush({ page }: { page: Page }) {
   return null;
 }
 
+const ANSWERED = [userEntry("1", "lance"), assistantEntry("2", "lancé"), turnEndEntry("3")];
+
 /** The open conversation, after one answered turn; `refusals` answer its first sends, `undefined` for one accepted. */
 async function open(...refusals: (string | undefined)[]) {
   const sent: { text: string; files: unknown[]; metadata: unknown; agents: unknown[] }[] = [];
@@ -73,7 +75,7 @@ async function open(...refusals: (string | undefined)[]) {
   };
 
   const conversation = await openConversation({
-    entries: [userEntry("1", "lance"), assistantEntry("2", "lancé"), turnEndEntry("3")],
+    entries: ANSWERED,
     answer,
     children: (page) => <Flush page={page} />,
   });
@@ -182,13 +184,21 @@ describe("a send refused because a turn is in flight", () => {
   });
 });
 
-describe("a turn ended runs start", () => {
+describe("a turn that opens by itself", () => {
   it("runs as soon as the transcript opens it, until its end", async () => {
     const { running, receive } = await open();
     expect(running()).toBe(false);
     await receive(stepEntry("10", "reprompt", { reason: "runs_ended" }));
     expect(running()).toBe(true);
     await receive(assistantEntry("11", "Terminé."), turnEndEntry("12"));
+    expect(running()).toBe(false);
+  });
+
+  it("runs no more once the server took back the message that opened it", async () => {
+    const { running, receive, show } = await open();
+    await receive(userEntry("10", "oui"));
+    expect(running()).toBe(true);
+    await show(ANSWERED);
     expect(running()).toBe(false);
   });
 });

@@ -42,7 +42,7 @@ Le menu `/`, lu par `GET …/chat/commands`, écrit une directive dans le texte 
 
 Un message qui lance un agent depuis ce menu porte une partie `data-agent-prompt` (`{ name, title }`), résolue par `prompts/get` avant que le message prenne la conversation. Le texte obtenu est stocké dans la partie `agent_launch` de l'entrée `user` (64 Ko au plus). Les messages suivants le relisent depuis le transcript, dans un budget de 64 000 caractères, les plus récents d'abord.
 
-La réponse donnée sur la carte d'une question part dans `answer` (`{ runId, answers | skipped }`), à la place d'un message ; `runId` est le run qui a demandé, un message de l'assistant ou un agent. Celle à un agent est stockée en `agent_answer` : [`CHAT.md`](../../docs/architecture/CHAT.md#an-agent-that-asks).
+La réponse donnée sur la carte d'une question part dans `answer` (`{ runId, answers | skipped }`), à la place d'un message ; `runId` est le run qui a demandé, un message de l'assistant ou un agent. Celle à un agent est stockée en `agent_answer` et lui est donnée telle quelle, sans passer par le modèle ; si l'agent ne peut pas repartir, l'envoi est refusé et la question reste ouverte : [`CHAT.md`](../../docs/architecture/CHAT.md#an-agent-that-asks).
 
 ## Compétences d'une conversation
 

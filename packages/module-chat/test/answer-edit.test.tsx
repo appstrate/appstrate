@@ -16,9 +16,12 @@ import { ChatReply } from "../src/ui/chat-reply.tsx";
 import { UserMessage } from "../src/ui/thread.tsx";
 import { CHAT, conversationHarness } from "./conversation-fixture.tsx";
 import {
+  answerEntry,
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionPart,
+  stepEntry,
   toolCallPart,
   toolEntry,
   toolResponsePart,
@@ -45,6 +48,20 @@ const reply = { answers: [{ text: "Bilan" }, {}] };
 const replied = inTurn(
   "trn_a",
   userEntry("5", [{ type: "agent_answer", runId: "run_1", agent: "A", questions: NAMES, reply }]),
+  assistantEntry("6", "noté"),
+  turnEndEntry("7"),
+);
+/** The same, asked by the assistant itself: its answer alone can change. */
+const own = inTurn(
+  "trn_q",
+  userEntry("1", "prépare"),
+  assistantEntry("2", [questionPart("c1", ...NAMES)]),
+  turnEndEntry("4"),
+);
+const ownAnswered = inTurn(
+  "trn_a",
+  answerEntry("5", "c1", reply),
+  stepEntry("5.5", "reprompt", { reason: "question_answered" }),
   assistantEntry("6", "noté"),
   turnEndEntry("7"),
 );
@@ -108,9 +125,6 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
       ),
     alerts: () => all((node) => node.attributes.get("role") === "alert").length,
     kept: () => c.page.runtime.thread.composer.getState().text,
-    /** The agent's run, as its row now is. */
-    row: (row: object) =>
-      c.act(() => queryClient.setQueryData(["chat", "run", "org_1", "run_1"], row)),
   };
 }
 
@@ -145,21 +159,21 @@ describe("an answer given on its card", () => {
 
 describe("an answer changed in its place", () => {
   it("opens on what was answered, and is sent as another version", async () => {
-    const c = await open([...asking, ...replied]);
+    const c = await open([...own, ...ownAnswered]);
     await c.press("question.change");
     expect(c.fields()).toEqual(["Bilan", ""]);
     await c.type(1, "Mai");
     await c.submit();
     const changed = { answers: [{ text: "Bilan" }, { text: "Mai" }] };
     expect(c.sent).toMatchObject([
-      { replaces_turn_id: "trn_a", answer: { runId: "run_1", ...changed } },
+      { replaces_turn_id: "trn_a", answer: { runId: "trn_q", ...changed } },
     ]);
     expect(c.fields()).toEqual([]);
     expect(c.card()).toEqual(["Bilan", "Mai"]);
   });
 
   it("refused, opens again on what was sent; cancelled, is the answer it was", async () => {
-    const c = await open([...asking, ...replied], full);
+    const c = await open([...own, ...ownAnswered], full);
     await c.press("question.change");
     await c.type(0, "Budget");
     await c.submit();
@@ -173,23 +187,14 @@ describe("an answer changed in its place", () => {
     expect(c.kept()).toBe("");
   });
 
-  it("closes once the agent went on, what was typed going to the composer", async () => {
-    const c = await open([...asking, ...replied]);
-    await c.press("question.change");
-    await c.type(1, "Mai");
-    await c.row({ id: "run_1", status: "input_required", answered: true });
-    expect(c.fields()).toEqual([]);
-    expect(c.kept()).toBe("Bilan\n\nMai");
-  });
-
   it.each([
     ["Mai", "Bilan\n\nMai"],
     ["", ""],
   ])("gone with its message, typed %p in, leaves %p to the composer", async (typed, kept) => {
-    const c = await open([...asking, ...replied]);
+    const c = await open([...own, ...ownAnswered]);
     await c.press("question.change");
     if (typed) await c.type(1, typed);
-    await c.show(asking);
+    await c.show(own);
     expect(c.kept()).toBe(kept);
   });
 });

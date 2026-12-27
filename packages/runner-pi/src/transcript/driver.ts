@@ -35,6 +35,7 @@ import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
 import type { AssistantMessage, PiSdkAgentSessionEvent } from "../pi-sdk.ts";
 import { OUTPUT_TOOL_NAME } from "../harness-tools.ts";
+import { isOpeningMessage } from "../opening-call.ts";
 import type { PlatformToolResult } from "../platform-result.ts";
 import {
   createTurnVerdict,
@@ -179,7 +180,7 @@ export interface TranscriptDriver {
   cost(): number | undefined;
   /** The loop's failure: `output` refused too often, else the last message's verdict. */
   terminalError(): RunError | undefined;
-  /** Model requests started so far (assistant messages Pi began). */
+  /** Model requests started so far (assistant messages Pi began, the host's opening apart). */
   modelCalls(): number;
   /** The last failed message, even one the loop recovered from. */
   lastUpstreamError(): { stopReason: string; message: string } | undefined;
@@ -220,6 +221,7 @@ interface PiMessage {
   stopReason?: string;
   errorMessage?: string;
   api?: string;
+  provider?: string;
   model?: string;
   providerThinkingLevel?: string;
   usage?: PiUsage;
@@ -281,7 +283,7 @@ type _PiEventConforms = Conforms<
 > &
   Conforms<AssistantMessage, PiMessage> &
   Conforms<VendorContent, PiContentBlock> &
-  HasKey<AssistantMessage, "errorMessage" | "api" | "providerThinkingLevel"> &
+  HasKey<AssistantMessage, "errorMessage" | "api" | "provider" | "providerThinkingLevel"> &
   HasKey<Extract<VendorContent, { type: "text" }>, "textSignature"> &
   HasKey<Extract<VendorContent, { type: "thinking" }>, "thinkingSignature" | "redacted"> &
   HasKey<Extract<VendorContent, { type: "toolCall" }>, "thoughtSignature"> &
@@ -517,6 +519,8 @@ export function createTranscriptDriver(
     furtherQuestions.clear();
     questionCall = undefined;
     const parts = assistantParts(message);
+    // The host's own opening: no model wrote it, so nothing of a request is said of it.
+    const opening = isOpeningMessage(message);
     const model = options.model ?? message.model;
     // A request the loop stopped before the model wrote anything (the stop of a settled loop, a
     // cancel between two requests) is no message: counted and latched, never recorded.
@@ -526,12 +530,16 @@ export function createTranscriptDriver(
         role: "assistant",
         parts,
         ...(finishReason ? { finish_reason: finishReason } : {}),
-        ...(typeof model === "string" && model ? { model } : {}),
-        ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
-        ...(ownUsage ? { usage: ownUsage } : {}),
-        ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
-        ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
-        ...windowStamp,
+        ...(opening
+          ? {}
+          : {
+              ...(typeof model === "string" && model ? { model } : {}),
+              ...(message.providerThinkingLevel ? { effort: message.providerThinkingLevel } : {}),
+              ...(ownUsage ? { usage: ownUsage } : {}),
+              ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
+              ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
+              ...windowStamp,
+            }),
       });
       // A part kept whole is the same object.
       const whole = new Set<unknown>("parts" in entry ? entry.parts : []);
@@ -544,7 +552,7 @@ export function createTranscriptDriver(
       void record(entry, message);
     }
     latch(message);
-    countRequest(message);
+    if (!opening) countRequest(message);
   };
 
   const toolStarts = new Map<string, number>();
@@ -638,7 +646,7 @@ export function createTranscriptDriver(
     const event = raw as PiEvent;
     switch (event.type) {
       case "message_start":
-        if (event.message?.role === "assistant") {
+        if (event.message?.role === "assistant" && !isOpeningMessage(event.message)) {
           modelCalls += 1;
           responseStartedAt = now();
         }

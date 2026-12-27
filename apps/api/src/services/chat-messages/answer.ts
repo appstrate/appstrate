@@ -41,12 +41,13 @@ import type {
 import { platformMcpSurfaceKey } from "./mcp-surface-cache.ts";
 import type { MessageTools } from "./message-tools.ts";
 import type { MessageModel, PickedModel } from "./model.ts";
+import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import { platformMcpAccess } from "./platform-connection.ts";
 import type { MessageSkills } from "./prompt.ts";
 import { ASK_USER_TOOL } from "../run-question.ts";
 import type { Reach } from "./reach.ts";
 import type { PiChatSlot } from "./seats.ts";
-import { START_RUN_TOOL } from "./run-tools.ts";
+import { START_RUN_TOOL, type OpeningRun } from "./run-tools.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 
 /** A message's run held by this process, and reachable by a stop until it is released. */
@@ -77,6 +78,52 @@ export function hostMessage(runId: string): HostedMessage {
   };
 }
 
+/** What a message acts on the platform with. */
+export interface MessageRights {
+  access: AppstrateMcpAccess;
+  close(): void;
+}
+
+/** Opened with the message's run held: a run it launches is held to what the message is told it has. */
+export function openMessageRights({
+  run: { id: runId, platformCeiling: ceiling },
+  conversation: { orgId, sessionId },
+  author,
+  reach,
+  skills,
+  tools,
+}: Pick<
+  AnswerInput,
+  "run" | "conversation" | "author" | "reach" | "skills" | "tools"
+>): MessageRights {
+  const bearer = openConversationBearer({
+    run: {
+      id: runId,
+      ceiling,
+      message: { chatSessionId: sessionId, injectedSkills: { skills: injectedSkills(skills) } },
+    },
+    ceiling,
+    orgId,
+    spaceId: reach.origin?.id ?? null,
+    user: author.user,
+    conversationSpaces: reach.spaces.map((space) => space.id),
+  });
+  const releaseHoldings = holdRunTreeScope(runId, {
+    integrationVersions: tools.integrationVersions,
+    connections: tools.resolved,
+    tools: specTools(tools.specs),
+    apiAccess: specApiAccess(tools.specs),
+    skills: new Set(),
+  });
+  return {
+    access: platformMcpAccess(orgId, bearer.authorization),
+    close() {
+      bearer.close();
+      releaseHoldings();
+    },
+  };
+}
+
 export interface AnswerInput {
   /** The loop (`runMessageLoop`); tests script another. */
   runLoop: typeof runMessageLoop;
@@ -86,6 +133,9 @@ export interface AnswerInput {
   conversation: ConversationRef;
   /** The message's run, as its tools act for it. */
   run: RunToolHost & { platformCeiling: RunPlatformCeiling };
+  rights: MessageRights;
+  /** The run that was given the person's reply on a card. */
+  opening?: OpeningRun | undefined;
   tools: MessageTools;
   picked: PickedModel;
   model: MessageModel;
@@ -108,29 +158,10 @@ export interface AnswerInput {
 
 /** Answer the message; everything it held is released once this settles. Never rejects. */
 export async function answerMessage(input: AnswerInput): Promise<MessageOutcome | undefined> {
-  const { hosted, slot, author, conversation, run, tools, picked, model, reach, skills } = input;
-  const { id: runId, platformCeiling: ceiling } = run;
+  const { hosted, slot, author, conversation, run, rights, tools, picked, model, reach } = input;
+  const { access } = rights;
+  const { id: runId } = run;
   const { orgId, sessionId } = conversation;
-  const bearer = openConversationBearer({
-    run: {
-      id: runId,
-      ceiling,
-      message: { chatSessionId: sessionId, injectedSkills: { skills: injectedSkills(skills) } },
-    },
-    ceiling,
-    orgId,
-    spaceId: reach.origin?.id ?? null,
-    user: author.user,
-    conversationSpaces: reach.spaces.map((space) => space.id),
-  });
-  // What the inline runs it launches are held to: what the message is told it has.
-  const releaseHoldings = holdRunTreeScope(runId, {
-    integrationVersions: tools.integrationVersions,
-    connections: tools.resolved,
-    tools: specTools(tools.specs),
-    apiAccess: specApiAccess(tools.specs),
-    skills: new Set(),
-  });
   let live: TranscriptLiveHost | undefined;
   try {
     live = await openTranscriptLive({ chatSessionId: sessionId }, runId);
@@ -143,7 +174,6 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
         ),
       );
     }
-    const access = platformMcpAccess(orgId, bearer.authorization);
     return await input.runLoop({
       model: model.served,
       modelBinding: model.binding,
@@ -163,7 +193,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       sink,
       readAttachment: input.readAttachment,
       system: input.system,
-      shownSkills: new Set(skills.injected.map(({ packageId }) => packageId)),
+      shownSkills: new Set(input.skills.injected.map(({ packageId }) => packageId)),
       readsSkills: reach.capabilities.readsSkills,
       generation: model.generation,
       ...(tools.names.has(ASK_USER_TOOL_NAME) ? { question: ASK_USER_TOOL } : {}),
@@ -176,6 +206,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
         sandboxWorkspace: tools.sandboxWorkspace,
         onSandbox: hosted.holdUntil,
         launchesRuns: tools.names.has(START_RUN_TOOL),
+        opening: input.opening,
         organization: input.turnSpaces,
         surfaceKey: platformMcpSurfaceKey(access.url, reach.permissions, reach.spaces),
         skillDrafts: input.skillDrafts,
@@ -189,8 +220,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     return undefined;
   } finally {
     await live?.close();
-    bearer.close();
-    releaseHoldings();
+    rights.close();
     slot.release();
     hosted.release();
   }

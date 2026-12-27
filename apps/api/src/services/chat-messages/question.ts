@@ -17,16 +17,12 @@ import {
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
-import {
-  QUESTION_ANSWERED_REASON,
-  type AgentAnswerPart,
-  type TranscriptEntryBody,
-} from "@appstrate/core/transcript";
+import { QUESTION_ANSWERED_REASON, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import { conflict } from "../../lib/errors.ts";
 import { storedOpening } from "../run-opening.ts";
 import { badAnswer, questionOf, type Question } from "../run-question.ts";
-import { judgeAgentAnswer } from "./agent-answer.ts";
+import { judgeAgentAnswer, type AgentReply } from "./agent-answer.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { headMoved, headOf, onPath, pathTo, turnInFlight } from "./path.ts";
 
@@ -83,8 +79,8 @@ export interface AnsweredQuestion {
 
 /**
  * What a reply given on a card comes to, for a message that goes on from `previousRunId`: the
- * `outcome` of the `question` that run waits with, what the message holds for the agent it launched
- * that asked (`part`), or the answer that came first. `replaces`: the message is another version.
+ * `outcome` of the `question` that run waits with, the reply to give to the agent it launched that
+ * asked (`toAgent`), or the answer that came first. `replaces`: the message is another version.
  */
 export async function judgeAnswer(
   conversation: ConversationRef,
@@ -95,10 +91,10 @@ export async function judgeAnswer(
     question,
     replaces,
   }: { previousRunId: string | null; question?: Question | undefined; replaces?: boolean },
-): Promise<{ outcome?: QuestionReply; part?: AgentAnswerPart } | { answered: AnsweredQuestion }> {
+): Promise<{ outcome?: QuestionReply; toAgent?: AgentReply } | { answered: AnsweredQuestion }> {
   if (question && runId === previousRunId) return { outcome: reply };
   const toAgent = await judgeAgentAnswer(conversation, userId, runId, reply, previousRunId);
-  if (toAgent) return toAgent;
+  if (toAgent) return "answered" in toAgent ? toAgent : { toAgent };
   if (replaces) throw badAnswer("The message to replace did not follow this question.");
   return { answered: await answeredBefore(conversation, runId) };
 }

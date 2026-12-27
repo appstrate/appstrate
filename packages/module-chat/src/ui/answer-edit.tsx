@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An answer being changed, in the place of its message as any message is (`message-edit.tsx`): the
- * form of its question, filled with what was answered, or with what the server refused. An agent
- * may go on from the answer meanwhile, which can then change no more.
+ * An answer to the assistant being changed, in the place of its message as any message is
+ * (`message-edit.tsx`): the form of its question, filled with what was answered, or with what the
+ * server refused.
  */
 
 import * as React from "react";
@@ -15,7 +15,6 @@ import { answerIn, type PendingTurn } from "./chat-thread.ts";
 import { ownWords, useConversationPath } from "./conversation-path.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { DoneStaysNote } from "./own-message-actions.tsx";
-import { AgentNote } from "./question-card.tsx";
 import { useChatHost } from "./runtime-context.ts";
 import { useEditPlace } from "./use-message-edit.ts";
 
@@ -23,20 +22,17 @@ export function AnswerEdit({
   turnId,
   given,
   refused,
-  final,
   onClosed,
 }: {
   turnId: string;
   given: AgentAnswerPart;
   refused: PendingTurn | undefined;
-  /** The answer can change no more. */
-  final: boolean;
   /** Left without sending. */
   onClosed: () => void;
 }) {
   const { t } = useChatHost();
   const aui = useAui();
-  const { locked, answer, keepDraft } = useConversationPath();
+  const { locked, answer } = useConversationPath();
   const [opened] = React.useState(() => draftsOf(given.reply));
   const [drafts, setDrafts] = React.useState(() =>
     refused ? draftsOf((answerIn(refused.parts) ?? given).reply) : opened,
@@ -45,14 +41,6 @@ export function AnswerEdit({
   const { root, cancel, leave, onKeyDown } = useEditPlace<HTMLDivElement>(words, refused, onClosed);
   // The button that opened it is gone.
   React.useLayoutEffect(() => root.current?.focus({ preventScroll: true }), [root]);
-
-  const close = React.useEffectEvent(() => {
-    if (words) keepDraft(words);
-    cancel();
-  });
-  React.useEffect(() => {
-    if (final) close();
-  }, [final]);
 
   return (
     <div
@@ -77,7 +65,6 @@ export function AnswerEdit({
         onCancel={cancel}
         note={
           <>
-            {given.agent && <AgentNote />}
             <DoneStaysNote turnId={turnId} />
             {refused && <RefusalAlert refusal={refused.refusal} />}
           </>

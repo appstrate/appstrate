@@ -99,20 +99,13 @@ import {
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
 import { AnswerEdit } from "./answer-edit.tsx";
-import {
-  answerIn,
-  chatSourceOf,
-  replyItems,
-  settledBy,
-  type AssistantThreadMessage,
-} from "./chat-thread.ts";
+import { answerIn, chatSourceOf, replyItems, type AssistantThreadMessage } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
 import { IconButton } from "./icon-button.tsx";
 import { MessageEdit } from "./message-edit.tsx";
 import { useMessageEdit } from "./use-message-edit.ts";
-import { isSettled, useRunFacts } from "./use-run-status.ts";
 import { MessageError, RefusalAlert } from "./message-error.tsx";
 import { OwnMessageActions } from "./own-message-actions.tsx";
 import { useChangeAnnouncement } from "./use-change-announcement.ts";
@@ -766,13 +759,9 @@ export function UserMessage() {
   const said = source?.role === "user" ? source : undefined;
   const turnId = said?.turnId ?? null;
   const given = said && answerIn(said.parts);
-  // An agent is answered once: what it went on from is read, never changed.
-  const settled = isSettled(useRunFacts(given ? [given] : []).get(given?.runId ?? ""));
-  const refused = settled ? undefined : said?.refused;
-  const final = settled || (given !== undefined && settledBy(refused?.refusal) !== undefined);
-  const edit = useMessageEdit(final ? undefined : refused);
+  const refused = said?.refused;
+  const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
-  const turn = useFocusWhenDrawn<HTMLDivElement>();
   const { resend } = useConversationPath();
 
   if (resume) {
@@ -798,8 +787,7 @@ export function UserMessage() {
             turnId={turnId}
             given={given}
             refused={edit.refusedEdit}
-            final={final}
-            onClosed={final ? turn.ask : editButton.ask}
+            onClosed={editButton.ask}
           />
         ) : (
           <MessageEdit turnId={turnId} refused={edit.refusedEdit} onClosed={editButton.ask} />
@@ -815,7 +803,7 @@ export function UserMessage() {
   );
   return (
     <MessagePrimitive.Root asChild>
-      <UserTurn ref={turn.attach} tabIndex={-1} className="outline-none" {...turnAnchor(turnId)}>
+      <UserTurn {...turnAnchor(turnId)}>
         {/* Sent attachments render ABOVE the bubble, in their own right-aligned
             wrap-row. They live on `message.attachments` (the converter's file-part
             routing), not in the bubble's Parts. Guarded so an attachment-less
@@ -842,7 +830,8 @@ export function UserMessage() {
         ) : (
           <OwnMessageActions
             turnId={turnId}
-            final={final}
+            // The agent has it as soon as it is given: what it went on from is read, never changed.
+            final={!!given?.agent}
             copy={copy}
             editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}

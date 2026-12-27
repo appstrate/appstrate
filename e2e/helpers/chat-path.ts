@@ -33,10 +33,10 @@ export interface ChatSend {
 const inTurn = (id: string, entries: TranscriptEntry[]) =>
   entries.map((entry) => ({ ...entry, turn_id: id }));
 
-const problem = (status: number, code: string) => ({
+const problem = (status: number, code: string, errors?: object[]) => ({
   status,
   contentType: "application/problem+json",
-  json: { type: "about:blank", title: code, status, code },
+  json: { type: "about:blank", title: code, status, code, errors },
 });
 
 /** The assistant's question, as the entry that asks it. */
@@ -99,7 +99,7 @@ export async function stubConversation(
   const sends: ChatSend[] = [];
   const switches: { turn_id: string; head_turn_id: string }[] = [];
   /** What the next sends are refused with, in order; `null`: the connection is cut. */
-  const refusals: ([status: number, code: string] | null)[] = [];
+  const refusals: (Parameters<typeof problem> | null)[] = [];
   let reply: TranscriptEntry[] = [assistantText(0, "C'est noté.")];
 
   const turnOf = (turn: string | null) => held.find((one) => one.id === turn);

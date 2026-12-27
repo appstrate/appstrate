@@ -19,7 +19,6 @@ import type { AssistantState } from "@assistant-ui/react";
 import { z } from "zod";
 
 import {
-  clientTurnErrorFromRateLimit,
   problemRequestId,
   refusalCode,
   turnRefusalOf,
@@ -85,9 +84,9 @@ const DEAD_CREDENTIAL: Fixable = {
 /**
  * Sentences for the refusals a turn can be denied with BEFORE it starts.
  * A refused turn is not a model failure — "check the model configuration" would
- * send the user to the wrong screen — so each code gets its own copy. Keyed by
- * the wire code, loosely: a code we have no sentence for degrades to the
- * generic failure rather than rendering a missing i18n key.
+ * send the user to the wrong screen — so a code gets its own copy where the chat
+ * offers a fix or no retry. Any other says what it does in the whole app
+ * (`common:apiError.<code>`), or the generic failure when it has no sentence.
  */
 const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assistantPage?: true }> = {
   quota_exceeded: { text: "turn.error.quotaExceeded", fix: "billing" },
@@ -132,25 +131,25 @@ const integrationRefusalSchema = z.object({
   ),
 });
 
-/** What a required integration that could not start says: the link that connects it, else the assistant's page. */
+/**
+ * What a required integration that could not start says: the link that connects it, else the page of
+ * the assistant that requires it. An agent's (`ofAgent`) is not the reader's to set up.
+ */
 function missingIntegration(
   integration: string,
   connectUrl: string | undefined,
   t: ChatTranslate,
+  ofAgent = false,
 ): Pick<TurnErrorState, "text" | "action" | "assistantPage"> {
+  const sentence = ofAgent ? "question.integrationRequired" : "turn.error.integrationRequired";
   return {
-    text: { sentence: "turn.error.integrationRequired", integration },
-    ...(connectUrl
-      ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
-      : { assistantPage: true }),
+    text: { sentence, integration },
+    ...(connectUrl && {
+      action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true },
+    }),
+    ...(!connectUrl && !ofAgent && { assistantPage: true }),
   };
 }
-
-/** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
-const RETRYABLE_REFUSAL: Record<string, string> = {
-  chat_capacity: "common:apiError.chat_capacity",
-  chat_head_moved: "common:apiError.chat_head_moved",
-};
 
 const ownOf = <T>(sentences: Record<string, T>, code: string | undefined): T | undefined =>
   code && Object.prototype.hasOwnProperty.call(sentences, code) ? sentences[code] : undefined;
@@ -243,38 +242,37 @@ export function providedByMembers(
   return config?.provided_by === "members";
 }
 
-/** What a send the server refused, or never answered, says. */
+/** What the app says of the refusal `err`; the generic failure for an internal fault, or a code it does not know. */
+function sentenceOf(err: unknown, t: ChatTranslate): string {
+  const { status, code, message = "" } = turnRefusalOf(err) ?? {};
+  const generic = t("turn.error.unknown");
+  if (!code || status === 500) return generic;
+  return t(`common:apiError.${code}`, { message, defaultValue: generic });
+}
+
+/** What a send the server refused, or never answered, says. `ofAgent`: it answered an agent. */
 export function refusalState(
   err: unknown,
   t: ChatTranslate,
   can: ChatCan,
   orgHref: ChatOrgHref,
   membersProvide: boolean | undefined,
+  ofAgent?: boolean,
 ): TurnErrorState {
   const requestId = problemRequestId(err);
-  const retryable = ownOf(RETRYABLE_REFUSAL, turnRefusalOf(err)?.code);
-  if (retryable) return { text: t(retryable), retryable: true, requestId };
-  const classified = clientTurnErrorFromRateLimit(err);
-  if (classified) {
-    return {
-      ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
-      retryable: classified.retryable,
-      requestId: classified.requestId ?? requestId,
-    };
-  }
   // A refusal names an action the user must take: retrying clears it only after the one that is
   // taken beside the conversation.
   const { data } = integrationRefusalSchema.safeParse(err);
   if (data) {
     const [{ field, connect_url }] = data.errors;
     return {
-      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t),
+      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t, ofAgent),
       retryable: true,
       requestId,
     };
   }
   const refusal = ownOf(REFUSAL, refusalCode(err));
-  if (!refusal) return { text: t("turn.error.unknown"), retryable: true, requestId };
+  if (!refusal) return { text: sentenceOf(err, t), retryable: true, requestId };
   if (refusal.fix) {
     const fixed = withFix(refusal, t, can, orgHref, membersProvide);
     return { ...fixed, retryable: false, requestId };

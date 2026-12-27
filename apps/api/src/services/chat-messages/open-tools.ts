@@ -47,7 +47,7 @@ import { openMessageConnection } from "./platform-connection.ts";
 import { noToolText, notStartedText } from "./left-out.ts";
 import type { MessageTools } from "./message-tools.ts";
 import { messageReadResource, type MessageLargeResults } from "./read-resource.ts";
-import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
+import { runToolExtensions, START_RUN_TOOL, type OpeningRun } from "./run-tools.ts";
 import type { PiTurnBudget } from "./tool-result.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 import type { UserEntryBody } from "./user-entry.ts";
@@ -71,6 +71,8 @@ export interface MessageToolsAccess
   firstToolsWaitMs?: number;
   /** It launches runs: `start_run` is held, and `continue_run` with it. */
   launchesRuns: boolean;
+  /** The run the message launched before its loop, which opens on the call that follows it. */
+  opening?: OpeningRun | undefined;
   /** What the tools read and record of the conversation. */
   organization: TurnSpaces;
   /** Where the server's listing is kept from one message to the next; absent, it is listed anew. */
@@ -249,13 +251,12 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
         ...sources.factories,
         ...(startRun
           ? runToolExtensions(startRun, {
-              origin: new URL(input.url).origin,
-              headers: input.headers,
+              access: input,
               organization,
               userParts: input.userParts ?? [],
-              fetch: input.fetch,
               signal,
               turnBudget,
+              opening: input.opening,
               ...(input.inlineRunModel ? { inlineRunModel: input.inlineRunModel } : {}),
             })
           : []),

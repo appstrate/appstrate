@@ -10,6 +10,7 @@
 import {
   createAbortRace,
   createModelRequestMeter,
+  isOpeningMessage,
   loadPiCodingAgentSdk,
   piSessionId,
   PiRunner,
@@ -27,7 +28,7 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, platformToolName } from "@appstrate/core/integration";
 import {
   platformPartOf,
   platformPartText,
@@ -64,6 +65,7 @@ import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
 import { conversationHost, userModelText, type ConversationHostOptions } from "./history.ts";
 import { afterSummary } from "./after-summary.ts";
+import { START_RUN_TOOL } from "./run-tools.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
 import { loopModelOptions } from "../run-loop/loop-model.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
@@ -300,11 +302,14 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     }
     return {
       finish_reason: finishReason,
-      ...answeredBy({
-        id: input.presetId,
-        label: input.modelLabel,
-        connectionLabel: input.connectionLabel ?? null,
-      }),
+      // The agent given the person's reply left the model nothing to say.
+      ...(finishReason === "stop" && loop.modelCalls === 0
+        ? {}
+        : answeredBy({
+            id: input.presetId,
+            label: input.modelLabel,
+            connectionLabel: input.connectionLabel ?? null,
+          })),
       step_count: loop.modelCalls,
       tool_step_budget: CHAT_TOOL_STEP_BUDGET,
       tool_step_budget_reached: loop.callLimitReached,
@@ -537,10 +542,11 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
 
     const countCalls: ExtensionFactory = (pi) => {
       pi.on("message_start", ({ message }) => {
-        if (message.role === "assistant") modelCalls += 1;
+        if (message.role === "assistant" && !isOpeningMessage(message)) modelCalls += 1;
       });
     };
     const platform = prompt.kind === "step" ? platformPartOf(prompt) : undefined;
+    const { opening } = input.tools;
     const runner = new PiRunner({
       noWorkspace: true,
       ...loopModelOptions(input.model, modelBinding, input.generation),
@@ -577,6 +583,15 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       // One retry: a person watches the wait; a failure that repeats should surface fast.
       maxModelRetries: 1,
       maxModelCalls: CHAT_MAX_STEPS,
+      ...(opening
+        ? {
+            openingCall: {
+              id: opening.toolCallId,
+              name: platformToolName(START_RUN_TOOL),
+              arguments: opening.args,
+            },
+          }
+        : {}),
       ...(input.question ? { question: input.question } : {}),
       onDeadline: "answer",
       stopGraceMs: windDownGraceMs,

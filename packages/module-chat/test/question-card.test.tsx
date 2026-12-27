@@ -413,39 +413,28 @@ describe("a question of an agent the assistant launched", () => {
     expectOutOfUse(card);
     expect(filledIn(card)).toEqual({ checked: 1, words: ["en couleur"] });
     expect(said).toContain("en couleur");
-    expect(buttonNamed(said, "question.change")).toBeDefined();
     expect(html).toContain("C’est envoyé.");
   });
 
-  it.each([
-    ["went on", wentOn],
-    ["was abandoned", abandoned],
-  ])("whose agent %s, leaves its reply and its versions, with no way to change it", (_, row) => {
+  it("leaves its reply, which the agent has, and its versions, with no way to change it", () => {
     const versions = [{ turn_id: "trn_a", turn_ids: ["trn_a", "trn_c"] }];
-    const refused = replySent({
-      replaces: "trn_a",
-      refusal: { status: 429, code: "chat_capacity" },
-    });
-    const { said, phase } = render([...shown(), ...replied], {
-      rows: [row],
-      pending: [refused],
-      actions: { versions },
-    });
-    expect(phase).toBe("answered");
-    expect(said).toContain("en couleur");
+    const { said } = render([...shown(), ...replied], { actions: { versions } });
     for (const name of ["version.next", "common:btn.copy"])
       expect(buttonNamed(said, name)).toBeDefined();
-    for (const name of ["question.change", "version.tryAgain", "common:btn.retry"])
+    for (const name of ["question.change", "version.tryAgain"])
       expect(buttonNamed(said, name)).toBeUndefined();
   });
 
-  it("changed too late, says so under the reply it had", () => {
-    const refusal = { status: 409, code: "run_already_answered" };
-    const pending = [replySent({ replaces: "trn_a", refusal })];
-    const { said } = render([...shown(), ...replied], { pending });
-    expect(said).toContain("common:apiError.run_already_answered");
-    for (const name of ["question.change", "version.tryAgain", "common:btn.retry"])
-      expect(buttonNamed(said, name)).toBeUndefined();
+  it("whose agent cannot go on, stays open, with why and what fixes it", () => {
+    const refusal = {
+      status: 409,
+      code: "missing_integration_connection",
+      errors: [{ field: "integrations.@acme/docs", connect_url: "https://app.example.com/c" }],
+    };
+    const { card, phase } = render(shown(), { pending: [replySent({ refusal })] });
+    expect(phase).toBe("open");
+    expect(card).toContain("question.integrationRequired");
+    expect(card).toContain('href="https://app.example.com/c"');
   });
 
   it("answered in the conversation without the card, says so and takes no reply", () => {
