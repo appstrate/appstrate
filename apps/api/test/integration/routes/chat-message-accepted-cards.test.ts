@@ -6,7 +6,7 @@
  * through the API, by which the conversation goes on; only the model provider is scripted.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { assistantProposals, orgModels, runs, schedules, spaces } from "@appstrate/db/schema";
 import { _resetCacheForTesting } from "@appstrate/env";
@@ -27,6 +27,7 @@ import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { OWED_CARD_MS, owedCards } from "../../../src/services/chat-messages/owed-cards.ts";
 import { MESSAGE_WAIT_MS } from "../../../src/services/chat-messages/owed-runs.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../../../src/services/chat-messages/seats.ts";
+import * as wakes from "../../../src/services/chat-messages/wake.ts";
 import {
   MAX_OPENED_IN_A_ROW,
   messageEnded,
@@ -174,8 +175,16 @@ describe("a card accepted that gives the assistant more on an integration", () =
   async function acceptAndDie(...cards: ProposalWire[]) {
     // No seat for the wake: it leaves the card owed, as a death would.
     fillSeats();
-    for (const card of cards) await accept(card);
-    await Bun.sleep(100);
+    const wake = spyOn(wakes, "wakeConversation");
+    try {
+      for (const card of cards) await accept(card);
+      const refusals = await Promise.all(
+        wake.mock.results.map(({ value }) => value as ReturnType<typeof wakes.wakeConversation>),
+      );
+      expect(refusals.map((refusal) => refusal?.code)).toEqual(cards.map(() => "chat_capacity"));
+    } finally {
+      wake.mockRestore();
+    }
     freeSeats();
     expect(cardNoticesOf(await chat.transcript(id))).toEqual([]);
   }
