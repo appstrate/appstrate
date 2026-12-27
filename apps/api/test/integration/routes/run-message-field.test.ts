@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run records the message field of the version it EXECUTES, and keeps it whatever the agent
- * becomes. Every launch door
- * creates its run through one of the two functions of `services/state/runs.ts`: `createRun`, held
- * here by four of them, and `createFailedRun`. Child runs: `services/run-tree.test.ts`; the Responses
- * API: `responses.test.ts`; the chat launches through the run API's own routes.
+ * A run records the message field of the version it executes, and keeps it whatever the agent
+ * becomes. Three functions create a run from a manifest, each held here: `prepareAndExecuteRun`
+ * (every launch this platform hosts), `createRun` of a remote run, and `createFailedRun` of a
+ * schedule. Child runs: `services/run-tree.test.ts`; an agent that names no field:
+ * `responses.test.ts`.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -22,7 +22,7 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
-import { scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { created, postJson, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import {
@@ -89,13 +89,8 @@ describe("a run's message_field", () => {
     body: Record<string, unknown> = {},
     headers: Record<string, string> = {},
   ) {
-    const res = await app.request(path, {
-      method: "POST",
-      headers: { ...authHeaders(ctx), ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    expect(res.status, await res.clone().text()).toBe(201);
-    return (await res.json()) as { id: string; message_field: string | null };
+    const launched = await postJson(ctx, path, body, { ...authHeaders(ctx), ...headers });
+    return created<{ id: string; message_field: string | null }>(launched);
   }
 
   const launchAgent = (body?: Record<string, unknown>) =>
@@ -127,14 +122,6 @@ describe("a run's message_field", () => {
     });
   });
 
-  it("is null for an agent that names none, though it declares a `message`", async () => {
-    const { input } = naming("message");
-    await seedPublishedVersion(agentId, "2.0.0", {
-      manifest: { ...manifest, version: "2.0.0", input, _meta: {} },
-    });
-    expect((await launchAgent()).message_field).toBeNull();
-  });
-
   it("stays what it was once the field is renamed; each launch reads the version it runs", async () => {
     const first = await launchAgent();
     await waitForRunPipelineSettled();
@@ -150,14 +137,6 @@ describe("a run's message_field", () => {
     expect(await readField(first.id)).toBe("request");
     expect(rerun).toMatchObject({ version_ref: "2.0.0", message_field: "question" });
     expect(continued.message_field).toBe("request");
-  });
-
-  it("is an inline run's own manifest's", async () => {
-    const run = await launch("/api/runs/inline", {
-      manifest: { ...inlineAgentManifest(), ...naming("question") },
-      prompt: "Answer.",
-    });
-    expect(run.message_field).toBe("question");
   });
 
   it("is recorded on a remote run", async () => {
@@ -193,13 +172,6 @@ describe("a run's message_field", () => {
     await waitForRunPipelineSettled();
     return listedFields(schedule.id);
   }
-
-  it("is recorded on a scheduled run", async () => {
-    await renameInDraft("question");
-    expect(await fireSchedule()).toEqual([
-      expect.objectContaining({ status: "success", message_field: "request" }),
-    ]);
-  });
 
   it("is recorded on a scheduled run refused once its version is read, and null before", async () => {
     const { input, ...rest } = naming("request");

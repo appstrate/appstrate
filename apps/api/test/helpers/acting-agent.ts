@@ -90,9 +90,12 @@ export async function seedActingAgent(agent: {
   orgId: string;
   homeSpaceId: string;
   createdBy: string;
-  tools?: string[] | "*";
+  /** `null`: none is named, which leaves the default selection. */
+  tools?: readonly string[] | "*" | null;
+  /** What its manifest declares besides. */
+  manifest?: Record<string, unknown>;
 }): Promise<string> {
-  const { tools = ["log", ...APPSTRATE_TOOL_NAMES], id, ...owned } = agent;
+  const { tools = ["log", ...APPSTRATE_TOOL_NAMES], manifest, id, ...owned } = agent;
   await seedAgent({
     id,
     ...owned,
@@ -102,7 +105,8 @@ export async function seedActingAgent(agent: {
       version: "1.0.0",
       type: "agent",
       dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "^1.0.0" } },
-      integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools } },
+      ...(tools && { integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools } } }),
+      ...manifest,
     },
   });
   await seedPublishedVersion(id, "1.0.0");

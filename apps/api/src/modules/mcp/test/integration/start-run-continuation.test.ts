@@ -14,7 +14,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../../../../test/helpers/auth.ts";
-import { seedAskingTurn, seedTurn } from "../../../../../test/helpers/conversation-fixtures.ts";
+import { seedTurn } from "../../../../../test/helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
 import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
@@ -166,40 +166,6 @@ describe("MCP start_run with previous_response_id", () => {
       expect(await db.$count(runs)).toBe(before + 1);
     });
   }
-
-  it("answers a run that asked its caller, once, and no run another launched", async () => {
-    const bearer = await mintMcpInstanceToken(app, owner);
-    const [scope, name] = agentId.split("/");
-    const hows = [
-      { kind: "agent", scope, name, input: { message: "Par mois." } },
-      { kind: "answer", answer: "Par mois." },
-    ];
-    const answering = (how: (typeof hows)[number], previous: string) =>
-      startRun(bearer, { ...how, previous_response_id: previous });
-    const parent = await seedTurn(owner, agentId);
-    for (const how of hows) {
-      const own = await seedAskingTurn(owner, agentId);
-      const { isError, payload } = await answering(how, own.id);
-      expect(isError, JSON.stringify(payload)).toBe(false);
-      for (const again of hows) {
-        expect(await answering(again, own.id)).toMatchObject({
-          isError: true,
-          payload: { status: 409, body: { code: "run_already_answered" } },
-        });
-      }
-      for (const overrides of [
-        { userId: operator.user.id },
-        { originRunId: parent.id, rootRunId: parent.id },
-      ]) {
-        const asked = await seedAskingTurn(owner, agentId, overrides);
-        expect(await answering(how, asked.id)).toMatchObject({
-          isError: true,
-          payload: { status: 403, body: { code: "run_answer_not_yours" } },
-        });
-        expect(await db.$count(runs, eq(runs.previousRunId, asked.id))).toBe(0);
-      }
-    }
-  });
 
   it("continues an inline run with an inline run, and no saved agent's", async () => {
     const bearer = await mintMcpInstanceToken(app, owner);

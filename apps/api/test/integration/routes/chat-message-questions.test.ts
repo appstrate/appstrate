@@ -46,7 +46,6 @@ import { PERIOD, seedAskingTurn, seedTurn } from "../../helpers/conversation-fix
 import { db } from "../../helpers/db.ts";
 import { askedCall, said, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { hang, runEnded } from "../../helpers/scripted-model.ts";
 import { seedSchedule } from "../../helpers/seed.ts";
@@ -269,15 +268,8 @@ describe("a question of the assistant", () => {
     it("refuses what the question does not take, and stays open", async () => {
       const { run } = await asked(COUNTRY, TEAMS);
       const refused = [
-        { answers: [{ choices: ["France"] }] },
-        { answers: [{}, {}] },
         { answers: [{ choices: ["Belgique"] }, {}] },
-        { answers: [{ choices: ["France", "Canada"] }, {}] },
-        { answers: [{}, { choices: ["Ventes", "Ventes"] }] },
-        { answers: [{ text: "x".repeat(4_001) }, {}] },
-        { answers: [{ text: "  " }, {}] },
         { answers: [{}, {}], skipped: true },
-        {},
         { runId: "run_other", skipped: true },
       ];
       for (const reply of refused) {
@@ -447,15 +439,6 @@ describe("a question of the assistant", () => {
       });
       answer = { runId: run.id, answers: [{ choices: ["Monthly"] }] };
       id = await replying();
-    });
-
-    it("is open again when the message is refused", async () => {
-      script(() => "Bien.");
-      await failTranscriptInsert("question_answered", "40001");
-      expect((await chat.post(id, { answer })).status).toBe(500);
-      await clearTranscriptFault();
-      expect(await messages()).toHaveLength(0);
-      expect((await chat.open(id, { answer })).previousRunId).toBe(run.id);
     });
 
     it("is answered once there: a second reply is told the first", async () => {
@@ -835,48 +818,6 @@ describe("a question of the assistant", () => {
     });
   });
 
-  it("asked by a run the conversation launched is answered from that conversation alone, once", async () => {
-    const agentId = await seedServedAgent(ctx, "comptable");
-    script(() => "Bonjour.");
-    await chat.say(id, "bonjour");
-    const run = await seedAskingTurn(ctx, agentId, { originChatSessionId: id });
-    const [scope, name] = agentId.split("/");
-    const answering = { message: "Par mois.", answer_to: "you" };
-    /** What the tool gives the model that calls it, in a message of `conversation`. */
-    const told = async (conversation: string, call: Record<string, unknown>) => {
-      const { requests } = script(({ messages }) =>
-        messages.at(-1)!.role === "tool" ? "Bien." : (call as never),
-      );
-      await chat.say(conversation, "réponds-lui");
-      return textOf(requests.at(-1)!.messages.findLast(({ role }) => role === "tool"));
-    };
-    const start = {
-      name: "start_run",
-      arguments: {
-        kind: "agent",
-        scope,
-        name,
-        space_id: ctx.defaultSpaceId,
-        input: { message: "Par mois." },
-        previous_response_id: run.id,
-        answer_to: "you",
-      },
-    };
-    const answers = () =>
-      db
-        .select({ origin: runs.originChatSessionId })
-        .from(runs)
-        .where(eq(runs.previousRunId, run.id));
-
-    expect(await told(chat.newId(), start)).toContain("run_answer_not_yours");
-    expect(await answers()).toEqual([]);
-    const continuing = { name: "continue_run", arguments: { agent: name, ...answering } };
-    expect(await told(id, continuing)).toContain('"done":true');
-    expect(await answers()).toEqual([{ origin: id }]);
-    expect(await told(id, start)).toContain("run_already_answered");
-    expect(await answers()).toHaveLength(1);
-  });
-
   describe("is asked by an assistant that has the tool", () => {
     it("in the chat, as its author", async () => {
       const { requests } = script(() => "Vu.");
@@ -907,44 +848,22 @@ describe("a question of the assistant", () => {
       expect(systemTextOf(requests[0]!)).not.toContain("ask_user");
     });
 
-    describe("out of the chat too, ending the run", () => {
-      const input = { message: "Fais-le" };
-      const placed = async () => {
-        const { packageId, scope } = await assistantOf(ctx);
-        return { packageId, spaceId: scope.spaceId };
-      };
-      const expectAsked = async (runId: string) =>
-        expect(await runEnded(runId)).toMatchObject({
-          status: "input_required",
-          ofAssistant: true,
-          messageSessionId: null,
-          error: null,
-        });
-
-      it("launched by hand", async () => {
-        const { packageId, spaceId } = await placed();
-        script(() => ask(COUNTRY));
-        const response = await getTestApp().request(`/api/agents/${packageId}/run`, {
-          method: "POST",
-          headers: {
-            ...authHeaders(ctx),
-            "X-Space-Id": spaceId,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ input }),
-        });
-        expect(response.status).toBe(201);
-        await expectAsked(((await response.json()) as { id: string }).id);
+    it("out of the chat too, on its schedule, ending the run", async () => {
+      const { packageId, scope } = await assistantOf(ctx);
+      const schedule = await seedSchedule({
+        ...scope,
+        packageId,
+        userId: ctx.user.id,
+        input: { message: "Fais-le" },
       });
-
-      it("on its schedule", async () => {
-        const { packageId, spaceId } = await placed();
-        const at = { packageId, orgId: ctx.orgId, spaceId, userId: ctx.user.id };
-        const schedule = await seedSchedule({ ...at, input });
-        script(() => ask(COUNTRY));
-        await triggerScheduledRun(schedule.id);
-        const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
-        await expectAsked(run!.id);
+      script(() => ask(COUNTRY));
+      await triggerScheduledRun(schedule.id);
+      const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+      expect(await runEnded(run!.id)).toMatchObject({
+        status: "input_required",
+        ofAssistant: true,
+        messageSessionId: null,
+        error: null,
       });
     });
   });

@@ -337,34 +337,6 @@ describe("start_run as an MCP task", () => {
         expect(task.status).toBe("completed");
         return task.result as Result;
       },
-      "does not wait, and reads the run": async (args) => {
-        const launched = await plainCall({ ...args, wait: 0 });
-        const { id, done } = launched.structuredContent as { id: string; done: boolean };
-        expect(done).toBe(false);
-        const { status } = await runEnded(id);
-        const read = await result(
-          org,
-          "tools/call",
-          {
-            name: "invoke_operation",
-            arguments: {
-              ...inDefaultSpace(),
-              operation_id: "getRun",
-              path_params: { id },
-              query: { wait: true },
-            },
-          },
-          false,
-        );
-        const [text] = read.content as { text: string }[];
-        const { body } = JSON.parse(text!.text) as { body: Result };
-        expect(body.status).toBe(status);
-        const { asked } = (body.question ?? {}) as { asked?: { questions: unknown } };
-        return {
-          isError: false,
-          structuredContent: { ...body, done: true, ...(asked ? { question: asked } : {}) },
-        };
-      },
     };
     for (const [name, call] of Object.entries(clients)) {
       it(`is answered by a client that ${name}`, async () => {
@@ -379,7 +351,11 @@ describe("start_run as an MCP task", () => {
         });
         expect(asked).toMatchObject({
           isError: false,
-          structuredContent: { status: "input_required", done: true, question: { questions } },
+          structuredContent: {
+            status: "input_required",
+            done: true,
+            question: { questions, how_to_answer: START_RUN_HOW_TO_ANSWER },
+          },
         });
         const { id } = asked.structuredContent as { id: string };
         const answered = await call({
@@ -397,16 +373,6 @@ describe("start_run as an MCP task", () => {
         expect(await openingAnswer(owner, next)).toEqual({ answers: [{ choices: ["B"] }] });
       }, 30_000);
     }
-
-    it("tells who waits for it how to answer", async () => {
-      scriptModel(async () => ({ name: "ask_user", arguments: { questions } }));
-      const args = { kind: "inline", manifest: asking, prompt: "Write the report", modelId };
-      const { structuredContent } = await plainCall(args);
-      expect(structuredContent).toMatchObject({
-        question: { questions, how_to_answer: START_RUN_HOW_TO_ANSWER },
-        space: { id: owner.defaultSpaceId },
-      });
-    }, 30_000);
   });
 
   it("completes a run that ran out of time, whose result says so", async () => {

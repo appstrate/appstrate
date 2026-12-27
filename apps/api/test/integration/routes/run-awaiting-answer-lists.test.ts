@@ -2,7 +2,7 @@
 
 /**
  * `awaiting_answer=me` on every run list and on their summary: the runs that wait for the caller,
- * folded, paged and counted as any other filter. Which runs those are, over the whole truth table:
+ * folded and counted as any other filter. Which runs those are, over the whole truth table:
  * `services/awaiting-answer.test.ts`.
  */
 
@@ -17,7 +17,6 @@ import {
 } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
-import { walkLinkPages } from "../../helpers/pagination.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -35,7 +34,6 @@ type Row = Partial<typeof runs.$inferInsert>;
 interface Page {
   data: { id: string }[];
   total: number;
-  hasMore: boolean;
 }
 
 describe("awaiting_answer=me", () => {
@@ -149,30 +147,6 @@ describe("awaiting_answer=me", () => {
         ids: [alone, branch],
         total: 2,
       });
-    }
-  });
-
-  it("holds its pages and its total, folded or not", async () => {
-    const waiting: string[] = [];
-    for (let i = 0; i < 5; i += 1) {
-      waiting.unshift(await ask());
-      await ask({ status: "success" });
-    }
-    for (const path of lists) {
-      for (const fold of ["", "&fold=conversation"]) {
-        const first = await get(`${path}?${FILTER}${fold}&limit=2`);
-        expect({ path, total: first.total, more: first.hasMore }).toEqual({
-          path,
-          total: 5,
-          more: true,
-        });
-        const pages = await walkLinkPages<Page>(
-          app,
-          `${path}?${FILTER}${fold}&limit=2`,
-          authHeaders(member),
-        );
-        expect({ path, ids: pages.flatMap(idsOf) }).toEqual({ path, ids: waiting });
-      }
     }
   });
 

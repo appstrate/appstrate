@@ -12,7 +12,6 @@ import { runs } from "@appstrate/db/schema";
 import { dispatchEnv } from "../../../src/lib/internal-dispatch.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
-import { activatePackage } from "../../../src/services/space-packages.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
@@ -24,6 +23,7 @@ import {
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { inlineAgentManifest } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
@@ -32,7 +32,6 @@ import {
   seedApiKey,
   seedEndUser,
   seedInlineAgent,
-  seedPublishedVersion,
   seedRun,
 } from "../../helpers/seed.ts";
 
@@ -117,15 +116,7 @@ describe("a run that asked", () => {
     ctx = await createTestContext({ orgSlug: "answers" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     scriptModel(async () => "Done.");
-    agentId = `@${ctx.org.slug}/assistant`;
-    await seedAgent({
-      id: agentId,
-      orgId: ctx.orgId,
-      homeSpaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-    });
-    await seedPublishedVersion(agentId, "1.0.0");
-    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
+    agentId = await seedServedAgent(ctx, "assistant");
     shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,

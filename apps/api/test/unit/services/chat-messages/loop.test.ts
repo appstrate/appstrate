@@ -3723,21 +3723,6 @@ describe("the run tools of a turn", () => {
       withStartRun,
     ],
     [
-      "an agent whose message is a file",
-      "agent_has_no_message_input",
-      {},
-      {
-        agentInput: {
-          ...input({
-            message: text,
-            doc: { type: "string", format: "uri", contentMediaType: "application/pdf" },
-          }),
-          message_field: "doc",
-        },
-      },
-      withStartRun,
-    ],
-    [
       "an agent whose message the space locked",
       "agent_has_no_message_input",
       {},

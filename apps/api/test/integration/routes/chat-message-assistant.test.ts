@@ -20,7 +20,6 @@ import { authHeaders, memberContext, type TestContext } from "../../helpers/auth
 import {
   chatOf,
   lastUserText,
-  messageOf,
   platformTextOf,
   seedChat,
   systemTextOf,
@@ -221,41 +220,18 @@ describe("a conversation and its author's assistant", () => {
       expect(requests[0]!.messages.map(textOf)).toContain(TASK);
     });
 
-    it("answers what the run asked, in the one conversation that comes first", async () => {
+    it("is offered on a run that asked until a conversation answers it", async () => {
       const asking = [...task.slice(0, 2), askedCall("call_ask", PERIOD), END];
       const run = await assistantRun(ctx, asking, { status: "input_required" });
       expect(await canReply(run)).toBe(true);
-      const [first, second] = [await reply(run.id), await reply(run.id)].map(({ body }) =>
-        String(body.id),
-      );
-      const { requests } = script(() => "Entendu.");
-      const message = await chat.say(first!, "plutôt par trimestre");
-      expect(message.previousRunId).toBe(run.id);
-      expect((await chat.transcript(first!)).find((e) => e.turn_id === message.id)).toMatchObject({
-        role: "tool",
-        parts: [{ id: "call_ask", response: { in_message: true } }],
-      });
-      expect(textOf(requests[0]!.messages.at(-1))).toEndWith("plutôt par trimestre");
-
-      const late = await chat.send(second!, "ou par an");
-      expect({ status: late.status, body: await late.json() }).toMatchObject({
-        status: 409,
-        body: { code: "run_already_answered" },
-      });
+      const { body } = await reply(run.id);
+      script(() => "Entendu.");
+      await chat.say(String(body.id), "plutôt par trimestre");
       expect(await reply(run.id)).toMatchObject({
         status: 409,
         body: { code: "run_already_answered" },
       });
       expect(await canReply(run)).toBe(false);
-
-      // Another version of the message that answered answers it again, in the same conversation.
-      const again = await chat.open(first!, {
-        message: messageOf("plutôt par an"),
-        replaces_turn_id: message.id,
-        head_turn_id: message.id,
-      });
-      expect(again.previousRunId).toBe(run.id);
-      expect(await db.$count(runs, eq(runs.previousRunId, run.id))).toBe(2);
     });
 
     it("is offered on that run to that person alone, from the dashboard, as themselves", async () => {

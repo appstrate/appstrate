@@ -2,20 +2,18 @@
 
 /**
  * The notification of a run that waits for an answer (`run_input_required`): what it says, what
- * leaves it unread while the run waits, what reads it, and what takes it away. Whom it is
- * for, by the way the run was launched: `services/awaiting-answer.test.ts`. Its locks:
- * `services/run-answer-concurrency.test.ts`.
+ * leaves it unread while the run waits, and what reads it. Whom it is for, by the way the run was
+ * launched: `services/awaiting-answer.test.ts`. Its locks, and the member, the end-user or the space
+ * it goes with: `services/run-answer-concurrency.test.ts`.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq } from "drizzle-orm";
-import { chatSessions, notifications, runs, spaceMembers } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { chatSessions, notifications, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { AskedQuestion } from "@appstrate/core/question";
 import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
-import { deleteEndUser } from "../../../src/services/end-users.ts";
-import { removeMember } from "../../../src/services/organizations.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { deletePackageRuns } from "../../../src/services/state/runs.ts";
 import { actingSuite, seedActingAgent, serveScripts } from "../../helpers/acting-agent.ts";
@@ -25,7 +23,7 @@ import { authHeaders, memberContext, memberHolding, type TestContext } from "../
 import { PERIOD, seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import { messageClaim, seedConversation } from "../../helpers/message-fixtures.ts";
-import { launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
+import { created, launchInlineRun, postJson, runEnded } from "../../helpers/scripted-model.ts";
 import { seedApiKey, seedEndUser } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -57,23 +55,12 @@ describe("the notification of a run that waits for an answer", () => {
   });
 
   const scope = () => ({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
-  const send = (
-    method: string,
-    path: string,
-    body?: unknown,
-    headers: Record<string, string> = authHeaders(ctx),
-  ) =>
-    app.request(path, {
-      method,
-      headers: { ...headers, "Content-Type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  async function launched(response: Response): Promise<string> {
-    expect(response.status, await response.clone().text()).toBe(201);
-    return ((await response.json()) as { id: string }).id;
-  }
+  const send = (method: string, path: string, headers = authHeaders(ctx)) =>
+    app.request(path, { method, headers });
+  const launch = async (path: string, body: unknown, headers?: Record<string, string>) =>
+    (await created(await postJson(ctx, path, body, headers))).id;
   async function notices(query = "", headers = authHeaders(ctx)): Promise<Notice[]> {
-    const response = await send("GET", `/api/notifications${query}`, undefined, headers);
+    const response = await send("GET", `/api/notifications${query}`, headers);
     expect(response.status).toBe(200);
     return ((await response.json()) as { data: Notice[] }).data;
   }
@@ -110,7 +97,7 @@ describe("the notification of a run that waits for an answer", () => {
     it("for the person who launched it, an agent's or an inline run, and for no administrator", async () => {
       serveScripts({ "You are asker": [() => ASK], "Do it inline": [() => ASK] });
       const admin = await memberContext(ctx, "admin");
-      const saved = await launched(await send("POST", `/api/agents/${agentId}/run`, { input: {} }));
+      const saved = await launch(`/api/agents/${agentId}/run`, { input: {} });
       const inline = await launchInlineRun(ctx, "Do it inline", {
         dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "*" } },
         integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ["ask_user"] } },
@@ -131,9 +118,7 @@ describe("the notification of a run that waits for an answer", () => {
       serveScripts({ "You are asker": [() => ASK] });
       const endUser = await seedEndUser(scope());
       const headers = await endUserHeaders(endUser.id);
-      const id = await launched(
-        await send("POST", `/api/agents/${agentId}/run`, { input: {} }, headers),
-      );
+      const id = await launch(`/api/agents/${agentId}/run`, { input: {} }, headers);
       expect((await runEnded(id)).endUserId).toBe(endUser.id);
       expect(await noticeOf(id, headers)).toMatchObject({ read_at: null });
       expect(await noticeOf(id)).toBeUndefined();
@@ -178,14 +163,6 @@ describe("the notification of a run that waits for an answer", () => {
       expect(await across.json()).toEqual({ count: 1 });
     });
 
-    it("when an answer is refused, or its launch is", async () => {
-      const { id } = await ask();
-      const colleague = authHeaders(await memberContext(ctx, "admin"));
-      expect((await send("POST", `/api/runs/${id}/answer`, ANSWER, colleague)).status).toBe(403);
-      expect((await send("POST", `/api/runs/${id}/answer`, { answers: [] })).status).toBe(400);
-      expect((await noticeOf(id))!.read_at).toBeNull();
-    });
-
     it("but is read like any other by who may no longer run agents there", async () => {
       const reader = await memberHolding(ctx, ["runs:read"]);
       const headers = authHeaders(reader);
@@ -194,22 +171,22 @@ describe("the notification of a run that waits for an answer", () => {
         await ask({ userId: reader.user.id }),
       ];
       const notice = (await noticeOf(one.id, headers))!;
-      const read = await send("PUT", `/api/notifications/${notice.id}/read`, undefined, headers);
+      const read = await send("PUT", `/api/notifications/${notice.id}/read`, headers);
       expect(read.status).toBe(204);
       expect((await noticeOf(one.id, headers))!.read_at).not.toBeNull();
-      const all = await send("PUT", "/api/notifications/read-all", undefined, headers);
+      const all = await send("PUT", "/api/notifications/read-all", headers);
       expect(await all.json()).toEqual({ updated_count: 1 });
       expect((await noticeOf(other.id, headers))!.read_at).not.toBeNull();
     });
   });
 
   describe("is read once the exchange goes on", () => {
-    const DOORS: Record<string, (runId: string) => ReturnType<typeof send>> = {
-      "an answer": (id) => send("POST", `/api/runs/${id}/answer`, ANSWER),
-      "a skip": (id) => send("POST", `/api/runs/${id}/answer`, { skipped: true }),
+    const DOORS: Record<string, (runId: string) => ReturnType<typeof postJson>> = {
+      "an answer": (id) => postJson(ctx, `/api/runs/${id}/answer`, ANSWER),
+      "a skip": (id) => postJson(ctx, `/api/runs/${id}/answer`, { skipped: true }),
       "an ordinary continuation": (id) =>
-        send("POST", `/api/agents/${agentId}/run`, { input: {}, previous_response_id: id }),
-      "an abandon": (id) => send("POST", `/api/runs/${id}/cancel`),
+        postJson(ctx, `/api/agents/${agentId}/run`, { input: {}, previous_response_id: id }),
+      "an abandon": (id) => postJson(ctx, `/api/runs/${id}/cancel`),
     };
     for (const [door, settle] of Object.entries(DOORS)) {
       it(`by ${door}, alone`, async () => {
@@ -225,11 +202,11 @@ describe("the notification of a run that waits for an answer", () => {
     it("and keeps that date when the same answer is given again", async () => {
       serveScripts({ "Task of": [() => "Done."] });
       const { id } = await ask();
-      const answered = await launched(await send("POST", `/api/runs/${id}/answer`, ANSWER));
+      const answered = await launch(`/api/runs/${id}/answer`, ANSWER);
       await runEnded(answered);
       const read = (await noticeOf(id))!.read_at;
       expect(read).not.toBeNull();
-      await launched(await send("POST", `/api/agents/${agentId}/run`, { rerun_from: answered }));
+      await launch(`/api/agents/${agentId}/run`, { rerun_from: answered });
       expect((await noticeOf(id))!.read_at).toBe(read);
     });
 
@@ -264,44 +241,9 @@ describe("the notification of a run that waits for an answer", () => {
     });
   });
 
-  describe("goes with", () => {
-    const left = () =>
-      db.$count(
-        notifications,
-        and(eq(notifications.orgId, ctx.orgId), eq(notifications.type, "run_input_required")),
-      );
-
-    it("its run, the member or the end-user it was for", async () => {
-      await ask();
-      await deletePackageRuns(scope(), agentId);
-      expect(await left()).toBe(0);
-
-      const member = await memberContext(ctx, "member", "operator");
-      const endUser = await seedEndUser(scope());
-      await ask({ userId: member.user.id });
-      await ask({ userId: null, endUserId: endUser.id });
-      expect(await left()).toBe(2);
-      await removeMember(ctx.orgId, member.user.id, {
-        userId: ctx.user.id,
-        firstPartySession: true,
-      });
-      expect(await left()).toBe(1);
-      await deleteEndUser(scope(), endUser.id);
-      expect(await left()).toBe(0);
-      // Their runs stay, and wait for nobody who can answer.
-      expect(await db.$count(runs, eq(runs.packageId, agentId))).toBe(2);
-      expect(await db.$count(spaceMembers, eq(spaceMembers.userId, member.user.id))).toBe(0);
-    });
-
-    it("its space", async () => {
-      const response = await send("POST", "/api/spaces", { name: "Short-lived" });
-      const spaceId = await launched(response);
-      const run = await seedAskingTurn(ctx, agentId, { spaceId });
-      await recordRunFinished({ orgId: ctx.orgId, spaceId }, run.id, db, [PERIOD]);
-      expect(await left()).toBe(1);
-      const deleted = await send("DELETE", `/api/spaces/${spaceId}`);
-      expect(deleted.ok, await deleted.clone().text()).toBe(true);
-      expect(await left()).toBe(0);
-    });
+  it("goes with its run", async () => {
+    const { id } = await ask();
+    await deletePackageRuns(scope(), agentId);
+    expect(await db.$count(notifications, eq(notifications.runId, id))).toBe(0);
   });
 });

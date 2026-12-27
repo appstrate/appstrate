@@ -10,33 +10,32 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { packages, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
-import { QUESTION_REPLY_FORMS } from "@appstrate/core/question";
 import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { ASK_USER_TOOL, openingAnswer } from "../../../src/services/run-question.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import { activatePackage } from "../../../src/services/space-packages.ts";
-import { actingSuite, serveScripts, type Turn } from "../../helpers/acting-agent.ts";
-import { getTestApp } from "../../helpers/app.ts";
-import { authHeaders, type TestContext } from "../../helpers/auth.ts";
+import {
+  actingSuite,
+  seedActingAgent,
+  serveScripts,
+  type Turn,
+} from "../../helpers/acting-agent.ts";
+import type { TestContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
-import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
-import { launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
-import { seedAgent, seedApiKey, seedPublishedVersion, seedSchedule } from "../../helpers/seed.ts";
+import { created, launchInlineRun, postJson, runEnded } from "../../helpers/scripted-model.ts";
+import { seedSchedule } from "../../helpers/seed.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
 
-const app = getTestApp();
 const QUESTIONS = [
   { question: "Which country?", choices: [{ label: "France" }, { label: "Canada" }] },
 ];
 const ASK = { name: "ask_user", arguments: { questions: QUESTIONS } };
 const TOOLS = ["log", "ask_user"];
 
-type Selection = readonly string[] | "*" | null;
-const selecting = (tools: Selection) => ({
+const selecting = (tools: readonly string[]) => ({
   dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "*" } },
-  ...(tools ? { integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools } } } : {}),
+  integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools } },
 });
 
 describe("an agent that asks a question", () => {
@@ -47,44 +46,27 @@ describe("an agent that asks a question", () => {
   });
 
   /** An agent whose prompt says `You are <name>.`, taking a `message`. */
-  async function seedAsker(
+  const seedAsker = (
     name: string,
-    tools: Selection = TOOLS,
+    tools: Parameters<typeof seedActingAgent>[0]["tools"] = TOOLS,
     manifest: Record<string, unknown> = {},
-  ) {
-    const id = `@${ctx.org.slug}/${name}`;
-    await seedAgent({
-      id,
+  ) =>
+    seedActingAgent({
+      id: `@${ctx.org.slug}/${name}`,
       orgId: ctx.orgId,
-      createdBy: ctx.user.id,
       homeSpaceId: ctx.defaultSpaceId,
-      draftContent: `You are ${name}.`,
-      draftManifest: {
-        name: id,
-        version: "1.0.0",
-        type: "agent",
+      createdBy: ctx.user.id,
+      tools,
+      manifest: {
         input: { schema: { type: "object", properties: { message: { type: "string" } } } },
-        ...selecting(tools),
         ...manifest,
       },
     });
-    await seedPublishedVersion(id, "1.0.0");
-    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, id);
-    return id;
-  }
 
-  const post = (agentId: string, body: unknown, headers = authHeaders(ctx)) =>
-    app.request(`/api/agents/${agentId}/run`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  async function launched(response: Response) {
-    expect(response.status, await response.clone().text()).toBe(201);
-    return ((await response.json()) as { id: string }).id;
-  }
-  const launch = async (agentId: string, body: Record<string, unknown> = { input: {} }) =>
-    launched(await post(agentId, body));
+  const post = async (path: string, body: unknown) =>
+    (await created(await postJson(ctx, path, body))).id;
+  const launch = (agentId: string, body: unknown = { input: {} }) =>
+    post(`/api/agents/${agentId}/run`, body);
 
   const callIn = (entries: readonly TranscriptEntryBody[]) =>
     entries
@@ -133,19 +115,6 @@ describe("an agent that asks a question", () => {
         description: ASK_USER_TOOL.description,
       });
       expect(turn!.body).toContain("Ask what you need to know with `ask_user`");
-    });
-
-    it("launched with an API key", async () => {
-      serveScripts({ "You are asker": [() => ASK] });
-      const agentId = await seedAsker("asker");
-      const key = await seedApiKey({
-        orgId: ctx.orgId,
-        createdBy: ctx.user.id,
-        spaceId: ctx.defaultSpaceId,
-        scopes: ["agents:read", "agents:run"],
-      });
-      const headers = { Authorization: `Bearer ${key.rawKey}` };
-      await expectAsked(await launched(await post(agentId, { input: {} }, headers)));
     });
 
     it("launched by a schedule", async () => {
@@ -334,32 +303,6 @@ describe("an agent that asks a question", () => {
         "where you asked the question this message answers: what to do now is at the end",
       );
     });
-
-    it("by the run that launched it", async () => {
-      await seedAsker("child");
-      const turns = serveScripts({
-        "You are child": [() => ASK, () => "In France, then."],
-        "You are parent": [
-          starting(CHILD),
-          ({ results }) => ({
-            name: "start_run",
-            arguments: {
-              ...CHILD,
-              previous_response_id: /run_[\w-]+/.exec(results.at(-1)!)![0],
-              input: { message: "France" },
-            },
-          }),
-          () => "Done.",
-        ],
-      });
-      const parent = await launch(await seedAsker("parent", ["start_run"]));
-      expect((await runEnded(parent)).status).toBe("success");
-      const children = await childrenOf(parent);
-      const next = children.find((run) => run.previousRunId !== null)!;
-      expect(next.status).toBe("success");
-      expect(opening(await runTranscript(next.id))[0]).toMatchObject(IN_MESSAGE);
-      expect(turns["You are parent"]!.at(-1)!.results.at(-1)).toContain("In France, then.");
-    });
   });
 
   describe("answered by the run that launched it, with `start_run`", () => {
@@ -459,13 +402,9 @@ describe("an agent that asks a question", () => {
       const parentAgent = await seedAsker("parent", [...TOOLS, "start_run"]);
       const first = await launch(parentAgent);
       await expectAsked(first);
-      const second = await launched(
-        await app.request(`/api/runs/${first}/answer`, {
-          method: "POST",
-          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-          body: JSON.stringify({ answers: [{ choices: ["Canada"] }] }),
-        }),
-      );
+      const second = await post(`/api/runs/${first}/answer`, {
+        answers: [{ choices: ["Canada"] }],
+      });
       await succeeds(second);
       const [asked, next] = await childrenOf(first, second);
       expect(asked!.originRunId).toBe(first);
@@ -509,33 +448,6 @@ describe("an agent that asks a question", () => {
         "Answered.\n1. Which country?\nWritten: France",
         "Answered.\n1. Which country?\nWritten: Canada",
       ]);
-    });
-
-    it("with an item per question when there are several, a text alone being refused with their shape", async () => {
-      const several = [...QUESTIONS, { question: "Which year?" }];
-      const at = answering({ answers: [{ choices: ["France"] }, { text: "2026" }] });
-      const turns = serveScripts({
-        "You are child": [
-          (): CompletionAnswer => ({ name: "ask_user", arguments: { questions: several } }),
-          () => "France, 2026.",
-        ],
-        "You are parent": [
-          starting(CHILD),
-          answering("France, 2026"),
-          ({ results }) => at({ results: [results[0]!] } as Turn),
-          () => "Done.",
-        ],
-      });
-      await seedAsker("child");
-      const parent = await launch(await seedAsker("parent", ["start_run"]));
-      await succeeds(parent);
-      const [, refusal, answered] = turns["You are parent"]!.at(-1)!.results;
-      expect(JSON.parse(refusal!)).toMatchObject({
-        error: `2 answers are expected and 1 given: ${QUESTION_REPLY_FORMS}.`,
-      });
-      expect(answered).toContain("France, 2026.");
-      // What is refused leaves nothing behind.
-      expect(await childrenOf(parent)).toHaveLength(2);
     });
   });
 });

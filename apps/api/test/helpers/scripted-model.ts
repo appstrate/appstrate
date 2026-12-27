@@ -159,6 +159,25 @@ export const hang = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
   );
 
+/** Sends `body` as JSON, as the context's user unless `headers` name another caller. */
+export const postJson = (
+  ctx: TestContext,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = authHeaders(ctx),
+) =>
+  app.request(path, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+/** What a request that answered `201` created. */
+export async function created<T = { id: string }>(response: Response): Promise<T> {
+  expect(response.status, await response.clone().text()).toBe(201);
+  return (await response.json()) as T;
+}
+
 /** Launches an inline agent through the route; returns the run's id. */
 export async function launchInlineRun(
   ctx: TestContext,
@@ -166,24 +185,18 @@ export async function launchInlineRun(
   manifest: Record<string, unknown>,
   extra: Record<string, unknown> = {},
 ): Promise<string> {
-  const response = await app.request("/api/runs/inline", {
-    method: "POST",
-    headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-    body: JSON.stringify({
-      manifest: {
-        name: "@inline/ignored",
-        version: "0.0.0",
-        type: "agent",
-        schema_version: "0.2",
-        ...manifest,
-      },
-      prompt,
-      ...extra,
-    }),
+  const response = await postJson(ctx, "/api/runs/inline", {
+    manifest: {
+      name: "@inline/ignored",
+      version: "0.0.0",
+      type: "agent",
+      schema_version: "0.2",
+      ...manifest,
+    },
+    prompt,
+    ...extra,
   });
-  const launched = (await response.json()) as { id: string };
-  expect({ status: response.status, launched }).toMatchObject({ status: 201 });
-  return launched.id;
+  return (await created(response)).id;
 }
 
 /** The terminal row of a run. */

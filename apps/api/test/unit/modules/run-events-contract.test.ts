@@ -42,8 +42,9 @@ describe("onRunStatusChange contract", () => {
     it(`covers status "${status}" with either a literal emission or a derived-status emission`, () => {
       // "started" and "cancelled" are literal `status: "…"` object keys
       // at the call site; the others arrive via the `status` local
-      // `finalizeRun` seeds from the runner-declared `result.status`. Matching either shape means the contract is
-      // enforced without pinning the tests to a specific code style.
+      // `finalizeRun` seeds from the runner-declared `result.status`. Matching
+      // either shape means the contract is enforced without pinning the tests
+      // to a specific code style.
       const literalObjectKey = new RegExp(`status:\\s*["']${status}["']`);
       const derivedFromResult =
         /let status = result\.status;/.test(source) &&

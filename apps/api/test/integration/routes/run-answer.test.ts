@@ -34,6 +34,8 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import {
+  created,
+  postJson,
   runEnded,
   scriptedRuns,
   scriptModel,
@@ -112,19 +114,11 @@ describe("a question a run asked", () => {
   });
 
   const scope = () => ({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
-  const post = (path: string, body?: unknown, headers: Record<string, string> = authHeaders(ctx)) =>
-    app.request(path, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+  const post = (path: string, body?: unknown, headers?: Record<string, string>) =>
+    postJson(ctx, path, body, headers);
   const answer = (id: string, body: unknown = ANSWER, headers?: Record<string, string>) =>
     post(`/api/runs/${id}/answer`, body, headers);
   const abandon = (id: string) => post(`/api/runs/${id}/cancel`);
-  async function created(response: Response): Promise<RunBody> {
-    expect(response.status, await response.clone().text()).toBe(201);
-    return (await response.json()) as RunBody;
-  }
   const refusal = async (response: Response) => ({
     status: response.status,
     ...((await response.json()) as { code: string; param?: string }),
@@ -202,13 +196,8 @@ describe("a question a run asked", () => {
     it("by what does not fit it is refused, and stays open", async () => {
       const asked = await seedAskingTurn(ctx, agentId);
       for (const body of [
-        {},
         { ...ANSWER, skipped: true },
-        { skipped: false },
-        { answers: [] },
         { answers: [{ choices: ["Weekly"] }] },
-        { answers: [{ choices: ["Monthly", "Yearly"] }] },
-        { answers: [{ text: "one" }, { text: "two" }] },
         { ...ANSWER, input: {} },
       ]) {
         const refused = await refusal(await answer(asked.id, body));

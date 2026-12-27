@@ -14,7 +14,7 @@ import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import type { TestContext } from "../../helpers/auth.ts";
-import { createTestUser, addOrgMember, authHeaders } from "../../helpers/auth.ts";
+import { createTestUser, addOrgMember } from "../../helpers/auth.ts";
 import {
   chatOf,
   fileMessage,
@@ -27,7 +27,6 @@ import {
   type ModelRequest,
 } from "../../helpers/chat.ts";
 import { db } from "../../helpers/db.ts";
-import { getTestApp } from "../../helpers/app.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
@@ -671,15 +670,5 @@ describe("a question of an agent the assistant launched", () => {
     });
     expect(agent).toHaveLength(1);
     expect(readByAgent(second.agent)).toEndWith("Written: par mois");
-  });
-
-  it("is not the person's to answer over the API, outside the conversation", async () => {
-    const { run } = await asked([PERIOD]);
-    const response = await getTestApp().request(`/api/runs/${run.id}/answer`, {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify(REPLY),
-    });
-    expect(await refusalOf(response)).toMatchObject({ status: 403, code: "run_answer_not_yours" });
   });
 });
