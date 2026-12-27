@@ -801,6 +801,9 @@ picks a model uses this component.
   punish late » validation: `showError(field)`), fields through `FormField`
   (`components/form-field.tsx`) or the shadcn `Field` pieces from `packages/ui`. The form lives in a
   body component returning the `<form>`, the modal owns the chrome (tests cannot render portals).
+- **A list of checkboxes that scrolls is `relative`** (`relative max-h-… overflow-y-auto`): a
+  `Checkbox` keeps a hidden `absolute` input beside it, which otherwise lengthens the dialog holding
+  the list, and gives it a second scrollbar.
 - **A form built from a JSON Schema** (agent input, config, schedule inputs) is `SchemaForm` from
   `@appstrate/ui/schema-form`, imported through `LazySchemaForm` (`components/lazy-schema-form.tsx`)
   so RJSF and AJV stay out of the entry chunk. Labels come from `useSchemaFormLabels`, file fields

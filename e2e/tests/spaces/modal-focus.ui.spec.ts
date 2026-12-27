@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { createAskingAgent } from "../../helpers/asking-agent.ts";
+import { menuItem } from "../../helpers/menu.ts";
 import { createSkill } from "../../helpers/seed.ts";
 import { PackageEditorPage } from "../../pages/package-editor-page.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
@@ -44,4 +46,24 @@ test("a confirmation returns keyboard focus to its opener on Cancel", async ({
   await editor.confirmDialog.getByRole("button", { name: "Annuler", exact: true }).click();
   await expect(editor.confirmDialog).toHaveCount(0);
   await expect(opener).toBeFocused();
+});
+
+test("the tools of an integration scroll in their list, never the dialog with them", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  const id = await createAskingAgent(
+    apiClient,
+    `@${browserCtx.org.orgSlug}`,
+    `tools-${Date.now()}`,
+  );
+  await page.goto(addressesOf(browserCtx.org).packageSheet(id, "definition", "integrations"));
+  await page.getByRole("button", { name: "Actions pour Appstrate Platform", exact: true }).click();
+  await menuItem(page, "Modifier les outils autorisés").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("ask-user-tool")).toBeAttached();
+  const overflow = (element: Element) => element.scrollHeight - element.clientHeight;
+  expect(await dialog.evaluate(overflow)).toBe(0);
+  expect(await dialog.locator(".overflow-y-auto").evaluate(overflow)).toBeGreaterThan(0);
 });

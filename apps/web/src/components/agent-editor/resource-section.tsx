@@ -486,7 +486,7 @@ function ToolsModal({
       submitDisabled={apiAccessProblem(applied.api_access) !== null}
       className="sm:max-w-2xl"
     >
-      <div className="max-h-[60dvh] overflow-y-auto">
+      <div className="relative max-h-[60dvh] overflow-y-auto">
         <IntegrationToolPicker
           spaceId={spaceId}
           homeSpaceId={homeSpaceId}
@@ -545,7 +545,7 @@ export function ResourcePicker({
           placeholder: t("editor.resourceSearch"),
         }}
       />
-      <div className="border-border max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
+      <div className="border-border relative max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
         {isLoading ? (
           <Waiting className="flex flex-col gap-4 p-4">
             {Array.from({ length: 4 }, (_, i) => (
