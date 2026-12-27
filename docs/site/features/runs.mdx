@@ -189,20 +189,19 @@ A run that waits for an answer is marked **waiting for an answer**, then **quest
 
 ## The run page
 
-Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, an **Open the conversation** link when the run is a message of the chat (Preview), and the **Re-run** and **Cancel** buttons. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). On a run that waits for you, **Answer** opens [its question](/features/continuing-runs#answer-a-run-that-asked) in the Journal (Preview). The page has three tabs, and the URL hash (`#journal`, `#results`) selects one:
+Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, an **Open the conversation** link when the run is a message of the chat (Preview), and the **Re-run** and **Cancel** buttons. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). On a run that waits for you, **Answer** opens [its question](/features/continuing-runs#answer-a-run-that-asked) in the Journal (Preview). The page has four tabs, and the URL hash (`#journal`, `#results`, `#trace`) selects one:
 
 - **Overview** (the default): trigger, start time, cost and duration, then the execution, activity, results, usage, input, connections used and metadata of the run. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). A role without `agents:read` is told that the input of a saved agent's run is out of its reach (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
-- **Journal**: the run's transcript, described below. When the run is part of a conversation, buttons show [the runs before and after it](/features/continuing-runs#read-a-conversation) (Preview).
+- **Journal**: what the person asked, what the agent did and what it answered, drawn as in the chat (Preview). When the run is part of a conversation, buttons show [the runs before and after it](/features/continuing-runs#read-a-conversation) (Preview).
 - **Results**: the files, the structured output, the memory the run produced, and the last message of a run that returned no structured output (Preview).
+- **Trace**: everything the run did, line by line, described [below](#the-trace) (Preview).
 
 In the **Journal**:
 
-- The system instructions and the message the platform sent the agent are each folded into one line at the top, and consecutive system steps into one line.
-- Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed, or under a filter or a search.
+- Consecutive tool calls are one line that counts them and unfolds on each. A call opens beside the Journal on its arguments and response, with **View in the Trace** (Preview). What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed.
 - The call of an external tool, one of [the tools of the application](/api/responses-api#your-own-tools) that launched the run, is a frame that shows its arguments. It links the run that received the result, or says **Result awaited**. In the run that received it, a frame right after the system instructions shows the result, names the application's API key and links the run that made the call (Preview).
 - A launched run is one line named after its agent, with its status, duration, tool call count and number of runs below it. It opens on that run's own transcript. Runs launched by one message are grouped under a line saying how many are over and how many failed (Preview).
-- You can filter by kind, search, copy one entry or the whole transcript, and export it as JSON. These act on the page's run alone: a search or a filter shows its matching lines in place of the whole Journal.
-- `?entry=<id>` links to one entry and opens its raw JSON. For a tool call, `?entry=<id>&action=<tool call id>` opens its arguments and response. Whoever holds `integrations:configure` in the run's space also sees the calls it made to the service. For an integration that runs in the sandbox, those calls name the run only.
+- Warnings and errors of the platform are shown; its routine steps are in the Trace alone (Preview).
 
 Cards above the tabs report:
 
@@ -211,6 +210,17 @@ Cards above the tabs report:
 - **Some files were not saved**: the end-of-run sweep could not store some outputs. Running the agent again produces them again.
 
 The cost and the context gauge are explained in [A zero is not always free](/features/run-cost#a-zero-is-not-always-free).
+
+### The Trace
+
+The **Trace** tab reads one run from end to end, for whoever wants to know exactly what happened (Preview):
+
+- Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. Long contents are folded; a click opens one, **Unfold all** opens them all, except the runs this run launched.
+- You can filter by kind and search. The search also reads the arguments and the responses of the tools, and opens the lines it finds there. A response too long to be stored whole is searched as far as it was kept.
+- You can copy the transcript or export it as JSON. **Details** at the end of a line opens the arguments and response of a tool call, or the raw entry, to copy.
+- `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line, unfolded.
+
+Whoever holds `integrations:configure` in the run's space also sees the calls a tool call made to the service, here and in the Journal. For an integration that runs in the sandbox, those calls name the run only.
 
 ### The execution tree
 

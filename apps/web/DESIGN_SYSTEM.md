@@ -47,7 +47,7 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     framed (every `Modal`, a `framed` `DetailTabPanel`) it draws none, because that surface spreads
     `INTEGRATED_TABLE_SURFACE`. Never choose a table's frame at the call site.
   - A detail tab lays its content on the page: a list tab (runs, memory, connections, usage, a run's
-    journal) is its `ListToolbar` over the list's own card, at the panel's edge; only a rail split
+    Trace) is its `ListToolbar` over the list's own card, at the panel's edge; only a rail split
     (settings, a run's results) is a `framed` panel. A toolbar's buttons are its 32px
     (`lib/toolbar-button.ts`), never a stock `size="sm"` beside them.
 - **Grey has two values**: a static muted surface (inset, notice, header band, read-only field, code
@@ -916,11 +916,13 @@ picks a model uses this component.
     Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
     nothing is recorded; a sub-run unfolded under its parent leaves it blank.
   - `RunLine` is the one line that ties a run to another page.
-- **A run's Journal** (`run-detail/run-execution-view.tsx`) is the thread of its exchange
-  (`run-thread/run-thread.tsx`): it alone as it opens, then « Afficher les 2 runs précédents » at the
-  top and « Afficher le run suivant » at the bottom draw one side each, for good: what was drawn stays
-  while the reader moves along the exchange. It is drawn as the chat's exchange and never as a second
-  one: the thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart.
+- **A run's Journal** (`run-thread/run-journal.tsx`) is the thread of its exchange over the box to go
+  on with it, in one card (`ThreadCard`) and under no toolbar: it alone as it opens, then « Afficher
+  les 2 runs précédents » at the top and « Afficher le run suivant » at the bottom draw one side each,
+  for good: what was drawn stays while the reader moves along the exchange. It is drawn as the chat's
+  exchange and never as a second one: the thread's column (`ThreadColumn`), one `ThreadPart` per run,
+  32px apart. **Every run is drawn alike**: which one the page is of changes its line and nothing else,
+  so that going from one to the other moves nothing. What only one of them would show goes to its Trace.
   - A part opens on its run's line, a rule across the column (`ThreadRule`) with its words in the
     middle, breaking between two of them: « Run #42 » (the one link to that run), status, duration. The
     page's own run is not linked: it is marked « Ce run », its rule thicker and `primary`. A run alone
@@ -928,13 +930,18 @@ picks a model uses this component.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
-    question muted over what was answered, and who gave it. The input of a task is on its overview. One
-    past its retention is said in words in its place; one the reader's role does not show, once, on the
-    first part.
+    question muted over what was answered, and who gave it. The input of an agent that names no such
+    field is one line, « Entrée · 3 champs » (`InputLine`), that opens its values. One past its
+    retention is said in words in its place; one the reader's role does not show, once, on the first
+    part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the output, the files, and a failure as an `Alert` where the answer would be, said once.
-  - What the platform wrote to the agent (its instructions, the launch message) is one folded line each
-    (`InstructionsBlock`), on the page's own run alone.
+  - An action, or that line, opens in the panel on the right (`DetailSheet`), whichever run it is of:
+    the thread stays as it is. « Voir dans la Trace » leads from an action to its line there.
+  - The row under the reply (`TurnFooter`) is always there, at one height: « Réflexion en cours… 12 s »
+    while the run goes, « Copier » and the model once it ended, as in the chat.
+  - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
+    nor the chat (`transcriptBlocks`); a warning and an error are in both.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its turn:
     the form (`QuestionForm` of `packages/ui`), whoever reads it and whatever became of the question.
     `pendingQuestion` says which case the reader is in: the form in use, or out of use with a sentence
@@ -959,12 +966,18 @@ picks a model uses this component.
     when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
     question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
     two sides.
-  - The toolbar acts on the page's own run: a search or a filter shows its matching lines in place of
-    the thread, which stays under them, in the same `ThreadScroller`: followed, and opened on an entry,
-    alike.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
-    with an exchange of theirs. The page then moves to the new run: what is drawn stays.
+    with an exchange of theirs, whichever of its runs the page is of: the message follows the last one,
+    which a note names while it is not drawn. The note has its row, said or not. A question that waits
+    takes the message as its answer. The page then moves to the new run: what is drawn stays.
   - A table or a code block wider than the column scrolls in its own box.
+- **A run's Trace** (`run-detail/run-trace.tsx`), the last tab, is all that one run recorded, for who
+  looks into it: the same lines in the same card, one per entry and never grouped, what the platform
+  wrote to the agent and the system's steps included. It has the toolbar: search, « Type », « Tout
+  déplier », copy, export. The message received opens unfolded, the rest at a click; a search reads what
+  is folded too, and unfolds what it finds there. A count of the overview opens it on its filter, and
+  the address of a line (`entryLink`) on that line, marked and unfolded. « Détails », at the end of a
+  line, exists there alone.
 
 ### Model configurations
 
@@ -1217,8 +1230,9 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   panel on the right, `DetailSheet` (`components/detail-sheet.tsx`): the call's facts, then the
   action's arguments and response; the calls of an action that made several are under it, a line
   each. In « Appels » a click on a row always opens it (`?call=`), whatever made the call, and «
-  Voir dans le run » leads to the run's Journal, open on the action (`?entry=&action=`). In the
-  Journal the button at the end of an action's line opens it; any other line opens its raw entry.
+  Voir dans le run » leads to the run's Trace, open on the action (`?entry=&action=`). In the Journal
+  and the chat the action's line opens it; in the Trace, the button at the end of that line, any other
+  line opening its raw entry.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 
@@ -1501,19 +1515,24 @@ second call changes nothing but the label.
 While it ends the running turn it is open, its steps appearing one by one, when the reader follows
 the turn's activity (Compte › Apparence › Chat, the Account shell, per user, off by default), and
 folds once a text follows it; off, it stays folded on its status line. The reader's click takes the
-fold for good. The line has no box: while the turn runs a 16px lead slot on the text column's edge
-holds the spark; settled, the line has no slot and its label starts on the column's edge (no icon
-for a reasoning or for folded calls at this level; the steps inside keep theirs).
+fold for good. The line has neither box nor lead: its label starts on the column's edge from its
+first frame (the steps inside keep their icons).
 
-While it ends the running turn it is the turn's status: the spark (`ThinkingStatus`,
-`thinking-status.tsx`: four coral balls swapping diagonals, pure CSS, `.spark` in `styles.css`,
-still under reduced motion), the step in progress in shimmering text (`.shimmer-text`, plain under
-reduced motion) and the turn's clock from 1 s. Settled, it counts its calls, one or more (« 1
-consultation », « 3 consultations · 1 action »), failures in words after them (« · 1 erreur »);
-reasoning alone reads its first line. A running turn holds one spark: on that line, on a run it
-waits on, or on the loading line (« Réflexion en cours… ») of the same shape before any step exists.
-The thread names, the context panel details: a reasoning reads in place, a call never unfolds in the
-thread.
+While it ends the running turn it names the step in progress, in shimmering text (`.shimmer-text`,
+plain under reduced motion). Settled, or while the model thinks after a call, it counts its calls,
+one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after them (« ·
+1 erreur »); reasoning alone reads its first line. The thread names, the context panel details: a reasoning reads in place, once
+clicked, a call never unfolds in the thread.
+
+Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
+from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`: the spark
+(four coral balls swapping diagonals, pure CSS, `.spark` in `styles.css`, still under reduced
+motion), « Réflexion en cours… » and the clock from 1 s, counted from the person's message. Whatever
+the turn is on, that is its only spark and its only status region; assistive tech hears the step in
+progress there. Settled, the row holds the model that answered and « Copier ». So nothing in the
+thread appears to go away: during a turn it only grows, and its end moves nothing. A turn its ended
+agents start goes on under the same row: the reply above leaves it as the next one starts, and has
+one again only if that turn ends signed by another model, or by none.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the
@@ -1523,13 +1542,13 @@ the group's trigger, that opens its page of the context panel, its raw input / o
 
 A failed call is marked, not told: no red border or lead icon, no message under its line, and a
 small red cross (`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; only
-what ends the turn stays red. The turn's system steps follow the Journal's rule: an error or a
-warning on its own line, the others folded into « N étapes système »; the turn's own failure is the
-message's error, never a step. The panel locates a call or a run back in the thread (« Voir dans le
-fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays
-in view under the line whatever the fold: a connect card, a launched run's offers, a created
-package's link, a read skill's chip, a memory written, changed or deleted (`memory-line.tsx`: one
-line, « Supprimer » beside a memory the latest reply wrote), a change the assistant proposes.
+what ends the turn stays red. An error or a warning of the platform is a line of its own; its
+routine steps are in the run's Trace alone. The turn's own failure is the message's error, never a
+step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
+`revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
+view under the line whatever the fold: a connect card, a launched run's offers, a created package's
+link, a read skill's chip, a memory written, changed or deleted (`memory-line.tsx`: one line, «
+Supprimer » beside a memory the latest reply wrote), a change the assistant proposes.
 
 The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
 model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
@@ -1663,7 +1682,9 @@ turn, the latest first, lookups behind a filter, each drawn with the thread's ow
 (`CallLine`, `@appstrate/ui/transcript/call-step`) and named as its card names it
 (`tool-presentation.ts`); its last line counts the agents' own calls and leads to Agents. A call's
 page shows its detail (`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) and the
-agent it launched. An unsaved conversation has the access alone.
+agent it launched; its band leads to its line in the thread, and to the one in the Trace of the run
+that made it (« Voir dans la Trace ») for a reader who has an assistant. An unsaved conversation has
+the access alone.
 
 The panel's height follows its content (the conversation's whole height for a file); its width is
 one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered per browser

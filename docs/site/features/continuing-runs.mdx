@@ -169,15 +169,15 @@ It is `null` for a run that belongs to no conversation. The runs a chat launched
 
 In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the page of its latest run (Preview). The **Journal** of a run opens on that run alone. **Show the previous runs**, at the top, draws the runs it continues above it, and **Show the next runs**, at the bottom, those that continue it. Each run shows:
 
-- **what the person said**, with the files sent: the value of the [message field](/features/agents#an-agent-people-talk-to), the prompt of an inline run, or [the answer](#answer-a-run-that-asked) to the question of the run above, with who gave it. The input of any other run stays in its overview;
-- **what the agent did**, folded, then its answer, its structured output and the files it published. A run that failed says why there;
+- **what the person said**, with the files sent: the value of the [message field](/features/agents#an-agent-people-talk-to), the prompt of an inline run, or [the answer](#answer-a-run-that-asked) to the question of the run above, with who gave it. The input of any other run is one line, **Input**, that opens its values beside the Journal;
+- **what the agent did**, folded, then its answer, its structured output and the files it published. A tool call opens beside the Journal, on its arguments and its response. A run that failed says why there;
 - **what the agent asked**, when the run ended on a question, with the choices it gave.
 
-A line across the Journal starts each run, with its number, its status and its duration. **This run** marks the one whose page you are on; the number of any other links to [its page](/features/runs#the-run-page).
+A line across the Journal starts each run, with its number, its status and its duration. **This run** marks the one whose page you are on; the number of any other links to [its page](/features/runs#the-run-page). Every run is drawn the same way, whichever page you read it from. The rest, from the instructions the agent received to each system step, is in the [Trace](/features/runs#the-trace) of each run.
 
-The Journal opens on the question when its run waits for an answer, at the end when it is in progress, at the top otherwise. A run that belongs to no conversation shows what its agent did alone.
+The Journal opens on the question when its run waits for an answer, at the end when it is in progress, at the top otherwise.
 
-**Go on with it.** Under the last run of an exchange you hold with a saved agent, a box sends the next message, at the version that run executed, and the page moves to the new run, under the one you were reading. It is there when the agent has a text message field and needs no other input, and waits while a run is in progress.
+**Go on with it.** Under an exchange you hold with a saved agent, a box sends the next message, and the page moves to the new run. The message always follows the last run of the exchange, at the version that run executed: while that run is not on screen, the box names it. It is there when the agent has a text message field and needs no other input. It waits while a run is in progress, and when the last run ended on a question for you, the message is your answer.
 
 **Several runs continue the same one.** The Journal shows one version at a time. A **1 / 2** under a message or an answer says that others compete for its place, and its arrows open the page of another version.
 

@@ -20,7 +20,7 @@ An application that calls an agent through the [Responses API](/api/responses-ap
 
 An agent that declares the `@appstrate/sandbox` system integration gets a terminal and files on its own workspace: `bash`, `read`, `write`, `edit`, `grep`, `find` and `ls`, Pi's own tools, advertised as `appstrate_sandbox__<tool>`. The model uses them to read input files, run scripts shipped by [skills](/features/skills), process data, and write deliverables under `./outputs/` (see [Files](/features/files)). An agent that does not declare it gets no terminal and no workspace. `integrations_configuration["@appstrate/sandbox"].tools` narrows the selection, for example to the file tools without `bash`.
 
-`bash` also takes an optional `description`, a short sentence saying what the command does: the run's Journal and the chat show it in front of the command. It is what the model says, so rely on the command itself to audit a run.
+`bash` also takes an optional `description`, a short sentence saying what the command does: the run's page and the chat show it in front of the command. It is what the model says, so rely on the command itself to audit a run.
 
 The runner image that serves them comes with the common tools preinstalled:
 

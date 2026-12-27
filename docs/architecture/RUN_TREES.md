@@ -151,14 +151,15 @@ its conversation, so a later one always carries `conversation_id`. The condition
 The web app draws a conversation from the reads above, in the Journal of each of its runs
 (`apps/web/src/components/run-thread/`): that run alone as it opens, then, each side at a click, the runs
 it continues and those that continue it. What was drawn stays while the reader moves along the
-conversation (`RunThread`).
+conversation (`RunThread`), and a run is drawn the same whether the page is its own or not: what the
+platform wrote to the agent and its routine steps are in the Trace of each run, never here.
 
 - **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
   again whenever a run of the organization moves, so it never asks for an input or a result. What was
   asked and the transcript are read run by run, one screen ahead of the reader.
 - **A transcript is read once for as long as the reader moves along the conversation**
-  (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview and the
-  Journal share it, and going to the next run, to another branch or to any run by its link reads what
+  (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview, the
+  Journal and the Trace share it, and going to the next run, to another branch or to any run by its link reads what
   is new alone. The page holds the run it shows until the other one is read (`RunRead`,
   `apps/web/src/pages/run-detail.tsx`).
 - **A run drawn beside the page's own is read once it is settled, and never again** (`onceSettled` of
@@ -170,6 +171,9 @@ conversation (`RunThread`).
   own transcript, under the questions, which the run that asked holds and the thread reads once. The
   card of the question holds it too, for its form to stay filled: off the detail of the run that asked
   (`question.answer`), which only names to a reader the run they may read.
+- **The message box follows the last run of the branch**, drawn or not, so that it neither moves nor goes
+  when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
+  its answer: the launch carries it as `previous_response_id` alone.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.
