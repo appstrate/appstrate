@@ -669,6 +669,8 @@ An integration that is not `required` never blocks for lack of a connection. The
 
 In a registered remote run, the agent is told which integrations it runs without, and their tools are not exposed.
 
+A remote run also stops, with exit code `1` and before the model is called, when an integration the agent marks `required` cannot be used on your machine: its server is unreachable, or it is one the CLI never serves (a `local` MCP server, a remote one that needs a credential). `--integrations none` runs the agent without it.
+
 Repair a connection from your account's connections page (`${instance}/account/connections`). Connect a new one from the integration's page in a space (`${instance}/o/<org>/s/<space>/integrations`).
 
 #### Integration calls of a remote run
