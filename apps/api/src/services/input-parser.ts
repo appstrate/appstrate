@@ -52,7 +52,7 @@ import {
   type UploadMeta,
 } from "./uploads.ts";
 import type { QuestionOutcome } from "@appstrate/core/question";
-import { openingAnswer } from "./run-question.ts";
+import { openingAnswer } from "./run-opening.ts";
 import { getRun } from "./state/runs.ts";
 import {
   resolveFilesAcrossSpaces,

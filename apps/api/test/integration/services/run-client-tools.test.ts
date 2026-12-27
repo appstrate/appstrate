@@ -418,6 +418,37 @@ describe("client tools", () => {
     expect(task(bodies[2]!)).not.toContain(ANSWERED);
   });
 
+  it("says on the run that asked how its question was answered beside results", async () => {
+    const platform = { [PLATFORM]: { tools: ["ask_user"] } };
+    const agent = await seedAssistant("asker", { integrations_configuration: platform });
+    const asks = {
+      id: "call_q",
+      name: "ask_user",
+      arguments: { questions: [{ question: "Where?" }] },
+    };
+    serve({ calls: [{ id: "call_a", name: ASK.name, arguments: {} }, asks] });
+    const asked = await launch({ body: { input: { question: "Paint it." } }, tools: [ASK] }, agent);
+    const { id } = (await asked.json()) as { id: string };
+    await runEnded(id);
+    const painted = { callId: "call_a", output: "Blue." };
+    for (const [input, results, answer] of [
+      [
+        undefined,
+        [painted, { callId: "call_q", output: "France" }],
+        { answers: [{ text: "France" }] },
+      ],
+      [{ question: "France" }, [painted], { in_message: true }],
+    ] as const) {
+      // The run that answered gone, the one that asked waits again.
+      await db.delete(runs).where(eq(runs.previousRunId, id));
+      const body = { previous_response_id: id, ...(input ? { input } : {}) };
+      await turn({ body, results: [...results] }, agent);
+      const res = await app.request(`/api/runs/${id}`, { headers: authHeaders(ctx) });
+      const { question } = (await res.json()) as { question: { answer: unknown } };
+      expect(question.answer).toEqual(answer);
+    }
+  });
+
   it("gives the tools to no child run", async () => {
     serve({
       calls: [

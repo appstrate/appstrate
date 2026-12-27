@@ -18,7 +18,7 @@ import { eq } from "drizzle-orm";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { QUESTION_REPLY_FORMS } from "@appstrate/core/question";
 import { runs } from "@appstrate/db/schema";
-import { openingAnswer } from "../../../src/services/run-question.ts";
+import { openingAnswer } from "../../../src/services/run-opening.ts";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { responsesSuite, seedServedAgent } from "../../helpers/responses-api.ts";

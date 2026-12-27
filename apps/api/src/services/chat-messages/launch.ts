@@ -51,7 +51,8 @@ import { describeProposalAnswers } from "../assistant/proposals.ts";
 import { readAssistantState, type AssistantState } from "../assistant/settings.ts";
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
-import { exchangeWords, openingResponse, recordedOutcome, type Question } from "../run-question.ts";
+import { readOpening } from "../run-opening.ts";
+import { exchangeWords, openingResponse, type Question } from "../run-question.ts";
 import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { recordRunUnavailableTools, runAgentIdentity } from "../state/runs.ts";
@@ -599,17 +600,15 @@ async function refuseOffScreen(
  * in between, the answer is all there is, and no `entry` when it was in words that were lost.
  */
 function sameOpening({
-  opening: [first, second],
+  opening: { answer, next },
 }: ReplacedMessage): { response?: TranscriptEntryBody; entry?: OpeningEntry } | undefined {
-  const outcome = recordedOutcome(first);
-  const entry = outcome ? second : first;
-  const response = outcome ? { response: first } : {};
-  if (entry && openedByPerson(entry)) {
-    return { ...response, entry: withoutPlatformPart(entry as OpeningEntry) };
+  const response = answer ? { response: answer.entry } : {};
+  if (next && openedByPerson(next)) {
+    return { ...response, entry: withoutPlatformPart(next as OpeningEntry) };
   }
-  const answeredAlone = !entry || (entry.kind === "step" && entry.type === "turn_end");
-  if (!outcome || !answeredAlone) return undefined;
-  return "in_message" in outcome ? response : { ...response, entry: answeredStep() };
+  const answeredAlone = !next || (next.kind === "step" && next.type === "turn_end");
+  if (!answer || !answeredAlone) return undefined;
+  return "in_message" in answer.outcome ? response : { ...response, entry: answeredStep() };
 }
 
 /** What was asked and answered on the card a message opens on; "" for one that opens on none. */
@@ -617,8 +616,8 @@ function openedOnCard(
   question: Question | undefined,
   response: TranscriptEntryBody | undefined,
 ): string {
-  const outcome = recordedOutcome(response);
-  return question && outcome ? exchangeWords(question.questions, outcome) : "";
+  const { answer } = readOpening(response ? [response] : []);
+  return question && answer ? exchangeWords(question.questions, answer.outcome) : "";
 }
 
 function withoutPlatformPart(entry: OpeningEntry): OpeningEntry {

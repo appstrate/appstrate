@@ -15,9 +15,9 @@ import { db } from "@appstrate/db/client";
 import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import type { ChatPath } from "@appstrate/core/chat-contract";
 import { branchEnd } from "@appstrate/core/run-branch";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { conflict } from "../../lib/errors.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
+import { storedOpening, type Opening } from "../run-opening.ts";
 
 /** The head of a conversation, by its id. */
 export const headOf = (orgId: string, chatSessionId: string): SQL => sql`(
@@ -104,21 +104,12 @@ export interface MessageTree {
   messages: ReadonlyMap<string, { previousRunId: string | null }>;
 }
 
-/** The first `count` entries of the run a query of `runs` reads. */
-export const firstEntries = (count: number): SQL<TranscriptEntryBody[]> => sql`(
-  SELECT coalesce(json_agg(first.entry ORDER BY first.id), '[]'::json) FROM (
-    SELECT e.id, e.entry FROM ${transcriptEntries} e WHERE e.run_id = ${runs}.id
-    ORDER BY e.id LIMIT ${count}
-  ) first
-)`;
-
 /** The message `runId` of a conversation, as another version of it needs it. */
 export interface ReplacedMessage {
   previousRunId: string | null;
   /** On the path that ends on the head it was looked up from. */
   onPath: boolean;
-  /** Its first two entries. */
-  opening: TranscriptEntryBody[];
+  opening: Opening;
 }
 
 /** The message `runId`, seen from the head `headRunId`; undefined for none of the conversation. */
@@ -132,7 +123,7 @@ export async function readReplaced(
     .select({
       previousRunId: runs.previousRunId,
       onPath: onPath(runs.id, pathTo(orgId, headRunId)),
-      opening: firstEntries(2),
+      opening: storedOpening,
     })
     .from(runs)
     .where(

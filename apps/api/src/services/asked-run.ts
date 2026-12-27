@@ -26,7 +26,8 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
 import { listReachableConnections } from "./integration-connections.ts";
 import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
-import { openingAnswer, questionOf } from "./run-question.ts";
+import { openingAnswer } from "./run-opening.ts";
+import { questionOf } from "./run-question.ts";
 import type { RunTreeScope } from "./run-tree.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;

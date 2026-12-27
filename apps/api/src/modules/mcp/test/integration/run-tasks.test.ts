@@ -58,7 +58,7 @@ import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/r
 import { appendTranscriptEntry } from "../../../../services/state/transcript.ts";
 import { logger } from "../../../../lib/logger.ts";
 import { drainAudits } from "../../../../services/audit.ts";
-import { openingAnswer } from "../../../../services/run-question.ts";
+import { openingAnswer } from "../../../../services/run-opening.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { buildRunTaskStore } from "../../run-tasks.ts";

@@ -6,12 +6,8 @@ import { describe, expect, it } from "bun:test";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { QUESTION_REPLY_FORMS, type AskedQuestion } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import {
-  checkReply,
-  holdsAskUser,
-  openingResponse,
-  recordedOutcome,
-} from "../../../src/services/run-question.ts";
+import { readOpening } from "../../../src/services/run-opening.ts";
+import { checkReply, holdsAskUser, openingResponse } from "../../../src/services/run-question.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 
 const FORMAT: AskedQuestion = {
@@ -74,6 +70,7 @@ describe("a reply to a question", () => {
   it("is told to the model without saying where it was given, and read back", () => {
     const question = { callId: "call_1", questions: [FORMAT, TEAMS] };
     const outcome = { answers: [{ choices: ["PDF"], text: "A4" }, {}] };
+    const recordedOutcome = (entry: TranscriptEntryBody) => readOpening([entry]).answer?.outcome;
     const given = openingResponse(question, outcome);
     expect(textOf(given)).toBe(
       "Answered.\n1. Which format?\nChosen: PDF\nWritten: A4\n2. Which teams?\nNo answer.",
@@ -85,6 +82,5 @@ describe("a reply to a question", () => {
     const inMessage = openingResponse(question, { in_message: true });
     expect(textOf(inMessage)).toBe("Answered by the message that follows.");
     expect(recordedOutcome(inMessage)).toEqual({ in_message: true });
-    expect(recordedOutcome(undefined)).toBeUndefined();
   });
 });

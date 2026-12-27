@@ -116,6 +116,10 @@ continue a run of any tree, or of none.
   question's response, after the results above: `launchRun` writes it for every door, as answered by
   the message of the new run (`in_message`) unless the launch brings the reply. Results that do not
   hold the reply leave the question without an answer, and are refused alone (400 on `input`).
+- **What a run opened on is read by one module** (`services/run-opening.ts`), off its transcript, the
+  only place that holds it: the results, the answer, then the entry that follows. A replay,
+  `question.answer` of the run that asked, another version of a chat message, a chat question answered
+  already and the loop's history all go through it.
 
 ### A conversation in the run lists
 
