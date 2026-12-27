@@ -14,7 +14,7 @@ import { continuesRun } from "../lib/run-visibility.ts";
 import { recordedAgentManifest } from "./agent-version-resolver.ts";
 import { otherRequiredFields, textField, type AgentInput } from "./chat-messages/agent-input.ts";
 import { inputInForce, readSettingLevels } from "./package-settings.ts";
-import { readTurns } from "./run-continuation.ts";
+import { isContextWhole } from "./run-continuation.ts";
 
 /**
  * Who may, and with what: never when, so that it does not move while a message is sent, a run ends
@@ -51,17 +51,17 @@ export async function canMessage(
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
   const exchange = { id: run.id, conversationId: run.conversation_id };
   try {
-    const [block, manifest, settings, turns] = await Promise.all([
+    const [block, manifest, settings, whole] = await Promise.all([
       agentExecutionBlock(scope, agentId),
       recordedAgentManifest(run.orgId, agentId, run.version_ref),
       readSettingLevels(scope, agentId),
       // One in progress may not have opened yet, and its launch judged what it continues.
       TERMINAL_RUN_STATUSES.has(run.status)
-        ? readTurns(scope, exchange, (turn) => continuesRun(permissions, actor, turn))
-        : [],
+        ? isContextWhole(scope, exchange, (turn) => continuesRun(permissions, actor, turn))
+        : true,
       assertDraftSelectorAllowed(c, agentId, run.version_ref, run.spaceId),
     ]);
-    if (block !== null || !manifest || !turns) return false;
+    if (block !== null || !manifest || !whole) return false;
     const input: AgentInput = {
       ...((manifest.input as SchemaWrapper | undefined) ?? {
         schema: { type: "object", properties: {} },

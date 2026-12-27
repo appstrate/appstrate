@@ -145,7 +145,8 @@ export async function resolveRunContinuation(
   }
 
   const conversationId = previous.conversationId ?? previousRunId;
-  const turns = await readTurns(scope, { id: previousRunId, conversationId }, mayContinue);
+  const exchange = { id: previousRunId, conversationId };
+  const turns = await readTurns(scope, exchange, mayContinue, FILE_VALUES);
   if (!turns) throw previousContextUnavailable(previousRunId);
   return { conversationId, turns, again, resends };
 }
@@ -164,17 +165,36 @@ async function launchesVersion(
   return draftVersionRef(agent, await getLatestVersionInfo(agent.id)) === versionRef;
 }
 
+/** {@link ConversationTurn.fileValues}, and not the whole input, of up to 10 MiB, of every turn. */
+const FILE_VALUES = sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
+  '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`;
+
+type Exchange = { id: string; conversationId: string | null };
+
+/**
+ * Whether the run and those it continues can all give their context back. Reads none of what they
+ * were given: a file sent inline is there whole.
+ */
+export async function isContextWhole(
+  scope: SpaceScope,
+  exchange: Exchange,
+  mayContinue: MayContinue,
+): Promise<boolean> {
+  return (await readTurns(scope, exchange, mayContinue, sql<null>`null`)) !== null;
+}
+
 /**
  * The run and those it continues, oldest first, in one query: the walk follows primary keys, so it
  * costs the length of the chain and not the conversation's other forks. `null` when one of them
  * cannot give its context back, or is gone: the walk then ends before the run that opened the
  * conversation.
  */
-export async function readTurns(
+async function readTurns<Values>(
   { orgId, spaceId }: SpaceScope,
-  { id: runId, conversationId }: { id: string; conversationId: string | null },
+  { id: runId, conversationId }: Exchange,
   mayContinue: MayContinue,
-): Promise<[ConversationTurn, ...ConversationTurn[]] | null> {
+  fileValues: SQL<Values>,
+) {
   const chain = sql`(
     WITH RECURSIVE chain AS (
       SELECT id, previous_run_id FROM ${runs}
@@ -192,9 +212,7 @@ export async function readTurns(
         abandoned: sql<boolean>`coalesce(${runs.error} = ${QUESTION_ABANDONED}, false)`,
         modelId: runs.modelId,
         modelCredentialId: runs.modelCredentialId,
-        // Not the whole input, of up to 10 MiB, of every turn.
-        fileValues: sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
-          '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`,
+        fileValues,
       },
       previousRunId: runs.previousRunId,
       runOrigin: runs.runOrigin,
@@ -212,7 +230,7 @@ export async function readTurns(
     .where(and(eq(runs.orgId, orgId), eq(runs.spaceId, spaceId), inArray(runs.id, chain)));
 
   const byId = new Map(rows.map((row) => [row.turn.runId, row]));
-  const turns: ConversationTurn[] = [];
+  const turns: (typeof rows)[number]["turn"][] = [];
   for (let next: string | null = runId; next !== null;) {
     const row = byId.get(next);
     if (!row || row.runOrigin !== "platform" || !row.opened || !mayContinue(row.launcher)) {
@@ -222,5 +240,5 @@ export async function readTurns(
     next = row.previousRunId;
   }
   const [opening, ...rest] = turns.reverse();
-  return opening?.runId === (conversationId ?? runId) ? [opening, ...rest] : null;
+  return opening?.runId === (conversationId ?? runId) ? ([opening, ...rest] as const) : null;
 }

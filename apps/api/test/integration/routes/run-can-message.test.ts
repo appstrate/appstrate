@@ -553,6 +553,26 @@ describe("a run's can_message", () => {
     expect(statements.length - unnamed.statements.length).toBeLessThanOrEqual(more);
   });
 
+  it("brings back no file sent inline in the exchange", async () => {
+    await publish();
+    const file = "data:text/csv;name=june.csv;base64,YSxi";
+    const given = await turn({
+      previous: await turn(),
+      input: { message: "Hello", report: file },
+    });
+    const { id } = await turn({ previous: await turn({ previous: given }) });
+    const { can_message, statements } = await read(pathOf(id));
+    expect(can_message).toBe(true);
+    const answers = await Promise.all(
+      statements.map((query) =>
+        sessionOf(db).prepareQuery(query, undefined, undefined, false).execute(),
+      ),
+    );
+    // Only the walk names a run that is neither the first nor the one before.
+    expect(JSON.stringify(answers)).toContain(given.id);
+    expect(JSON.stringify(answers)).not.toContain(file);
+  });
+
   it("is judged in the run's space on the read across spaces, and left out of the lists", async () => {
     const { id } = await ran()();
     const across = await app.request(`/api/orgs/${ctx.orgId}/runs/${id}`, {
