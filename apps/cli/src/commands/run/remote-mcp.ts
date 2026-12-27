@@ -29,7 +29,8 @@
  * reached, does not answer the connection and `tools/list` within
  * {@link REMOTE_MCP_STARTUP_TIMEOUT_MS}, fails its `tools/list` or exposes no admitted tool is
  * returned in `unavailable` with the platform's wording ({@link UNAVAILABLE_INTEGRATION_REASONS}),
- * and the cause in `detail`: the run starts without it. An optional connection is reported unbound.
+ * and the cause in `detail`: the run starts without it, unless the agent marks it `required`
+ * (`required-integrations.ts`). An optional connection is reported unbound.
  */
 
 import {
@@ -73,12 +74,17 @@ import {
 } from "@appstrate/mcp-transport";
 import { mcpToolForwardFactory, type ExtensionFactory } from "@appstrate/runner-pi";
 import { CLI_VERSION } from "../../lib/version.ts";
+import {
+  OPTIONAL_CONNECTION,
+  type Unavailability,
+  type UnavailableIntegration,
+} from "./required-integrations.ts";
 
 export interface RemoteMcpExtensions {
   factories: ExtensionFactory[];
   /** Integrations at least one tool was wired for: the ones the agent can call. */
   integrationIds: ReadonlySet<string>;
-  /** Integrations the run starts without: `reason` worded for the prompt, `detail` the cause. */
+  /** Integrations that did not start. */
   unavailable: UnavailableIntegration[];
   /** Tools exposed with a descriptor cut to fit the schema budget. */
   reducedTools: ReducedTool[];
@@ -86,12 +92,6 @@ export interface RemoteMcpExtensions {
   excludedTools: ExcludedTool[];
   /** Closes every connection opened; the run's cleanup calls it once. */
   close(): Promise<void>;
-}
-
-interface UnavailableIntegration {
-  id: string;
-  reason: string;
-  detail?: string;
 }
 
 interface ReducedTool {
@@ -260,9 +260,6 @@ export async function buildRemoteMcpExtensions(
   };
 }
 
-/** Why an integration is unavailable: `reason` for the prompt, `detail` for the person. */
-type Unavailability = Omit<UnavailableIntegration, "id">;
-
 type ConnectionOutcome =
   | { ref: IntegrationRef; unavailable: Unavailability }
   | {
@@ -305,13 +302,7 @@ function remoteTarget(
   const selection = resolveEffectiveToolSelection(agentSelection, manifest);
   const wildcard = isToolsWildcard(selection);
   if (!wildcard && !selection?.length) return undefined;
-  if (optional) {
-    return {
-      reason: UNAVAILABLE_INTEGRATION_REASONS.unbound,
-      detail:
-        "its connection is optional, and whether a call carries a connection's credential is decided on the instance; run the agent there with --remote",
-    };
-  }
+  if (optional) return OPTIONAL_CONNECTION;
   const filters = {
     allowlist: wildcard ? null : new Set(selection),
     hidden: new Set(manifest.hidden_tools ?? []),

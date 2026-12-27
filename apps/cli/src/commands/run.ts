@@ -87,6 +87,11 @@ import type { EventSink } from "@appstrate/afps-runtime/interfaces";
 import { emptyRunResult } from "@appstrate/afps-runtime/runner";
 import { loadSnapshotFile, mergeSnapshotIntoContext } from "./run/snapshot.ts";
 import { buildRemoteMcpExtensions, type RemoteMcpExtensions } from "./run/remote-mcp.ts";
+import {
+  RequiredIntegrationUnavailableError,
+  requireIntegrations,
+  unsupportedIntegrations,
+} from "./run/required-integrations.ts";
 import type { IntegrationApiCallResolver } from "@appstrate/afps-runtime/resolvers";
 import { DRAFT_SELECTOR, PackageSpecError, PUBLISHED_SELECTOR } from "../lib/package-spec.ts";
 import { parseRunTarget } from "./run/package-spec.ts";
@@ -309,6 +314,9 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // Refused before a run is registered on the instance, which would record it failed. The task
   // does not depend on which integrations get wired.
   renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set()));
+  // `--integrations none` is the caller's choice to run without them, the required ones included.
+  const enforceRequired = mode !== "none";
+  if (enforceRequired) requireIntegrations(bundle, unsupportedIntegrations(bundle));
   // `--verbose` / `--quiet` are mutually exclusive (commander does not
   // enforce this for us — we treat the combination as user error).
   if (opts.verbose && opts.quiet) {
@@ -404,6 +412,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // a connection build still in flight included.
   let heartbeat: SinkHeartbeatHandle | null = null;
   let integrationToolsBuild: ReturnType<typeof buildIntegrationTools> | undefined;
+  /** What the run is finalized with on the instance when a required integration did not start. */
+  let requiredFailure: RequiredIntegrationUnavailableError | undefined;
 
   let cleanupPromise: Promise<void> | null = null;
   const runCleanup = (): Promise<void> => {
@@ -442,7 +452,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
               error: {
                 message: aborted
                   ? "Runner cancelled by user (CLI received signal)."
-                  : "Runner exited before completion (CLI bootstrap or teardown error).",
+                  : (requiredFailure?.message ??
+                    "Runner exited before completion (CLI bootstrap or teardown error)."),
               },
             }),
           );
@@ -477,7 +488,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     // `source.remote.url` itself (to the run's MCP server on the instance for an
     // integration bound to the runtime) and exposes each selected tool as
     // `{ns}__{tool}`, as the sidecar does. A server it cannot reach within the
-    // startup timeout leaves that integration unavailable; the run starts.
+    // startup timeout leaves that integration unavailable; the run starts, unless the agent
+    // requires it.
     const emittedRunId = reportSession?.runId ?? runId;
     integrationToolsBuild = buildIntegrationTools({
       bundle: boundBundle,
@@ -505,11 +517,14 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       process.stderr.write(unavailableIntegrationLines(remoteMcp.unavailable));
     }
     await emitToolReports(sink, emittedRunId, remoteMcp);
+    const notStarted = [...unavailable, ...remoteMcp.unavailable];
+    // A shutdown aborts the connections in flight: it owns how the run ends.
+    if (enforceRequired && !shutdownSignal.aborted) requireIntegrations(bundle, notStarted);
     // The catalog lists only integrations the agent can call.
     const promptInputs = cliPromptInputs(
       bundle,
       context,
-      [...unavailable, ...remoteMcp.unavailable],
+      notStarted,
       new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds, ...servedLocally]),
     );
 
@@ -561,6 +576,9 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       eventSink: sink,
       signal: shutdownSignal,
     });
+  } catch (err) {
+    if (err instanceof RequiredIntegrationUnavailableError) requiredFailure = err;
+    throw err;
   } finally {
     unregisterCleanup();
     // Swallow cleanup failures: every async op inside `runCleanup` has
