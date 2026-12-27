@@ -13,6 +13,7 @@ import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/inte
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { asRecord } from "@appstrate/core/safe-json";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { matchesAuthorizedUriSpec } from "@appstrate/afps-shared/authorized-uris";
 import { getEnv } from "@appstrate/env";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import { ApiError } from "../../lib/errors.ts";
@@ -21,7 +22,6 @@ import { withoutMemoryTools } from "../agent-memory.ts";
 import { refuseMissingConnections, resolveIntegrationReadiness } from "../agent-readiness.ts";
 import { NEW_ASSISTANT_INTEGRATIONS } from "../assistant/assistant.ts";
 import type { AssistantState } from "../assistant/settings.ts";
-import { ownMcpEndpoint } from "../credential-proxy/own-mcp-endpoint.ts";
 import {
   connectionSnapshot,
   sandboxMissingFor,
@@ -155,11 +155,8 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
     if (id !== PLATFORM_INTEGRATION_ID && !leftOut.has(id))
       leftOut.set(id, leftOutOnSpawn(dropped));
   }
-  // Read off the specs, where an address a connection completes is whole.
-  for (const { integrationId: id, manifest } of input.restricted ? spawned.specs : []) {
-    if (manifest.server?.url && ownMcpEndpoint(manifest.server.url)) {
-      leftOut.set(id, OWN_SERVER);
-    }
+  for (const spec of input.restricted ? spawned.specs : []) {
+    if (servedByThisInstance(spec)) leftOut.set(spec.integrationId, OWN_SERVER);
   }
 
   const held = spawned.specs.filter((spec) => !leftOut.has(spec.integrationId));
@@ -267,6 +264,21 @@ function naming(id: string, check: () => unknown): void {
 export function refusedIntegration(err: ApiError): string | undefined {
   const item = err.fieldErrors?.find(({ field }) => field.startsWith(INTEGRATION_FIELD));
   return item && integrationOf(item);
+}
+
+/**
+ * Whether this instance serves the integration: its MCP server is at `APP_URL`'s origin, or an
+ * address its `api_call` may reach is. Read off the spec, where the server's address is whole.
+ */
+function servedByThisInstance({ manifest, apiCalls = [] }: IntegrationSpawnSpec): boolean {
+  const own = new URL(getEnv().APP_URL).origin;
+  return [manifest.server?.url, ...apiCalls.flatMap(({ authorizedUris }) => authorizedUris)].some(
+    (address) => {
+      const origin = address && URL.parse(address)?.origin;
+      // The host of an allowed address may hold a wildcard.
+      return !!origin && (origin === own || matchesAuthorizedUriSpec(`${origin}/`, `${own}/`));
+    },
+  );
 }
 
 /** The accounts of what is held; one bound to nothing keeps its verdict. */

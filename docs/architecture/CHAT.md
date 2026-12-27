@@ -74,11 +74,14 @@ The one the send names, else the conversation's (`chat_sessions.model_id`, `gene
 
 A run launched by a conversation and not waited for owes it its end (`runs.chat_end_owed`). The marker falls in the transaction that stores the entry telling it: the answer of the call that returned the run ended, a message opened for it, or a notice.
 
-- **The end of a run opens a message** (`wake.ts`) with no person's words: a `reprompt` step holding the results. It is the author's, with the rights they have now and the choices of their last message (model of the one-off runs, context of every space, language, role preview).
-- **Nothing is queued.** What is owed is read from the runs, by the run's terminal event, by the end of every message, and by a sweep (`chat-owed-runs`) for the ends no process told: one that stops tells none. The sweep passes every minute, and first as soon as an instance that starts can launch runs. Several ends, or several instances seeing one, make one message, since each holds the conversation before it lists them.
+A settings card the person accepted owes one too when it gives their assistant more on an integration (`givesMoreIntegration`): the integration, a tool, writing with one, or an account. A card that takes away or narrows does not, nor one that holds a schedule. No marker is stored: what is owed is read from the cards, the messages and the notices (`owed-cards.ts`).
+
+- **The end of a run, or the acceptance, opens a message** (`wake.ts`) with no person's words: a `reprompt` step holding the results (`runs_ended`), or saying a change was accepted (`proposal_accepted`), which the message's platform part names, once. It is the author's, with the rights they have now and the choices of their last message (model of the one-off runs, context of every space, language, role preview).
+- **Nothing is queued.** What is owed is read from the runs and the cards, by the run's terminal event or the acceptance, by the end of every message, and by a sweep (`chat-owed-runs`) for what no process told: one that stops tells none. The sweep passes every minute, and first as soon as an instance that starts can launch runs. Several ends and cards, or several instances seeing one, make one message, since each holds the conversation before it lists them.
 - **It yields to people**: it leaves the last free seat, and waits while a message is being answered.
-- **At most ten in a row** without a word from the person: a model that relaunches at each end would go on for ever.
-- **A notice tells the end when no message can** (`postOwedNotices`): the person stopped the message, the author left or may no longer use the chat, no model serves them, the usage gate refuses, ten went by, or the refusal lasted too long. It is an entry of the conversation alone, whose `reason` names what refused a message, absent when nothing did (the person stopped it, or none came in time).
+- **A card stays owed until a message is written after its acceptance**, by whoever it is, on any path. The date a message tells its model decides, for this as for what it is told (`describeProposalAnswers`). Stopping the message being written at the acceptance settles the card too: the person asked for silence, and their next message tells it. The sweep looks for a card for a day.
+- **At most ten in a row** without a word from the person, nor a card accepted: a model that relaunches at each end would go on for ever.
+- **A notice tells the end when no message can** (`postOwedNotices`): the person stopped the message, the author left or may no longer use the chat, no model serves them, the usage gate refuses, ten went by, or the refusal lasted too long. It is an entry of the conversation alone, whose `reason` names what refused a message, absent when nothing did (the person stopped it, or none came in time). A card's is one for all those owed (`proposal_notice`), and is not replayed to the model: its next message tells the change itself.
 
 ### Questions
 
@@ -87,7 +90,7 @@ A run launched by a conversation and not waited for owes it its end (`runs.chat_
 - **The call ends the message.** `PiRunner` ends the loop on it as on a program's own tools, by an option of its own (`question`, beside `clientTools`): the call's part says `question: true`, `runs.client_tools` stays empty, and no door of the Responses API sees the question or answers it. The other tools of the step answer first; a second question of a step is refused to the model, which has put everything in one card.
 - **The question is open while its message is the head and ended by itself.** Nothing else is stored to say so. A message stopped or failed leaves its question closed: the model is told that the call has no answer, as for any call cut short.
 - **The next message opens on the answer**, a `tool` entry stored in the transaction that takes the conversation's turn. Of several answers one is stored, and the others are told which (`200`). A plain message is an answer too, and says so in that entry. After an answer given on the card, a `reprompt` step (`question_answered`) closes the request, which must end on words.
-- **The platform opens no message meanwhile.** The runs that end stay owed, and the next message tells them.
+- **The platform opens no message meanwhile.** The runs that end stay owed, and the next message tells them, with the cards accepted.
 
 ### Paths
 

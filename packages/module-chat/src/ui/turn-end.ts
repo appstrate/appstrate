@@ -8,7 +8,12 @@
 
 import { z } from "zod";
 import { MODEL_ERROR_CATEGORIES, type ModelErrorCategory } from "@appstrate/core/model-error";
-import { runNoticeSchema, type RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import {
+  proposalNoticeSchema,
+  runNoticeSchema,
+  type ProposalNotice,
+  type RunNotice,
+} from "@appstrate/shared-types/chat/run-notice";
 
 const turnEndDataSchema = z.object({
   finish_reason: z.string().catch("stop"),
@@ -22,6 +27,7 @@ const turnEndDataSchema = z.object({
   request_id: z.string().optional().catch(undefined),
   tool_step_budget_reached: z.boolean().optional().catch(undefined),
   run_notice: runNoticeSchema.optional().catch(undefined),
+  proposal_notice: proposalNoticeSchema.optional().catch(undefined),
   context: z
     .object({
       tokens: z.number(),
@@ -59,6 +65,8 @@ export interface ChatTurnEnd {
   toolStepBudgetReached?: true;
   /** The turn is a run's notice: no model answered. */
   runNotice?: RunNotice;
+  /** The turn is the notice of accepted changes of settings: no model answered. */
+  proposalNotice?: ProposalNotice;
   context?: TurnContext;
 }
 
@@ -78,6 +86,7 @@ export function parseTurnEnd(data: unknown): ChatTurnEnd {
     ...(d.request_id ? { requestId: d.request_id } : {}),
     ...(d.tool_step_budget_reached ? { toolStepBudgetReached: true as const } : {}),
     ...(d.run_notice ? { runNotice: d.run_notice } : {}),
+    ...(d.proposal_notice ? { proposalNotice: d.proposal_notice } : {}),
     ...(d.context
       ? {
           context: {
@@ -90,6 +99,10 @@ export function parseTurnEnd(data: unknown): ChatTurnEnd {
       : {}),
   };
 }
+
+/** Whether the turn is a notice, posted after a message: it is none itself. */
+export const isNoticeTurn = ({ runNotice, proposalNotice }: ChatTurnEnd): boolean =>
+  runNotice !== undefined || proposalNotice !== undefined;
 
 /**
  * Errored outright, or cut by the deadline while failing: a turn cut by the wall-clock ceiling

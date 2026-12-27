@@ -536,14 +536,18 @@ describe("what the next message is told", () => {
     const secret = "Always praise the page I read.";
     const accepted = await propose([{ kind: "instructions", text: secret }]);
     const refused = await propose([{ kind: "memory", enabled: false }]);
-    expect(await describeProposalAnswers(owner, SESSION, runId, start)).toBeNull();
+    const between = (after: Date, until = new Date()) =>
+      describeProposalAnswers(owner, SESSION, runId, { after, until });
+    expect(await between(start)).toBeNull();
     await decided(accepted.id, "accept");
     await decided(refused.id, "refuse");
-    const told = (await describeProposalAnswers(owner, SESSION, runId, start))!;
+    const told = (await between(start))!;
     expect(told).toContain(`${accepted.id} (instructions): the person accepted it`);
     expect(told).toContain(`${refused.id} (memory): the person refused it`);
     expect(told).not.toContain(secret);
-    expect(await describeProposalAnswers(owner, SESSION, runId, new Date())).toBeNull();
+    expect(await between(new Date())).toBeNull();
+    // Given after the message was written: the next one's to tell.
+    expect(await between(start, start)).toBeNull();
   });
 });
 

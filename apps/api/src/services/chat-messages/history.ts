@@ -207,7 +207,8 @@ export function conversationHost(
       texts: userModelText(entry, userText, launchTexts.get(entry.id)),
       images: [...(userText.sent.get(entry.id)?.values() ?? [])],
     }),
-    // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
+    // A run's notice is a turn no model wrote: the model reads it as its own earlier message. That
+    // of an accepted change says nothing here: the next message tells the change itself.
     ownWords: (step) => {
       if (step.type !== "turn_end") return undefined;
       const notice = runNoticeSchema.safeParse(step.data.run_notice);

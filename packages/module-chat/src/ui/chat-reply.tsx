@@ -54,7 +54,7 @@ import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
 import { QuestionCard } from "./question-card.tsx";
 import { useRunFacts } from "./use-run-status.ts";
-import { RunNoticeBlock } from "./run-notice.tsx";
+import { ProposalNoticeBlock, RunNoticeBlock } from "./run-notice.tsx";
 import { knownAgentGlyph } from "./known-agent-glyph.ts";
 import { LoadingLine, ThinkingStatus, TurnClock } from "./thinking-status.tsx";
 
@@ -213,7 +213,7 @@ export function ChatReply() {
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 
-  const runNotice = reply?.end?.runNotice;
+  const { runNotice, proposalNotice } = reply?.end ?? {};
 
   if (!reply) return null;
   return (
@@ -229,6 +229,7 @@ export function ChatReply() {
         />
         {running && !showsProgress ? <LoadingLine /> : null}
         {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
+        {proposalNotice ? <ProposalNoticeBlock notice={proposalNotice} /> : null}
         {cancelled ? (
           <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
             <InfoIcon className="size-3.5 shrink-0" />

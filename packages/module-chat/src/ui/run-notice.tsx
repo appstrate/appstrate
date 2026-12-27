@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A run that finished after the turn that launched it: its status, its page, what it published. */
+/**
+ * What the conversation is told with no message: a run that finished after the turn that launched it
+ * (its status, its page, what it published), or changes of settings the person accepted.
+ */
 
 import { FileIcon, InfoIcon } from "lucide-react";
-import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import type {
+  NoMessageReason,
+  ProposalNotice,
+  RunNotice,
+} from "@appstrate/shared-types/chat/run-notice";
 import { fileActivation } from "./file-activation.ts";
 import { useChatHost } from "./runtime-context.ts";
 
@@ -15,11 +22,30 @@ const REASON_KEYS = {
   usage_refused: "turn.notice.reason.usageRefused",
   integration_unavailable: "turn.notice.reason.integrationUnavailable",
   too_many: "turn.notice.reason.tooMany",
-} satisfies Record<NonNullable<RunNotice["reason"]>, string>;
+} satisfies Record<NonNullable<NoMessageReason["reason"]>, string>;
+
+/** Why no message was opened; nothing when nothing refused one. */
+function NoMessageLine({ reason, integration = "" }: NoMessageReason) {
+  const { t } = useChatHost();
+  return reason ? <p>{t(REASON_KEYS[reason], { integration })}</p> : null;
+}
+
+export function ProposalNoticeBlock({ notice }: { notice: ProposalNotice }) {
+  const { t } = useChatHost();
+  return (
+    <div className="my-2 flex min-w-0 gap-2 text-sm" role="status">
+      <InfoIcon aria-hidden className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <p>{t("turn.notice.proposal", { count: notice.proposal_ids.length })}</p>
+        <NoMessageLine {...notice} />
+        <p className="text-muted-foreground text-xs">{t("turn.notice.proposal.resume")}</p>
+      </div>
+    </div>
+  );
+}
 
 export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
   const { t, openFile, formatBytes, runHref } = useChatHost();
-  const { reason, integration = "" } = notice;
   const href = notice.packageId
     ? runHref(notice.packageId, notice.runId, notice.spaceId)
     : undefined;
@@ -38,7 +64,7 @@ export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
             </>
           ) : null}
         </p>
-        {reason ? <p>{t(REASON_KEYS[reason], { integration })}</p> : null}
+        <NoMessageLine {...notice} />
         {notice.files.length > 0 ? (
           <>
             <ul className="flex flex-col gap-1">

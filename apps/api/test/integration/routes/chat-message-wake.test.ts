@@ -25,7 +25,7 @@ import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
 import { MESSAGE_WAIT_MS } from "../../../src/services/chat-messages/owed-runs.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import {
-  endedRunsOpening,
+  owedOpening,
   MAX_OPENED_IN_A_ROW,
   startWakes,
   sweepOwedConversations,
@@ -259,7 +259,7 @@ describe("the messages the platform opens", () => {
         });
         resultOf.set(run, "é".repeat(size / 2));
       }
-      const { entry } = await endedRunsOpening(ref(), {
+      const { entry } = await owedOpening(ref(), {
         origin: "http://localhost",
         headers: {},
         fetch: (async (url: string) => {
@@ -296,10 +296,10 @@ describe("the messages the platform opens", () => {
     ] as const) {
       it(`bare when their read ${name}`, async () => {
         const runId = await ended();
-        const { entry, toldRunIds } = await endedRunsOpening(
+        const { entry, toldRunIds } = await owedOpening(
           ref(),
           { origin: "http://localhost", headers: {}, fetch: read as unknown as typeof fetch },
-          timeoutMs,
+          { readsTimeoutMs: timeoutMs },
         );
         expect(toldRunIds).toEqual([runId]);
         expect(String(entry.data.text)).toContain(

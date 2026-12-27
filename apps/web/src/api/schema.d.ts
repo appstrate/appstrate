@@ -4922,7 +4922,7 @@ export interface paths {
         put?: never;
         /**
          * Apply a change the caller's assistant proposed
-         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
+         * @description Applies every change of the card or none, with the rights the caller holds now in their personal space: each of its `required_permissions`. A right missing is a 403 and leaves the proposal open. When anything the card shows changed since, nothing is applied and its status becomes `out_of_date`. A proposal already answered keeps its answer, which is returned. When an applied card gives the assistant more on an integration and holds no schedule, the platform opens the conversation's next message, which uses it. Made by the person from the dashboard: any other credential is a 403 `dashboard_session_required`, a role preview a 403 `assistant_dashboard_only`. Requires `chat:write`, `chat:read` and `mcp:read` in one space at least.
          */
         post: operations["acceptAssistantProposal"];
         delete?: never;

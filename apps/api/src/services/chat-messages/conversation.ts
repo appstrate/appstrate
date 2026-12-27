@@ -21,7 +21,7 @@ import {
 } from "@appstrate/core/transcript";
 import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
 import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
-import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import type { ProposalNotice, RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
@@ -394,35 +394,48 @@ async function lockForEnds(
     .for("key share");
 }
 
-/** The turn id a run's notice opens: one per run. */
-function runNoticeTurnId(runId: string): string {
-  return `run_notice_${runId}`;
-}
-
 /**
- * Append run notices to a conversation whose row `tx` holds, each a turn of its own whose `turn_end`
- * step carries it, on the path of its head `headRunId`.
+ * Append notices to a conversation whose row `tx` holds, each a turn of its own whose `turn_end`
+ * step carries it, on the path of its head `headRunId`: one per run, and one for the accepted
+ * changes of settings.
  */
 export async function appendNotices(
   tx: Tx,
   conversation: ConversationRef,
   headRunId: string | null,
-  notices: readonly RunNotice[],
+  ended: readonly RunNotice[],
+  accepted?: ProposalNotice,
 ): Promise<void> {
   const { orgId, sessionId } = conversation;
+  const notices = [
+    ...ended.map((notice) => ({
+      turnId: `run_notice_${notice.runId}`,
+      data: { run_notice: notice },
+    })),
+    ...(accepted
+      ? [
+          {
+            turnId: `proposal_notice_${accepted.proposal_ids[0]}`,
+            data: { proposal_notice: accepted },
+          },
+        ]
+      : []),
+  ];
   if (notices.length === 0) return;
-  await markEndsTold(
-    tx,
-    conversation,
-    notices.map((notice) => notice.runId),
-  );
+  if (ended.length > 0) {
+    await markEndsTold(
+      tx,
+      conversation,
+      ended.map((notice) => notice.runId),
+    );
+  }
   let last = 0;
-  for (const notice of notices) {
+  for (const { turnId, data } of notices) {
     // A closed turn: a reader that finds the transcript ending on an open one takes the
     // conversation for generating. The step names no model: no model answered.
     const [position] = await appendTranscriptEntries(
       { orgId },
-      { chatSessionId: sessionId, turnId: runNoticeTurnId(notice.runId) },
+      { chatSessionId: sessionId, turnId },
       [
         {
           kind: "step",
@@ -430,7 +443,7 @@ export async function appendNotices(
           level: "info",
           data: {
             finish_reason: "stop",
-            run_notice: notice,
+            ...data,
             ...(headRunId !== null ? { [NOTICE_AFTER_KEY]: headRunId } : {}),
           },
         },

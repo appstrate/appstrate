@@ -2,7 +2,7 @@
 
 /**
  * One message of a conversation, from what is known of its author to the run that answers it: a
- * person's (`send.ts`), or the platform's own on the runs that ended (`wake.ts`). A person's goes on
+ * person's (`send.ts`), or the platform's own (`wake.ts`). A person's goes on
  * from the conversation's head, or, as another version of one of its messages, from what that one
  * went on from: everything read of the conversation is then read up to there.
  *
@@ -138,9 +138,10 @@ export interface MessageRequest {
   connectOffers?: ConnectOfferPolicy | null;
   /**
    * What opens it: what the person sent, or the platform's own entry, written once the turn is held
-   * with a credential of the author's.
+   * with a credential of the author's, on what there was to tell at `now`.
    */
-  opening: PersonOpening | ((authorization: string) => Promise<Omit<Opening, "uploads">>);
+  opening:
+    PersonOpening | ((authorization: string, now: Date) => Promise<Omit<Opening, "uploads">>);
   /** The loop that answers (`runMessageLoop`); tests script another. */
   runLoop?: AnswerInput["runLoop"];
 }
@@ -282,12 +283,10 @@ async function prepareAndStart(
     resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces), holding),
     holding,
     state
-      ? describeProposalAnswers(
-          { orgId, userId: user.id },
-          chatSessionId,
-          previousRunId,
-          lastToldAt(before, previews),
-        )
+      ? describeProposalAnswers({ orgId, userId: user.id }, chatSessionId, previousRunId, {
+          after: lastToldAt(before, previews),
+          until: now,
+        })
       : null,
   ]);
   if ("rejection" in bound) {
@@ -379,7 +378,7 @@ async function prepareAndStart(
       // turn is held: the next writer is this message's own first entry.
       readConversation(conversationRef, lastRead ? { afterId: Number(lastRead.id) } : {}),
       typeof opening === "function"
-        ? opening(authorizationOver(reach.spaces)).then((entry) => ({ ...entry, uploads: [] }))
+        ? opening(authorizationOver(reach.spaces), now).then((entry) => ({ ...entry, uploads: [] }))
         : message
           ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
           : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },

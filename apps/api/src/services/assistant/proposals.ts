@@ -8,7 +8,7 @@
  */
 
 import type { Context } from "hono";
-import { and, asc, eq, getTableColumns, gt, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { isForeignKeyViolation } from "@appstrate/db/errors";
 import { prefixedId } from "@appstrate/db/ids";
@@ -62,9 +62,11 @@ interface StoredChange {
   shown: ShownChange;
 }
 
-const storedChanges = (row: ProposalRow) => row.changes as StoredChange[];
-const requestsOf = (row: ProposalRow) => storedChanges(row).map(({ request }) => request);
-const shownOf = (row: ProposalRow) => storedChanges(row).map(({ shown }) => shown);
+type StoredCard = Pick<ProposalRow, "changes">;
+
+const storedChanges = (row: StoredCard) => row.changes as StoredChange[];
+const requestsOf = (row: StoredCard) => storedChanges(row).map(({ request }) => request);
+const shownOf = (row: StoredCard) => storedChanges(row).map(({ shown }) => shown);
 
 const proposalWire = (row: ProposalRow & { chatSessionId: string }) => ({
   object: "assistant_proposal" as const,
@@ -190,17 +192,15 @@ async function settle(
   id: string,
   status: "refused" | "out_of_date",
 ): Promise<ProposalWire> {
-  await loadProposal(owner, id); // Theirs, or not found.
-  await db
-    .update(assistantProposals)
-    .set({ status, decidedAt: new Date() })
-    .where(
-      and(
-        eq(assistantProposals.id, id),
-        eq(assistantProposals.orgId, owner.orgId),
-        eq(assistantProposals.status, "open"),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    const locked = await loadProposal(owner, id, tx, { lock: true }); // Theirs, or not found.
+    if (locked.status !== "open") return;
+    // Dated behind the lock, which who tells the answers waits for ({@link describeProposalAnswers}).
+    await tx
+      .update(assistantProposals)
+      .set({ status, decidedAt: new Date() })
+      .where(eq(assistantProposals.id, id));
+  });
   return getProposal(owner, id);
 }
 
@@ -309,6 +309,29 @@ const cardNow = (row: ProposalRow, { firing }: ChangePlan) =>
     return rest;
   });
 
+/**
+ * Whether accepting the card gives the assistant more on an integration, by the lines it stores: the
+ * integration, a tool, writing with one, an account, or an integration switched on. A card that
+ * holds a schedule does not count: its work is the schedule's.
+ */
+export function givesMoreIntegration(card: StoredCard): boolean {
+  const lines = shownOf(card);
+  return (
+    !lines.some(({ kind }) => kind === "schedule") &&
+    lines.some((line) => {
+      if (line.kind !== "integration" || !line.after) return false;
+      const { before, after } = line;
+      if (!before || line.switches_on) return true;
+      const wrote = new Map(before.tools.map(({ name, writes }) => [name, writes]));
+      const accounts = new Set(before.accounts.map(({ id }) => id));
+      return (
+        after.tools.some(({ name, writes }) => !wrote.has(name) || (writes && !wrote.get(name))) ||
+        after.accounts.some(({ id }) => !accounts.has(id))
+      );
+    })
+  );
+}
+
 const readPins = ({ scope, packageId, userId }: Assistant, executor: DbOrTx = db) =>
   pinsBindingActor(executor, scope.spaceId, packageId, userId);
 
@@ -404,23 +427,33 @@ const OUTCOMES: Record<Exclude<ProposalRow["status"], "open">, string> = {
 };
 
 /**
- * What the person answered since `after` to the proposals the messages up to `lastRunId` made in a
- * conversation, for the model's next message; `null` when nothing. In the platform's words: neither
- * a card nor a reason is repeated.
+ * What the person answered after `after` and up to `until` to the proposals the messages up to
+ * `lastRunId` made in a conversation, for the model's next message; `null` when nothing. In the
+ * platform's words: neither a card nor a reason is repeated.
+ *
+ * `until` is when that message was written, and `after` when the one before it was: each answer is
+ * told by one message. An answer is dated behind the lock of its row, and the read waits for that
+ * lock: one dated before `until` is committed by the time it is read.
  */
 export async function describeProposalAnswers(
   owner: ProposalOwner,
   chatSessionId: string,
   lastRunId: string | null,
-  after: Date,
+  { after, until }: { after: Date; until: Date },
 ): Promise<string | null> {
   const answered = and(
     eq(runs.messageSessionId, chatSessionId),
-    ne(assistantProposals.status, "open"),
-    gt(assistantProposals.decidedAt, after),
+    or(isNull(assistantProposals.decidedAt), gt(assistantProposals.decidedAt, after)),
     onPath(assistantProposals.runId, pathTo(owner.orgId, lastRunId)),
   )!;
-  const rows = await proposalsOf(owner, answered).orderBy(asc(assistantProposals.decidedAt));
+  const read = await proposalsOf(owner, answered)
+    .orderBy(asc(assistantProposals.id))
+    .for("share", { of: assistantProposals });
+  const rows = read
+    .flatMap((row) =>
+      row.decidedAt && row.decidedAt <= until ? [{ ...row, decidedAt: row.decidedAt }] : [],
+    )
+    .toSorted((a, b) => a.decidedAt.getTime() - b.decidedAt.getTime());
   if (rows.length === 0) return null;
   return rows
     .map((row) => {

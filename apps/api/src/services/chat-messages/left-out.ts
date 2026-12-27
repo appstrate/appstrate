@@ -82,7 +82,7 @@ export const WITHOUT_SANDBOX =
   "it runs in a sandbox, and this Appstrate instance has none. An administrator of the instance enables one.";
 
 export const OWN_SERVER =
-  "it reaches this Appstrate instance itself, beyond the space this conversation is limited to. The user lifts the limit in the composer.";
+  "this Appstrate instance itself serves it, beyond the space this conversation is limited to. The user lifts the limit in the composer.";
 
 /** What did not start in time for the message, in its instructions alone. */
 export function notStartedText(

@@ -12,6 +12,7 @@ import { connectionCalls, integrationConnections, organizations, runs } from "@a
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import { _resetCacheForTesting } from "@appstrate/env";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { LEFT_OUT_HEADING } from "../../../src/services/chat-messages/left-out.ts";
@@ -433,25 +434,85 @@ describe("the integrations of an assistant's list in a message", () => {
     });
   });
 
-  it("a conversation limited to a space keeps the list, less what reaches this instance itself", async () => {
-    await giveRemote(serve().url);
-    await connected(DOCS);
-    const own = "@acme/own";
-    await seedProxyIntegration(
-      home,
-      remoteIntegrationManifest({
-        name: own,
-        url: `${process.env.APP_URL ?? "http://localhost:3000"}/api/mcp/o/${ctx.orgId}`,
-        allowUndeclaredTools: true,
-      }),
-    );
-    await giveIntegration(ctx, own, { tools: "*" });
-    const { requests } = script(() => "Vu.");
-    await chat.say(id, "un", { spaceId: ctx.defaultSpaceId, restricted: true });
-    expect(toolNames(requests[0]!)).toContain("acme_docs__search");
-    expect(missingOf(requests[0]!)).toContain(`\`${own}\`: it reaches this Appstrate instance`);
-    expect(missingOf(requests[0]!)).not.toContain(DOCS);
-    expect(warningsOf(await chat.transcript(id))).toEqual([]);
+  describe("one that this instance itself serves", () => {
+    const REMOTE = "@acme/own";
+    const API = "@acme/own-api";
+    const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
+
+    /** One by its MCP server, one by the addresses its `api_call` may reach, beside another's. */
+    beforeEach(async () => {
+      await giveRemote(serve().url);
+      await connected(DOCS);
+      await seedProxyIntegration(
+        home,
+        remoteIntegrationManifest({
+          name: REMOTE,
+          url: `${APP_URL}/api/mcp/o/${ctx.orgId}`,
+          allowUndeclaredTools: true,
+        }),
+      );
+      await giveIntegration(ctx, REMOTE, { tools: "*" });
+      await seedProxyIntegration(
+        home,
+        apiIntegrationManifest({
+          name: API,
+          auths: {
+            primary: bearerApiKeyAuth(["https://api.example.com/**", `${APP_URL}/api/**`]),
+          },
+          apiCall: { authKey: "primary" },
+        }),
+      );
+      await connected(API);
+      await giveIntegration(ctx, API, { tools: ["api_call"] });
+    });
+
+    it("is left out of a conversation limited to a space, which keeps the others", async () => {
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "un", { spaceId: ctx.defaultSpaceId, restricted: true });
+      const names = toolNames(requests[0]!);
+      expect(names).toContain("acme_docs__search");
+      expect(names).not.toContain("acme_own_api__api_call");
+      for (const own of [REMOTE, API]) {
+        expect(missingOf(requests[0]!)).toContain(`\`${own}\`: this Appstrate instance itself`);
+      }
+      expect(missingOf(requests[0]!)).not.toContain(DOCS);
+      expect(warningsOf(await chat.transcript(id))).toEqual([]);
+    });
+
+    it("is so by a wildcard that covers this instance", async () => {
+      const { APP_URL: before } = process.env;
+      process.env.APP_URL = "https://app.acme.test";
+      _resetCacheForTesting();
+      try {
+        const wide = "@acme/wide-api";
+        await seedProxyIntegration(
+          home,
+          apiIntegrationManifest({
+            name: wide,
+            auths: { primary: bearerApiKeyAuth(["https://*.acme.test/**"]) },
+            apiCall: { authKey: "primary" },
+          }),
+        );
+        await connected(wide);
+        await giveIntegration(ctx, wide, { tools: ["api_call"] });
+        const { requests } = script(() => "Vu.");
+        await chat.say(id, "un", { spaceId: ctx.defaultSpaceId, restricted: true });
+        expect(missingOf(requests[0]!)).toContain(`\`${wide}\`: this Appstrate instance itself`);
+        // Served elsewhere, now that this instance is at another address.
+        expect(toolNames(requests[0]!)).toContain("acme_own_api__api_call");
+      } finally {
+        if (before === undefined) delete process.env.APP_URL;
+        else process.env.APP_URL = before;
+        _resetCacheForTesting();
+      }
+    });
+
+    it("is held by one without limit", async () => {
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "un");
+      expect(toolNames(requests[0]!)).toContain("acme_own_api__api_call");
+      expect(missingOf(requests[0]!)).not.toContain("this Appstrate instance itself");
+    });
   });
 
   it("a role preview holds none, and says nothing of them", async () => {

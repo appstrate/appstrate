@@ -42,6 +42,7 @@ import {
   writeAssistant,
 } from "../services/assistant/settings.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
+import { wakeConversation } from "../services/chat-messages/wake.ts";
 
 export const patchAssistantSchema = z
   .strictObject({
@@ -177,7 +178,12 @@ export function createAssistantRouter() {
     const { orgId, userId } = owner(c);
     const assistant = await findAssistant(orgId, userId);
     if (assistant) await enter(c, assistant);
-    return c.json(await acceptProposal(c, owner(c), c.req.param("id")));
+    const proposal = await acceptProposal(c, owner(c), c.req.param("id"));
+    // Once committed: a message being written ends after that, and then finds the card itself.
+    if (proposal.status === "applied") {
+      void wakeConversation({ orgId, sessionId: proposal.chat_session_id });
+    }
+    return c.json(proposal);
   });
 
   router.post("/:orgId/assistant/proposals/:id/refuse", ...own, rateLimit(60), async (c) =>
