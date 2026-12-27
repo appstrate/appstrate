@@ -6,14 +6,14 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { notifications } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { withEnv } from "../../helpers/env.ts";
-import { SWEEP_BATCH_SIZE } from "../../../src/lib/retention-sweep.ts";
+import { deleteExpiredBatch, SWEEP_BATCH_SIZE } from "../../../src/lib/retention-sweep.ts";
 import { sweepExpiredNotifications } from "../../../src/services/notifications-retention.ts";
 
 // Ages either side of the default window, 90 days.
@@ -86,6 +86,19 @@ describe("sweepExpiredNotifications", () => {
     await seed(backlog);
     expect(await sweepExpiredNotifications()).toBe(SWEEP_BATCH_SIZE + 6);
     expect(await agesLeft()).toEqual([RECENT]);
+  });
+
+  it("chooses a batch once, even when the table was last analyzed empty", async () => {
+    const backlog = Array.from({ length: 100 }, () => ({ age: EXPIRED }));
+    await seed(backlog);
+    await db.delete(notifications);
+    await db.execute(sql`ANALYZE notifications`);
+    await seed(backlog);
+
+    const deletion = deleteExpiredBatch(notifications, daysAgo(90)).getSQL();
+    const plan = JSON.stringify(await db.execute(sql`EXPLAIN (ANALYZE) ${deletion}`));
+    expect(await agesLeft()).toEqual([]);
+    expect(new Set(plan.match(/loops=\d+/g))).toEqual(new Set(["loops=1"]));
   });
 
   describeRequiresPostgres("while a notice is being written", () => {
