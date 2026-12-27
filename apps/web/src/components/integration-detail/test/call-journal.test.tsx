@@ -6,18 +6,21 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, setSystemTime } f
 import type { ReactElement } from "react";
 import { onlineManager } from "@tanstack/react-query";
 import type { IntegrationCall, IntegrationUsage } from "../../../hooks/use-integration-usage.ts";
+import { installPlainDocument } from "../../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 import { API_CALL, CALL } from "../../../test/integration-call-fixture.ts";
 
+const container = installPlainDocument();
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost", search: "" },
-  matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
+const { openedFilters } = await import("../../../test/mount-node.tsx");
 const { CallJournalSkeleton } = await import("../call-journal.tsx");
 const { useColumnVisibility } = await import("../../../stores/column-visibility-store.ts");
 const { IntegrationUsageTab } = await import("../usage-tab.tsx");
@@ -150,6 +153,12 @@ function renderCalls({
   return {
     html,
     client: answered,
+    /** The filters it offers once their row is open, each with the values it names. */
+    filters: () =>
+      openedFilters(container(), node, {
+        queryClient: answered,
+        address: `/o/acme/s/${spanning ? "all" : spaceId}/${options.rest}${options.search}`,
+      }),
     row: html.slice(html.indexOf("<tbody")).slice(0, html.indexOf("</tbody>")),
     usageQueries: asked.filter((r) => r.path.endsWith("/usage")).map((r) => r.query),
     list: asked.find((r) => r.path.endsWith("/calls") && r.query.limit !== 1),
@@ -350,11 +359,10 @@ describe("a read without an answer", () => {
     expect(html).toContain("1 chargé<");
   });
 
-  it("offers what the narrowed calls hold when the period itself was not read", () => {
-    const { html } = renderCalls({ search: "failed=true", fails: "period" });
-    expect(html).toMatch(/<\/svg>Outil</);
-    expect(html).toMatch(/<\/svg>Appelant</);
+  it("offers what the narrowed calls hold when the period itself was not read", async () => {
+    const { html, filters } = renderCalls({ search: "failed=true", fails: "period" });
     expect(html).not.toContain(error);
+    expect(await filters()).toEqual(expect.arrayContaining(["Outil", "Appelant"]));
   });
 
   it("waits offline rather than say there is no call", () => {
@@ -365,20 +373,20 @@ describe("a read without an answer", () => {
 });
 
 describe("the filters", () => {
-  it("always offer the days", () => {
-    const { html } = renderCalls({ search: "tool=list_deals" });
-    expect(html).toMatch(/<\/svg>Jour</);
+  it("always offer the days", async () => {
+    expect(await renderCalls({ search: "tool=list_deals" }).filters()).toContain("Jour");
   });
 
-  it("name what the address holds, though the period does not", () => {
-    const { html } = renderCalls({
+  it("name what the address holds, though the period does not", async () => {
+    const { html, filters } = renderCalls({
       search: "tool=old_tool&caller=%40acme%2Fgone&day=2026-12-20&failed=true",
       usage: ({ failed }) => (failed ? usageOf(4, 4) : usageOf(1211)),
     });
-    for (const name of ["old_tool", "@acme/gone", "dimanche 20 décembre", "Échecs seulement"])
-      expect(html).toContain(name);
     expect(html).toContain("Réinitialiser");
     expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/gone"');
+    const named = (await filters()).join(" ");
+    for (const name of ["old_tool", "@acme/gone", "dimanche 20 décembre", "Échecs seulement"])
+      expect(named).toContain(name);
   });
 
   it("offer a way out of an empty result, and keep the period's own empty state without them", () => {
@@ -408,14 +416,14 @@ it("keeps the rows while a filter or the period changes, never another journal's
   expect(keeps({ spanning: true })).toBe(false);
 });
 
-it("narrows to a space the integration was withdrawn from", () => {
-  const { html, list } = renderCalls({
+it("narrows to a space the integration was withdrawn from", async () => {
+  const { filters, list } = renderCalls({
     spanning: true,
     search: "space=spc_b",
     placedIn: ["spc_a"],
   });
   expect(list?.query.spaceId).toEqual(["spc_b"]);
-  expect(html).toContain("Studio");
+  expect((await filters()).join(" ")).toContain("Studio");
 });
 
 it("waits in the final shape", () => {
@@ -434,9 +442,9 @@ it("waits with the columns the reader keeps", () => {
     return null;
   };
   draw(<Probe />);
-  expect(draw(<CallJournalSkeleton narrowed={false} />)).toContain("Connexion");
+  expect(draw(<CallJournalSkeleton />)).toContain("Connexion");
   toggle("connection");
-  expect(draw(<CallJournalSkeleton narrowed={false} />)).not.toContain("Connexion");
+  expect(draw(<CallJournalSkeleton />)).not.toContain("Connexion");
   draw(<Probe />);
   toggle("connection");
 });

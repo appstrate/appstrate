@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import { runStatusValues } from "@appstrate/core/run-status";
 import { RunStatusIcon } from "@appstrate/ui/components/run-status";
 import { RunStatusBadge } from "../status-badge.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
@@ -31,15 +31,24 @@ describe("RunStatusBadge", () => {
     expect(html).toContain("question posée");
     expect(html).not.toMatch(/text-(warning|success|destructive)/);
   });
+});
 
-  it("gives every status a glyph of its own", () => {
-    const glyph = (status: string) => {
-      const [svg] = render(<RunStatusIcon status={status} />).match(/<svg.*<\/svg>/s) ?? [];
-      return svg;
-    };
-    const ended = [...terminalRunStatusValues, "answered"].map(glyph);
-    expect(ended).not.toContain(undefined);
-    expect(new Set(ended).size).toBe(ended.length);
+describe("RunStatusIcon", () => {
+  const shown = [...runStatusValues, "answered"];
+  const shape = (status: string) =>
+    render(<RunStatusIcon status={status} />).match(/<svg[^>]*>(.*)<\/svg>/s)?.[1];
+
+  it("gives every status a shape of its own: the tone alone never tells two apart", () => {
+    const shapes = shown.map(shape);
+    expect(shapes).not.toContain(undefined);
+    expect(new Set(shapes).size).toBe(shown.length);
+  });
+
+  it("turns only while the run is going", () => {
+    const turning = shown.filter((status) =>
+      render(<RunStatusIcon status={status} />).includes("animate-spin"),
+    );
+    expect(turning).toEqual(["running"]);
   });
 });
 
