@@ -19,6 +19,7 @@ const RUN_NOTICE_REASONS = [
   "chat_not_allowed",
   "no_model",
   "usage_refused",
+  "integration_unavailable",
   "too_many",
 ] as const;
 
@@ -33,6 +34,8 @@ export const runNoticeSchema = z.object({
   files: z.array(z.object({ id: z.string().min(1), name: z.string(), size: z.number() })),
   /** Absent: nothing refused a message (the person stopped the last one, or none came in time). */
   reason: z.enum(RUN_NOTICE_REASONS).optional().catch(undefined),
+  /** The integration `integration_unavailable` is about, when the refusal named one. */
+  integration: z.string().optional().catch(undefined),
 });
 export type RunNotice = z.infer<typeof runNoticeSchema>;
 

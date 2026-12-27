@@ -80,6 +80,7 @@ import { recordRunStep, type TranscriptStep } from "../state/transcript.ts";
 import { readRunStatus } from "../state/runs.ts";
 import {
   openRunToolSources,
+  RequiredIntegrationUnavailableError,
   type RunToolHost,
   type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
@@ -94,6 +95,7 @@ import {
   bundleManifestOf,
   deferredWorkspacePort,
   openSandboxSession,
+  platformTimeoutBootGraceMs,
   releaseSandbox,
   sandboxCallTimeoutMs,
   SandboxStoppedError,
@@ -110,16 +112,6 @@ import type { AppstrateRunPlan } from "./types.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
-
-/**
- * Grace added to `plan.timeout` before the platform's safety net aborts a loop that did not end
- * by itself (the runner enforces `plan.timeout` from the moment its loop starts, boot excluded).
- * Derived from `RUN_BOOT_DEADLINE_SECONDS`: that is the platform's answer to "how long may
- * provisioning take", a sandbox's start included.
- */
-function platformTimeoutBootGraceMs(): number {
-  return getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
-}
 
 /**
  * Thrown before the loop starts when the model's base URL targets a network range the platform's
@@ -175,17 +167,6 @@ function requiredFailure(integrationId: string, error: unknown): Error {
   return error instanceof SandboxStoppedError
     ? error
     : new RequiredIntegrationUnavailableError(integrationId, error);
-}
-
-/** A required integration that did not start: the run stops, naming it. */
-class RequiredIntegrationUnavailableError extends Error {
-  constructor(
-    readonly integrationId: string,
-    cause: unknown,
-  ) {
-    super(`Required integration '${integrationId}' failed to start: ${getErrorMessage(cause)}`);
-    this.name = "RequiredIntegrationUnavailableError";
-  }
 }
 
 /** What a test replaces; production leaves every field unset. */
@@ -657,6 +638,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                       : openSandboxSession({
                           runId,
                           plan,
+                          workspace: workspace !== null,
                           specs: localSpecs,
                           signal: loop.signal,
                           backend,

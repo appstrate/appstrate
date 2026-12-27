@@ -63,6 +63,8 @@ export function localToolSource(input: {
   session: Promise<SandboxSession>;
   /** The connection's stored listing, the integration's for a run binding none. */
   snapshot: ToolSnapshot | null;
+  /** Its report becomes the stored listing, unless the manifest declares its tools. */
+  keepsListing?: boolean;
   signal: AbortSignal;
   /**
    * The source's own bound on its start: the sidecar reports this integration started or failed
@@ -153,6 +155,19 @@ export function localToolSource(input: {
       integrationId,
       connectionId: spec.connection?.id ?? null,
       unavailable: exposure.unavailable,
+      ...(input.keepsListing && !spec.declaredTools
+        ? {
+            listing: {
+              tools: exposure.listed.map(({ tool }) => withoutSelector(tool, label)),
+              fingerprints: new Map(
+                exposure.listed.map(({ tool, fingerprint }) => [tool.name, fingerprint]),
+              ),
+              truncated:
+                entry.unavailable_tools?.some(({ reason }) => reason === "listing_too_large") ??
+                false,
+            },
+          }
+        : {}),
     });
     const { refused } = exposure;
     if (refused.length > 0) {

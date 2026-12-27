@@ -105,6 +105,27 @@ function manifestFailureError(
   }
 }
 
+/**
+ * What a run finds of the integrations its manifest declares: those whose package cannot be loaded
+ * (the spawn would silently skip a broken package, and the cascade ignores it), then the cascade.
+ */
+export async function resolveIntegrationReadiness(
+  input: Parameters<typeof resolveConnectionsForRun>[0],
+): Promise<{ unloadable: ValidationFieldError[]; resolution: ConnectionResolutionResult }> {
+  const loaded = await Promise.all(
+    parseManifestIntegrations(input.agentManifest).map(async ({ id }) => ({
+      id,
+      result: await fetchIntegrationManifest(id, input.manifestCache),
+    })),
+  );
+  return {
+    unloadable: loaded.flatMap(({ id, result }) =>
+      result.ok ? [] : [manifestFailureError(id, result.failure)],
+    ),
+    resolution: await resolveConnectionsForRun(input),
+  };
+}
+
 /** Every readiness error and warning (non-throwing); `validateAgentReadiness` delegates to this. */
 export async function collectAgentReadiness(params: AgentReadinessParams): Promise<{
   errors: ValidationFieldError[];
@@ -159,19 +180,7 @@ export async function collectAgentReadiness(params: AgentReadinessParams): Promi
     });
   }
 
-  // Manifest health: the spawn would silently skip a broken package; the resolver ignores it.
-  const declaredIntegrations = parseManifestIntegrations(manifest as Record<string, unknown>);
-  const manifestResults = await Promise.all(
-    declaredIntegrations.map(async (entry) => ({
-      id: entry.id,
-      result: await fetchIntegrationManifest(entry.id, params.manifestCache),
-    })),
-  );
-  for (const { id, result } of manifestResults) {
-    if (!result.ok) errors.push(manifestFailureError(id, result.failure));
-  }
-
-  const resolution = await resolveConnectionsForRun({
+  const { unloadable, resolution } = await resolveIntegrationReadiness({
     agentManifest: manifest as Record<string, unknown>,
     packageId: agent.id,
     actor,
@@ -181,9 +190,7 @@ export async function collectAgentReadiness(params: AgentReadinessParams): Promi
     noServeWithoutConnection: params.noServeWithoutConnection,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });
-  for (const e of resolution.errors) {
-    errors.push(translateResolutionError(e));
-  }
+  errors.push(...unloadable, ...resolution.errors.map(translateResolutionError));
 
   return {
     errors,
@@ -208,29 +215,10 @@ export async function validateAgentReadiness(
   // modal can render the full list in one round trip.
   const integrationErrors = errors.filter((e) => e.field.startsWith("integrations."));
   if (integrationErrors.length > 0) {
-    // Fire-and-forget — modules opting in (e.g. webhooks) get a structured
-    // notification before we throw.
-    void emitEvent("onRunConnectionMissing", {
-      orgId: params.orgId,
-      spaceId: params.spaceId,
-      packageId: params.agent.id,
-      actor: { type: params.actor.type, id: params.actor.id },
-      errors: integrationErrors.map((e) => ({
-        field: e.field,
-        code: e.code,
-        message: e.message,
-        ...(e.title ? { title: e.title } : {}),
-      })),
-    });
-    // Mint the connect links LAST — strictly after the webhook projection
-    // above, which must never carry a bearer capability off-platform.
     throw await withActiveInSpaces(
       params,
       resolutionErrors,
-      missingIntegrationConnection(
-        await withConnectOffers(params, integrationErrors),
-        params.versionRef,
-      ),
+      await refuseMissingConnections({ ...params, packageId: params.agent.id }, integrationErrors),
     );
   }
 
@@ -243,9 +231,38 @@ export async function validateAgentReadiness(
   });
 }
 
+/** The 409 of a launch refused on `items`, told to the modules and carrying the links that clear them. */
+export async function refuseMissingConnections(
+  launch: ConnectOffersParams & { packageId: string; versionRef: string },
+  items: ResolutionFieldError[],
+): Promise<ApiError> {
+  // Fire-and-forget — modules opting in (e.g. webhooks) get a structured
+  // notification before the refusal.
+  void emitEvent("onRunConnectionMissing", {
+    orgId: launch.orgId,
+    spaceId: launch.spaceId,
+    packageId: launch.packageId,
+    actor: { type: launch.actor.type, id: launch.actor.id },
+    errors: items.map((e) => ({
+      field: e.field,
+      code: e.code,
+      message: e.message,
+      ...(e.title ? { title: e.title } : {}),
+    })),
+  });
+  // Mint the connect links LAST — strictly after the webhook projection
+  // above, which must never carry a bearer capability off-platform.
+  return missingIntegrationConnection(await withConnectOffers(launch, items), launch.versionRef);
+}
+
+type ConnectOffersParams = Pick<
+  ValidateAgentReadinessParams,
+  "orgId" | "spaceId" | "actor" | "connectOffers" | "manifestCache"
+>;
+
 /** Connect links on `items`, only for a caller that opted in and holds `integrations:connect`. */
 async function withConnectOffers(
-  params: ValidateAgentReadinessParams,
+  params: ConnectOffersParams,
   items: ResolutionFieldError[],
 ): Promise<ResolutionFieldError[]> {
   if (!params.connectOffers || items.length === 0) return items;

@@ -453,6 +453,8 @@ describe("platform MCP surface cache", () => {
 
   it("closes a lazy connect still in flight at teardown, and refuses calls after it", async () => {
     const { turn, search, call, release } = await wedgedHit();
+    // The call that races teardown may land or not; it must not hang.
+    const raced = call.catch(() => {});
     let closed = false;
     const closing = turn.close().then(() => (closed = true));
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -461,9 +463,8 @@ describe("platform MCP surface cache", () => {
 
     release();
     await closing;
-    // The call that raced teardown may land or not; it must not hang.
-    await call.catch(() => {});
-    await expect(search.execute("call_2", {})).rejects.toThrow("already closed");
+    await raced;
+    await expect(search.execute("call_2", {})).rejects.toThrow("The message ended");
   });
 
   it("caches nothing and handshakes every turn without a surface key", async () => {

@@ -15,7 +15,7 @@ import {
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-headers";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { normalizeMime, isRasterImageMime, isTextShapedContentType } from "@appstrate/core/mime";
+import { normalizeMime, isTextShapedContentType } from "@appstrate/core/mime";
 import { logger } from "../../lib/logger.ts";
 import { isRelayedResponse } from "../../lib/proxy-status.ts";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../../lib/credential-status-header.ts";
 import { PROXY_CONTROL_HEADERS } from "../../services/credential-proxy/control-headers.ts";
 import { isValidSessionId } from "../../services/credential-proxy/session.ts";
+import { READ_AS_FILE_DESCRIPTION, responseFile } from "../../services/response-file.ts";
 import { CREDENTIAL_PROXY_PATH } from "./catalog.ts";
 import {
   asRecord,
@@ -170,13 +171,7 @@ export const apiCallSchema = z.strictObject({
       "The `session_id` of a previous result, to keep that call's upstream cookies. Omit to " +
         "start a session.",
     ),
-  read_as_file: z
-    .boolean()
-    .optional()
-    .describe(
-      "Read one complete file from a single GET into this tool call. Supports PDF, images and text. " +
-        "No Appstrate file is created. Omit for ordinary API responses.",
-    ),
+  read_as_file: z.boolean().optional().describe(READ_AS_FILE_DESCRIPTION),
   max_response_bytes: z
     .number()
     .int()
@@ -448,12 +443,12 @@ function projectOutcomes(outcomes: readonly Outcome[]): {
   return { results, failed, budgetCuts, bodiesCut, deadlineReached };
 }
 
-/** Only a complete successful response can become a file. Never echo an upstream error body. */
+/** One response read as a file ({@link responseFile}). Never echo an upstream error body. */
 function projectFile(
   outcome: Extract<Outcome, { bytes: Uint8Array }>,
   sessionId: string,
 ): ToolCallOutcome {
-  const { bytes, status, truncated } = outcome;
+  const { bytes, status } = outcome;
   const mimeType = normalizeMime(outcome.contentType);
   const etag = outcome.headers.etag;
   const entry = {
@@ -474,40 +469,14 @@ function projectFile(
       !!error,
     );
   const refuse = (code: string) => ({ result: report(code), shownCount: 1 });
-  if (status < 200 || status >= 300) return refuse("upstream_file_unavailable");
-  if (status === 206 || truncated || bytes.byteLength > RESOURCE_BLOB_MAX_BYTES)
-    return refuse("incomplete_file");
-  if (!bytes.byteLength) return refuse("empty_file");
-  const text = isTextShapedContentType(mimeType);
-  if (!text && mimeType !== "application/pdf" && !isRasterImageMime(mimeType))
-    return refuse("unsupported_file_type");
-
-  let decodedText: string | undefined;
-  if (text) {
-    // The declared charset decodes the body (UTF-8 when none): an unknown label, or bytes it cannot
-    // decode, are refused rather than corrupted.
-    const charset = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(outcome.contentType)?.[1] ?? "utf-8";
-    try {
-      // Any WHATWG label: the constructor throws on one it does not know, caught below.
-      const label = charset as ConstructorParameters<typeof TextDecoder>[0];
-      decodedText = new TextDecoder(label, { fatal: true }).decode(bytes);
-    } catch {
-      return refuse("unsupported_file_type");
-    }
-  }
+  const read = responseFile(outcome);
+  if ("error" in read) return refuse(read.error);
+  const { resource } = read.file;
   // JSON escaping can cost six bytes per text byte; bound the serialized MCP result too.
-  const decoded =
-    decodedText === undefined ? undefined : jsonTextHead(decodedText, MAX_RESULT_BYTES);
-  if (decoded?.cut) return refuse("incomplete_file");
+  if ("text" in resource && jsonTextHead(resource.text, MAX_RESULT_BYTES).cut)
+    return refuse("incomplete_file");
   const result = report();
-  result.content.push({
-    type: "resource",
-    resource: {
-      uri: `urn:uuid:${crypto.randomUUID()}`,
-      mimeType,
-      ...(decoded ? { text: decoded.text } : { blob: Buffer.from(bytes).toString("base64") }),
-    },
-  });
+  result.content.push(read.file);
   return { result, shownCount: 1 };
 }
 

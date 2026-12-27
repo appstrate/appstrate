@@ -144,6 +144,49 @@ describe("turnErrorState", () => {
     ).toMatchObject({ text: "turn.error.credentialUnavailableMember", retryable: false });
   });
 
+  it("names the required integration that did not start, and offers the retry", () => {
+    const failure = turn({
+      finish_reason: "error",
+      error_category: "unknown",
+      error_retryable: true,
+      error_integration: "@acme/docs",
+    });
+    const named = (key: string, params?: object) => JSON.stringify([key, params]);
+    expect(turnErrorState(failure, named, member, true)).toMatchObject({
+      text: named("turn.error.integrationNotStarted", { integration: "@acme/docs" }),
+      retryable: true,
+    });
+  });
+
+  it("names the required integration a send was refused for, with the link that connects it", () => {
+    const named = (key: string, params?: object) => JSON.stringify([key, params]);
+    const refused = (code: string, connect_url?: string) =>
+      turnErrorState(
+        failed({
+          status: code === "dependency_unresolved" ? 422 : 409,
+          code,
+          errors: [{ field: "integrations.@acme/docs", code: "not_connected", connect_url }],
+        }),
+        named,
+        member,
+        true,
+      );
+    const text = named("turn.error.integrationRequired", { integration: "@acme/docs" });
+    for (const code of [
+      "missing_integration_connection",
+      "sandbox_backend_missing",
+      "dependency_unresolved",
+    ]) {
+      expect(refused(code)).toEqual({ text, retryable: false, requestId: undefined });
+    }
+    const connectUrl = "https://app.example.com/connect/start?token=t";
+    expect(refused("missing_integration_connection", connectUrl)).toMatchObject({
+      text,
+      retryable: true,
+      action: { href: connectUrl, newTab: true },
+    });
+  });
+
   it("names a runtime-version refusal without a retry", () => {
     // The provider refused the model for the client version the SDK announces
     // (#2148): only a platform release clears it, so neither a retry nor a

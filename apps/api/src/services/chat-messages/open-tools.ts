@@ -7,7 +7,7 @@
  */
 
 import type { AppstrateManual } from "@appstrate/afps-runtime/bundle";
-import { platformOwnName } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, platformOwnName } from "@appstrate/core/integration";
 import { isLookupTool } from "@appstrate/core/mcp-presentation";
 import {
   REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
@@ -18,18 +18,42 @@ import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import { untilAborted, type ExtensionFactory } from "@appstrate/runner-pi";
 import type { FileDelivery } from "@appstrate/runner-pi/file-input";
 import type { TurnPdfInput } from "@appstrate/runner-pi/pdf-input";
-import { finishPlatformResult } from "@appstrate/runner-pi/platform-result";
+import {
+  finishIntegrationResult,
+  finishPlatformResult,
+} from "@appstrate/runner-pi/platform-result";
 import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import type { AppstrateConnection } from "../run-loop/tool-sources/appstrate-source.ts";
-import { openRunToolSources, type RunToolHost } from "../run-loop/tool-sources/index.ts";
+import { signRunToken } from "../../lib/run-token.ts";
+import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
+import {
+  assertSandboxBackend,
+  getSandboxBackend,
+  sandboxBackendResources,
+} from "../orchestrator/sandbox-backends.ts";
+import { getPlatformRunLimits, resolveAgentResources } from "../run-limits.ts";
+import {
+  openSandboxSession,
+  platformTimeoutBootGraceMs,
+  releaseSandbox,
+} from "../run-loop/sandbox-session.ts";
+import {
+  openRunToolSources,
+  RequiredIntegrationUnavailableError,
+  type RunToolHost,
+} from "../run-loop/tool-sources/index.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
 import { finishServerResult, messageResultOptions, type SentResult } from "./message-results.ts";
 import { openMessageConnection, type PlatformMcpAccess } from "./platform-connection.ts";
+import { notStartedText } from "./left-out.ts";
 import { messageReadResource, type MessageLargeResults } from "./read-resource.ts";
 import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
 import type { PiTurnBudget } from "./tool-result.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 import type { UserEntryBody } from "./user-entry.ts";
+
+/** The longest integrations whose tools are unknown hold the first word of a message. */
+const FIRST_TOOLS_WAIT_MS = 10_000;
 
 /** What a message's tools are opened with, its loop aside. */
 export interface MessageToolsAccess extends PlatformMcpAccess {
@@ -37,6 +61,13 @@ export interface MessageToolsAccess extends PlatformMcpAccess {
   host: RunToolHost;
   /** The integrations it holds (`resolveMessageTools`). */
   specs: readonly IntegrationSpawnSpec[];
+  /** Those of them it cannot go without. */
+  requiredIntegrationIds: ReadonlySet<string>;
+  servedWithoutConnection: readonly ServedWithoutConnection[];
+  /** Its sandbox holds a workspace. */
+  sandboxWorkspace: boolean;
+  /** Test seam: how long unknown tools hold the message. Default {@link FIRST_TOOLS_WAIT_MS}. */
+  firstToolsWaitMs?: number;
   /** It launches runs: `start_run` is held, and `continue_run` with it. */
   launchesRuns: boolean;
   /** What the tools read and record of the conversation. */
@@ -65,12 +96,16 @@ export interface OpenMessageToolsInput extends MessageToolsAccess {
   pdfInput?: TurnPdfInput;
   /** Owned by the caller, which disposes of it. */
   largeResults: MessageLargeResults;
+  /** An integration the message cannot go without failed to start, at its opening or after. */
+  onRequiredFailure: (error: RequiredIntegrationUnavailableError) => void;
 }
 
 export interface OpenedMessageTools {
   extensionFactories: ExtensionFactory[];
   /** What the platform's server says of its tools; absent when the message holds none. */
   manual?: AppstrateManual;
+  /** What the message goes without for want of a start, as its model is told. */
+  notStarted?: string;
   /** The tools whose calls only look things up (`isLookupTool`), by the name the model calls. */
   lookupTools: ReadonlySet<string>;
   /** How the platform announces each call it serves is shown. */
@@ -82,8 +117,15 @@ export interface OpenedMessageTools {
 
 /** Rejects, with nothing left open, when the platform's server cannot be listed. */
 export async function openMessageTools(input: OpenMessageToolsInput): Promise<OpenedMessageTools> {
-  const { host, signal, organization, turnBudget } = input;
-  const connection = await openMessageConnection(input, { surfaceKey: input.surfaceKey, signal });
+  const { host, organization, turnBudget } = input;
+  const connection = await openMessageConnection(input, {
+    surfaceKey: input.surfaceKey,
+    signal: input.signal,
+  });
+  // Whatever ends the message ends what is still starting for it.
+  const closing = new AbortController();
+  const signal = AbortSignal.any([input.signal, closing.signal]);
+  let releaseSandboxOf: (() => Promise<void>) | undefined;
 
   // What the server sent for each call, by the call's own arguments: a source's result reaches its
   // finisher projected for the model.
@@ -116,27 +158,64 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
     const sources = await openRunToolSources({
       host,
       specs: input.specs,
-      requiredIntegrationIds: new Set(),
+      requiredIntegrationIds: input.requiredIntegrationIds,
+      servedWithoutConnection: input.servedWithoutConnection,
+      message: { firstWaitMs: input.firstToolsWaitMs ?? FIRST_TOOLS_WAIT_MS },
       signal,
-      // Nothing is told in the conversation of what did not start.
+      // The model is told what did not start; the conversation shows none of it.
       emit: () => {},
       connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
       finishResult: (result, call) =>
-        finishPlatformResult(
-          result,
-          { ...call, toolName: platformOwnName(call.toolName) },
-          options,
-        ),
+        call.integrationId === PLATFORM_INTEGRATION_ID
+          ? finishPlatformResult(
+              result,
+              { ...call, toolName: platformOwnName(call.toolName) },
+              options,
+            )
+          : finishIntegrationResult(result, call, options),
       finishAppstrateResult: (visible, call) =>
         finishServerResult(visible, call, sent.get(call.args)!, organization, options),
-      onRequiredFailure: () => {},
+      onRequiredFailure: (integrationId, error) => {
+        if (!signal.aborted) {
+          input.onRequiredFailure(new RequiredIntegrationUnavailableError(integrationId, error));
+        }
+      },
       appstrate,
+      startSandbox: async (specs) => {
+        assertSandboxBackend();
+        const backend = getSandboxBackend()!;
+        const opening = openSandboxSession({
+          runId: host.id,
+          plan: {
+            runToken: signRunToken(host.id),
+            timeout: Math.max(1, turnBudget.deadlineAt - Date.now()) / 1000,
+            resources: resolveAgentResources(
+              null,
+              getPlatformRunLimits(),
+              sandboxBackendResources(),
+            ),
+          },
+          workspace: input.sandboxWorkspace,
+          specs,
+          signal,
+          backend,
+          connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
+          bootGraceMs: platformTimeoutBootGraceMs(),
+        });
+        releaseSandboxOf = () => releaseSandbox(opening, backend, host.id);
+        return opening;
+      },
+      sandboxReadinessMs: platformTimeoutBootGraceMs(),
     });
     const announced = sources.announced.map(({ definition }) => definition.descriptor);
     const listed = new Set(connection.tools.map(({ name }) => name));
     const callPresentations = createCallPresentations(
       new Set(
-        announced.map(({ name }) => name).filter((name) => listed.has(platformOwnName(name))),
+        sources.announced.flatMap(({ integrationId, definition: { descriptor } }) =>
+          integrationId === PLATFORM_INTEGRATION_ID && listed.has(platformOwnName(descriptor.name))
+            ? [descriptor.name]
+            : [],
+        ),
       ),
     );
     presentations = callPresentations;
@@ -162,6 +241,7 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
         messageReadResource({ ...input, client: connection.client }),
       ],
       ...(sources.appstrateManual ? { manual: sources.appstrateManual } : {}),
+      ...(sources.absent.length > 0 ? { notStarted: notStartedText(sources.absent) } : {}),
       // `read_resource` is the chat's own, and only reads.
       lookupTools: new Set([
         ...announced.filter(isLookupTool).map(({ name }) => name),
@@ -170,11 +250,13 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
       callPresentations,
       surfaceCached: connection.surfaceCached,
       close: async () => {
-        await Promise.all([sources.close(), connection.close()]);
+        closing.abort(new Error("The message ended"));
+        await Promise.all([sources.close(), connection.close(), releaseSandboxOf?.()]);
       },
     };
   } catch (err) {
-    await connection.close();
+    closing.abort(err);
+    await Promise.all([connection.close(), releaseSandboxOf?.()]);
     throw err;
   }
 }

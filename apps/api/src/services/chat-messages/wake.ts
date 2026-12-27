@@ -33,7 +33,6 @@ import {
   RUNS_ENDED_REASON,
 } from "@appstrate/core/transcript";
 import { readableSpaceIds } from "@appstrate/shared-types/chat/conversation-spaces";
-import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import { conflict } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { startPeriodicJob, type PeriodicJob } from "../../lib/periodic-job.ts";
@@ -43,12 +42,14 @@ import { authorNow } from "./author.ts";
 import { openSession, type ConversationRef } from "./conversation.ts";
 import { endedRunsReport, runsClient } from "./ended-runs.ts";
 import { launchMessage, type MessageLaunch, type StartedMessage } from "./launch.ts";
+import { refusedIntegration } from "./message-tools.ts";
 import {
   livingRuns,
   MESSAGE_WAIT_MS,
   owedConversations,
   owedRuns,
   postOwedNotices,
+  type NoMessageReason,
 } from "./owed-runs.ts";
 import { awaitsAnswer } from "./question.ts";
 
@@ -147,21 +148,25 @@ interface Refusal {
   status: number;
   code?: string;
   /** Why the conversation's runs are told without a message; absent for a refusal that may pass. */
-  reason?: RunNotice["reason"];
+  why?: NoMessageReason;
 }
 
 /** Conflicts with another message or send: the same launch passes a moment later. */
 const PASSING_CONFLICTS: readonly string[] = ["chat_turn_in_flight", "chat_turn_scope_changed"];
 
-/** No request is judged here: what is refused is the author's rights, or their model. */
+/** No request is judged here: what is refused is the author's rights, their integrations or model. */
 function refusalOf(err: unknown): Refusal {
   if (!(err instanceof ApiError)) return { status: 500, code: String(err) };
   const { status, code } = err;
   if (status === 429 || status >= 500 || PASSING_CONFLICTS.includes(code)) return { status, code };
+  const integration = refusedIntegration(err);
+  if (integration) {
+    return { status, code, why: { reason: "integration_unavailable", integration } };
+  }
   return {
     status,
     code,
-    reason: status === 403 || status === 404 ? "chat_not_allowed" : "no_model",
+    why: { reason: status === 403 || status === 404 ? "chat_not_allowed" : "no_model" },
   };
 }
 
@@ -177,12 +182,13 @@ async function openMessage(
   if (!session || (await owedRuns(conversation)).length === 0) return {};
   if (await awaitsAnswer(orgId, session.headRunId)) return {};
   const { choices, viewAs, opened } = await lastMessages(conversation);
-  if (opened >= MAX_OPENED_IN_A_ROW) return { refusal: { status: 403, reason: "too_many" } };
+  if (opened >= MAX_OPENED_IN_A_ROW)
+    return { refusal: { status: 403, why: { reason: "too_many" } } };
 
   let launched: MessageLaunch;
   try {
     const author = await authorNow(orgId, session.userId, viewAs);
-    if (!author) return { refusal: { status: 403, reason: "author_left" } };
+    if (!author) return { refusal: { status: 403, why: { reason: "author_left" } } };
     launched = await launch({
       author,
       chatSessionId: sessionId,
@@ -202,7 +208,7 @@ async function openMessage(
   }
   if ("rejection" in launched) {
     const { status = 403, code } = launched.rejection;
-    return { refusal: { status, code, reason: "usage_refused" } };
+    return { refusal: { status, code, why: { reason: "usage_refused" } } };
   }
   return "started" in launched ? launched : {};
 }
@@ -233,10 +239,9 @@ export function wakeConversation(
     const { refusal, started } = await openMessage(conversation, launch);
     if (started) void messageEnded(conversation, started);
     if (!refusal) return undefined;
-    const { reason } = refusal;
     const posted = await postOwedNotices(
       conversation,
-      reason ? { reason } : { endedBefore: waitedTooLong() },
+      refusal.why ?? { endedBefore: waitedTooLong() },
     );
     if (posted > 0) {
       logger.info("chat: ended runs told with no message", { ...conversation, posted, refusal });

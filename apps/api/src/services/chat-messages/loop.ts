@@ -65,6 +65,7 @@ import { conversationHost, userModelText } from "./history.ts";
 import { afterSummary } from "./after-summary.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
+import { RequiredIntegrationUnavailableError } from "../run-loop/tool-sources/index.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
@@ -195,6 +196,14 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
   const { modelBinding, abortSignal, sink, prompt, chatSessionId } = input;
   const model = modelBinding.model;
+  /** Aborted with the failure of an integration the message cannot go without. */
+  const unavailable = new AbortController();
+  const stopped = AbortSignal.any([abortSignal, unavailable.signal]);
+  /** That failure, unless the person stopped the message first. */
+  const unavailableError = (): unknown =>
+    unavailable.signal.aborted && stopped.reason === unavailable.signal.reason
+      ? stopped.reason
+      : undefined;
   const owner: LargeResultOwner = {
     kind: "chat",
     orgId: input.orgId,
@@ -218,9 +227,9 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   // What the turn is made of is read under its stop and its deadline too.
   const turnAbort = new AbortController();
   const signal = turnAbort.signal;
-  const forwardAbort = (): void => turnAbort.abort(abortSignal.reason);
-  if (abortSignal.aborted) forwardAbort();
-  else abortSignal.addEventListener("abort", forwardAbort, { once: true });
+  const forwardAbort = (): void => turnAbort.abort(stopped.reason);
+  if (stopped.aborted) forwardAbort();
+  else stopped.addEventListener("abort", forwardAbort, { once: true });
   const deadline = setTimeout(
     () => turnAbort.abort(new Error("chat turn deadline")),
     deadlineAt - Date.now(),
@@ -238,11 +247,19 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   /** The run whose end a call returned, by the call. */
   const endedRuns = new Map<string, string>();
   let failure: ClientTurnError | undefined;
+  /** The integration whose failure to start ended the message. */
+  let failedIntegration: string | undefined;
+  /** That end, said by no step of the loop yet. */
+  let untoldFailure: RunError | undefined;
   let ending: Pick<LoopEnding, "finishReason"> | undefined;
 
   /** The failure of a turn that threw; the provider's own words stay in the server log. */
   const describeFailure = (error: unknown): RunError => {
-    failure = classifyClientTurnError(error, input.requestId);
+    if (error instanceof RequiredIntegrationUnavailableError) {
+      failedIntegration = error.integrationId;
+    }
+    // An integration's own words say nothing of the model: they are not classified.
+    failure = classifyClientTurnError(failedIntegration ? undefined : error, input.requestId);
     logger.error("chat message failed", {
       err: String(error),
       chatSessionId,
@@ -256,12 +273,17 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         retryable: failure.retryable,
         ...(failure.reason ? { reason: failure.reason } : {}),
         ...(failure.requestId ? { request_id: failure.requestId } : {}),
+        ...(failedIntegration ? { integration_id: failedIntegration } : {}),
       },
     };
   };
   const turnEnd = (loop: LoopEnding): Record<string, unknown> => {
-    ending = loop;
-    const { finishReason, error, context } = loop;
+    const { error, context } = loop;
+    // The loop knows a stop alone: one for want of an integration is the message's failure.
+    const unmet = loop.finishReason === "cancelled" ? unavailableError() : undefined;
+    if (unmet) untoldFailure = describeFailure(unmet);
+    const finishReason = unmet ? "error" : loop.finishReason;
+    ending = { finishReason };
     if (error && !failure) {
       failure = classifyClientTurnError(error.message, input.requestId);
       logger.warn("chat turn failed on a model error", {
@@ -292,6 +314,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
             error_retryable: failure.retryable,
             ...(failure.reason ? { error_reason: failure.reason } : {}),
             ...(failure.requestId ? { request_id: failure.requestId } : {}),
+            ...(failedIntegration ? { error_integration: failedIntegration } : {}),
           }
         : {}),
       ...(context ? { context } : {}),
@@ -304,7 +327,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     // The message's links go with it, and a tool still finishing past this point keeps none.
     largeResults.dispose(owner);
     clearTimeout(deadline);
-    abortSignal.removeEventListener("abort", forwardAbort);
+    stopped.removeEventListener("abort", forwardAbort);
     // A subscription's usage is the run's own row, settled as the run ends: a request a stop cut
     // reports what it used a moment later. The proxy meters its calls itself.
     if (
@@ -323,7 +346,15 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         step: turnEndStep(data),
         ...used,
         // The provider's own words stay in the server log.
-        ...(failure ? { error: { message: failureSentence(failure.category) } } : {}),
+        ...(failure
+          ? {
+              error: {
+                message: failedIntegration
+                  ? `The integration '${failedIntegration}', which this assistant requires, did not start.`
+                  : failureSentence(failure.category),
+              },
+            }
+          : {}),
       })
       .catch((err) => {
         logger.error("chat message end failed", { runId: input.runId, err: String(err) });
@@ -369,6 +400,10 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         });
         return append(entry);
       case "turn_end":
+        if (untoldFailure) {
+          const { context: data = {} } = untoldFailure;
+          await append({ kind: "step", type: "error", level: "error", data });
+        }
         return void (await endMessage(entry.data));
       default:
         return append(entry);
@@ -425,6 +460,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
           pdfInput,
           largeResults: { budget, read: async (uri) => largeResults.read(owner, uri) },
           signal,
+          onRequiredFailure: (error) => unavailable.abort(error),
           turnBudget: {
             deadlineAt,
             stepCount: () => modelCalls,
@@ -465,6 +501,8 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
             }),
           ]
         : []),
+      // Of this message alone, at the end: the next one's instructions open on the same bytes.
+      ...(tools.notStarted ? [tools.notStarted] : []),
     ].join("\n\n");
 
     const projectionStartedAt = Date.now();
@@ -591,13 +629,15 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         timeoutSeconds: Math.max(1, deadlineAt - Date.now()) / 1000,
       },
       eventSink,
-      signal: abortSignal,
+      signal: stopped,
     });
   } catch (err) {
     // A message the loop closed was stopped; one it never ran is closed here, the same way.
     if (ending === undefined) {
-      const cut = abortSignal.aborted ? "cancelled" : signal.aborted ? "deadline" : "error";
-      const error = cut === "error" ? describeFailure(err) : undefined;
+      const unmet = unavailableError();
+      const cut =
+        unmet || !signal.aborted ? "error" : abortSignal.aborted ? "cancelled" : "deadline";
+      const error = cut === "error" ? describeFailure(unmet ?? err) : undefined;
       const step = (type: "error" | "deadline" | "turn_end", data: Record<string, unknown> = {}) =>
         store({
           kind: "step",

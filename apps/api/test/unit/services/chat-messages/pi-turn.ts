@@ -121,6 +121,7 @@ export async function platformToolsOf<Result = { content: Array<{ type: "text"; 
     fileDelivery: { image: false, pdf: false },
     largeResults: messageLargeResults(),
     signal: new AbortController().signal,
+    onRequiredFailure: () => {},
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, runId: MESSAGE },
     ...over,
   });

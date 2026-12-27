@@ -194,6 +194,8 @@ export interface ReportedExposure {
   unavailable: SpecExposure["unavailable"];
   /** The reported names that are not the integration's. */
   refused: string[];
+  /** The integration's tools under the names its server lists, with their raw definitions' identity. */
+  listed: UpstreamTool[];
 }
 
 /**
@@ -228,7 +230,7 @@ export function exposeReportedTools(
     unserved: report.unavailable_tools,
   });
   const servedNames = new Map([...upstreamNames].map(([name, tool]) => [name, served.get(tool)!]));
-  return { definitions, servedNames, unavailable, refused };
+  return { definitions, servedNames, unavailable, refused, listed };
 }
 
 export function noToolExposedError(spec: IntegrationSpawnSpec): Error {

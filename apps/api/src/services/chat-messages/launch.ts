@@ -47,6 +47,7 @@ import { citedSkills } from "@appstrate/shared-types/chat/message-text";
 import { conflict, forbidden, invalidRequest } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
+import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import type { RunBearer } from "../../lib/run-bearer.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { ensureAssistant, type Assistant } from "../assistant/assistant.ts";
@@ -133,6 +134,8 @@ export interface MessageRequest {
   /** The model the request names, if any. */
   model: ModelChoice;
   requestId?: string;
+  /** The connect links of a refusal, for a sender that shows them. */
+  connectOffers?: ConnectOfferPolicy | null;
   /**
    * What opens it: what the person sent, or the platform's own entry, written once the turn is held
    * with a credential of the author's.
@@ -250,6 +253,17 @@ async function prepareAndStart(
     (signal) =>
       connectPlatformMcp(platformMcpAccess(orgId, authorizationOver(spaces)), signal);
 
+  const holding = resolveMessageTools({
+    scope,
+    userId: user.id,
+    chatSessionId,
+    assistant: assistant && state && { packageId: assistant.packageId, state },
+    permissions: new Set(
+      author.reachable.find((space) => space.id === scope.spaceId)?.permissions ?? [],
+    ),
+    restricted: conversation.restricted,
+    connectOffers: request.connectOffers,
+  });
   const [bound, surroundings, launch, tools, proposals] = await Promise.all([
     bindMessageModel(picked, { orgId, userId: user.id, chatSessionId, runId }),
     readSurroundings({
@@ -265,8 +279,8 @@ async function prepareAndStart(
       openCaller,
     }),
     // Before the claim: a launch the server refuses leaves the conversation as it was.
-    resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces)),
-    resolveMessageTools(scope, user.id, chatSessionId, state),
+    resolveAgentLaunch(message?.parts ?? [], openCaller(reach.spaces), holding),
+    holding,
     state
       ? describeProposalAnswers(
           { orgId, userId: user.id },
@@ -317,6 +331,12 @@ async function prepareAndStart(
     packageId: assistant?.packageId ?? null,
     agentScope: agent?.scope ?? null,
     agentName: agent?.name ?? null,
+    lockVersion: state?.lockVersion ?? null,
+    connections: {
+      resolvedConnections: tools.resolved,
+      resolvedIntegrationVersions: tools.integrationVersions,
+      integrationsUnbound: tools.integrationsUnbound,
+    },
     model: model.columns,
     ceiling,
     choices: { ...choices, pins: surroundings.skills.pins },
@@ -388,6 +408,7 @@ async function prepareAndStart(
       catalogue: surroundings.catalogue,
       skills: surroundings.skills,
       notes: answerer.notes,
+      leftOut: tools.leftOut,
     });
     const events = new Map(proposals ? [["proposals", proposals]] : []);
     if (untold.length > 0) {
@@ -437,7 +458,7 @@ async function prepareAndStart(
         apiKeyId: null,
         ofAssistant: true,
         runOrigin: "platform",
-        resolvedConnections: null,
+        resolvedConnections: tools.resolved,
         resolvedIntegrationVersions: tools.integrationVersions,
         platformCeiling: ceiling,
         messageSessionId: chatSessionId,

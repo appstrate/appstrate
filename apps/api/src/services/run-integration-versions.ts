@@ -82,8 +82,17 @@ export async function freezeRunSpawnDependencies(params: {
     dependencyOverrides: params.dependencyOverrides ?? null,
     manifestCache: params.manifestCache,
   });
-  // Mapped here rather than by each caller: both origins call this outside the
-  // try that maps bundle-layer errors, and an unmapped BundleError is a 500.
+  return requireResolvedVersions(resolved);
+}
+
+/**
+ * The frozen map, or the structured `dependency_unresolved` (422). Mapped here rather than by each
+ * caller: they call this outside the try that maps bundle-layer errors, and an unmapped BundleError
+ * is a 500.
+ */
+export function requireResolvedVersions(
+  resolved: Parameters<typeof assertIntegrationVersionsResolved>[0],
+): ResolvedIntegrationVersionMap {
   try {
     return assertIntegrationVersionsResolved(resolved);
   } catch (err) {

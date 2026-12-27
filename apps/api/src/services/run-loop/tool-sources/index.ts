@@ -29,6 +29,7 @@ import {
   type ToolSourceHostOptions,
   type WorkspacePort,
 } from "@appstrate/runner-pi";
+import { bounded } from "../../../lib/bounded.ts";
 import { logger } from "../../../lib/logger.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
@@ -60,6 +61,17 @@ import { localToolSource } from "./local-source.ts";
 import { nativeUpstreamSpec, noToolExposedError, type StartRefusal } from "./exposure.ts";
 import { presentedSource, readIntegrationIdentities } from "./presentation.ts";
 import type { SandboxSession } from "../sandbox-session.ts";
+
+/** A required integration that did not start: the loop stops, naming it. */
+export class RequiredIntegrationUnavailableError extends Error {
+  constructor(
+    readonly integrationId: string,
+    cause: unknown,
+  ) {
+    super(`Required integration '${integrationId}' failed to start: ${getErrorMessage(cause)}`);
+    this.name = "RequiredIntegrationUnavailableError";
+  }
+}
 
 /** The run the tool sources serve. */
 export interface RunToolHost extends ApiCallRun {
@@ -98,7 +110,8 @@ export interface OpenRunToolSourcesInput {
   onRequiredFailure: (integrationId: string, error: unknown) => void;
   /**
    * Starts the run's sandbox for its local specs, under the namespaces allocated here; called
-   * once, and only when the run has a local spec. Absent: a local spec is refused.
+   * once, and only when the run has a local spec (in a message, one it needs). Absent: a local
+   * spec is refused.
    */
   startSandbox?: (specs: readonly IntegrationSpawnSpec[]) => Promise<SandboxSession>;
   /** Bounds the wait for the sandbox to report a local integration started. */
@@ -107,6 +120,13 @@ export interface OpenRunToolSourcesInput {
   workspace?: WorkspacePort | null;
   /** The integrations the run serves without a credential (`plan.servedWithoutConnection`). */
   servedWithoutConnection?: readonly ServedWithoutConnection[];
+  /**
+   * The run answers a chat message, whose first word a person waits for: a source whose tools are
+   * unknown holds it `firstWaitMs` at most and goes on starting past that, its listing kept for
+   * the next message; the sandbox waits for the first call to a tool of it, unless one of its
+   * integrations is required or unknown; `api_call` hands a file it reads to the model.
+   */
+  message?: { firstWaitMs: number };
 }
 
 export interface RunToolSources {
@@ -115,6 +135,11 @@ export interface RunToolSources {
   toolNames: ReadonlySet<string>;
   /** The definitions announced to the model, by the integration serving each. */
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
+  /**
+   * The integrations with no tool announced for want of a start: failed, or still going on past a
+   * message's wait (`error: null`).
+   */
+  absent: ReadonlyArray<{ integrationId: string; error: unknown }>;
   /** What the system prompt says of the Appstrate tools; absent when the run has none. */
   appstrateManual?: AppstrateManual;
   /**
@@ -159,6 +184,8 @@ const APPSTRATE_TOOLS_UNAVAILABLE =
 interface OpenedSpec {
   hosted: Array<{ spec: IntegrationSpawnSpec; source: ToolSource }>;
   failed?: { error: unknown };
+  /** Its tools were still unknown at the end of a message's wait. */
+  late?: true;
 }
 
 async function openSources(
@@ -169,7 +196,16 @@ async function openSources(
   // One ceiling for the run, whichever integration a call goes through.
   const inFlight = runCallGate();
   const cookies = runCookieJar();
-  let sandbox: Promise<SandboxSession> | undefined;
+  const sandbox = Promise.withResolvers<SandboxSession>();
+  // Observed by every local source; this keeps a failed start from being reported as unhandled.
+  sandbox.promise.catch(() => {});
+  let sandboxStarted = false;
+  /** The one sandbox of every local integration, whichever asks for it first. */
+  const startSandbox = () => {
+    if (sandboxStarted || !input.startSandbox) return;
+    sandboxStarted = true;
+    input.startSandbox(locals.map(nativeUpstreamSpec)).then(sandbox.resolve, sandbox.reject);
+  };
   const apiSources = new WeakSet<ToolSource>();
   let appstrate: { source: ToolSource; manual: RunToolSources["appstrateManual"] } | undefined;
   const servedByApiCall = new Set(
@@ -245,6 +281,31 @@ async function openSources(
     const blocked = (spec.toolAllowlist ?? []).filter((name) => spec.blockedTools?.includes(name));
     return { unavailable: blocked.map((name) => ({ name, reason: "blocked_in_space" as const })) };
   };
+  /** Hosts `source` on what is known of its tools, else on its first listing, waited for. */
+  const hostListed = async (
+    opened: OpenedSpec,
+    spec: IntegrationSpawnSpec,
+    source: ToolSource & { announcedBeforeStart: readonly ToolSourceDefinition[] | null },
+  ): Promise<OpenedSpec> => {
+    if (source.announcedBeforeStart !== null) {
+      opened.hosted.push({ spec, source });
+      return opened;
+    }
+    try {
+      const announced = input.message
+        ? await bounded(source.ready, input.message.firstWaitMs)
+        : await source.ready;
+      if (announced === "timeout") opened.late = true;
+      // A late one is hosted without a tool: a required one still holds every call of the loop.
+      opened.hosted.push({
+        spec,
+        source: { ...source, announced: announced === "timeout" ? [] : announced },
+      });
+    } catch (error) {
+      opened.failed = { error };
+    }
+    return opened;
+  };
   const openSpec = async (spec: IntegrationSpawnSpec): Promise<OpenedSpec> => {
     const required = input.requiredIntegrationIds.has(spec.integrationId);
     const common = { spec, required, signal: input.signal };
@@ -259,11 +320,12 @@ async function openSources(
         inFlight,
         cookies,
         workspace: input.workspace ?? null,
+        readsFiles: input.message !== undefined,
       });
       apiSources.add(source);
       opened.hosted.push({ spec, source });
     }
-    if (spec.sourceKind === "local" && sandbox) {
+    if (spec.sourceKind === "local" && input.startSandbox) {
       const [snapshot] = await readToolSnapshots({
         orgId: host.orgId,
         packageId: spec.integrationId,
@@ -272,22 +334,15 @@ async function openSources(
       const source = localToolSource({
         ...native,
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
-        session: sandbox,
+        session: sandbox.promise,
         snapshot: snapshot ?? null,
+        keepsListing: input.message !== undefined,
         readinessDeadlineMs: input.sandboxReadinessMs ?? input.connectDeadlineMs,
         onLost: (error) => input.onRequiredFailure(spec.integrationId, error),
       });
-      if (source.announcedBeforeStart !== null) {
-        opened.hosted.push({ spec, source });
-        return opened;
-      }
-      try {
-        const announced = await source.ready;
-        opened.hosted.push({ spec, source: { ...source, announced } });
-      } catch (error) {
-        opened.failed = { error };
-      }
-      return opened;
+      if (required || source.announcedBeforeStart === null) startSandbox();
+      else source.start = startSandbox;
+      return hostListed(opened, spec, source);
     }
     const server = spec.manifest.server;
     if (spec.sourceKind !== "remote") {
@@ -348,17 +403,7 @@ async function openSources(
       ...(served ? { servedWithoutConnection: served } : {}),
     });
     sessions.push(source);
-    if (source.announcedBeforeStart !== null) {
-      opened.hosted.push({ spec, source });
-      return opened;
-    }
-    try {
-      const announced = await source.ready;
-      opened.hosted.push({ spec, source: { ...source, announced } });
-    } catch (error) {
-      opened.failed = { error };
-    }
-    return opened;
+    return hostListed(opened, spec, source);
   };
 
   // Each spec under its namespace, allocated in the plan's order (its
@@ -367,13 +412,9 @@ async function openSources(
   const held = new Map<string, string>();
   for (const spec of input.specs) held.set(spec.namespace, mcpNamespaceSlot(spec.namespace, held));
   const specs = input.specs.map((spec) => ({ ...spec, namespace: held.get(spec.namespace)! }));
-  // The sandbox starts now, beside the rest: a source with a stored listing does not wait for it.
   const locals = specs.filter((spec) => spec.sourceKind === "local");
-  if (locals.length > 0 && input.startSandbox) {
-    sandbox = input.startSandbox(locals.map(nativeUpstreamSpec));
-    // Observed by every local source; this keeps a failed start from being reported as unhandled.
-    sandbox.catch(() => {});
-  }
+  // Beside the rest: a source with a stored listing does not wait for it.
+  if (locals.length > 0 && !input.message) startSandbox();
   // Every spec at once: servers listed first connect concurrently, not one deadline after another.
   const [settled, identities] = await Promise.all([
     Promise.allSettled(specs.map(openSpec)),
@@ -384,8 +425,10 @@ async function openSources(
   ]);
   const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (rejected) throw rejected.reason;
+  const absent: Array<{ integrationId: string; error: unknown }> = [];
   /** A spec that did not start: a required one stops the run, another is warned of. */
   const failedToStart = (spec: IntegrationSpawnSpec, error: unknown) => {
+    absent.push({ integrationId: spec.integrationId, error });
     if (input.requiredIntegrationIds.has(spec.integrationId)) {
       input.onRequiredFailure(spec.integrationId, error);
     } else {
@@ -403,6 +446,7 @@ async function openSources(
         source: presentedSource(entry.source, kind, identities.get(entry.spec.integrationId)),
       });
     }
+    if (opened.late) absent.push({ integrationId: spec.integrationId, error: null });
     if (opened.failed) failedToStart(spec, opened.failed.error);
   });
 
@@ -445,6 +489,7 @@ async function openSources(
     announced: hosted.flatMap(({ source }) =>
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
+    absent,
     ...(appstrate?.manual ? { appstrateManual: appstrate.manual } : {}),
     required,
     close: () =>

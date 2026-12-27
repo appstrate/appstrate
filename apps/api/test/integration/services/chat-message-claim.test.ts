@@ -119,6 +119,16 @@ describe("taking a conversation's turn", () => {
     await expect(claimMessage(message())).rejects.toMatchObject({ status: 404 });
   });
 
+  it("is refused once the assistant is edited, its tools being another list's", async () => {
+    const claim = message();
+    await db
+      .update(packages)
+      .set({ lockVersion: claim.lockVersion! + 1 })
+      .where(eq(packages.id, assistant.packageId));
+    expect(await claimMessage(claim)).toEqual({ claimed: false, reason: "moved" });
+    expect(await messages()).toEqual([]);
+  });
+
   it("makes another version of a message the head, in place of what followed the first", async () => {
     const first = message();
     const second = message({ read: readAt(first.runId) });

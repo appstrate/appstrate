@@ -7,11 +7,12 @@ import {
   ProtocolErrorCode,
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
-import { badGateway, invalidRequest } from "@appstrate/core/api-errors";
+import { badGateway, conflict, invalidRequest } from "@appstrate/core/api-errors";
 import { platformToolName } from "@appstrate/core/integration";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { submittedText } from "@appstrate/shared-types/chat/message-text";
 import { withCallerClient } from "./platform-connection.ts";
+import { START_RUN_TOOL } from "./run-tools.ts";
 import { logger } from "../../lib/logger.ts";
 
 const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
@@ -34,15 +35,23 @@ export interface AgentLaunch {
 /**
  * The agent launch a submitted message carries, its instructions what `prompts/get` answers. An
  * unknown or unlaunchable name, or instructions over {@link AGENT_LAUNCH_MAX_BYTES} (counted as
- * rendered, request included), is a 400; a platform server that fails to answer is a 502.
+ * rendered, request included), is a 400; a message that holds no `start_run` to launch it with
+ * (`tools`), a 409; a platform server that fails to answer, a 502.
  */
 export async function resolveAgentLaunch(
   parts: readonly { type: string; text?: unknown; data?: unknown }[],
   openCaller: (signal: AbortSignal) => Promise<AppstrateMcpClient>,
+  tools: Promise<{ names: ReadonlySet<string> }>,
 ): Promise<AgentLaunch | null> {
   const part = parts.find(({ type }) => type === AGENT_PROMPT_PART_TYPE);
   const launch = agentPromptDataSchema.safeParse(part?.data);
   if (!launch.success) return null;
+  if (!(await tools).names.has(START_RUN_TOOL)) {
+    throw conflict(
+      "agent_launch_not_held",
+      "This assistant cannot launch agents: check the `start_run` tool of Appstrate on its page.",
+    );
+  }
   const { name, title } = launch.data;
   const instructions = await withCallerClient(
     openCaller,

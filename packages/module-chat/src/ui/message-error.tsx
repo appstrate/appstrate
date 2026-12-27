@@ -43,7 +43,16 @@ function ErrorAlert({ state, onRetry }: { state: TurnErrorState; onRetry?: () =>
         state.action || retry ? (
           <div className="flex gap-2">
             {state.action ? (
-              <Button variant="outline" size="sm" render={<a href={state.action.href} />}>
+              <Button
+                variant="outline"
+                size="sm"
+                render={
+                  <a
+                    href={state.action.href}
+                    {...(state.action.newTab && { target: "_blank", rel: "noreferrer" })}
+                  />
+                }
+              >
                 {state.action.label}
               </Button>
             ) : null}

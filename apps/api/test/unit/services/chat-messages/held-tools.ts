@@ -7,7 +7,15 @@ import { seedBareUser, seedRun } from "../../../helpers/seed.ts";
 
 /** What a message in flight holds: its run, which each call reads, and every tool of the platform. */
 export async function heldTools(): Promise<
-  Pick<MessageToolsAccess, "host" | "specs" | "launchesRuns">
+  Pick<
+    MessageToolsAccess,
+    | "host"
+    | "specs"
+    | "requiredIntegrationIds"
+    | "servedWithoutConnection"
+    | "sandboxWorkspace"
+    | "launchesRuns"
+  >
 > {
   const userId = await seedBareUser();
   const { org, defaultSpaceId } = await createTestOrg(userId);
@@ -44,6 +52,9 @@ export async function heldTools(): Promise<
         toolAllowlist: [...APPSTRATE_TOOL_NAMES],
       },
     ],
+    requiredIntegrationIds: new Set(),
+    servedWithoutConnection: [],
+    sandboxWorkspace: false,
     launchesRuns: true,
   };
 }

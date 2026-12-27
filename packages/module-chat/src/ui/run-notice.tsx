@@ -13,12 +13,13 @@ const REASON_KEYS = {
   chat_not_allowed: "turn.notice.reason.chatNotAllowed",
   no_model: "turn.notice.reason.noModel",
   usage_refused: "turn.notice.reason.usageRefused",
+  integration_unavailable: "turn.notice.reason.integrationUnavailable",
   too_many: "turn.notice.reason.tooMany",
 } satisfies Record<NonNullable<RunNotice["reason"]>, string>;
 
 export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
   const { t, openFile, formatBytes, runHref } = useChatHost();
-  const { reason } = notice;
+  const { reason, integration = "" } = notice;
   const href = notice.packageId
     ? runHref(notice.packageId, notice.runId, notice.spaceId)
     : undefined;
@@ -37,7 +38,7 @@ export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
             </>
           ) : null}
         </p>
-        {reason ? <p>{t(REASON_KEYS[reason])}</p> : null}
+        {reason ? <p>{t(REASON_KEYS[reason], { integration })}</p> : null}
         {notice.files.length > 0 ? (
           <>
             <ul className="flex flex-col gap-1">

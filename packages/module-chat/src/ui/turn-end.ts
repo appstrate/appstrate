@@ -18,6 +18,7 @@ const turnEndDataSchema = z.object({
   error_category: z.enum(MODEL_ERROR_CATEGORIES).optional().catch(undefined),
   error_retryable: z.boolean().optional().catch(undefined),
   error_reason: z.string().optional().catch(undefined),
+  error_integration: z.string().optional().catch(undefined),
   request_id: z.string().optional().catch(undefined),
   tool_step_budget_reached: z.boolean().optional().catch(undefined),
   run_notice: runNoticeSchema.optional().catch(undefined),
@@ -51,6 +52,8 @@ export interface ChatTurnEnd {
   errorCategory?: ModelErrorCategory;
   errorRetryable?: boolean;
   errorReason?: string;
+  /** The integration the assistant requires that did not start. */
+  errorIntegration?: string;
   requestId?: string;
   /** The turn was cut at its tool-step budget: its answer is partial. */
   toolStepBudgetReached?: true;
@@ -71,6 +74,7 @@ export function parseTurnEnd(data: unknown): ChatTurnEnd {
     ...(d.error_category ? { errorCategory: d.error_category } : {}),
     ...(d.error_retryable !== undefined ? { errorRetryable: d.error_retryable } : {}),
     ...(d.error_reason ? { errorReason: d.error_reason } : {}),
+    ...(d.error_integration ? { errorIntegration: d.error_integration } : {}),
     ...(d.request_id ? { requestId: d.request_id } : {}),
     ...(d.tool_step_budget_reached ? { toolStepBudgetReached: true as const } : {}),
     ...(d.run_notice ? { runNotice: d.run_notice } : {}),

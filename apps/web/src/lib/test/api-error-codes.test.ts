@@ -142,7 +142,8 @@ const NOT_SURFACED = new Set([
   "instructions_truncated",
   "authentication_not_detected",
   "authentication_from_metadata",
-  // A refusal of a chat turn, worded by the chat's turn errors (`chat:turn.error.*`).
+  // Refusals of a chat turn, worded by the chat's turn errors (`chat:turn.error.*`).
+  "agent_launch_not_held",
   "chat_turn_scope_changed",
   // A refused role preview ends the preview with its own copy (`viewAs.stopped.<code>`).
   "invalid_view_as",

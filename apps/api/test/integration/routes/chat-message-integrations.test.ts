@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The integrations of an assistant's list in a message of its conversation: prepared as a launch by
+ * hand prepares them, in the person's own space. The platform is the real one; the model provider is
+ * scripted, the MCP servers and the sandbox are fakes.
+ */
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { connectionCalls, integrationConnections, organizations, runs } from "@appstrate/db/schema";
+import type { IntegrationManifest } from "@appstrate/core/integration";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
+import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
+import { LEFT_OUT_HEADING } from "../../../src/services/chat-messages/left-out.ts";
+import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
+import {
+  sweepOwedConversations,
+  wakeConversation,
+} from "../../../src/services/chat-messages/wake.ts";
+import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
+import { deactivatePackage } from "../../../src/services/space-packages.ts";
+import { assistantOf, changePlatformTools, giveIntegration } from "../../helpers/assistant.ts";
+import { memberContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  chatOf,
+  messageOf,
+  noticesOf,
+  platformTextOf,
+  seedChat,
+  systemTextOf,
+  textOf,
+  toolNames,
+  useChatScript,
+  type ModelRequest,
+} from "../../helpers/chat.ts";
+import {
+  bearerApiKeyAuth,
+  bearerOauthAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import { db } from "../../helpers/db.ts";
+import {
+  startFakeMcpServer,
+  type FakeMcpServer,
+  type FakeMcpServerOptions,
+} from "../../helpers/fake-mcp-server.ts";
+import {
+  useFakeSandboxBackend,
+  type FakeSandbox,
+  type FakeSandboxOptions,
+} from "../../helpers/fake-sandbox.ts";
+import {
+  apiIntegrationManifest,
+  localIntegrationManifest,
+  remoteIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
+import { seedLaunchedRun } from "../../helpers/message-fixtures.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { hang, PDF, runEnded } from "../../helpers/scripted-model.ts";
+import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
+import { defaultModel } from "../../../src/services/org-models.ts";
+
+const TOKEN = "tok-of-the-person";
+const DOCS = "@acme/docs";
+const SHELL = "@acme/shell";
+const FILES = "@acme/files";
+
+describe("the integrations of an assistant's list in a message", () => {
+  let ctx: TestContext;
+  /** The same person, in their own space: where their integrations are switched on and connected. */
+  let home: TestContext;
+  let chat: ReturnType<typeof chatOf>;
+  let id: string;
+  let modelId: string;
+  let restoreEgress: () => void;
+  let servers: FakeMcpServer[] = [];
+  let sandbox: FakeSandbox | undefined;
+  const script = useChatScript();
+
+  beforeAll(() => {
+    restoreEgress = allowLoopbackOAuthEgress();
+  });
+  afterAll(() => restoreEgress());
+
+  beforeEach(async () => {
+    ({ ctx, chat, id, modelId } = await seedChat());
+    await defaultModel.setDefault(ctx.orgId, modelId);
+    const { scope } = await assistantOf(ctx);
+    home = { ...ctx, defaultSpaceId: scope.spaceId };
+  });
+  afterEach(() => {
+    for (const server of servers) server.stop();
+    servers = [];
+    sandbox?.close();
+    sandbox = undefined;
+  });
+
+  const serve = (options: FakeMcpServerOptions = {}) => {
+    const server = startFakeMcpServer({ tools: ["search"], bearer: TOKEN, ...options });
+    servers.push(server);
+    return server;
+  };
+  const connected = (integrationId: string, account?: string) =>
+    seedProxyConnection(home, integrationId, "primary", { token: TOKEN }, account);
+
+  /** A remote integration on the list, its server at `url`. */
+  async function giveRemote(
+    url: string,
+    given: Parameters<typeof giveIntegration>[2] = {},
+    oauth?: Record<string, unknown>,
+  ) {
+    const manifest = remoteIntegrationManifest({
+      name: DOCS,
+      url,
+      auths: { primary: bearerApiKeyAuth([`${new URL(url).origin}/**`]) },
+      allowUndeclaredTools: true,
+    });
+    await seedProxyIntegration(home, {
+      ...manifest,
+      ...(oauth ? { auths: { primary: oauth } } : {}),
+    } as IntegrationManifest);
+    await giveIntegration(ctx, DOCS, { tools: "*", ...given });
+  }
+
+  /** A local integration on the list, needing no account. */
+  async function giveLocal(name = SHELL, given: Parameters<typeof giveIntegration>[2] = {}) {
+    const { auths: _none, ...manifest } = localIntegrationManifest({
+      name,
+      auths: {},
+      allow_undeclared_tools: true,
+    });
+    await seedProxyIntegration(home, manifest as IntegrationManifest);
+    await giveIntegration(ctx, name, { tools: "*", ...given });
+  }
+
+  const useSandbox = (options: FakeSandboxOptions = {}) =>
+    (sandbox = useFakeSandboxBackend({
+      tools: { [SHELL]: [{ name: "exec" }], [FILES]: [{ name: "list" }] },
+      ...options,
+    }));
+
+  /** A message's run ends before its teardown does. */
+  const closed = (fake: FakeSandbox) =>
+    waitUntil("the sandbox closed", async () => fake.stops.length > 0 && !fake.running());
+
+  /** What the platform said of the integrations missing, before the person's words. */
+  const missingOf = (request: ModelRequest) => {
+    const text = platformTextOf(request);
+    const from = text.indexOf(LEFT_OUT_HEADING);
+    return from < 0 ? "" : text.slice(from);
+  };
+  const warningsOf = (entries: readonly PublicTranscriptEntry[]) =>
+    entries.filter((entry) => entry.kind === "step" && entry.type === "warning");
+  const endOf = (entries: readonly PublicTranscriptEntry[]) => {
+    const last = entries.at(-1)!;
+    return last.kind === "step" ? last.data : {};
+  };
+  const ref = () => ({ orgId: ctx.orgId, sessionId: id });
+  /** A message the platform opens on a run that ended, its unknown tools waited for `waitMs`. */
+  async function wakeWaiting(waitMs: number) {
+    await seedLaunchedRun(ctx, id, { status: "success" });
+    const refusal = await wakeConversation(ref(), (request) =>
+      launchMessage({
+        ...request,
+        runLoop: (input) =>
+          runMessageLoop({ ...input, tools: { ...input.tools, firstToolsWaitMs: waitMs } }),
+      }),
+    );
+    expect(refusal).toBeUndefined();
+    return chat.ended(id);
+  }
+
+  describe("one that serves", () => {
+    it("is offered as a run's is, called with the person's account, recorded and journaled", async () => {
+      const server = serve();
+      await giveRemote(server.url);
+      const connectionId = await connected(DOCS);
+      const { requests } = script(({ messages }) =>
+        messages.at(-1)!.role === "tool"
+          ? "Trouvé."
+          : { name: "acme_docs__search", arguments: { query: "bilan" } },
+      );
+      const run = await chat.say(id, "cherche");
+      expect(run.status).toBe("success");
+      expect(toolNames(requests[0]!)).toContain("acme_docs__search");
+      expect(missingOf(requests[0]!)).toBe("");
+      expect(textOf(requests[1]!.messages.at(-1))).toContain("bilan");
+      expect(new Set(server.authorizations)).toEqual(new Set([`Bearer ${TOKEN}`]));
+
+      expect(run.resolvedConnections).toMatchObject({ [DOCS]: [{ connectionId }] });
+      expect(run.resolvedIntegrationVersions).toMatchObject({ [DOCS]: { version: "1.0.0" } });
+      const ofTheCall = () =>
+        db.select().from(connectionCalls).where(eq(connectionCalls.toolName, "search"));
+      await waitUntil("the call journaled", async () => (await ofTheCall()).length > 0);
+      expect(await ofTheCall()).toEqual([
+        expect.objectContaining({
+          connectionId,
+          integrationId: DOCS,
+          spaceId: home.defaultSpaceId,
+          runId: run.id,
+          chatSessionId: id,
+          outcome: "200",
+        }),
+      ]);
+      expect(warningsOf(await chat.transcript(id))).toEqual([]);
+    });
+
+    it("is absent of another person's list, and of a list it left", async () => {
+      const server = serve();
+      await seedProxyIntegration(home, remoteIntegrationManifest({ name: DOCS, url: server.url }));
+      const { requests } = script(() => "Vu.");
+      const run = await chat.say(id, "cherche");
+      expect(toolNames(requests[0]!).filter((name) => name.startsWith("acme_"))).toEqual([]);
+      expect(run.resolvedConnections).toBeNull();
+      expect(server.methods).toEqual([]);
+    });
+
+    it("hands a PDF its api_call reads to the model as a file", async () => {
+      const crm = "@acme/crm";
+      await seedProxyIntegration(
+        home,
+        apiIntegrationManifest({
+          name: crm,
+          apiCall: { authKey: "primary" },
+          auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+        }),
+      );
+      await giveIntegration(ctx, crm, { tools: ["api_call"] });
+      await connected(crm);
+      const { requests } = script(({ messages }) =>
+        messages.some(({ role }) => role === "tool")
+          ? "Lu."
+          : {
+              name: "acme_crm__api_call",
+              arguments: { method: "GET", target: "https://1.1.1.1/f.pdf", read_as_file: true },
+            },
+      );
+      const scripted = globalThis.fetch;
+      globalThis.fetch = Object.assign(
+        ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+          String(input instanceof Request ? input.url : input).startsWith("https://1.1.1.1/")
+            ? Promise.resolve(new Response(PDF, { headers: { "content-type": "application/pdf" } }))
+            : scripted(input, init)) as typeof fetch,
+        { preconnect: scripted.preconnect },
+      );
+      try {
+        expect((await chat.say(id, "lis le PDF")).status).toBe("success");
+      } finally {
+        globalThis.fetch = scripted;
+      }
+      expect(JSON.stringify(requests[1]!.messages)).toContain(PDF.toString("base64"));
+    });
+  });
+
+  describe("one that cannot be had leaves the message to answer, and is told with its fix", () => {
+    /** Says two messages: the first is told `expected` of `integration`, the second nothing again. */
+    async function expectTold(integration: string, ...expected: string[]) {
+      const { requests } = script(() => "Vu.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      const told = missingOf(requests[0]!);
+      expect(told).toContain(`\`${integration}\``);
+      for (const text of expected) expect(told).toContain(text);
+      expect(toolNames(requests[0]!).some((name) => /^acme_/.test(name))).toBe(false);
+      await chat.say(id, "deux");
+      expect(missingOf(requests[1]!)).toBe("");
+      expect(warningsOf(await chat.transcript(id))).toEqual([]);
+      return requests;
+    }
+
+    it("no account", async () => {
+      await giveRemote(serve().url);
+      await expectTold(DOCS, "no account of the user's is connected", "`primary`");
+      // Once it is connected, the section says that nothing is missing any more.
+      await connected(DOCS);
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "trois");
+      expect(toolNames(requests[0]!)).toContain("acme_docs__search");
+      expect(missingOf(requests[0]!)).not.toContain(DOCS);
+      expect(platformTextOf(requests[0]!)).not.toBe("");
+    });
+
+    it("an account that no longer signs in", async () => {
+      await giveRemote(serve().url);
+      const connectionId = await connected(DOCS);
+      await db
+        .update(integrationConnections)
+        .set({ needsReconnection: true })
+        .where(eq(integrationConnections.id, connectionId));
+      await expectTold(DOCS, "no longer signs in", connectionId);
+    });
+
+    it("several accounts, none chosen", async () => {
+      await giveRemote(serve().url);
+      await connected(DOCS, "one");
+      await connected(DOCS, "two");
+      await expectTold(DOCS, "several accounts", "assistant's page");
+    });
+
+    it("switched off in the person's own space", async () => {
+      await giveRemote(serve().url);
+      await connected(DOCS);
+      await deactivatePackage({ orgId: ctx.orgId, spaceId: home.defaultSpaceId }, DOCS);
+      await expectTold(DOCS, "switched off in the user's personal space");
+    });
+
+    it("no sandbox on this instance", async () => {
+      _setSandboxBackendForTesting(null);
+      try {
+        await giveLocal();
+        await expectTold(SHELL, "this Appstrate instance has none");
+      } finally {
+        _setSandboxBackendForTesting(undefined);
+      }
+    });
+
+    it("no agent the person may run in their own space: none is held, said once", async () => {
+      await db
+        .update(organizations)
+        .set({ personalSpacePresetRole: "viewer" })
+        .where(eq(organizations.id, ctx.orgId));
+      const server = serve();
+      const member = await memberContext(ctx, "member");
+      const { scope } = await assistantOf(member);
+      [ctx, chat, id] = [member, chatOf(member), chatOf(member).newId()];
+      home = { ...member, defaultSpaceId: scope.spaceId };
+      await giveRemote(server.url, { required: true });
+      await connected(DOCS);
+      const { requests } = script(() => "Vu.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      expect(missingOf(requests[0]!)).toContain("`agents:run`");
+      expect(toolNames(requests[0]!).some((name) => name.startsWith("acme_"))).toBe(false);
+      await chat.say(id, "deux");
+      expect(missingOf(requests[1]!)).toBe("");
+      expect(server.methods).toEqual([]);
+    });
+  });
+
+  describe("one the assistant requires", () => {
+    /** Refused with `code`, naming the integration, and nothing kept. */
+    async function expectRefused(code: string, integration: string, headers = {}) {
+      const { requests } = script(() => "Vu.");
+      const response = await chatOf(ctx, headers).send(id, "un");
+      const body = (await response.json()) as {
+        code: string;
+        errors: { field: string; connect_url?: string }[];
+      };
+      expect({ status: response.status, code: body.code }).toEqual({ status: 409, code });
+      expect(body.errors).toHaveLength(1);
+      expect(body.errors[0]!.field).toBe(`integrations.${integration}`);
+      expect(requests).toEqual([]);
+      expect(await db.select().from(runs)).toEqual([]);
+      return body.errors[0]!;
+    }
+
+    it("refuses the send with no account, with the link that connects one for who shows it", async () => {
+      const { url } = serve();
+      await giveRemote(url, { required: true }, bearerOauthAuth([`${new URL(url).origin}/**`]));
+      const bare = await expectRefused("missing_integration_connection", DOCS);
+      expect(bare.connect_url).toBeUndefined();
+      const offered = await expectRefused("missing_integration_connection", DOCS, {
+        [RUN_CONNECT_OFFERS_HEADER]: "1",
+      });
+      expect(offered.connect_url).toContain("http");
+    });
+
+    it("refuses the send without a sandbox", async () => {
+      _setSandboxBackendForTesting(null);
+      try {
+        await giveLocal(SHELL, { required: true });
+        await expectRefused("sandbox_backend_missing", SHELL);
+      } finally {
+        _setSandboxBackendForTesting(undefined);
+      }
+    });
+
+    it("tells the ended runs, with its name, when the platform opened the message", async () => {
+      script(() => "Vu.");
+      await chat.say(id, "un");
+      const launched = await seedLaunchedRun(ctx, id, { status: "success" });
+      await giveRemote(serve().url, { required: true });
+      const { requests } = script(() => "Vu.");
+      await wakeConversation(ref());
+      expect(requests).toEqual([]);
+      expect(noticesOf(await chat.transcript(id))).toMatchObject([
+        { runId: launched.id, reason: "integration_unavailable", integration: DOCS },
+      ]);
+      // Told for good.
+      await sweepOwedConversations(new Date(Date.now() + 1_000));
+      expect(noticesOf(await chat.transcript(id))).toHaveLength(1);
+    });
+
+    it("ends the message in an error naming it when it fails to open", async () => {
+      await giveRemote(serve({ bearer: "another" }).url, { required: true });
+      await connected(DOCS);
+      const { requests } = script(() => "Vu.");
+      const run = await chat.say(id, "un");
+      expect(run.status).toBe("failed");
+      expect(run.error).toContain(DOCS);
+      expect(requests).toEqual([]);
+      const entries = await chat.transcript(id);
+      expect(endOf(entries)).toMatchObject({ error_integration: DOCS });
+      expect(entries.some((entry) => entry.kind === "step" && entry.type === "error")).toBe(true);
+    });
+
+    it("ends the message in an error naming it when it fails once the model answers", async () => {
+      const failing = Promise.withResolvers<void>();
+      const starting = Promise.withResolvers<void>();
+      const server = serve({
+        bearer: "another",
+        hold: { method: "initialize", arrived: starting.resolve, until: failing.promise },
+      });
+      script(() => "Vu.");
+      await chat.say(id, "un");
+      await giveRemote(server.url, { required: true });
+      await connected(DOCS);
+      script(async (_request, signal) => {
+        failing.resolve();
+        await hang(signal);
+        return "";
+      });
+      const run = await wakeWaiting(50);
+      expect(run.status).toBe("failed");
+      expect(run.error).toContain(DOCS);
+      const entries = await chat.transcript(id);
+      expect(endOf(entries)).toMatchObject({ error_integration: DOCS });
+      expect(
+        entries.filter((entry) => entry.kind === "step" && entry.type === "error"),
+      ).toHaveLength(1);
+    });
+  });
+
+  it("a conversation limited to a space keeps the list, less what reaches this instance itself", async () => {
+    await giveRemote(serve().url);
+    await connected(DOCS);
+    const own = "@acme/own";
+    await seedProxyIntegration(
+      home,
+      remoteIntegrationManifest({
+        name: own,
+        url: `${process.env.APP_URL ?? "http://localhost:3000"}/api/mcp/o/${ctx.orgId}`,
+        allowUndeclaredTools: true,
+      }),
+    );
+    await giveIntegration(ctx, own, { tools: "*" });
+    const { requests } = script(() => "Vu.");
+    await chat.say(id, "un", { spaceId: ctx.defaultSpaceId, restricted: true });
+    expect(toolNames(requests[0]!)).toContain("acme_docs__search");
+    expect(missingOf(requests[0]!)).toContain(`\`${own}\`: it reaches this Appstrate instance`);
+    expect(missingOf(requests[0]!)).not.toContain(DOCS);
+    expect(warningsOf(await chat.transcript(id))).toEqual([]);
+  });
+
+  it("a role preview holds none, and says nothing of them", async () => {
+    const server = serve();
+    await giveRemote(server.url, { required: true });
+    const { requests } = script(() => "Vu.");
+    const persona = `org_role=member; space=${ctx.defaultSpaceId}; role=preset:builder`;
+    const run = await chatOf(ctx, { [VIEW_AS_HEADER]: persona }).say(id, "un");
+    expect(run.status).toBe("success");
+    expect(toolNames(requests[0]!)).not.toContain("acme_docs__search");
+    expect(JSON.stringify(requests[0])).not.toContain(DOCS);
+    expect(server.methods).toEqual([]);
+  });
+
+  describe("one whose tools are not known yet", () => {
+    beforeEach(async () => {
+      script(() => "Vu.");
+      await chat.say(id, "zéro");
+    });
+
+    it("remote: holds the first word for the bound, goes on starting, and is known to the next", async () => {
+      const listed = Promise.withResolvers<void>();
+      const server = serve({ hold: { method: "tools/list", until: listed.promise } });
+      await giveRemote(server.url);
+      await connected(DOCS);
+      const { requests } = script(async () => {
+        listed.resolve();
+        // Its listing is recorded while the message goes on.
+        await waitUntil("the listing", async () => server.requests.length >= 3);
+        await Bun.sleep(100);
+        return "Vu.";
+      });
+      expect((await wakeWaiting(50)).status).toBe("success");
+      expect(toolNames(requests[0]!)).not.toContain("acme_docs__search");
+      expect(systemTextOf(requests[0]!)).toContain(`The integration \`${DOCS}\` is still starting`);
+      await chat.say(id, "un");
+      expect(toolNames(requests[1]!)).toContain("acme_docs__search");
+      expect(systemTextOf(requests[1]!)).not.toContain("still starting");
+      expect(warningsOf(await chat.transcript(id))).toEqual([]);
+    });
+
+    it("local: the same, its sandbox started at once", async () => {
+      let ready = false;
+      const fake = useSandbox({ state: () => ({ state: ready ? "ready" : "starting" }) });
+      await giveLocal();
+      const { requests } = script(async () => {
+        ready = true;
+        await Bun.sleep(1_500);
+        return "Vu.";
+      });
+      expect((await wakeWaiting(50)).status).toBe("success");
+      expect(fake.starts).toHaveLength(1);
+      expect(toolNames(requests[0]!)).not.toContain("acme_shell__exec");
+      expect(systemTextOf(requests[0]!)).toContain(
+        `The integration \`${SHELL}\` is still starting`,
+      );
+      await closed(fake);
+      await chat.say(id, "un");
+      expect(toolNames(requests[1]!)).toContain("acme_shell__exec");
+      // Its tools known, no sandbox for a message that calls none.
+      expect(fake.starts).toHaveLength(1);
+    });
+
+    it("one that fails is told in this message, which answers", async () => {
+      await giveRemote(serve({ bearer: "another" }).url);
+      await connected(DOCS);
+      const { requests } = script(() => "Vu.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      expect(systemTextOf(requests[0]!)).toContain(`The integration \`${DOCS}\` did not start`);
+      expect(warningsOf(await chat.transcript(id))).toEqual([]);
+    });
+  });
+
+  describe("the sandbox of its local ones", () => {
+    const calls = (...names: string[]) => names.map((name) => ({ name, arguments: {} }));
+    /** Answers with calls of `names`, then `after` once they have returned. */
+    const calling = (names: string[], after: (signal: AbortSignal) => string | Promise<string>) =>
+      script(({ messages }, signal) =>
+        messages.at(-1)!.role === "tool" ? after(signal) : calls(...names),
+      );
+
+    /** The shell and the files on the list, their tools known: a message has listed them. */
+    async function known(options: FakeSandboxOptions = {}) {
+      const fake = useSandbox(options);
+      await giveLocal();
+      await giveLocal(FILES);
+      script(() => "Vu.");
+      await chat.say(id, "zéro");
+      await closed(fake);
+      expect(fake.starts).toHaveLength(1);
+      fake.starts.length = 0;
+      fake.stops.length = 0;
+      return fake;
+    }
+
+    it("starts for no message that calls none", async () => {
+      const fake = await known();
+      const { requests } = script(() => "Vu.");
+      await chat.say(id, "un");
+      expect(toolNames(requests[0]!)).toEqual(
+        expect.arrayContaining(["acme_shell__exec", "acme_files__list"]),
+      );
+      expect(fake.starts).toEqual([]);
+    });
+
+    it("starts once for two calls at the same time, and ends with the message", async () => {
+      const fake = await known();
+      calling(["acme_shell__exec", "acme_files__list"], () => "Fait.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      expect(fake.calls.map(({ name }) => name).toSorted()).toEqual([
+        "acme_files__list",
+        "acme_shell__exec",
+      ]);
+      expect(fake.starts).toHaveLength(1);
+      await closed(fake);
+    });
+
+    it("is closed when the person stops the message", async () => {
+      const fake = await known();
+      const called = Promise.withResolvers<void>();
+      calling(["acme_shell__exec"], async (signal) => {
+        called.resolve();
+        await hang(signal);
+        return "";
+      });
+      const runId = await chat.accepted(id, "un");
+      await called.promise;
+      expect(fake.running()).toBe(true);
+      expect((await chat.request(`/sessions/${id}/stop`, "POST")).ok).toBe(true);
+      await runEnded(runId);
+      await closed(fake);
+    });
+
+    it("starts at once for one the assistant requires", async () => {
+      const fake = await known();
+      await giveIntegration(ctx, SHELL, { tools: "*", required: true });
+      script(() => "Vu.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      expect(fake.starts).toHaveLength(1);
+      await closed(fake);
+    });
+
+    it("fails the call when it cannot start, and the message answers", async () => {
+      let full = false;
+      await known({
+        onStart: () => {
+          if (full) throw new Error("no room");
+        },
+      });
+      full = true;
+      const { requests } = calling(["acme_shell__exec"], () => "Tant pis.");
+      expect((await chat.say(id, "un")).status).toBe("success");
+      expect(textOf(requests[1]!.messages.at(-1))).toContain("no room");
+    });
+  });
+
+  it("refuses an agent chosen in the composer when the assistant launches none", async () => {
+    await changePlatformTools(ctx, (tools) => tools.filter((name) => name !== "start_run"));
+    const { requests } = script(() => "Vu.");
+    const message = messageOf("vas-y");
+    const chosen = { type: "data-agent-prompt", data: { name: "agent-prompt", title: "Rapport" } };
+    const response = await chat.post(id, {
+      message: { ...message, parts: [...message.parts, chosen] },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "agent_launch_not_held" });
+    expect(requests).toEqual([]);
+    expect(await db.select().from(runs)).toEqual([]);
+  });
+});

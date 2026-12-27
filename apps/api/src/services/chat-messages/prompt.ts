@@ -7,9 +7,9 @@
  *   skills shown whole. The same bytes from message to message while none of these changes, since
  *   every provider bills again all that follows the first byte it did not read last time.
  * - the platform part ({@link platformPart}), before the person's words: the date, and each section
- *   (their role, the spaces, the catalogue, the notes in view) when it differs from the one the
- *   conversation still holds. It says what is, and names no tool a message may lack: how to go
- *   further is the rules' to say, by the tools held.
+ *   (their role, the spaces, the catalogue, the integrations missing, the notes in view) when it
+ *   differs from the one the conversation still holds. It says what is, and names no tool a message
+ *   may lack: how to go further is the rules' to say, by the tools held.
  */
 
 import {
@@ -27,6 +27,8 @@ import {
   type SkillContent,
 } from "@appstrate/shared-types/chat/skills";
 import type { MessageAuthor } from "./author.ts";
+import { LEFT_OUT_HEADING, leftOutSection } from "./left-out.ts";
+import type { MessageTools } from "./message-tools.ts";
 import {
   assistantRules,
   INSTRUCTIONS_HEADING,
@@ -174,6 +176,8 @@ export interface PlatformFacts {
   skills: MessageSkills;
   /** The notes always in view, by key. */
   notes: readonly { key: string; content: unknown }[];
+  /** What the message goes without of its assistant's integrations. */
+  leftOut: MessageTools["leftOut"];
 }
 
 /** Named sections of the platform part, in the order they are told; "" for one with nothing to say. */
@@ -202,6 +206,7 @@ export function platformSections(facts: PlatformFacts): Map<string, string> {
           ? ""
           : `${SKILLS_HEADING}\n\n${listedSkillLines(listed, spaces, skillsListingBudget(facts.contextWindow)).join("\n")}`,
     ],
+    ["integrations", leftOutSection(facts.leftOut)],
     ["notes", formatNotes(facts.notes)],
     ...[...facts.skills.cited].map(([id, text]): [string, string] => [`skill:${id}`, text]),
   ]);
@@ -251,6 +256,7 @@ const EMPTIED: Record<string, string> = {
   spaces: `${SPACES_HEADING}\nNone any more.`,
   details: `${SPACE_DETAILS_HEADING}\nNothing is detailed any more.`,
   skills: `${SKILLS_HEADING}\n\nNo skill is left to choose from.`,
+  integrations: `${LEFT_OUT_HEADING}\n\nNone is missing any more.`,
   notes: `${NOTES_HEADING}\n\nNo note is pinned any more.`,
 };
 

@@ -67,6 +67,13 @@ export interface MessageClaim {
   packageId: string | null;
   agentScope: string | null;
   agentName: string | null;
+  /** The settings of the assistant its tools were prepared on (`packages.lockVersion`). */
+  lockVersion: number | null;
+  /** The accounts and versions its tools were prepared with, which each of its calls is held to. */
+  connections: Pick<
+    typeof runs.$inferInsert,
+    "resolvedConnections" | "resolvedIntegrationVersions" | "integrationsUnbound"
+  >;
   model: ModelColumns;
   ceiling: RunPlatformCeiling;
   choices: RunMessageChoices;
@@ -78,7 +85,8 @@ export type ClaimOutcome =
       claimed: false;
       /**
        * `in_flight`: the head has not ended; `head_moved`: it is another one; `moved`: the
-       * conversation is gone or limited otherwise, or the assistant was deleted.
+       * conversation is gone or limited otherwise, or the assistant was deleted or its settings
+       * edited (its list of integrations with them).
        */
       reason: "in_flight" | "head_moved" | "moved";
     };
@@ -151,9 +159,9 @@ const ended = (status: LockedConversation["headStatus"]): boolean =>
  * deletion excludes a key share, and it goes on to the packages.
  *
  * Returns what the message records of the assistant the launch found, `null` once the person no longer
- * has it: only its deletion ends that.
+ * has it as it was read: deleted, or edited since, its tools would be another list's.
  */
-async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
+async function lockParents(tx: Tx, { scope, packageId, lockVersion }: MessageClaim) {
   // `= NULL` finds nothing: a message with no package holds the organization alone.
   const [[organization], [assistant]] = await sendTogether(
     tx
@@ -162,13 +170,14 @@ async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
       .where(eq(organizations.id, scope.orgId))
       .for("key share"),
     tx
-      .select({ interactionMode: savedInteractionMode })
+      .select({ interactionMode: savedInteractionMode, lockVersion: packages.lockVersion })
       .from(packages)
       .where(sql`${packages.id} = ${packageId}`)
       .for("key share"),
   );
   if (!organization) throw notFound("Organization not found");
-  return assistant ?? (packageId === null ? { interactionMode: null } : null);
+  if (packageId === null) return { interactionMode: null };
+  return assistant?.lockVersion === lockVersion ? assistant : null;
 }
 
 /** Take the conversation's turn for the message `claim`; a refusal writes nothing. */
@@ -225,6 +234,7 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           previousRunId,
           conversationId: sql`(SELECT coalesce(continued.conversation_id, continued.id)
             FROM ${runs} continued WHERE continued.id = ${previousRunId})`,
+          ...claim.connections,
           ...claim.model,
         })
         .returning({ id: runs.id }),

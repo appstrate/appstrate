@@ -118,6 +118,8 @@ export const messageClaim = (
   packageId,
   agentScope: null,
   agentName: "My assistant",
+  lockVersion: 1,
+  connections: {},
   model: { modelLabel: "Test", modelSource: "org", modelId: "m1", inferenceRoute: "proxy" },
   ceiling: { permissions: null, spaceIds: null, chatSessionId },
   choices: {},

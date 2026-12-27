@@ -793,8 +793,10 @@ export function configuresOrgIntegrations(
 }
 
 /** The levels whose block on members' own connections the caller lifts. */
-export function callerBlockLifts(c: Context<AppEnv>): BlockLifts {
-  const permissions = callerPermissions(c);
+export function callerBlockLifts(
+  c: Context<AppEnv>,
+  permissions: ReadonlySet<string> = callerPermissions(c),
+): BlockLifts {
   return {
     space: permissions.has("integrations:configure"),
     organization: configuresOrgIntegrations(c, permissions),

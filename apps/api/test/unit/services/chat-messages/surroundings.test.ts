@@ -814,7 +814,7 @@ describe("readSurroundings", () => {
     const section = text.slice(text.indexOf("## Spaces you can act in"));
     expect(section.split("\n").slice(0, 3)).toEqual([
       "## Spaces you can act in",
-      "- Perso (`spc_p`, role admin, your personal space) — can: invoke_operations, run_agents, call_integration_tools",
+      "- Perso (`spc_p`, role admin, your personal space) — can: invoke_operations, run_agents",
       "- Lecture (`spc_v`, role viewer) — can: nothing but looking things up",
     ]);
   });

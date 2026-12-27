@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Reading the stored tool snapshots of a remote integration. Apart from the writer
+ * Reading the stored tool snapshots of an integration. Apart from the writer
  * (`integration-tool-snapshots.ts`) so a reader does not depend on the review fan-out it triggers.
  */
 

@@ -31,6 +31,7 @@ describe("the end of a run launched earlier", () => {
       chat_not_allowed: "chatNotAllowed",
       no_model: "noModel",
       usage_refused: "usageRefused",
+      integration_unavailable: "integrationUnavailable",
       too_many: "tooMany",
     };
     for (const [reason, key] of Object.entries(reasons)) {
