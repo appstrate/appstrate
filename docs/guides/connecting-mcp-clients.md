@@ -1031,12 +1031,13 @@ result's `content`; the schema is `toolPresentationSchema` in
     `skills` or `integrations` segment (so a run or schedule operation under
     `/api/agents/{scope}/{name}` names that agent), whether the operation
     succeeds or fails: it is what the call aimed at;
-  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`):
-    `subject`, the integration it reached, its refusal of the arguments
+  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`, or an
+    agent's own tool of that name): `subject`, the integration it reached, its refusal of the arguments
     included; `method`, that of its one request (none for a batch of several);
     `requests`, the number of requests its arguments hold (absent when they
     carry no readable `requests` array);
-  - `remote_tool` (`call_integration_tool` of a remote server's tool): `title`,
+  - `remote_tool` (`call_integration_tool` of a remote server's tool, or an
+    agent's own `{ns}__{tool}` of one): `title`,
     the server's title for it, else its name there, never the call's
     arguments; `subject`, the integration;
   - `search`: `count`, the sum of its sections' `total`, what each kind matched

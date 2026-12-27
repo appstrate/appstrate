@@ -31,7 +31,7 @@ To read a conversation, you need chat read access in its origin space and in eve
 
 Without an origin space, a new connection goes to your personal space. For other actions, the assistant asks you which space, by name, and waits for your answer.
 
-**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later message then stays in that space. The assistant keeps its integrations there, except one that reaches this same Appstrate instance (Preview). You can lift the limit from the same menu.
+**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later message then stays in that space. The assistant keeps its integrations there, except one that this Appstrate instance itself serves (Preview). You can lift the limit from the same menu.
 
 **What the assistant knows from the start.** It knows the date, the time and your time zone, the spaces where you can act and what your role allows in each. It also knows the integrations and agents of the origin space, your personal space and the spaces already used. **Context of every space**, on by default, adds those of every other space. The conversation still depends only on the spaces it uses.
 
@@ -68,6 +68,8 @@ On its page in the Studio, **Deactivate** stops its launches and schedules. The 
 
 The assistant never changes its own settings: it proposes a change on a card. The card shows its reason and every setting it touches, before and after. For an integration, it shows the account, the tools and the allowed calls. Nothing changes until you select **Apply**. If one of these settings changed in the meantime, the card says it is out of date and applies nothing.
 
+When a card gives it more on an integration (the integration itself, a tool, the right to write with one, an account), the assistant then goes on by itself with what you asked. It waits for your next message instead when the card also holds a schedule, or when you stop the message it was writing as you selected **Apply**. If it cannot go on, a notice in the conversation says that the change is applied and, when known, what prevented it: send a message to continue.
+
 **After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, and the assistant goes on from there.
 
 While you preview a role, your assistant's settings and the cards are hidden, and the assistant has none of your integrations.
@@ -76,11 +78,9 @@ While you preview a role, your assistant's settings and the cards are hidden, an
 
 **Why does my assistant not have an integration?** It uses only the ones on its list, even when you have connected others. Open **My assistant**: if the integration is not under **Integrations**, add it. If it is there, its row says what is wrong, for example no account connected, a connection that expired, several accounts and none chosen, or an integration that is not activated in your personal space.
 
-**How do I add one?** Ask for it in the chat. The assistant finds it, has you connect an account if you have none, then proposes it on a card. **Apply** adds it and, if needed, activates it in your personal space. You can also select **Edit the integrations** on **My assistant**. For the card, your role in your personal space must let you run agents. For the page, it must let you edit them.
+**How do I add one?** Ask for it in the chat. The assistant finds it, has you connect an account if you have none, then proposes it on a card. **Apply** adds it, activates it in your personal space if needed, and the assistant goes on with your request. You can also select **Edit the integrations** on **My assistant**. For the card, your role in your personal space must let you run agents. For the page, it must let you edit them.
 
 **Do its schedules have it too?** Yes. The list is the same in the chat, in a schedule and when you launch the assistant yourself.
-
-**And in a conversation limited to a space?** It keeps the whole list, except an integration that reaches this same Appstrate instance.
 
 **Can it use an account my team shares?** Not directly: an account is shared with a team's space, never with a personal one. Ask it to launch an agent of that team that uses the account.
 
@@ -196,7 +196,7 @@ The chat has its own limits, separate from those of [MCP clients](/using-appstra
 
 Open the panel's **Conversation** tab, then **Your access**. It lists what the assistant can do for you in the spaces the conversation can act in: use the Appstrate API, run agents, create packages, see runs, browse files, connect accounts, activate integrations, schedule runs. Each line is allowed or denied by your role.
 
-When your role lets you create packages, the assistant can create and edit agents, skills and integrations. It can also compose a one-off agent for a single task, and each use of it costs a run. When your role lets you write skills, it works on your draft of a skill if you have one, else on the published version.
+When your role lets you create packages, the assistant can create and edit agents, skills and integrations. It can also compose a one-off agent for a single task, and each use of it costs a run. That agent holds [at most your assistant's integrations](/features/child-runs#in-another-space-or-from-a-conversation) (Preview). When your role lets you write skills, it works on your draft of a skill if you have one, else on the published version.
 
 ### Model of inline runs
 

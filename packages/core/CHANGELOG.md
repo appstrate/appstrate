@@ -162,6 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING** — `ReachableSpaceGrant.credentialProxyOpen` (`@appstrate/core/module`): what a message is served does not depend on a space's direct-access switch (#2884).
 - **BREAKING** — `AuthResolution.serverMinted` (`@appstrate/core/module`): the credential proxy admits its allowlisted bearers alone, and an agent reaches an integration only with the tools it holds (#2884).
 - **BREAKING** — `ReachedSpaces.confined` (`@appstrate/core/module`): a route that serves no credential confined to spaces mounts `http.requireDashboardSession` (#2863).
 - **BREAKING** — the members of `PlatformServices` (`@appstrate/core/module`) that let a module host a conversation's turn: `inProcess`, `resolveChatModel`, `recordChatUsage`, `resolveChatAttachment`, `readChatAttachment`, `cleanupSessionFiles`, `checkUsageAllowed`. The platform answers a message itself: call `chatMessages` (#2863).

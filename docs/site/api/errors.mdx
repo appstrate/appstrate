@@ -568,7 +568,7 @@ A discovery can also warn [`authorization_server_pkce_unsupported`](#code-author
 
 ### Refusals a run's tools receive
 
-A run that launches or cancels child runs, with the `start_run` and `cancel_run` tools, is refused with these codes. No child run is created.
+A run that launches or cancels child runs, with the `start_run` and `cancel_run` tools, is refused with these codes. So is an inline run that [asks for more than the conversation or the run launching it](/features/child-runs#in-another-space-or-from-a-conversation) holds. No run is created.
 
 | Code                                                                         | Why the run was refused                                                                                     |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |

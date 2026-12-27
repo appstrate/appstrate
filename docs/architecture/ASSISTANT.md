@@ -163,7 +163,8 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   each right again, and compares the card with the one stored. The same card is written by the ordinary
   services in one transaction, behind a lock on the proposal's row, what it switches on included; any
   difference makes the whole card `out_of_date` and writes nothing, except an integration switched on
-  meanwhile. A missing right answers 403 and leaves the card open.
+  meanwhile. A missing right answers 403 and leaves the card open. An applied card can open the
+  conversation's next message ([CHAT.md](CHAT.md#a-message-the-platform-opens)).
 - A proposal names the message that made it and nothing else: whose it is, its conversation and its
   assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the
   conversation is on another path is refused (`chat_head_moved`), and it is open again on return
