@@ -152,16 +152,17 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   in their personal space (`services/addable-integrations.ts`). It pins the published version, says it
   will switch the integration on (`switches_on`), and never makes it `required`. One whose tools are
   known is proposed even with no account to serve it: the person connects one before or after. One no
-  tool of which is known is refused with the next step: an account to connect or to reconnect, tools
-  waiting for approval or not declared. A remote server never listed is listed for the proposal, through the
-  account it would use. `@appstrate/platform` itself is changed on the page alone.
+  tool of which is known is refused with the reason (`whyNoTool`): an account to connect or to
+  reconnect, tools waiting for approval or not declared. A remote server never listed is listed for
+  the proposal, through the account it would use. `@appstrate/platform` itself is changed on the page
+  alone.
 - **A choice of account is settled by the proposal.** It is refused, with the accounts to name one of
-  in `connection_id`, when several could serve the integration and none is chosen, when the one chosen
-  gives none of the tools named, or when the person set the integration to use none and has one. An
-  account that no longer signs in counts, as it does at launch: it is listed with
-  `needs_reconnection`, and reconnected by its id rather than replaced. One that nothing identifies (an
-  API key, as a rule) cannot be: another is connected, and the card names it. Where an admin pin or an
-  enforced default closes the space's set, naming another account is refused.
+  in `connection_id`, when several could serve the integration and none is chosen, or when the one
+  chosen gives none of the tools named. An account that no longer signs in counts, as it does at
+  launch: it is listed with `needs_reconnection`, and reconnected by its id rather than replaced. One
+  that nothing identifies (an API key, as a rule) cannot be: another is connected, and the card names
+  it. Where an admin pin or an enforced default closes the space's set, naming another account is
+  refused.
 - `planChanges` (`changes.ts`) turns the request into what the ordinary services would write **and**
   into the card, from the same stored facts. The model's own words appear once, as its `reason`.
 - A schedule's card also describes the run it makes: its model, which the organization must serve, its
@@ -172,10 +173,9 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   each right again, and compares the card with the one stored. The same card is written by the ordinary
   services in one transaction, behind a lock on the proposal's row, what it switches on included; any
   difference makes the whole card `out_of_date` and writes nothing, except an integration switched on
-  meanwhile. When something moved between the plan and its write, another card applied at the same
-  moment for one, it is planned and compared once more. A missing right answers 403 and leaves the
-  card open. An applied card can open the conversation's next message
-  ([CHAT.md](CHAT.md#a-message-the-platform-opens)).
+  meanwhile. So does what moves between the plan and its write, another card applied at the same
+  moment for one. A missing right answers 403 and leaves the card open. An applied card can open the
+  conversation's next message ([CHAT.md](CHAT.md#a-message-the-platform-opens)).
 - A proposal names the message that made it and nothing else: whose it is, its conversation and its
   assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the
   conversation is on another path is refused (`chat_head_moved`), and it is open again on return
@@ -265,8 +265,7 @@ reference. A writer skips the steps it does not need and takes none out of order
 - **A key share of the organization's row waits for its deletion alone**, which goes on to the
   packages: this is why a claim takes 3 before 2.
 - **A claim holds the assistant's package before it writes**: a deletion that came first leaves no row to
-  hold, so a message never runs on an assistant that is gone. Settings changed since they were read
-  refuse it too (`409 chat_turn_scope_changed`).
+  hold, so a message never runs on an assistant that is gone.
 - **What changed between 4 and 5 is read again** once 5 is held. A message found then came first: the
   deletion of a conversation starts again, an erasure answers `409 space_has_active_runs`. A claim
   that finds another last message starts again too, since it does not hold that one.

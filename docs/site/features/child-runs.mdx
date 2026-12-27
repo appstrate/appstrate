@@ -102,14 +102,9 @@ The same limits on integrations, with the same refusals, hold for an inline chil
 - only the integrations of the run or conversation that launches it, with no other tool, no wider `api_call` limit and no other connection;
 - what the manifest leaves out (tools, `api_call` limit, connections) is taken from the run or conversation that launches it.
 
-Two launches are refused even when the manifest leaves these out:
-
-- the launcher holds every tool of an integration except some, blocked in its space, and the target space does not block them: `run_tree_tool_not_held`. List the tools the run needs in the manifest.
-- the launcher uses an integration without an account, and the person has one in the target space: `run_tree_connection_not_held`. Launch the run in a space that has none.
-
 Its skills, the versions of its packages and `@appstrate/sandbox` are free: they come from the space where it runs. A manifest that names no integration gets none.
 
-If the connection cannot be used in that space, the launch is refused with `run_tree_connection_not_held`. No other connection replaces it.
+If the connection cannot be used in that space, the launch is refused with `missing_integration_connection`. No other connection replaces it.
 
 When a launch is refused, remove what the refusal names, or add the integration to the agent that launches (in the chat, [to your assistant](/using-appstrate/chat#your-assistants-integrations)). You can also launch a saved agent, which runs with its own configuration.
 

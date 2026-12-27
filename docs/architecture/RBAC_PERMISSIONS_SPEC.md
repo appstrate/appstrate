@@ -2231,8 +2231,7 @@ are closed.
 - Neither the credential proxy nor the LLM proxy accepts it (`lib/bearer-only.ts`). A loop reaches an
   integration only with the tools its agent holds of it, whose calls enter the credential proxy core
   inside the process, as its model calls enter the LLM proxy
-  (`apps/api/src/services/llm-proxy/call.ts`). Over MCP it is offered no `call_integration_tool`
-  ([Through MCP](INTEGRATIONS_RUNTIME.md#through-mcp)).
+  (`apps/api/src/services/llm-proxy/call.ts`).
 
 ---
 

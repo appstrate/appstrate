@@ -363,15 +363,15 @@ holds what it declares.
   withhold it (`run_tree_tool_not_held`: the manifest lists the tools the run needs), and the
   account of an integration it uses without one, in a space where the person has one
   (`run_tree_connection_not_held`).
-- **The launcher's facts are those recorded for it**: its connections and integrations on its row,
-  its tools and limits in the memory of the process that hosts its loop (`holdRunTreeScope`, a chat
-  message's too). Without them, a run that names an integration is refused
+- **The launcher's facts are in the memory of the process that hosts its loop** (`holdRunTreeScope`,
+  a chat message's too): its integrations with their versions, connections, tools and limits. Without them, a run that names an integration is refused
   (`run_tree_parent_not_hosted`).
-- **A connection is never replaced by another**: one that cannot be used in the target space, or a
-  space that enforces another, refuses the launch (`run_tree_connection_not_held`).
+- **A connection is never replaced by another**: a manifest that names another refuses the launch
+  (`run_tree_connection_not_held`), and so does one that cannot be used in the target space, or a
+  space that enforces another, as for any launch (`missing_integration_connection`).
 - **A tool the launcher's space blocks stays out of reach** in a space that does not block it.
-- **An inline run executed outside the platform** (`POST /api/runs/remote`) names no integration when
-  a loop asks for it: nothing there would hold it to the launcher's tools.
+- **An inline run a loop asks for is executed by the platform**: `POST /api/runs/remote` refuses it,
+  since nothing there would hold it to the launcher's tools.
 
 ## A run that acts in Appstrate
 

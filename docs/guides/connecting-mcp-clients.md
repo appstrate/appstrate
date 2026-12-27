@@ -904,12 +904,8 @@ upstream set; omit it to start a session.
 A run and the dashboard's chat, recognised by the bearer the platform mints
 for them and never by anything a client sends, are not offered
 `call_integration_tool`: an agent uses the integrations of its own list, each
-as tools of its own. For them the `integration_tool` kind of `search` and
-`describe` lists the integrations their person could put on that list, one item
-per integration: its known tools, `on_list`, `active` and `account` (in the
-person's personal space), and `next_step`, how it is added. It is read from what
-the platform stores, so no server is contacted, and the `integration` filter is
-not declared.
+as tools of its own. What `search` tells it instead:
+`docs/architecture/INTEGRATIONS_RUNTIME.md`, "Through MCP".
 
 #### Difference with a run's `api_call`
 

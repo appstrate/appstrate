@@ -583,7 +583,7 @@ A run that launches or cancels child runs, with the `start_run` and `cancel_run`
 | <a id="code-run-tree-version-mismatch" />`run_tree_version_mismatch`         | The child resolves a skill or an integration at another version than its parent                             |
 | <a id="code-run-tree-tool-not-held" />`run_tree_tool_not_held`               | The run selects a tool that the run or conversation launching it does not hold                              |
 | <a id="code-run-tree-api-access-not-held" />`run_tree_api_access_not_held`   | The run's `api_call` allows more methods or URLs than that of the run or conversation launching it          |
-| <a id="code-run-tree-connection-not-held" />`run_tree_connection_not_held`   | The run cannot use the connection of the run or conversation launching it, or names another one             |
+| <a id="code-run-tree-connection-not-held" />`run_tree_connection_not_held`   | The run names another connection than the run or conversation launching it uses                             |
 | <a id="code-run-tree-no-sandbox-to-share" />`run_tree_no_sandbox_to_share`   | The child needs a sandbox and the parent has none running. Launch it with `workspace: "separate"`           |
 | <a id="code-run-tree-sandbox-mismatch" />`run_tree_sandbox_mismatch`         | The child cannot share the parent's sandbox with these integrations. Launch it with `workspace: "separate"` |
 | <a id="code-run-tree-not-descendant" />`run_tree_not_descendant`             | `cancel_run`: the run is not a descendant of the calling run                                                |
