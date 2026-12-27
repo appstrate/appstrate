@@ -26,11 +26,3 @@ export function pickedValues(filter: FilterSpec, value: string): string[] | null
   if (!filter.values.includes(value)) return [value];
   return filter.defaultValue === undefined ? [] : null;
 }
-
-/**
- * Whether a toolbar's filter row is showing. The reader's own toggle (`choice`) wins; until then it
- * is open while a filter holds a value, the screen's own default included.
- */
-export function filterRowOpen(choice: boolean | null, filters: readonly FilterSpec[]): boolean {
-  return choice ?? filters.some((filter) => filter.values.length > 0);
-}

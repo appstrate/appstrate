@@ -175,16 +175,12 @@ export function CallJournal({
   );
 }
 
-/** `narrowed`: the address holds a filter, so the filter row is open. */
-export function CallJournalSkeleton({ narrowed }: { narrowed: boolean }) {
+export function CallJournalSkeleton() {
   const { t } = useTranslation("settings");
   const { columns } = useColumnVisibility("integration-calls", useCallColumns());
   return (
     <div>
-      <div className="mb-3 flex flex-col gap-2">
-        <Skeleton className="h-8 w-52 max-w-full" />
-        {narrowed && <Skeleton data-testid="filter-row-skeleton" className="h-8 w-96 max-w-full" />}
-      </div>
+      <Skeleton className="mb-3 h-8 w-52 max-w-full" />
       <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
         <DailyCallsChartSkeleton compact />
       </DetailSectionCard>

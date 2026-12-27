@@ -312,6 +312,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A notification of tools to review names them, is refreshed by a new listing, and is marked read for everyone once none waits any more, whoever decided (#2814). Someone who decides in two organizations is asked by each for the same system integration.
 - A model connection whose quota is exhausted says so in the settings, with the date it is tried again, and a run or a chat answer that fails for that reason names it instead of a rate limit (#1899). Suspending then resuming the connection tries it again at once.
 - Asked again about an image attached a few messages earlier, the chat's assistant keeps the answers it gave about it and opens the image again when it needs to. It used to say that it had never seen the image, and took back correct answers. The same holds when the conversation moves to a model without vision, which keeps what the previous model read and says that it cannot view the image for the rest. An image left out because its message carried too many is now read too, instead of being declared unreadable.
+- The filters of every list stay behind their **Filters** button until one presses it. They opened by themselves on the runs page, in an agent's runs and on an address already filtered, and took one to four lines above the list. The button counts what narrows the list, and **Reset** is now beside it.
 
 ## [1.0.0-beta.77] - 2026-12-21
 
