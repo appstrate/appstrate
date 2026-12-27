@@ -36,7 +36,7 @@ import {
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import type { AgentRun } from "../../../../src/services/chat-messages/owed-runs.ts";
-import { shownAnswerOf } from "../../../../../../packages/module-chat/src/ui/run-events.ts";
+import { shownRunOf } from "../../../../../../packages/module-chat/src/ui/run-events.ts";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
@@ -4285,7 +4285,7 @@ describe("the run tools of a turn", () => {
         expect(turn.results[0]).toMatchObject({ result: { message: "Answer of run_new_1" } });
         expect(response!.content).toHaveLength(2);
         expect(response!.content[1]!.text).toStartWith(`${NOTE}\n[turn budget]`);
-        expect(shownAnswerOf(response)).toBe("Answer of run_new_1");
+        expect(shownRunOf(response).answer).toBe("Answer of run_new_1");
       },
       30_000,
     );
