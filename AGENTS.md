@@ -228,7 +228,7 @@ The agent manifest splits dependency from configuration: the version is on `depe
 A declared integration binds any number of connections:
 
 - **Not required** (the default): with nothing to bind, a pin set to `[]`, or the integration switched off in the space, the run starts without it and the launch answers an `integration_unbound` or `integration_not_active` warning.
-- **`required: true`**: that absence is a 409, and the integration counts even when it selects no tool or scope.
+- **`required: true`**: that absence is a 409, and the integration counts even when it selects no tool or scope. One that has its connection and still cannot start (a credential that cannot be delivered, a refused server address, a server that does not answer) fails the run.
 
 **Full detail** (runtime spawn, MITM, niveau-2 scope phases, remote HTTP): `docs/architecture/INTEGRATIONS_RUNTIME.md`. AFPS wire spec (canonical): <https://github.com/afps-spec/afps-spec/blob/main/spec.md>.
 

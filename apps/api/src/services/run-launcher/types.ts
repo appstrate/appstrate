@@ -101,7 +101,8 @@ export interface AppstrateRunPlan {
    * agent declares no integrations or none are connected.
    */
   integrations?: ReadonlyArray<import("@appstrate/core/sidecar-types").IntegrationSpawnSpec>;
-  /** Declared integrations (or connections) the run starts without — named in the prompt. */
+  /** Declared integrations (or connections) the launch left out: named in the prompt, or, for a
+   * `required` one, ending the run. */
   droppedIntegrations?: ReadonlyArray<DroppedIntegration>;
   /** The integrations served without a credential: a server asking for one is refused as such. */
   servedWithoutConnection?: ReadonlyArray<ServedWithoutConnection>;

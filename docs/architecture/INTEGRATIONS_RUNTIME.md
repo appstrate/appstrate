@@ -112,9 +112,9 @@ Key invariants:
 
 ### An integration that cannot reach a run
 
-**Two gates, not one — the platform DROPS and marks, the sidecar ABORTS**: an integration can fail to reach a run at two different moments, and they are resolved in opposite directions on purpose.
+**Two moments, one rule**: an integration can fail to reach a run when the launch resolves it, or when its server starts. Either way the run goes on without it and says so, unless the agent marks it `required`: the run then ends, with the same error.
 
-**Platform side (run kickoff, `integration-spawn-resolver.ts`)**: `resolveIntegrationSpawns` returns `{ specs, dropped }`, and a declared integration that cannot be resolved is DROPPED — the run still starts, with the subset that resolved.
+**Platform side (run kickoff, `integration-spawn-resolver.ts`)**: `resolveIntegrationSpawns` returns `{ specs, dropped }`, and a declared integration that cannot be resolved is DROPPED — the run still starts, with the subset that resolved, unless the agent marks the dropped one `required`.
 
 "Run with what you have" is a supported product mode (an integration the agent does not mark `required` binds 0..N connections, and the readiness verdict tells bound, unbound and blocked apart), so this must not throw, and it is never silent.
 
@@ -128,11 +128,15 @@ The `reason` vocabulary is exactly one value per drop site in `resolveOne` — `
 
 The run's connection snapshot (`runs.resolved_connections`) tells three cases apart. No key: the cascade judged the integration inert (no selected tool or agent scope and no auth requiring a credential, and not `required`), so it is not bound and is skipped with no marker. `"<id>": []`: the cascade bound it to no connection — a non-required integration with nothing to bind, switched off in the space, or a layer explicitly set to `[]` — and it is dropped before any server or credential is resolved, as `not_active` when switched off and `unbound` otherwise. No key for an integration that does expose tools: the snapshot and the spawn disagree, a `resolve_error`.
 
-The agent is told as well: every drop reaches its system prompt as an unavailable integration with its reason (`unavailableIntegrations`, `@appstrate/afps-runtime` `bundle/platform-prompt.ts`), so it does not claim results from it.
+**A dropped integration the agent marks `required` ends the run**, whatever the reason. It has no spawn spec, so no tool source that could fail: `runAgentInProcess` (`run-launcher/in-process.ts`) reads `plan.droppedIntegrations` and fails the run with the error of a required integration that did not start (`requiredFailure`: `Required integration '<id>' failed to start: <why>`), before a sandbox starts or the model is asked. Every run the platform hosts goes through there: launched by hand, by a schedule or by another run.
+
+The refusals of the launch come first and create no run (the `409` of a missing connection or of an integration switched off, below). A selection made only of `api_call`/`api_upload` tools the space blocks is not a drop: the run goes on without them, degraded, `required` or not.
+
+The agent of a run that goes on is told as well: every drop reaches its system prompt as an unavailable integration with its reason (`unavailableIntegrations`, `@appstrate/afps-runtime` `bundle/platform-prompt.ts`), so it does not claim results from it.
 
 One case is NOT a drop: an unsatisfiable `source.server.version` pin raises `DEPENDENCY_UNRESOLVED` and fails the whole run with a structured 422 — a pinned run must never silently spawn without the integration.
 
-**Sidecar side: a required integration that doesn't start stops the run**: `bootIntegrations` (`sandbox/sidecar/integrations-boot.ts`) boots the run's local connections in two phases — it PREPARES them concurrently (credentials fetch, then the runner's spawn + connect; at most `INTEGRATION_BOOT_CONCURRENCY` at once), then REGISTERS them on the `McpHost` one at a time in spec order, because the host allocates namespaces and sibling tool names by arrival and a run's tool names must not depend on which connection answered first — so the boot costs its slowest wave, not the sum of every connection.
+**Sidecar side**: `bootIntegrations` (`sandbox/sidecar/integrations-boot.ts`) boots the run's local connections in two phases — it PREPARES them concurrently (credentials fetch, then the runner's spawn + connect; at most `INTEGRATION_BOOT_CONCURRENCY` at once), then REGISTERS them on the `McpHost` one at a time in spec order, because the host allocates namespaces and sibling tool names by arrival and a run's tool names must not depend on which connection answered first — so the boot costs its slowest wave, not the sum of every connection.
 
 The sidecar serves where each integration stands at `GET /integrations?wait_ms=` (`@appstrate/core/sidecar-types`; control token, see `docs/architecture/SIDECAR.md` → "Authentication"). The platform's local tool source (`apps/api/src/services/run-loop/tool-sources/local-source.ts`) announces the integration's tools before the sandbox starts and reads the sidecar's report afterwards (asking again no sooner than 250 ms), keeping the real definitions only under the spec's namespace and within the exposure the platform applies.
 

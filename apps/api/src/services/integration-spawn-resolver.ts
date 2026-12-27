@@ -17,8 +17,9 @@
  *      (one entry per env var, its `value` template rendered on the credential).
  *
  * Integrations that are declared but not active / not connected are
- * skipped rather than aborting the run — the agent still spins up without
- * the missing integration's tools. That degradation is never silent: every
+ * skipped here: the agent still spins up without the missing integration's
+ * tools, unless it marks the integration `required`, which ends the run
+ * (`run-launcher/in-process.ts`). That degradation is never silent: every
  * skip is returned to the caller as a {@link DroppedIntegration} so the run
  * pipeline can persist a `warning` step the operator (and the API) can
  * read back.
