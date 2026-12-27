@@ -154,7 +154,13 @@ describe("isUsableToolStatus", () => {
   it("is true without a verdict or when available, false for the other statuses", () => {
     expect(isUsableToolStatus(undefined)).toBe(true);
     expect(isUsableToolStatus("available")).toBe(true);
-    for (const status of ["missing", "pending", "blocked"] as const) {
+    for (const status of [
+      "missing",
+      "pending",
+      "blocked",
+      "personal_space_only",
+      "assistant_only",
+    ] as const) {
       expect(isUsableToolStatus(status)).toBe(false);
     }
   });

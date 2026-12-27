@@ -9,15 +9,26 @@ import { unavailableReason } from "./tool-unavailable-reason";
 
 /**
  * The statuses a reader filters by; a changed definition waits like any pending tool. `draft`: a
- * tool only the draft declares, read by its writer on the sheet, never in a space's catalog.
+ * tool only the draft declares, read by its writer on the sheet, never in a space's catalog. The
+ * two `*_only`: a tool of the platform the agent whose tools are picked would go without.
  */
-const TOOL_STATUSES = ["pending", "available", "blocked", "missing", "draft"] as const;
+const TOOL_STATUSES = [
+  "pending",
+  "available",
+  "personal_space_only",
+  "assistant_only",
+  "blocked",
+  "missing",
+  "draft",
+] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 
 /** Each status as the filter names it, spelled out so the locale audit can see every key. */
 const TOOL_STATUS_FILTER_LABEL: Record<ToolStatus, string> = {
   pending: "agents:packageTools.filter.pending",
   available: "agents:packageTools.filter.available",
+  personal_space_only: "agents:packageTools.state.personalSpaceOnly",
+  assistant_only: "agents:packageTools.state.assistantOnly",
   blocked: "agents:packageTools.filter.blocked",
   missing: "agents:packageTools.filter.missing",
   draft: "agents:packageTools.filter.draft",
@@ -55,6 +66,8 @@ export function toolStatusBadge(
 export const TOOL_STATUS_TONE = {
   pending: "warning",
   available: "success",
+  personal_space_only: "pending",
+  assistant_only: "pending",
   blocked: "failed",
   missing: "pending",
   draft: "outline",
@@ -76,6 +89,10 @@ export function toolStatusLabel(
           ? "agents:packageTools.reason.blockedByOrganization"
           : "agents:packageTools.state.blocked",
       );
+    case "personal_space_only":
+      return t("agents:packageTools.state.personalSpaceOnly");
+    case "assistant_only":
+      return t("agents:packageTools.state.assistantOnly");
     case "missing":
       return t("agents:packageTools.state.missing");
     case "draft":

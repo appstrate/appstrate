@@ -62,6 +62,7 @@ const section = (entries: ResourceEntry[]) => (
     emptyLabel="—"
     selectedEntries={entries}
     onChange={() => {}}
+    agentId="@acme/helper"
     homeSpaceId={null}
   />
 );

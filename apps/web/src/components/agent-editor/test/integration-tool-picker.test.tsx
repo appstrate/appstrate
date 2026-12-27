@@ -9,10 +9,10 @@
 
 import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { APPSTRATE_TOOL_NAMES } from "@appstrate/core/integration";
 import { $api } from "../../../api/client.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { libraryItem } from "../../../test/library-item.ts";
 import { render } from "../../../test/render.tsx";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { IntegrationToolPicker } from "../integration-tool-picker.tsx";
@@ -23,6 +23,7 @@ await i18n.changeLanguage("fr");
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const ID = "@acme/gmail";
+const AGENT = "@acme/helper";
 
 const detailKey = (spaceId?: string, packageId = ID) =>
   $api.queryOptions("get", "/api/integrations/{packageId}", {
@@ -66,6 +67,7 @@ function renderPicker(
     <IntegrationToolPicker
       packageId={ID}
       spaceId={options.spaceId}
+      agentId={AGENT}
       homeSpaceId={null}
       entry={{ id: ID, version: "*", ...entry }}
       onChange={() => {}}
@@ -89,6 +91,7 @@ describe("IntegrationToolPicker — required switch", () => {
     const html = render(
       <IntegrationToolPicker
         packageId={id}
+        agentId={AGENT}
         homeSpaceId={null}
         entry={{ id, version: "^1.0.0", tools: [] }}
         onChange={() => {}}
@@ -359,32 +362,29 @@ describe("IntegrationToolPicker — API access", () => {
   });
 });
 
-// The tools that act in Appstrate with the person's rights: apart from the platform's others, never
-// taken by « Tout sélectionner », and given only to an agent of the reader's own personal space.
-describe("IntegrationToolPicker — the tools acting in Appstrate", () => {
+// Every tool of the platform is a row of the one table: its status says which ones the agent would
+// go without, and « Tout sélectionner » leaves those out (`selectableNativeToolNames`).
+describe("IntegrationToolPicker — the tools of the platform", () => {
   const PLATFORM = "@appstrate/platform";
   const MINE = { ...testSpace("spc_me", ["integrations:read"]), personal: true };
   const TEAM = testSpace("spc_a", ["integrations:read"]);
   const available = { status: "available", origin: "declared", modified: false };
-  const CATALOG = [
-    { ...available, name: "log", description: "Send a progress message" },
-    { ...available, name: "start_run" },
-    { ...available, name: "search", description: "The English text the model reads" },
-    { ...available, name: "invoke_operation" },
-  ];
+  const CATALOG = ["log", "ask_user", "propose_settings", "search", "invoke_operation"].map(
+    (name) => ({ ...available, name }),
+  );
 
   const seeded = (toolCatalog: unknown[] = CATALOG, packageId = PLATFORM) =>
     seedDetail(memberSpaceClient([TEAM, MINE]), { tool_catalog: toolCatalog }, "spc_a", packageId);
-
-  const platform = (tools?: string[]): ResourceEntry => ({
+  const platform = (tools: string[] = []): ResourceEntry => ({
     id: PLATFORM,
     version: "^1.0.0",
     tools,
   });
-  const renderAt = (homeSpaceId: string | null, queryClient = seeded(), entry = platform([])) =>
+  const renderAt = (homeSpaceId: string | null, queryClient = seeded(), entry = platform()) =>
     renderInSpace(
       <IntegrationToolPicker
         packageId={entry.id}
+        agentId={AGENT}
         homeSpaceId={homeSpaceId}
         entry={entry}
         onChange={() => {}}
@@ -392,63 +392,73 @@ describe("IntegrationToolPicker — the tools acting in Appstrate", () => {
       { queryClient, spanning: false },
     );
 
-  const GROUP = 'data-testid="appstrate-tools"';
-  const NO_EFFECT = 'data-testid="appstrate-tools-no-effect"';
-  const boxTag = (html: string, name: string) =>
-    new RegExp(`<button[^>]*data-testid="appstrate-tool-${name}"[^>]*>`).exec(html)?.[0] ?? "";
+  const status = (html: string, name: string) =>
+    new RegExp(`data-testid="tool-status-${name}"[^>]*>([^<]*)<`).exec(html)?.[1];
+  const locked = (html: string, name: string) =>
+    new RegExp(`<button[^>]*aria-label="Sélectionner ${name}"[^>]*>`)
+      .exec(html)![0]
+      .includes(' disabled=""');
+  const acting = (html: string) => html.split(">Agit avec vos droits<").length - 1;
 
-  it("stand in a group of their own, in plain words, with who gets them", () => {
-    const [table, group] = renderAt("spc_me").split(GROUP);
-    expect(table).toContain("Sélectionner log");
-    expect(table).toContain("Sélectionner start_run");
-    expect(table).not.toContain("Sélectionner search");
-    // A question of the agent is a tool of the table, which « Tout sélectionner » takes.
-    const asking = [...CATALOG, { ...CATALOG[0]!, name: "ask_user" }];
-    expect(renderAt("spc_me", seeded(asking)).split(GROUP)[0]).toContain("Sélectionner ask_user");
-    expect(group).toContain(i18n.t("settings:agentEditor.integrations.appstrateTools.title"));
-    expect(group).toContain("avec vos droits");
-    expect(group).toContain("« Mon espace »");
-    expect(group).toContain(
-      i18n
-        .t("settings:agentEditor.integrations.appstrateTools.tool.search.description")
-        .slice(0, 20),
-    );
-    expect(group).not.toContain("The English text the model reads");
-    // Only what the catalog serves.
-    expect(boxTag(group!, "invoke_operation")).not.toBe("");
-    expect(boxTag(group!, "get_me")).toBe("");
+  it("are all offered to an agent of the reader's own space, those acting with their rights marked", () => {
+    const html = renderAt("spc_me");
+    for (const name of ["log", "ask_user", "search", "invoke_operation"]) {
+      expect(status(html, name)).toBe("Disponible");
+      expect(locked(html, name)).toBe(false);
+    }
+    expect(acting(html)).toBe(2);
+    expect(html).toContain("que si vous le lancez vous-même");
   });
 
-  it("each have a title and a description", () => {
-    const keys = APPSTRATE_TOOL_NAMES.flatMap((name) =>
-      ["title", "description"].map(
-        (part) => `settings:agentEditor.integrations.appstrateTools.tool.${name}.${part}`,
-      ),
-    );
-    expect(keys.filter((key) => !i18n.exists(key))).toEqual([]);
-  });
-
-  it("say they have no effect outside the reader's personal space, and stay selectable", () => {
-    expect(renderAt("spc_me")).not.toContain(NO_EFFECT);
+  it("say which ones an agent that lives elsewhere would go without, and cannot be given", () => {
     for (const home of ["spc_a", null]) {
       const html = renderAt(home);
-      expect(html).toContain(NO_EFFECT);
-      expect(boxTag(html, "search")).not.toContain(' disabled=""');
+      for (const name of ["search", "invoke_operation"]) {
+        expect(status(html, name)).toBe("Réservé à Mon espace");
+        expect(locked(html, name)).toBe(true);
+      }
+      expect(locked(html, "log")).toBe(false);
+      expect(acting(html)).toBe(0);
+      expect(html).not.toContain("que si vous le lancez vous-même");
     }
   });
 
-  it("are not offered by a catalog without them, nor by another integration's tool of that name", () => {
-    expect(renderAt("spc_me", seeded(CATALOG.slice(0, 2)))).not.toContain(GROUP);
-    const other = renderAt("spc_me", seeded(CATALOG, ID), { id: ID, version: "*", tools: [] });
-    expect(other).not.toContain(GROUP);
-    expect(other).toContain("Sélectionner search");
+  it("offer the one that proposes settings to the reader's assistant alone", () => {
+    expect(status(renderAt("spc_me"), "propose_settings")).toBe("Réservé à Mon assistant");
+    expect(locked(renderAt("spc_me"), "propose_settings")).toBe(true);
+    const qc = seeded();
+    qc.setQueryData(["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }], {
+      packages: { agent: [libraryItem({ id: AGENT, type: "agent", is_assistant: true })] },
+    });
+    expect(status(renderAt("spc_me", qc), "propose_settings")).toBe("Disponible");
   });
 
-  it("cannot be added where they are blocked, and a kept one can be removed", () => {
+  it("let a kept one be taken back, and say the run goes without it", () => {
+    const html = renderAt("spc_a", seeded(), platform(["search"]));
+    expect(locked(html, "search")).toBe(false);
+    expect(html).toContain('data-testid="tool-warning-search"');
+  });
+
+  it("keep the reason of a block, whoever the agent is", () => {
     const blocked = CATALOG.map((tool) => ({ ...tool, status: "blocked", block_level: "space" }));
-    expect(boxTag(renderAt("spc_me", seeded(blocked)), "search")).toContain(' disabled=""');
-    const kept = renderAt("spc_me", seeded(blocked), platform(["search"]));
-    expect(boxTag(kept, "search")).not.toContain(' disabled=""');
-    expect(kept).toContain('data-testid="tool-reason-search"');
+    for (const home of ["spc_me", "spc_a"]) {
+      const html = renderAt(home, seeded(blocked));
+      expect(status(html, "search")).toBe("Bloqué");
+      expect(status(html, "propose_settings")).toBe("Bloqué");
+      expect(acting(html)).toBe(0);
+    }
+  });
+
+  it("wait for the reader's spaces before a status is said", () => {
+    const qc = seeded();
+    qc.removeQueries({ queryKey: ["get", "/api/spaces"] });
+    expect(status(renderAt("spc_me", qc), "log")).toBeUndefined();
+  });
+
+  it("are the platform's alone: another integration's tool of that name is any tool", () => {
+    const html = renderAt("spc_a", seeded(CATALOG, ID), { id: ID, version: "*", tools: [] });
+    expect(status(html, "search")).toBe("Disponible");
+    expect(status(html, "propose_settings")).toBe("Disponible");
+    expect(acting(html)).toBe(0);
   });
 });

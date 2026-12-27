@@ -4,7 +4,8 @@
 
 import { apiUploadToolNameFor } from "@appstrate/core/integration";
 import type { ResourceEntry } from "@appstrate/shared-types";
-import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
+import { isUsableToolStatus } from "../../lib/integration-tool-policy";
+import type { ToolStatus } from "../../lib/tool-status";
 
 /** The tools an agent is allowed of an integration, on one line. */
 export function toolsSummary(tools: ResourceEntry["tools"], t: (key: string) => string): string {
@@ -19,7 +20,7 @@ export function toolsSummary(tools: ResourceEntry["tools"], t: (key: string) => 
  * (to take it back); this bulk action never re-adds it.
  */
 export function selectableNativeToolNames(
-  catalog: readonly { name: string; status?: ToolCatalogEntry["status"] }[],
+  catalog: readonly { name: string; status?: ToolStatus }[],
   selected: ReadonlySet<string>,
 ): string[] {
   return catalog

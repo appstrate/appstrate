@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import type { ToolCatalogEntry } from "../../lib/integration-tool-policy";
@@ -20,7 +19,7 @@ export function ToolChoice({
   testId,
 }: {
   tool: Pick<ToolCatalogEntry, "name" | "status" | "block_level">;
-  label: ReactNode;
+  label: string;
   description: string;
   checked: boolean;
   onToggle: () => void;

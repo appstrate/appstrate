@@ -84,6 +84,7 @@ export function ResourceSection({
   emptyLabel,
   selectedEntries,
   onChange,
+  agentId,
   homeSpaceId,
 }: {
   type: PackageType;
@@ -91,6 +92,7 @@ export function ResourceSection({
   emptyLabel: string;
   selectedEntries: ResourceEntry[];
   onChange: (update: (prev: ResourceEntry[]) => ResourceEntry[]) => void;
+  agentId: string;
   /**
    * The agent's home space: its approvals and blocks are the ones a save judges against, read
    * where the integration is placed there; elsewhere the row's own space reads it.
@@ -412,6 +414,7 @@ export function ResourceSection({
           name={byId.get(toolsEntry.id)?.name || toolsEntry.id}
           entry={toolsEntry}
           spaceId={toolsSpaceId}
+          agentId={agentId}
           homeSpaceId={homeSpaceId}
           onClose={() => setToolsId(null)}
           onApply={(next) => {
@@ -457,6 +460,7 @@ function SkillsAtStartTotal({
 function ToolsModal({
   name,
   spaceId,
+  agentId,
   homeSpaceId,
   entry,
   onClose,
@@ -464,6 +468,7 @@ function ToolsModal({
 }: {
   name: string;
   spaceId?: string;
+  agentId: string;
   homeSpaceId: string | null;
   entry: ResourceEntry;
   onClose: () => void;
@@ -489,6 +494,7 @@ function ToolsModal({
       <div className="relative max-h-[60dvh] overflow-y-auto">
         <IntegrationToolPicker
           spaceId={spaceId}
+          agentId={agentId}
           homeSpaceId={homeSpaceId}
           packageId={entry.id}
           entry={draft}

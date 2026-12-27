@@ -46,13 +46,13 @@ import {
 } from "@appstrate/ui/components/collapsible";
 import { Button } from "@appstrate/ui/components/button";
 import { ApiAccessField } from "./api-access-field";
-import { appstrateTools } from "./appstrate-tools";
-import { AppstrateToolsField } from "./appstrate-tools-field";
+import { platformToolForAgent } from "./appstrate-tools";
 import { ToolChoice } from "./tool-choice";
 import { PackageToolCatalog } from "../package-detail/package-tool-catalog";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
+import { useIsAssistant } from "../../hooks/use-library";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
 import type { ResourceEntry } from "./types";
 import { isPlatformEntry } from "./utils";
 import { TextSkeleton } from "../loading-skeletons";
@@ -61,6 +61,7 @@ interface IntegrationToolPickerProps {
   packageId: string;
   /** The space the integration's detail is read in; the working one without it. */
   spaceId?: string;
+  agentId: string;
   /** The agent's home space. */
   homeSpaceId: string | null;
   entry: ResourceEntry;
@@ -112,18 +113,26 @@ function RequiredIntegrationToggle({ packageId, entry, onChange }: IntegrationTo
 function IntegrationToolPanel({
   packageId,
   spaceId,
+  agentId,
   homeSpaceId,
   entry,
   onChange,
 }: IntegrationToolPickerProps) {
   const { t } = useTranslation("settings");
+  const isPlatform = isPlatformEntry(entry);
+  const ownSpace = useOwnPersonalSpaceId();
+  const agent = {
+    inOwnSpace: homeSpaceId !== null && homeSpaceId === ownSpace.spaceId,
+    isAssistant: useIsAssistant(isPlatform ? agentId : undefined),
+  };
   // The statuses are the space's the detail is read in: named when it is not the reader's own.
   const spaceLabelOf = useSpaceLabelOf();
   const workingSpaceId = useCurrentSpaceId();
   const spaceName = spaceId && spaceId !== workingSpaceId ? spaceLabelOf(spaceId) : undefined;
   const { data: detail, isLoading } = useIntegrationDetail(packageId, spaceId);
 
-  if (isLoading) {
+  // Whose space it is decides which tools of the platform the agent can be given.
+  if (isLoading || (isPlatform && ownSpace.spaceId === null && !ownSpace.failed)) {
     return <TextSkeleton lines={2} className="mt-2" />;
   }
   if (!detail) {
@@ -151,21 +160,13 @@ function IntegrationToolPanel({
   );
   const apiCallEntries = fullCatalog.filter((tool) => syntheticApiCallNames.has(tool.name));
   const apiCallToolNames = apiCallEntries.map((t) => t.name);
-  // The platform's tools that act in Appstrate have their own rows too, out of the bulk selection.
-  const appstrateToolNames = new Set<string>(
-    isPlatformEntry(entry) ? appstrateTools(fullCatalog).map((tool) => tool.name) : [],
-  );
-  const separateToolNames = new Set([
-    ...apiCallToolNames,
-    ...visibleSyntheticApiUploadNames,
-    ...appstrateToolNames,
-  ]);
-  const nativeCatalog = fullCatalog.filter(
-    (tool) =>
-      !syntheticApiCallNames.has(tool.name) &&
-      !derivedSyntheticApiUploadNames.has(tool.name) &&
-      !appstrateToolNames.has(tool.name),
-  );
+  const separateToolNames = new Set([...apiCallToolNames, ...visibleSyntheticApiUploadNames]);
+  const nativeCatalog = fullCatalog
+    .filter(
+      (tool) =>
+        !syntheticApiCallNames.has(tool.name) && !derivedSyntheticApiUploadNames.has(tool.name),
+    )
+    .map((tool) => ({ ...tool, ...(isPlatform && platformToolForAgent(tool, agent)) }));
   const declaredToolNames = nativeCatalog.map((t) => t.name);
   const hasToolCatalog = declaredToolNames.length > 0;
 
@@ -206,11 +207,11 @@ function IntegrationToolPanel({
   const arrayTools = Array.isArray(effectiveTools) ? [...new Set(effectiveTools)] : [];
   const selectedTools = new Set(arrayTools);
   const selectedScopes = new Set(entry.scopes ?? []);
-  // "Select all" adds what a checkbox could add: a tool the space cannot call stays out.
+  // "Select all" adds what a checkbox could add: a tool the agent could not call stays out.
   const selectableToolNames = selectableNativeToolNames(nativeCatalog, selectedTools);
   const allSelected =
     selectableToolNames.length > 0 && selectableToolNames.every((name) => selectedTools.has(name));
-  // "Select none" clears the NATIVE slice only (the tools with rows of their own are preserved).
+  // "Select none" clears the NATIVE slice only (api_call rows are preserved).
   const noneSelected = declaredToolNames.every((name) => !selectedTools.has(name));
   // Mirrors `selectsNoCallableTool` on the API side: the whole selection, api_call rows included.
   const selectsNothing = !wildcardSelected && arrayTools.length === 0;
@@ -337,7 +338,7 @@ function IntegrationToolPanel({
 
   return (
     <div className="bg-muted/40 mt-2 flex flex-col gap-3 rounded-lg border p-3">
-      {selectsNothing && !isPlatformEntry(entry) && (
+      {selectsNothing && !isPlatform && (
         <p className="text-warning text-[11px]" data-testid={`integ-no-tools-${packageId}`}>
           {t("agentEditor.integrations.tools.noneNotice")}
         </p>
@@ -436,6 +437,8 @@ function IntegrationToolPanel({
           </div>
           <p className="text-muted-foreground mb-2 text-[11px]">
             {t("agentEditor.integrations.tools.explicitNotice")}
+            {nativeCatalog.some((tool) => tool.actsForReader) &&
+              ` ${t("agentEditor.integrations.tools.actsForReaderNotice")}`}
           </p>
           <PackageToolCatalog
             listedAt={detail.tool_snapshot?.listed_at}
@@ -450,6 +453,7 @@ function IntegrationToolPanel({
                 origin: tool.origin,
                 modified: tool.modified,
                 block_level: tool.block_level,
+                actsForReader: tool.actsForReader,
                 scopesUnknown:
                   hasOAuthAuth(detail.auths) &&
                   isToolWithoutPermission({ status: tool.status, permissions }),
@@ -458,15 +462,6 @@ function IntegrationToolPanel({
             selection={{ values: selectedTools, onToggle: toggleTool }}
           />
         </div>
-      )}
-      {!wildcardSelected && appstrateToolNames.size > 0 && (
-        <AppstrateToolsField
-          catalog={fullCatalog}
-          selected={selectedTools}
-          onToggle={toggleTool}
-          homeSpaceId={homeSpaceId}
-          spaceName={spaceName}
-        />
       )}
 
       {(hasInferredScopes || pinnedOnlyScopes.length > 0) && (

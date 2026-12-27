@@ -35,6 +35,7 @@ function renderSection(entries: ResourceEntry[], listed?: string[]): string {
       emptyLabel="—"
       selectedEntries={entries}
       onChange={() => {}}
+      agentId="@acme/helper"
       homeSpaceId={null}
     />,
     { queryClient, spanning: false },
