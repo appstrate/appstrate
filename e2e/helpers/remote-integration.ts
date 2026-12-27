@@ -56,6 +56,39 @@ interface RemoteIntegration {
   tools: RemoteTools;
 }
 
+/** The assistant of the signed-in person, and a client on the personal space it lives in. */
+interface Assistant {
+  id: string;
+  client: ApiClient;
+}
+
+export async function openAssistant(apiClient: ApiClient, orgId: string): Promise<Assistant> {
+  const opened = await apiClient.post(`/orgs/${orgId}/assistant`);
+  expect(opened.ok(), await opened.text()).toBe(true);
+  const { id, spaceId } = (await opened.json()) as { id: string; spaceId: string };
+  return { id, client: apiClient.withSpace(spaceId) };
+}
+
+/** Puts the integration `name` on the assistant's list, with its default tools. */
+export async function listIntegration(
+  { id, client }: Assistant,
+  name: string,
+  configuration: { required?: boolean } = {},
+): Promise<void> {
+  const path = `/packages/agents/${id}`;
+  const read = await client.get(path);
+  const { manifest } = (await read.json()) as {
+    manifest: {
+      dependencies: { integrations: Record<string, string> };
+      integrations_configuration: Record<string, unknown>;
+    };
+  };
+  manifest.dependencies.integrations[name] = "*";
+  manifest.integrations_configuration[name] = configuration;
+  const listed = await client.patch(path, { manifest }, { "If-Match": read.headers()["etag"]! });
+  expect(listed.ok(), await listed.text()).toBe(true);
+}
+
 /**
  * Runs `run` with the integration published in the personal space of the signed-in person, where
  * their assistant lives; its server is closed afterwards.
@@ -64,15 +97,12 @@ export async function withRemoteIntegration<T>(
   apiClient: ApiClient,
   orgId: string,
   { tools, ...identity }: RemoteIntegration,
-  run: (assistant: { id: string; client: ApiClient }) => Promise<T>,
+  run: (assistant: Assistant) => Promise<T>,
 ): Promise<T> {
   return withMcpServer(legacyMcpHandler({ tools }), async (url) => {
-    const opened = await apiClient.post(`/orgs/${orgId}/assistant`);
-    expect(opened.ok(), await opened.text()).toBe(true);
-    const { id, spaceId } = (await opened.json()) as { id: string; spaceId: string };
-    const client = apiClient.withSpace(spaceId);
+    const assistant = await openAssistant(apiClient, orgId);
     const names = tools.map((tool) => tool.descriptor.name);
-    const created = await client.post("/packages/integrations", {
+    const created = await assistant.client.post("/packages/integrations", {
       manifest: {
         schema_version: "0.3",
         type: "integration",
@@ -87,7 +117,7 @@ export async function withRemoteIntegration<T>(
       },
     });
     expect(created.ok(), await created.text()).toBe(true);
-    return run({ id, client });
+    return run(assistant);
   });
 }
 
@@ -98,15 +128,8 @@ export async function withAssistantIntegration<T>(
   integration: RemoteIntegration,
   run: () => Promise<T>,
 ): Promise<T> {
-  return withRemoteIntegration(apiClient, orgId, integration, async ({ id, client }) => {
-    const path = `/packages/agents/${id}`;
-    const read = await client.get(path);
-    const { manifest } = (await read.json()) as {
-      manifest: { dependencies: { integrations: Record<string, string> } };
-    };
-    manifest.dependencies.integrations[integration.name] = "^1.0.0";
-    const listed = await client.patch(path, { manifest }, { "If-Match": read.headers()["etag"]! });
-    expect(listed.ok(), await listed.text()).toBe(true);
+  return withRemoteIntegration(apiClient, orgId, integration, async (assistant) => {
+    await listIntegration(assistant, integration.name);
     return run();
   });
 }
