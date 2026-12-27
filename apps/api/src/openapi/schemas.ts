@@ -2155,7 +2155,7 @@ export const schemas = {
       metadata: {
         type: ["object", "null"],
         description:
-          "Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks) and `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose). A module may add its own keys.",
+          "Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks), `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose) and `stop_requested_at` (when the person last asked a chat message to stop). A module may add its own keys.",
         additionalProperties: true,
       },
       generation: {

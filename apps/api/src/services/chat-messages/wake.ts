@@ -298,7 +298,8 @@ export function wakeConversation(
 
 /**
  * Once a message is answered: tells the conversation the runs that ended and the cards accepted
- * meanwhile. A person who stopped it gets no other at once: the notices of the runs alone.
+ * meanwhile. A person who stopped it gets no other on its runs, told by their notices: only a card
+ * they accepted since they asked for the stop opens one.
  */
 export async function messageEnded(
   conversation: ConversationRef,
@@ -306,7 +307,7 @@ export async function messageEnded(
 ): Promise<void> {
   await ended;
   if (signal.aborted) await noticeOwed(conversation, { runsAlone: true });
-  else await wakeConversation(conversation);
+  await wakeConversation(conversation);
 }
 
 /** Tell it what `which` keeps of what it is owed, by notices alone. Never throws. */

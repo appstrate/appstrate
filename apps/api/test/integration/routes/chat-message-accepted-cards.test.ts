@@ -20,11 +20,16 @@ import {
 } from "../../../src/services/assistant/change-requests.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 import { createProposal, type ProposalWire } from "../../../src/services/assistant/proposals.ts";
+import { authorNow } from "../../../src/services/chat-messages/author.ts";
+import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
+import { openSession } from "../../../src/services/chat-messages/conversation.ts";
+import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { OWED_CARD_MS, owedCards } from "../../../src/services/chat-messages/owed-cards.ts";
 import { MESSAGE_WAIT_MS } from "../../../src/services/chat-messages/owed-runs.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import {
   MAX_OPENED_IN_A_ROW,
+  messageEnded,
   sweepOwedConversations,
   wakeConversation,
 } from "../../../src/services/chat-messages/wake.ts";
@@ -33,6 +38,7 @@ import {
   beginShutdownDrain,
 } from "../../../src/middleware/shutdown-gate.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
+import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
 import { listServedEntries, NOTHING_WITHHELD } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
@@ -55,7 +61,7 @@ import {
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { END, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
+import { END, messageClaim, seedLaunchedRun, seedMessage } from "../../helpers/message-fixtures.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
 import { seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
@@ -330,6 +336,134 @@ describe("a card accepted that gives the assistant more on an integration", () =
     await nothingOpens();
     expect(requests).toHaveLength(1);
     expect(tellings(requests[0]!, card)).toBe(1);
+  });
+
+  describe("around the stop of a message that has not ended yet", () => {
+    /** A message whose loop goes on past the stop, until `end()`: it is still being prepared. */
+    async function ending() {
+      const author = (await authorNow(ctx.orgId, ctx.user.id, undefined))!;
+      const preparing = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      const launch = launchMessage({
+        author,
+        chatSessionId: id,
+        conversation: openSession(
+          id,
+          ctx.orgId,
+          ctx.user.id,
+          author.reachable.map((space) => space.id),
+        ),
+        choices: {},
+        model: {},
+        opening: async () => {
+          preparing.resolve();
+          await held.promise;
+          return {
+            entry: { kind: "step", type: "reprompt", level: "info", data: { text: "Suite." } },
+            toldRunIds: [],
+          };
+        },
+      });
+      await preparing.promise;
+      return {
+        end: async () => {
+          held.resolve();
+          const launched = await launch;
+          if (!("started" in launched)) throw new Error("refused");
+          await messageEnded(ref(), launched.started);
+        },
+      };
+    }
+    /** A message whose process died: whoever stopped it closes its run. */
+    async function gone() {
+      const claim = messageClaim(assistant, {
+        chatSessionId: id,
+        read: { spaceId: null, restricted: false, headRunId: await head() },
+      });
+      expect(await claimMessage(claim)).toEqual({ claimed: true });
+      return {
+        end: async () => {
+          await synthesiseFinalize(claim.runId, { status: "cancelled" });
+          // Nothing of its process is left to tell what it owes.
+          await sweepOwedConversations(later());
+        },
+      };
+    }
+
+    for (const [loop, going] of [
+      ["alive", ending],
+      ["gone", gone],
+    ] as const) {
+      it(`opens one for a card accepted after the stop, its loop ${loop}`, async () => {
+        const card = await propose([give()]);
+        const { requests } = script(() => "Vu.");
+        const message = await going();
+        const stopped = await head();
+        await stop();
+        await accept(card);
+        expect(await head()).toBe(stopped);
+        await message.end();
+        expect(await runEnded(stopped)).toMatchObject({ status: "cancelled" });
+        expect(await next(stopped)).toMatchObject({ status: "success", previousRunId: stopped });
+        await nothingOpens();
+        expect(requests).toHaveLength(1);
+        expect(tellings(requests[0]!, card)).toBe(1);
+      });
+
+      it(`opens nothing for a card accepted before the stop, its loop ${loop}`, async () => {
+        const card = await propose([give()]);
+        const { requests } = script(() => "Vu.");
+        const message = await going();
+        await accept(card);
+        await stop();
+        await message.end();
+        expect(await runEnded(await head())).toMatchObject({ status: "cancelled" });
+        await nothingOpens();
+        expect(requests).toHaveLength(0);
+      });
+    }
+
+    /** Its process died after the card was accepted: `silenced` by the person, it opens nothing. */
+    async function opensNothing(silenced: (card: ProposalWire, runId: string) => Promise<void>) {
+      const card = await propose([give()]);
+      const { requests } = script(() => "Vu.");
+      const message = await gone();
+      const runId = await head();
+      await silenced(card, runId);
+      await message.end();
+      expect(await head()).toBe(runId);
+      await nothingOpens();
+      expect(requests).toHaveLength(0);
+    }
+
+    it("opens nothing for a card accepted between two stops", () =>
+      opensNothing(async (card) => {
+        await stop();
+        await accept(card);
+        await stop();
+      }));
+
+    it("opens nothing when the message ended by itself as they stopped it", () =>
+      opensNothing(async (card, runId) => {
+        await accept(card);
+        await stop();
+        await db
+          .update(runs)
+          .set({ tokenUsage: { input_tokens: 1, output_tokens: 1 } })
+          .where(eq(runs.id, runId));
+        await synthesiseFinalize(runId, { status: "success" });
+        expect(await runEnded(runId)).toMatchObject({ status: "success" });
+      }));
+
+    it("opens nothing when they cancelled the message as a run", () =>
+      opensNothing(async (card, runId) => {
+        await accept(card);
+        const response = await getTestApp().request(`/api/runs/${runId}/cancel`, {
+          method: "POST",
+          headers: { ...orgOnlyHeaders(ctx), "X-Space-Id": assistant.scope.spaceId },
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+      }));
   });
 
   it("opens nothing while a question waits for the person's answer, which tells it", async () => {

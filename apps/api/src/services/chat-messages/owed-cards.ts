@@ -10,7 +10,8 @@
  * - a message of the conversation, on any path, was written after it: the date a message tells its
  *   model (`platformPart`) decides, as it does of what that message is told
  *   (`describeProposalAnswers`), so that nothing accepted while a message starts falls between two;
- * - the person stopped the message being written when they accepted it: they asked for silence;
+ * - the person asked, after it, for the message being written to stop, however that message ended:
+ *   they asked for silence. One accepted between the stop and the end of the message is owed;
  * - the conversation went on another path, for as long as it stays there.
  * After a message under a role preview it opens nothing: that role holds no assistant.
  */
@@ -24,6 +25,7 @@ import { REPROMPT_PLATFORM_KEY } from "@appstrate/core/transcript";
 import { givesMoreIntegration } from "../assistant/proposals.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { onPath, pathTo } from "./path.ts";
+import { STOP_REQUESTED_AT } from "./stop.ts";
 
 /**
  * How far back an acceptance is looked for: far past what a refusal that may pass holds a card
@@ -47,11 +49,20 @@ const writtenAfterCard = sql`EXISTS (
   )::timestamptz >= ${assistantProposals.decidedAt}
 )`;
 
-/** A message started after the card was accepted, or was stopped since: the index is on its start. */
+/** When the person stopped the message `message`: one cancelled as a run says only when it ended. */
+const stoppedAt = sql`coalesce(
+  (${message.metadata} ->> ${STOP_REQUESTED_AT})::timestamptz,
+  CASE WHEN ${message.status} = 'cancelled' THEN ${message.completedAt} END
+)`;
+
+/**
+ * A message stopped since the card was accepted, or written after it. One written after it also
+ * started after it: only the transcripts of those are read.
+ */
 const settledByMessage = sql`EXISTS (
   SELECT 1 FROM ${runs} ${sql.raw('"message"')}
   WHERE ${message.messageSessionId} = ${chatSessions.id} AND (
-    (${message.status} = 'cancelled' AND ${message.completedAt} > ${assistantProposals.decidedAt})
+    ${stoppedAt} >= ${assistantProposals.decidedAt}
     OR (${message.startedAt} >= ${assistantProposals.decidedAt} AND ${writtenAfterCard})
   )
 )`;

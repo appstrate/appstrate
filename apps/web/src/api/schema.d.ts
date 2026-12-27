@@ -11613,7 +11613,7 @@ export interface components {
             apiKeyId: string | null;
             /** @description Space ID (spc_ prefix) that owns this run */
             spaceId: string;
-            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks) and `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose). A module may add its own keys. */
+            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks), `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose) and `stop_requested_at` (when the person last asked a chat message to stop). A module may add its own keys. */
             metadata: {
                 [key: string]: unknown;
             } | null;
@@ -11898,7 +11898,7 @@ export interface components {
             apiKeyId?: string | null;
             /** @description Space ID (spc_ prefix) that owns this run */
             spaceId?: string;
-            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks) and `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose). A module may add its own keys. */
+            /** @description Extra facts about the run, `null` when none. The platform records `degraded_integrations` (ids of integrations whose calls failed on authentication), `scope_requests` (`{ integration_id, connection_id, scopes }`: scopes a server asked for that the connection lacks), `unavailable_tools` (`{ integration_id, name, reason }`, selected tools the run could not expose) and `stop_requested_at` (when the person last asked a chat message to stop). A module may add its own keys. */
             metadata?: {
                 [key: string]: unknown;
             } | null;
@@ -33060,7 +33060,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `dependency_unresolved` — an integration the assistant requires is pinned to a version that is not published. `errors[]` names it. Nothing was written. RFC 9457 problem+json. */
+            /** @description `dependency_unresolved` — an integration the assistant requires is pinned to a version that is not published, or its server cannot be used (its address, its package). `errors[]` names it. Nothing was written. RFC 9457 problem+json. */
             422: {
                 headers: {
                     [name: string]: unknown;
