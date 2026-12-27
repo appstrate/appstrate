@@ -9,14 +9,17 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, eq, ne } from "drizzle-orm";
 import {
+  API_META_KEY,
   APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID as PLATFORM,
 } from "@appstrate/core/integration";
 import {
+  integrationConnections,
   organizationMembers,
   packages,
   runs,
   spaceMembers,
+  spacePackages,
   spaces,
   type RunPlatformCeiling,
 } from "@appstrate/db/schema";
@@ -32,20 +35,32 @@ import {
   type Turn,
 } from "../../helpers/acting-agent.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { runHeaders } from "../../helpers/assistant.ts";
+import { runHeaders, writeSkill } from "../../helpers/assistant.ts";
 import {
   authHeaders,
   createTestContext,
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
 import { db } from "../../helpers/db.ts";
+import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { mcpRpc, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, launchInlineRun, runEnded } from "../../helpers/scripted-model.ts";
-import { seedPackageShare, seedSchedule, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
+import {
+  seedPackageShare,
+  seedPublishedVersion,
+  seedSchedule,
+  seedSpace,
+  seedSpaceMember,
+} from "../../helpers/seed.ts";
 import { runTranscript, warningSteps } from "../../helpers/transcript.ts";
 
 const app = getTestApp();
@@ -464,7 +479,7 @@ describe("Appstrate's tools in a run", () => {
       });
     });
 
-    it("compose an inline child there with what its manifest declares, nothing inherited", async () => {
+    it("compose an inline child there with no integration when its manifest names none", async () => {
       serve({
         alice: [
           () => ({
@@ -486,6 +501,105 @@ describe("Appstrate's tools in a run", () => {
       expect(child).toMatchObject({ spaceId: team, rootRunId: root, status: "success" });
       const { offered } = turns["Sort them"]![0]!;
       expect(offered.sort()).toEqual(["log", "publish_file", "read_resource"]);
+    });
+
+    it("compose an inline child there with their integrations at most, used as they use them", async () => {
+      const [crm, mail] = ["@acting/crm", "@acting/mail"];
+      for (const name of [crm, mail]) {
+        await seedProxyIntegration(
+          owner,
+          apiIntegrationManifest({
+            name,
+            apiCall: { authKey: "primary" },
+            auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+          }),
+        );
+        await db
+          .insert(spacePackages)
+          .values({ enabled: true, spaceId: personal, packageId: name });
+      }
+      const account = (label: string) =>
+        seedProxyConnection(person, crm, "primary", { token: "t" }, label);
+      const [own, other] = [await account("own"), await account("other")];
+      await db.update(integrationConnections).set({ spaceId: null });
+      const limit = (methods: string[]) => ({ _meta: { [API_META_KEY]: { methods } } });
+      const skill = await writeSkill(person, "tri", "Trie par date.", team);
+      const child = (
+        integrations: Record<string, Record<string, unknown>>,
+        more: Record<string, unknown> = {},
+        skills: Record<string, string> = {},
+      ) => ({
+        name: "start_run",
+        arguments: {
+          kind: "inline",
+          space_id: team,
+          manifest: {
+            display_name: "Tri",
+            dependencies: {
+              integrations: Object.fromEntries(
+                Object.keys(integrations).map((id) => [id, "^1.0.0"]),
+              ),
+              skills,
+            },
+            integrations_configuration: integrations,
+          },
+          prompt: "Sort them",
+          ...more,
+        },
+      });
+      serve({
+        alice: [
+          () => [
+            child({ [crm]: {} }, {}, { [skill]: "^1.0.0" }),
+            child({ [mail]: {} }),
+            child({ [crm]: limit(["POST"]) }),
+            child({ [crm]: {} }, { connection_overrides: { [crm]: [other] } }),
+          ],
+          () => "Fini.",
+        ],
+        "Sort them": [() => "Trié."],
+      });
+      const agent = await seedAssistant("alice", withStart);
+      const ofAgent = eq(packages.id, agent);
+      const [{ manifest }] = (await db
+        .select({ manifest: packages.draftManifest })
+        .from(packages)
+        .where(ofAgent)) as [{ manifest: Record<string, Record<string, unknown>> }];
+      const withCrm = {
+        ...manifest,
+        version: "1.1.0",
+        dependencies: {
+          integrations: { ...(manifest.dependencies!.integrations as object), [crm]: "^1.0.0" },
+        },
+        integrations_configuration: {
+          ...manifest.integrations_configuration,
+          [crm]: { tools: ["api_call"], ...limit(["GET"]) },
+        },
+      };
+      await db.update(packages).set({ draftManifest: withCrm }).where(ofAgent);
+      await seedPublishedVersion(agent, "1.1.0");
+
+      const root = await launch(agent, { body: { connection_overrides: { [crm]: [own] } } });
+      expect((await runEnded(root)).status).toBe("success");
+      const [held, off, wider, elsewhere] = turns.alice![1]!.results;
+      expect(held).toContain("Trié.");
+      expect(off).toContain("run_tree_integration_not_held");
+      expect(off).toContain("say so in your answer");
+      expect(wider).toContain("run_tree_api_access_not_held");
+      expect(elsewhere).toContain("run_tree_connection_not_held");
+      const children = await db.select().from(runs).where(eq(runs.originRunId, root));
+      expect(children).toHaveLength(1);
+      expect(children[0]).toMatchObject({
+        spaceId: team,
+        resolvedConnections: { [crm]: [{ connectionId: own }] },
+      });
+      const [stored] = await db
+        .select({ manifest: packages.draftManifest })
+        .from(packages)
+        .where(eq(packages.id, children[0]!.packageId!));
+      expect(stored!.manifest).toMatchObject({
+        integrations_configuration: { [crm]: { tools: ["api_call"], ...limit(["GET"]) } },
+      });
     });
 
     it("wait for a child elsewhere, and cancel it", async () => {

@@ -572,17 +572,17 @@ A run that launches or cancels child runs, with the `start_run` and `cancel_run`
 | Code                                                                         | Why the run was refused                                                                                     |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | <a id="code-run-tree-parent-ended" />`run_tree_parent_ended`                 | The calling run has ended                                                                                   |
-| <a id="code-run-tree-parent-not-hosted" />`run_tree_parent_not_hosted`       | The calling run is not executed by the platform                                                             |
+| <a id="code-run-tree-parent-not-hosted" />`run_tree_parent_not_hosted`       | The calling run, or the message launching the run, is not executed by this platform process                 |
 | <a id="code-run-tree-actor-missing" />`run_tree_actor_missing`               | The calling run acts for nobody                                                                             |
 | <a id="code-run-tree-cap-reached" />`run_tree_cap_reached`                   | The run tree already has 10 runs in progress below its root. Wait for one to end, or cancel one             |
 | <a id="code-run-tree-rate-limited" />`run_tree_rate_limited`                 | The tree launched too many child runs in a minute (`INLINE_RUN_LIMITS.rate_per_min`, 60 by default)         |
 | <a id="code-run-tree-deadline-passed" />`run_tree_deadline_passed`           | The calling run is too close to its timeout to give a child any time                                        |
-| <a id="code-run-tree-integration-not-held" />`run_tree_integration_not_held` | The child declares an integration its parent does not                                                       |
+| <a id="code-run-tree-integration-not-held" />`run_tree_integration_not_held` | The run declares an integration that the run or conversation launching it does not hold                     |
 | <a id="code-run-tree-skill-not-held" />`run_tree_skill_not_held`             | The child uses a skill its parent does not                                                                  |
 | <a id="code-run-tree-version-mismatch" />`run_tree_version_mismatch`         | The child resolves a skill or an integration at another version than its parent                             |
-| <a id="code-run-tree-tool-not-held" />`run_tree_tool_not_held`               | The child selects a tool its parent does not hold                                                           |
-| <a id="code-run-tree-api-access-not-held" />`run_tree_api_access_not_held`   | The child's `api_call` allows more methods or URLs than its parent's                                        |
-| <a id="code-run-tree-connection-not-held" />`run_tree_connection_not_held`   | The child is bound to a connection its parent is not                                                        |
+| <a id="code-run-tree-tool-not-held" />`run_tree_tool_not_held`               | The run selects a tool that the run or conversation launching it does not hold                              |
+| <a id="code-run-tree-api-access-not-held" />`run_tree_api_access_not_held`   | The run's `api_call` allows more methods or URLs than that of the run or conversation launching it          |
+| <a id="code-run-tree-connection-not-held" />`run_tree_connection_not_held`   | The run cannot use the connection of the run or conversation launching it, or names another one             |
 | <a id="code-run-tree-no-sandbox-to-share" />`run_tree_no_sandbox_to_share`   | The child needs a sandbox and the parent has none running. Launch it with `workspace: "separate"`           |
 | <a id="code-run-tree-sandbox-mismatch" />`run_tree_sandbox_mismatch`         | The child cannot share the parent's sandbox with these integrations. Launch it with `workspace: "separate"` |
 | <a id="code-run-tree-not-descendant" />`run_tree_not_descendant`             | `cancel_run`: the run is not a descendant of the calling run                                                |

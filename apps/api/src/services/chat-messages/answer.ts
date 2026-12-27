@@ -23,6 +23,7 @@ import {
   type InProcessEventSink,
 } from "../run-loop/in-process-sink.ts";
 import type { RunToolHost } from "../run-loop/tool-sources/index.ts";
+import { holdRunTreeScope, specApiAccess, specTools } from "../run-tree.ts";
 import { abortLocalRun, registerHostedRun, trackRun, untrackRun } from "../run-tracker.ts";
 import { RunClosedError, warningStep } from "../state/transcript.ts";
 import { openTranscriptLive } from "../transcript-live.ts";
@@ -119,6 +120,11 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     user: author.user,
     conversationSpaces: reach.spaces.map((space) => space.id),
   });
+  // What the inline runs it launches are held to: what the message is told it has.
+  const releaseHoldings = holdRunTreeScope(runId, {
+    tools: specTools(tools.specs),
+    apiAccess: specApiAccess(tools.specs),
+  });
   try {
     const sink = await messageSink(input);
     if (picked.passedOver && lastModel(input.history) !== picked.model.id) {
@@ -175,6 +181,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     return undefined;
   } finally {
     bearer.close();
+    releaseHoldings();
     slot.release();
     hosted.release();
   }

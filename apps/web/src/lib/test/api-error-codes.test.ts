@@ -96,8 +96,8 @@ const NOT_SURFACED = new Set([
   "run_sink_expired",
   "timestamp_out_of_tolerance",
   "usage_context_required",
-  // Refusals of `start_run` and `cancel_run`: the tool answers them to the run's model
-  // (`run-tools-mcp.ts`), and no route throws them.
+  // Refusals of `start_run` and `cancel_run`, and of the inline run a loop asks the API for: a run's
+  // or a chat message's model reads them, never a person.
   "run_tree_actor_missing",
   "run_tree_api_access_not_held",
   "run_tree_cap_reached",

@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What an inline run a chat message launches may hold: the integrations of the message, as it was
+ * told it has them, through each of its tools that launch one. The model of the message and of the
+ * runs is scripted; the rest is the platform's.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { integrationConnections, packages, runs, spacePackages } from "@appstrate/db/schema";
+import { API_META_KEY } from "@appstrate/core/integration";
+import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import { defaultModel } from "../../../src/services/org-models.ts";
+import { assistantOf, giveIntegration } from "../../helpers/assistant.ts";
+import type { TestContext } from "../../helpers/auth.ts";
+import {
+  chatOf,
+  seedChat,
+  textOf,
+  toolNames,
+  useChatScript,
+  type ModelRequest,
+} from "../../helpers/chat.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import { db } from "../../helpers/db.ts";
+import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
+
+const CRM = "@acme/crm";
+const MAIL = "@acme/mail";
+const READ = { _meta: { [API_META_KEY]: { methods: ["GET", "HEAD"] } } };
+/** What the task of every inline run opens on. */
+const TASK = "Trie les fiches.";
+
+describe("the inline runs of a chat message", () => {
+  let ctx: TestContext;
+  let id: string;
+  let personal: string;
+
+  beforeEach(async () => {
+    let modelId: string;
+    ({ ctx, id, modelId } = await seedChat());
+    await defaultModel.setDefault(ctx.orgId, modelId);
+    personal = (await assistantOf(ctx)).scope.spaceId;
+    for (const name of [CRM, MAIL]) {
+      await seedProxyIntegration(
+        ctx,
+        apiIntegrationManifest({
+          name,
+          apiCall: { authKey: "primary" },
+          auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+        }),
+      );
+      await db.insert(spacePackages).values({ enabled: true, spaceId: personal, packageId: name });
+      await seedProxyConnection(ctx, name, "primary", { token: "t" });
+    }
+    // Usable in every space of the person's.
+    await db.update(integrationConnections).set({ spaceId: null });
+  });
+  afterEach(() => waitForRunPipelineSettled());
+  // Its own hook puts the provider back: after the one above, which waits for the runs.
+  const script = useChatScript();
+
+  const inline = (
+    integrations: Record<string, Record<string, unknown>>,
+    more: Record<string, unknown> = {},
+  ) => ({
+    kind: "inline",
+    manifest: {
+      display_name: "Tri",
+      dependencies: {
+        integrations: Object.fromEntries(Object.keys(integrations).map((key) => [key, "^1.0.0"])),
+      },
+      integrations_configuration: integrations,
+    },
+    prompt: TASK,
+    answer_to: "you",
+    ...more,
+  });
+  const resultsOf = ({ messages }: ModelRequest) =>
+    messages.filter(({ role }) => role === "tool").map(textOf);
+
+  /**
+   * Plays `turns` to the message, its last answer repeated, and `ofRun` to the inline runs; returns
+   * the results the message was given, and the requests of the runs.
+   */
+  async function say(
+    turns: CompletionAnswer[],
+    ofRun: (request: ModelRequest) => CompletionAnswer = () => "Trié.",
+    headers?: Record<string, string>,
+  ) {
+    const ofRuns: ModelRequest[] = [];
+    let results: string[] = [];
+    let played = 0;
+    script((request) => {
+      if (request.messages.some((m) => m.role === "user" && textOf(m).includes(TASK))) {
+        ofRuns.push(request);
+        return ofRun(request);
+      }
+      results = resultsOf(request);
+      return turns[Math.min(played++, turns.length - 1)]!;
+    });
+    await chatOf(ctx, headers).say(id, "Vas-y.");
+    return { results, ofRuns };
+  }
+  const start = (args: Record<string, unknown>) => ({
+    name: "appstrate_platform__start_run",
+    arguments: args,
+  });
+  const launchedRuns = () =>
+    db
+      .select({ id: runs.id, status: runs.status, manifest: packages.draftManifest })
+      .from(runs)
+      .innerJoin(packages, eq(packages.id, runs.packageId))
+      .where(and(eq(runs.orgId, ctx.orgId), isNotNull(runs.originToolCallId)))
+      .orderBy(runs.startedAt);
+
+  /** Takes the integration off the assistant's list. */
+  async function takeIntegration(name: string) {
+    const ofAssistant = eq(packages.id, (await assistantOf(ctx)).packageId);
+    const [row] = await db.select().from(packages).where(ofAssistant);
+    const manifest = structuredClone(row!.draftManifest) as {
+      dependencies: { integrations: Record<string, string> };
+      integrations_configuration: Record<string, unknown>;
+    };
+    delete manifest.dependencies.integrations[name];
+    delete manifest.integrations_configuration[name];
+    await db
+      .update(packages)
+      .set({ draftManifest: manifest, lockVersion: row!.lockVersion! + 1 })
+      .where(ofAssistant);
+  }
+
+  it("are refused an integration off the list, told to propose it, and take it once added", async () => {
+    const launch = start(inline({ [CRM]: { tools: ["api_call"] } }));
+    const { results } = await say([launch, "Il manque le CRM."]);
+    expect(results.at(-1)).toContain("run_tree_integration_not_held");
+    expect(results.at(-1)).toContain("appstrate_platform__propose_settings");
+    expect(await launchedRuns()).toEqual([]);
+
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    const { ofRuns } = await say([launch, "Fait."]);
+    expect(toolNames(ofRuns[0]!)).toContain("acme_crm__api_call");
+    expect(await launchedRuns()).toMatchObject([{ status: "success" }]);
+  });
+
+  it("are refused the same through the operation that launches one", async () => {
+    const operation = {
+      name: "appstrate_platform__invoke_operation",
+      arguments: {
+        operation_id: "runInline",
+        space_id: personal,
+        body: {
+          manifest: {
+            name: "@inline/tri",
+            version: "0.0.0",
+            type: "agent",
+            schema_version: "0.2",
+            ...inline({ [CRM]: { tools: ["api_call"] } }).manifest,
+          },
+          prompt: TASK,
+        },
+      },
+    };
+    const { results } = await say([operation, "Il manque le CRM."]);
+    expect(results.at(-1)).toContain("run_tree_integration_not_held");
+    expect(await launchedRuns()).toEqual([]);
+
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    await say([operation, "Fait."]);
+    expect(await launchedRuns()).toHaveLength(1);
+  });
+
+  it("keep the GET and HEAD of the message where they name the tool and no limit", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    const { ofRuns } = await say(
+      [start(inline({ [CRM]: { tools: ["api_call"], required: true } })), "Fait."],
+      (request) =>
+        resultsOf(request).length > 0
+          ? "Trié."
+          : {
+              name: "acme_crm__api_call",
+              arguments: { method: "POST", target: "https://1.1.1.1/fiches" },
+            },
+    );
+    const [run] = await launchedRuns();
+    expect(run!.manifest).toMatchObject({ integrations_configuration: { [CRM]: READ } });
+    expect(resultsOf(ofRuns[1]!)[0]).toContain('expected one of ["GET","HEAD"]');
+  });
+
+  it("are refused, when written, what the message does not have of an integration it has", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    const wider = { _meta: { [API_META_KEY]: { methods: ["GET", "POST"] } } };
+    const { results } = await say([
+      start(inline({ [CRM]: { tools: ["api_call"], ...wider } })),
+      "Refusé.",
+    ]);
+    expect(results.at(-1)).toContain("run_tree_api_access_not_held");
+    expect(await launchedRuns()).toEqual([]);
+  });
+
+  it("hold no integration the message was told it goes without", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    // Blocked in the person's own space, where the message acts, and not in the team's.
+    await insertToolBlocks(policyTarget(ctx, CRM, personal), ["api_call"]);
+    const { results } = await say([
+      start(inline({ [CRM]: { tools: ["api_call"] } }, { space_id: ctx.defaultSpaceId })),
+      "Refusé.",
+    ]);
+    expect(results.at(-1)).toContain("run_tree_tool_not_held");
+    expect(await launchedRuns()).toEqual([]);
+  });
+
+  it("launch none that holds more than they do, however deep", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    const lead = inline({
+      "@appstrate/platform": { tools: ["log", "start_run"] },
+      [CRM]: {},
+    });
+    const holding: Record<string, Record<string, unknown>>[] = [
+      { [MAIL]: { tools: ["api_call"] } },
+      { [CRM]: { _meta: { [API_META_KEY]: { methods: ["POST"] } } } },
+    ];
+    const attempts = holding.map((integrations) =>
+      start({ kind: "inline", manifest: inline(integrations).manifest, prompt: TASK }),
+    );
+    const { ofRuns } = await say([start(lead), "Fait."], (request) =>
+      resultsOf(request).length > 0 ? "Trié." : attempts,
+    );
+    const [integration, access] = resultsOf(ofRuns.at(-1)!);
+    expect(integration).toContain("run_tree_integration_not_held");
+    expect(access).toContain("run_tree_api_access_not_held");
+    expect(await launchedRuns()).toHaveLength(1);
+  });
+
+  it("continued, are held to the list as it stands, and the message told how to go on", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    await say([start(inline({ [CRM]: { tools: ["api_call"] } })), "Fait."]);
+    expect(await launchedRuns()).toHaveLength(1);
+    const again = {
+      name: "appstrate_platform__continue_run",
+      arguments: { agent: "Tri", answer_to: "you", message: TASK },
+    };
+    await say([again, "Fait."]);
+    expect(await launchedRuns()).toHaveLength(2);
+
+    // Narrower than when the run was composed: what it left out is the message's of the day.
+    await giveIntegration(ctx, CRM, { tools: ["api_call"], ...READ });
+    await say([again, "Fait."]);
+    expect((await launchedRuns()).at(-1)!.manifest).toMatchObject({
+      integrations_configuration: { [CRM]: READ },
+    });
+
+    await takeIntegration(CRM);
+    const { results } = await say([again, "Refusé."]);
+    const refused = results.at(-1)!;
+    expect(refused).toContain("run_tree_integration_not_held");
+    expect(await launchedRuns()).toHaveLength(3);
+    expect(refused).toContain("To continue that run composed otherwise");
+  });
+
+  it("hold no integration under a role preview, whose message has none", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    const { results } = await say(
+      [
+        start(inline({ [CRM]: { tools: ["api_call"] } }, { space_id: ctx.defaultSpaceId })),
+        "Refusé.",
+      ],
+      undefined,
+      { [VIEW_AS_HEADER]: `org_role=member; space=${ctx.defaultSpaceId}; role=preset:builder` },
+    );
+    expect(results.at(-1)).toContain("run_tree_integration_not_held");
+    expect(await launchedRuns()).toEqual([]);
+  });
+});

@@ -352,12 +352,14 @@ const RECOMPOSE_NOTE = `To continue that run composed otherwise, use ${START_RUN
 
 /**
  * Whether the platform refused a launch for what it is made of: a model, a connection picked, a
- * file. A connection the user is shown a card for is theirs to make, and the same call then goes.
+ * file, more of an integration than the conversation holds. A connection the user is
+ * shown a card for is theirs to make, and the same call then goes.
  */
 function refusedAsComposed({ status, body }: Payload): boolean {
   const { code, errors } = (body ?? {}) as { code?: string; errors?: { connect_url?: string }[] };
   return (
-    [400, 404, 409].includes(Number(status)) &&
+    ([400, 404, 409].includes(Number(status)) ||
+      (status === 403 && code?.startsWith("run_tree_") === true)) &&
     !code?.startsWith("previous_run_") &&
     !errors?.some((item) => item.connect_url !== undefined)
   );

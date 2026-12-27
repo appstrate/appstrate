@@ -89,6 +89,8 @@ import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form"
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";
 import { assertNoRemoteAssistant } from "../services/assistant/launch.ts";
+import { loopRunId } from "../services/request-run-launch.ts";
+import { assertRemoteInlineHoldsNoIntegration } from "../services/run-tree-launch.ts";
 
 /** Under `SANDBOX_EGRESS=closed`, a sandbox integration run on the caller's machine is refused. */
 async function assertSandboxEgressEnforceable(
@@ -426,7 +428,10 @@ export function createRunsRemoteRouter() {
         await assertDependencyDraftOverridesAllowed(c, dependencyOverrides, src.manifest);
 
         const preflight = await runInlinePreflight({
-          authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
+          authorizeDependencies: async (manifest) => {
+            if (loopRunId(c) !== undefined) assertRemoteInlineHoldsNoIntegration(manifest);
+            await assertLaunchDependenciesAccessible(c, manifest);
+          },
           launchSpaces: launchSpacesLookup(c, ["agents:write", "agents:run"], {
             dependencyOverrides,
           }),

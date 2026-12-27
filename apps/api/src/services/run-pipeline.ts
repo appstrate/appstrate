@@ -11,6 +11,7 @@ import {
   childScopeRefusal,
   specApiAccess,
   specTools,
+  type ParentScope,
   type RunTreeLaunch,
 } from "./run-tree.ts";
 import { launchChildRun } from "./run-tree-launch.ts";
@@ -154,6 +155,8 @@ export interface RunPipelineParams {
    * scope is judged against the parent's.
    */
   runTree?: RunTreeLaunch;
+  /** For an inline run a request of a loop launches: what its scope is judged against. */
+  launcherScope?: ParentScope | undefined;
   /** The conversation the run joins (`previous_response_id`), as `resolveRunContinuation` judged it. */
   continuation?: RunContinuation | undefined;
   /** Who the run's result goes to, for a door its row does not tell (`AppstrateRunPlan.launchedBy`). */
@@ -542,21 +545,22 @@ export async function prepareAndExecuteRun(
     throw err;
   }
 
-  // --- Step 3b: A child run's scope, sandbox and deadline, against its parent's ---
+  // --- Step 3b: An inline run's scope against its launcher's, a child's sandbox and deadline ---
+  const parentScope = params.runTree?.parentScope ?? params.launcherScope;
+  const refusal =
+    parentScope &&
+    childScopeRefusal(parentScope, {
+      integrationVersions: resolvedIntegrationVersions,
+      tools: specTools(plan.integrations ?? []),
+      apiAccess: specApiAccess(plan.integrations ?? []),
+      skills: bundleSkills(plan.bundle),
+      connections: resolvedConnections,
+    });
+  if (refusal) throw refusal;
   let sharedSandbox: SharedSandbox | undefined;
   let deadlineAt: number | undefined;
   if (params.runTree) {
-    const { parentScope, parentDeadlineAt, workspace } = params.runTree;
-    const refusal =
-      parentScope &&
-      childScopeRefusal(parentScope, {
-        integrationVersions: resolvedIntegrationVersions,
-        tools: specTools(plan.integrations ?? []),
-        apiAccess: specApiAccess(plan.integrations ?? []),
-        skills: bundleSkills(plan.bundle),
-        connections: resolvedConnections,
-      });
-    if (refusal) throw refusal;
+    const { parentDeadlineAt, workspace } = params.runTree;
     if (workspace.mode === "shared") {
       const { sandbox } = workspace;
       const specs = localSpecs(plan);

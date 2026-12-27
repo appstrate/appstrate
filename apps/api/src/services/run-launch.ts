@@ -160,6 +160,7 @@ export interface RunLaunchDoor extends Pick<
   | "apiKeyId"
   | "launchOrigin"
   | "launchedFrom"
+  | "launcherScope"
   | "runTree"
   | "traceparent"
   | "runnerName"
