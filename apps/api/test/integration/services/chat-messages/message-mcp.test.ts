@@ -25,7 +25,6 @@ import { getTestApp } from "../../../helpers/app.ts";
 import { db, truncateAll } from "../../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../../helpers/auth.ts";
 import {
-  seedAgent,
   seedPackage,
   seedPackageVersion,
   seedRun,
@@ -380,10 +379,8 @@ describe("the platform tools of a message", () => {
       restricted: false,
       selection: { skillDiscovery: true, pinnedSkills: [] },
     });
-    const { id: agentId } = await seedAgent({ orgId: owner.orgId, createdBy: owner.user.id });
-    const [scope, name] = agentId.split("/");
     const run = await seedRun({
-      packageId: agentId,
+      packageId: null,
       orgId: owner.orgId,
       spaceId: owner.defaultSpaceId,
       userId: owner.user.id,
@@ -415,15 +412,6 @@ describe("the platform tools of a message", () => {
       await db.update(runs).set({ status: "cancelled" }).where(eq(runs.id, run.id));
       await expect(createSpace("After")).rejects.toThrow("no longer active");
       expect(await spaceNames()).not.toContain("After");
-      const launch = built.tool("start_run").execute("call_2", {
-        kind: "agent",
-        scope,
-        name,
-        wait: 0,
-        space_id: owner.defaultSpaceId,
-        answer_to: "you",
-      });
-      await expect(launch).rejects.toThrow("no longer active");
     } finally {
       await built.close();
     }

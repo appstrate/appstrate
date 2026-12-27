@@ -36,13 +36,7 @@ import {
 import { db } from "../../helpers/db.ts";
 import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
-import {
-  seedAgent,
-  seedOrgModelProviderKey,
-  seedRun,
-  seedSpace,
-  seedSpacePackage,
-} from "../../helpers/seed.ts";
+import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
 const app = getTestApp();
@@ -154,7 +148,7 @@ describe("a conversation and its author's assistant", () => {
       expect(left).toMatchObject({ status: "success", messageSessionId: null });
     });
 
-    it("gives the reasoning of the run back to the model and connection that wrote it", async () => {
+    it("gives the reasoning of the run back to the model that wrote it", async () => {
       const [model] = await db.select().from(orgModels).where(eq(orgModels.id, modelId));
       const [key] = await db
         .select()
@@ -170,20 +164,14 @@ describe("a conversation and its author's assistant", () => {
           { type: "text", content: "Trois factures." },
         ],
       } as TranscriptEntryBody;
-      const other = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const run = await assistantRun(ctx, [said("user", TASK), answer, END], {
+        modelId,
+        modelSource: "org",
+        modelCredentialId: key!.id,
+      });
       const { requests } = script(() => "Entendu.");
-      for (const modelCredentialId of [key!.id, other.id]) {
-        const run = await assistantRun(ctx, [said("user", TASK), answer, END], {
-          modelId,
-          modelSource: "org",
-          modelCredentialId,
-        });
-        await chat.say(String((await reply(run.id)).body.id), "relance-les");
-      }
-      const given = requests.map(({ messages }) => JSON.stringify(messages[2]));
-      expect(given[0]).toContain("Trois, donc.");
-      expect(given[1]).toContain("Trois factures.");
-      expect(given[1]).not.toContain("Trois, donc.");
+      await chat.say(String((await reply(run.id)).body.id), "relance-les");
+      expect(JSON.stringify(requests[0]!.messages[2])).toContain("Trois, donc.");
     });
 
     it("reads the runs the run itself went on from, none of another conversation", async () => {

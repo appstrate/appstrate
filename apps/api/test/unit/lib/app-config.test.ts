@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { buildAppConfig, isSmtpConfigured } from "../../../src/lib/app-config.ts";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
+import { withEnv } from "../../helpers/env.ts";
 
 const KEYS = [
   "AUTH_BOOTSTRAP_OWNER_EMAIL",
@@ -252,20 +253,11 @@ describe("buildAppConfig — localIntegrations", () => {
 });
 
 describe("buildAppConfig — modelCompaction", () => {
-  const saved = process.env.MODEL_COMPACTION_ENABLED;
-
-  function configure(value: string | undefined): void {
-    if (value === undefined) delete process.env.MODEL_COMPACTION_ENABLED;
-    else process.env.MODEL_COMPACTION_ENABLED = value;
-    _resetCacheForTesting();
-  }
-
-  afterEach(() => configure(saved));
-
-  it("is true unless the operator turns it off", () => {
-    configure(undefined);
-    expect(buildAppConfig().features.modelCompaction).toBe(true);
-    configure("false");
-    expect(buildAppConfig().features.modelCompaction).toBe(false);
+  it.each([
+    { MODEL_COMPACTION_ENABLED: undefined, on: true },
+    { MODEL_COMPACTION_ENABLED: "false", on: false },
+  ])("is $on with $MODEL_COMPACTION_ENABLED", async ({ on, ...vars }) => {
+    const { features } = await withEnv(vars, async () => buildAppConfig());
+    expect(features.modelCompaction).toBe(on);
   });
 });

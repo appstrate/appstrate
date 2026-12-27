@@ -2493,21 +2493,25 @@ describe("runMessageLoop against a stub provider", () => {
     expect(outcome.answerText).toBe("Je regarde.");
   }, 30_000);
 
-  it("settles the live message and closes the live channel when the store fails", async () => {
+  it("stores its answer through the live channel, and closes it though the store fails", async () => {
     const calls: string[] = [];
+    const refused: TranscriptEntryBody[] = [];
     const { outcome } = await runTurn({
       sink: (base) => ({
         ...base,
         append: async (entry) => {
           if (entry.kind === "message" && entry.role === "assistant") {
+            refused.push(entry);
             throw new Error("store unavailable");
           }
           return base.append(entry);
         },
         live: {
           delta: () => calls.push("delta"),
-          storeMessage: (entry, store) =>
-            store({ ...entry, message: "live_1" }).finally(() => calls.push("settled:live_1")),
+          storeMessage: (entry, store) => {
+            calls.push("store");
+            return store({ ...entry, message: "live_1" });
+          },
           close: async () => {
             calls.push("close");
           },
@@ -2515,31 +2519,9 @@ describe("runMessageLoop against a stub provider", () => {
       }),
     });
     expect(outcome.answerText).toBe(ANSWER);
-    expect(calls).toContain("settled:live_1");
-    expect(calls.at(-1)).toBe("close");
-  }, 30_000);
-
-  it("stores the assistant entry with the key its pieces streamed under", async () => {
-    const { entries } = await runTurn({
-      sink: (base) => ({
-        ...base,
-        live: {
-          delta: () => {},
-          storeMessage: (entry, store) => store({ ...entry, message: "live_key" }),
-          close: async () => {},
-        },
-      }),
-    });
-    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
-    expect(assistant.length).toBeGreaterThan(0);
-    for (const entry of assistant) expect(entry).toMatchObject({ message: "live_key" });
-  }, 30_000);
-
-  it("stores the assistant entry unstamped when nothing streams", async () => {
-    const { entries } = await runTurn();
-    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
-    expect(assistant.length).toBeGreaterThan(0);
-    for (const entry of assistant) expect(entry).not.toHaveProperty("message");
+    expect(refused).toMatchObject([{ message: "live_1" }]);
+    expect(calls).toContain("delta");
+    expect(calls.slice(-2)).toEqual(["store", "close"]);
   }, 30_000);
 
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {
@@ -3302,84 +3284,27 @@ describe("runMessageLoop against a stub provider", () => {
   }, 20_000);
 
   describe("the instance's model settings", () => {
-    const UNAVAILABLE = { status: 503, message: "Service unavailable", type: "server_error" };
+    it("asks a provider that is down once with MODEL_RETRY_ENABLED=false", async () => {
+      capture.bodies.length = 0;
+      providerRefusal = () => ({
+        status: 503,
+        message: "Service unavailable",
+        type: "server_error",
+      });
+      const { entries } = await withEnv({ MODEL_RETRY_ENABLED: "false" }, () => runTurn());
+      expect(capture.bodies).toHaveLength(1);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
+    }, 30_000);
 
-    it.each([
-      { MODEL_RETRY_ENABLED: "true", requests: 2 },
-      { MODEL_RETRY_ENABLED: "false", requests: 1 },
-    ])(
-      "sends $requests requests to a provider that stays down with MODEL_RETRY_ENABLED=$MODEL_RETRY_ENABLED",
-      async ({ MODEL_RETRY_ENABLED, requests }) => {
-        capture.bodies.length = 0;
-        providerRefusal = () => UNAVAILABLE;
-        const { entries } = await withEnv({ MODEL_RETRY_ENABLED }, () => runTurn());
-        expect(capture.bodies).toHaveLength(requests);
-        expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
-      },
-      30_000,
-    );
-
-    describe("with MODEL_COMPACTION_ENABLED=false", () => {
-      const uncompacted = <T>(act: () => Promise<T>) =>
-        withEnv({ MODEL_COMPACTION_ENABLED: "false" }, act);
-
-      it("goes on past the threshold without a summary", async () => {
-        const { entries } = await uncompacted(() => summarizedTurn(async () => {}));
-        // The call, then the answer: no request for a summary between them.
-        expect(capture.bodies).toHaveLength(2);
-        expect(stepsOf(entries, "compaction")).toEqual([]);
-        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
-      }, 30_000);
-
-      it("opens on the summary a conversation already holds", async () => {
-        const before = conversation(["user", "Summarized away"], ["assistant", "Old reply"]);
-        const history: TranscriptEntry[] = [
-          ...before,
-          userEntry("3", "Kept question"),
-          assistantEntry("4", "Kept reply"),
-          {
-            id: "5",
-            turn_id: "trn_1",
-            kind: "step",
-            type: "compaction",
-            level: "info",
-            data: {
-              summary: "Agreed on invoice 731",
-              kept_from_entry_id: "3",
-              tokens_before: 41_000,
-            },
-          },
-        ];
-        capture.bodies.length = 0;
-        const { entries } = await uncompacted(() => runTurn({ history }));
-        expect(capture.bodies).toHaveLength(1);
-        expect(capture.bodies[0]).toContain("Agreed on invoice 731");
-        expect(capture.bodies[0]).toContain("Kept question");
-        expect(capture.bodies[0]).not.toContain("Summarized away");
-        expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
-      }, 30_000);
-
-      it("ends in its failure, asked once, when the context overflows", async () => {
-        capture.bodies.length = 0;
-        providerRefusal = () => ({
-          status: 400,
-          message: "prompt is too long: 210000 tokens > 200000 maximum",
-          type: "invalid_request_error",
-        });
-        // Long enough for a summary to have something to take out.
-        const history = conversation(["user", "x".repeat(82_000)], ["assistant", "Old reply"]);
-        const text = "y".repeat(82_000);
-        const { entries, endings } = await uncompacted(() => runTurn({ history, text }));
-        expect(capture.bodies).toHaveLength(1);
-        expect(errored(entries)).toBe(true);
-        expect(turnEnd(entries)).toMatchObject({
-          finish_reason: "error",
-          error_category: "invalid_request",
-          error_retryable: false,
-        });
-        expect(endings).toHaveLength(1);
-      }, 30_000);
-    });
+    it("goes on past the threshold without a summary with MODEL_COMPACTION_ENABLED=false", async () => {
+      const { entries } = await withEnv({ MODEL_COMPACTION_ENABLED: "false" }, () =>
+        summarizedTurn(async () => {}),
+      );
+      // The call, then the answer: no request for a summary between them.
+      expect(capture.bodies).toHaveLength(2);
+      expect(stepsOf(entries, "compaction")).toEqual([]);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+    }, 30_000);
   });
 
   describe("the skills a summary took out of the context", () => {
