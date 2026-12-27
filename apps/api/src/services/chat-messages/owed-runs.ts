@@ -367,7 +367,8 @@ export async function runNotices(
  * Post the notices of the runs a conversation is owed, and one for its accepted cards, with why no
  * message could be opened on them, unless a message holds it or it waits for an answer. Behind the
  * lock of its row, which a starting message's claim contends on: nobody else tells what is read as
- * owed before this commits. Returns how many. `runsAlone`: a card still opens a message.
+ * owed before this commits. Returns how many. `runsAlone`: a card accepted since the stop opens
+ * a message of its own.
  */
 export async function postOwedNotices(
   conversation: ConversationRef,

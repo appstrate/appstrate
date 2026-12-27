@@ -2,18 +2,13 @@
 
 // A composer agent launch, resolved into its instructions by `prompts/get`.
 
-import {
-  jsonRpcErrorOf,
-  ProtocolErrorCode,
-  type AppstrateMcpClient,
-} from "@appstrate/mcp-transport";
+import { jsonRpcErrorOf, ProtocolErrorCode } from "@appstrate/mcp-transport";
 import { badGateway, conflict, invalidRequest } from "@appstrate/core/api-errors";
 import { platformToolName } from "@appstrate/core/integration";
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { submittedText } from "@appstrate/shared-types/chat/message-text";
-import { withCallerClient } from "./platform-connection.ts";
+import { warnReadFailed, withCallerClient, type OpenCaller } from "./platform-connection.ts";
 import { START_RUN_TOOL } from "./run-tools.ts";
-import { logger } from "../../lib/logger.ts";
 
 const AGENT_LAUNCH_MAX_BYTES = 64 * 1024;
 
@@ -40,7 +35,7 @@ export interface AgentLaunch {
  */
 export async function resolveAgentLaunch(
   parts: readonly { type: string; text?: unknown; data?: unknown }[],
-  openCaller: (signal: AbortSignal) => Promise<AppstrateMcpClient>,
+  openCaller: OpenCaller,
   tools: Promise<{ names: ReadonlySet<string> }>,
 ): Promise<AgentLaunch | null> {
   const part = parts.find(({ type }) => type === AGENT_PROMPT_PART_TYPE);
@@ -70,12 +65,15 @@ export async function resolveAgentLaunch(
             "message",
           );
         }
-        logger.warn("prompts/get failed — agent launch refused", { name, err: String(err) });
+        warnReadFailed(signal, "prompts/get failed — agent launch refused", {
+          name,
+          err: String(err),
+        });
         throw badGateway("The platform's MCP server could not read the agent.");
       }
     },
-    (err) => {
-      logger.warn("agent launch connection unavailable", { name, err: String(err) });
+    (err, signal) => {
+      warnReadFailed(signal, "agent launch connection unavailable", { name, err: String(err) });
       throw badGateway("The platform's MCP server could not be reached.");
     },
   );

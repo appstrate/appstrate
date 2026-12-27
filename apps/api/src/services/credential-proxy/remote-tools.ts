@@ -785,6 +785,7 @@ export async function callRemoteTool(
         failed: "did not answer the tool call",
         tooLarge: "the tool ran, but its result is too large to relay; ask it for less",
         toolCall: calling,
+        signal: input.signal,
         ...(receivedStatus !== undefined ? { receivedStatus } : {}),
       }),
   ).catch(async (err: unknown) => {

@@ -20,8 +20,7 @@ import {
 import { flattenName } from "@appstrate/core/mcp-spaces";
 import type { AppstrateMcpClient, ListedSkillEntry } from "@appstrate/mcp-transport";
 import type { SkillContent } from "@appstrate/shared-types/chat/skills";
-import { logger } from "../../lib/logger.ts";
-import { withCallerClient, type OpenCaller } from "./platform-connection.ts";
+import { warnReadFailed, withCallerClient, type OpenCaller } from "./platform-connection.ts";
 import type { ContextSpace } from "./space-acts.ts";
 import { readSpaceDetails, type DetailSpace, type SpaceDetail } from "./space-details.ts";
 
@@ -172,10 +171,12 @@ export async function readPreamble(
       ]);
       return { ...skills, details: read };
     },
-    (err) => {
-      logger.warn("caller connection unavailable — the turn's skills and space details left out", {
-        err: String(err),
-      });
+    (err, signal) => {
+      warnReadFailed(
+        signal,
+        "caller connection unavailable — the turn's skills and space details left out",
+        { err: String(err) },
+      );
       return {
         contents: new Map(opts.read.map((id) => [id, null])),
         catalogue: [],
@@ -204,7 +205,7 @@ export async function readSkillsOver(
     client.listSkills(meta ? { meta, signal } : { signal }).then(
       ({ skills }) => entriesByPackage(skills),
       (err: unknown) => {
-        logger.warn("skills/list failed — its skills left out of the turn", {
+        warnReadFailed(signal, "skills/list failed — its skills left out of the turn", {
           definition: meta ? "draft" : "published",
           err: String(err),
         });
@@ -260,7 +261,7 @@ export async function readSkillsOver(
       const content = await client.readResource({ uri: entry.uri }, { signal }).then(
         ({ contents }) => contents.find((item) => item.uri === entry.uri),
         (err: unknown) => {
-          logger.warn("resources/read of an injected skill failed — left out", {
+          warnReadFailed(signal, "resources/read of an injected skill failed — left out", {
             uri: entry.uri,
             err: String(err),
           });

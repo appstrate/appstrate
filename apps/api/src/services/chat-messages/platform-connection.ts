@@ -5,7 +5,11 @@
  * with the author's bearer, so that auth, roles and audit are those of any client.
  */
 
-import { createMcpHttpClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
+import {
+  createMcpHttpClient,
+  stoppedOutcome,
+  type AppstrateMcpClient,
+} from "@appstrate/mcp-transport";
 import { platformFetch } from "../run-launcher/platform-fetch.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
 import { logger } from "../../lib/logger.ts";
@@ -120,7 +124,11 @@ export async function openMessageConnection(
 }
 
 /** Opens a connection of the person's own, which its reader closes. */
-export type OpenCaller = (signal: AbortSignal) => Promise<AppstrateMcpClient>;
+export interface OpenCaller {
+  (signal: AbortSignal): Promise<AppstrateMcpClient>;
+  /** Aborted once nobody waits for what is read over it: the message it was for is refused. */
+  stop?: AbortSignal;
+}
 
 /**
  * Deadline of a read over the person's own connection, connection included: it happens before
@@ -131,24 +139,35 @@ const CALLER_READ_TIMEOUT_MS = 10_000;
 
 /**
  * `use` over a connection opened by `openCaller` under {@link CALLER_READ_TIMEOUT_MS}, always
- * closed after. A failed connect rethrows, or answers `unreachable(err)` when given.
+ * closed after. A failed connect rethrows, or answers `unreachable(err, signal)` when given.
+ * The opener's `stop` ends it sooner.
  */
 export async function withCallerClient<T>(
   openCaller: OpenCaller,
   use: (client: AppstrateMcpClient, signal: AbortSignal) => Promise<T>,
-  unreachable?: (err: unknown) => T,
+  unreachable?: (err: unknown, signal: AbortSignal) => T,
 ): Promise<T> {
-  const signal = AbortSignal.timeout(CALLER_READ_TIMEOUT_MS);
+  const deadline = AbortSignal.timeout(CALLER_READ_TIMEOUT_MS);
+  const signal = openCaller.stop ? AbortSignal.any([deadline, openCaller.stop]) : deadline;
   let client: AppstrateMcpClient;
   try {
     client = await openCaller(signal);
   } catch (err) {
     if (!unreachable) throw err;
-    return unreachable(err);
+    return unreachable(err, signal);
   }
   try {
     return await use(client, signal);
   } finally {
     await client.close().catch(() => {});
   }
+}
+
+/** Logs a failed read, unless it was stopped (`signal`): nobody waits for it any more. */
+export function warnReadFailed(
+  signal: AbortSignal,
+  message: string,
+  data: Record<string, unknown>,
+): void {
+  if (stoppedOutcome(signal) !== "cancelled") logger.warn(message, data);
 }

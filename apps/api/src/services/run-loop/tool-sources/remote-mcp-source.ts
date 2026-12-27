@@ -142,11 +142,19 @@ export function remoteMcpToolSource(input: {
       : { kind: "unauthenticated" };
   /** Aborted by `close()`: ends every exchange of the source, a connect in flight included. */
   const stop = new AbortController();
-  const failure = (operation: McpOperation, err: unknown, toolCall: boolean) =>
+  /** The run or the source stopping, never the server's doing. */
+  const stopped = AbortSignal.any([input.signal, stop.signal]);
+  const failure = (
+    operation: McpOperation,
+    err: unknown,
+    toolCall: boolean,
+    signal: AbortSignal = stopped,
+  ) =>
     mcpServerFailure(err, {
       integrationId,
       url,
       access,
+      signal,
       ...(toolCall ? { toolCall: true } : {}),
       ...(operation.receivedStatus() !== undefined
         ? { receivedStatus: operation.receivedStatus()! }
@@ -156,8 +164,8 @@ export function remoteMcpToolSource(input: {
    * What the model is told of a failed call: the failure, and the server's own JSON-RPC error
    * text scrubbed and bounded.
    */
-  const callFailure = (operation: McpOperation, err: unknown): Error => {
-    const detail = getErrorMessage(failure(operation, err, true));
+  const callFailure = (operation: McpOperation, err: unknown, signal?: AbortSignal): Error => {
+    const detail = getErrorMessage(failure(operation, err, true, signal));
     const own = isMcpProtocolError(err) ? boundUpstreamError(err) : null;
     return new Error(own instanceof Error ? `${detail} Its own text: ${own.message}` : detail, {
       cause: err,
@@ -172,7 +180,7 @@ export function remoteMcpToolSource(input: {
   }
   const newSession = (): Session => {
     const abort = new AbortController();
-    const deadline = AbortSignal.any([input.signal, stop.signal, abort.signal]);
+    const deadline = AbortSignal.any([stopped, abort.signal]);
     const operation = spec.connection
       ? proxiedMcpOperation({
           ...base,
@@ -271,9 +279,7 @@ export function remoteMcpToolSource(input: {
    */
   const current = async (): Promise<Session> => {
     const failed = session!;
-    if (!failed.operation.signal.aborted || input.signal.aborted || stop.signal.aborted) {
-      return failed;
-    }
+    if (!failed.operation.signal.aborted || stopped.aborted) return failed;
     reopening ??= (async () => {
       const next = newSession();
       const disarm = armDeadline(next);
@@ -298,7 +304,6 @@ export function remoteMcpToolSource(input: {
   /** Resolves `true` after `ms`, `false` as soon as the run or the source stops. */
   const pause = (ms: number): Promise<boolean> =>
     new Promise((resolve) => {
-      const stopped = AbortSignal.any([input.signal, stop.signal]);
       const finish = (completed: boolean) => {
         clearTimeout(timer);
         stopped.removeEventListener("abort", onStop);
@@ -329,7 +334,7 @@ export function remoteMcpToolSource(input: {
         const fault = opening.abort.signal.aborted ? undefined : transientFaultOf(err);
         disarm();
         await end(opening);
-        if (!fault || input.signal.aborted || stop.signal.aborted) throw refused;
+        if (!fault || stopped.aborted) throw refused;
         if (attempt >= RETRY_MAX_ATTEMPTS) throw refused;
         const expCap = Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (attempt - 1));
         const delayMs = Math.min(Math.floor(Math.random() * expCap), Math.max(0, remaining()));
@@ -409,17 +414,18 @@ export function remoteMcpToolSource(input: {
       const { operation, client } = await current();
       // The reopening `current()` awaited may have withdrawn this very tool.
       refuseWithdrawn();
+      const caller = signal ? AbortSignal.any([stopped, signal]) : stopped;
       try {
         return await operation.guard(
           toolCallOfExchange.run(toolCallId ?? null, () =>
             client!.callTool(
               { name: upstream, arguments: args },
-              { signal: AbortSignal.any([operation.signal, ...(signal ? [signal] : [])]) },
+              { signal: AbortSignal.any([operation.signal, caller]) },
             ),
           ),
         );
       } catch (err) {
-        throw callFailure(operation, err);
+        throw callFailure(operation, err, caller);
       }
     },
     close: async () => {

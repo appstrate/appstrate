@@ -6,7 +6,7 @@
  * scripted, the MCP servers and the sandbox are fakes.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { connectionCalls, integrationConnections, organizations, runs } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -14,6 +14,7 @@ import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { _resetCacheForTesting } from "@appstrate/env";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { logger } from "../../../src/lib/logger.ts";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { LEFT_OUT_HEADING } from "../../../src/services/chat-messages/left-out.ts";
 import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
@@ -210,6 +211,42 @@ describe("the integrations of an assistant's list in a message", () => {
       expect(warningsOf(await chat.transcript(id))).toEqual([]);
     });
 
+    it("logs no failure when the message ends while it opens again, and one when its server fails", async () => {
+      const held = Promise.withResolvers<void>();
+      const hold = { method: "none", arrived: () => {}, until: held.promise };
+      const server = serve({ hold });
+      await giveRemote(server.url);
+      await connected(DOCS);
+      script(() => "Vu.");
+      await chat.say(id, "un");
+      const warn = spyOn(logger, "warn");
+      const failures = () =>
+        warn.mock.calls.filter(([message]) => /remote MCP|failed to start/i.test(message));
+      try {
+        for (const method of ["initialize", "tools/list"]) {
+          const arrived = Promise.withResolvers<void>();
+          Object.assign(hold, { method, arrived: arrived.resolve });
+          script(async () => {
+            await arrived.promise;
+            return "Vu.";
+          });
+          expect((await chat.say(id, method)).status).toBe("success");
+        }
+        await Bun.sleep(100);
+        expect(failures()).toEqual([]);
+
+        server.stop();
+        script(async () => {
+          await waitUntil("the failure logged", async () => failures().length > 0);
+          return "Vu.";
+        });
+        expect((await chat.say(id, "panne")).status).toBe("success");
+      } finally {
+        held.resolve();
+        warn.mockRestore();
+      }
+    });
+
     it("is absent of another person's list, and of a list it left", async () => {
       const server = serve();
       await seedProxyIntegration(home, remoteIntegrationManifest({ name: DOCS, url: server.url }));
@@ -366,6 +403,18 @@ describe("the integrations of an assistant's list in a message", () => {
         [RUN_CONNECT_OFFERS_HEADER]: "1",
       });
       expect(offered.connect_url).toContain("http");
+    });
+
+    it("stops what the refused message was reading, logged as no failure", async () => {
+      await giveRemote(serve().url, { required: true });
+      const warn = spyOn(logger, "warn");
+      try {
+        await expectRefused("missing_integration_connection", DOCS);
+        await Bun.sleep(300);
+        expect(warn.mock.calls.map(([message]) => message)).toEqual([]);
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it("refuses the send without a sandbox", async () => {

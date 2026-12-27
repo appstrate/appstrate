@@ -7,7 +7,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import {
   SKILL_DEFINITION_META_KEY,
@@ -21,6 +21,7 @@ import {
   type ChatSkillSelection,
   type SkillContent,
 } from "@appstrate/shared-types/chat/skills";
+import { logger } from "../../../../src/lib/logger.ts";
 import {
   platformSections,
   resolveMessageSkills,
@@ -1090,6 +1091,34 @@ describe("readSurroundings", () => {
       expect(injected).toEqual({ skills: {} });
     },
   );
+
+  it("logs the reads that fail, but not those stopped with the message", async () => {
+    const grants = [...BUILDER, "integrations:read"];
+    const ventes = reachableSpace({ id: "spc_v", permissions: grants });
+    const warn = spyOn(logger, "warn");
+    const failing = async (stop: AbortSignal) => {
+      warn.mockClear();
+      const { open } = fakeSkillsClient({ published: [], texts: {}, listFails: "published" });
+      await read({
+        spaces: [ventes],
+        touched: [ventes],
+        capabilities: caps(grants),
+        permissions: grants,
+        selection: { skillDiscovery: true, pinnedSkills: [] },
+        drafts: true,
+        openCaller: Object.assign(open, { stop }),
+      });
+      return new Set(warn.mock.calls.map(([message]) => message.split(" — ")[0]));
+    };
+    try {
+      expect(await failing(new AbortController().signal)).toEqual(
+        new Set(["skills/list failed", "get_me of a space failed"]),
+      );
+      expect(await failing(AbortSignal.abort())).toEqual(new Set());
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it("asks for no draft listing on a turn not working on drafts: a pin missing from the published one is unavailable", async () => {
     const A = "skill://spc_1/acme/a/a/SKILL.md";

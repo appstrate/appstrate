@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
 import { ProtocolError, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { ApiError } from "../../../src/lib/errors.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import { mcpServerFailure } from "../../../src/services/credential-proxy/mcp-over-proxy.ts";
 
 const input = {
@@ -29,6 +30,32 @@ describe("mcpServerFailure — a malformed result", () => {
     const failure = mcpServerFailure(new Error("boom"), input) as ApiError;
     expect(failure.status).toBe(502);
     expect(failure.message).not.toContain("malformed result");
+  });
+});
+
+describe("mcpServerFailure — an exchange its caller ended", () => {
+  it("is logged unless the caller cancelled it, and answered the same", () => {
+    const warn = spyOn(logger, "warn");
+    const failed = (signal?: AbortSignal) => {
+      warn.mockClear();
+      const { message } = mcpServerFailure(new Error("boom"), {
+        ...input,
+        ...(signal ? { signal } : {}),
+      });
+      return { message, logged: warn.mock.calls.length };
+    };
+    try {
+      const { message } = failed();
+      const late = AbortSignal.abort(new DOMException("Too long", "TimeoutError"));
+      for (const signal of [undefined, new AbortController().signal, late]) {
+        expect(failed(signal)).toEqual({ message, logged: 1 });
+      }
+      for (const reason of [undefined, new Error("The message ended")]) {
+        expect(failed(AbortSignal.abort(reason))).toEqual({ message, logged: 0 });
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
