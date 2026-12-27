@@ -534,7 +534,7 @@ describe("a card accepted that gives the assistant more on an integration", () =
 
     it("opens nothing when it narrows to reading, or takes it away", async () => {
       await given();
-      await accept(await propose([give()]));
+      await accept(await propose([give({ access: "read" })]));
       await nothingOpens();
       await accept(await propose([{ kind: "integration", action: "remove", id: CRM }]));
       await nothingOpens();

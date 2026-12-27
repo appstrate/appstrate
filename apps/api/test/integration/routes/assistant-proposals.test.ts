@@ -289,6 +289,22 @@ describe("the card", () => {
     });
   });
 
+  it("asks for writing only for what the list did not let change yet", async () => {
+    await seedHelpdesk();
+    const asked = { kind: "integration", action: "set", id: HELPDESK } as const;
+    const accept = async (change: ChangeRequest) =>
+      decided((await propose([change])).id, "accept").then(({ status }) => status);
+    expect(await accept({ ...asked, tools: ["list_tickets"] })).toBe("applied");
+    const both = { ...asked, tools: ["list_tickets", "send_reply"] };
+    await expect(propose([both])).rejects.toThrow(/can change something: send_reply/);
+    expect(await accept({ ...both, access: "write" })).toBe("applied");
+    // On the list with it, it stays there with it, unless reading alone is asked.
+    expect(await accept(both)).toBe("applied");
+    await expect(propose([{ ...both, access: "read" }])).rejects.toThrow(
+      /can change something: send_reply/,
+    );
+  });
+
   it("is not made for a right the person does not hold", async () => {
     const operator = await memberContext(ctx, "member");
     await personalRole("operator");

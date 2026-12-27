@@ -55,10 +55,13 @@ export interface AddableFacts extends IntegrationIdentity {
   source: IntegrationSourceKind;
   /** Switched on in the personal space. */
   active: boolean;
-  /** `connected`: an account of the person serves it there; `not_needed`: it is used without one. */
-  account: "connected" | "none" | "not_needed";
-  /** The accounts of the person that serve it there. */
-  accounts: { id: string; label: string }[];
+  /**
+   * `connected`: an account of the person serves it there; `needs_reconnection`: they have some, and
+   * none signs in any more; `not_needed`: it is used without one.
+   */
+  account: "connected" | "needs_reconnection" | "none" | "not_needed";
+  /** The accounts of the person there, those that no longer sign in included, as a launch counts them. */
+  accounts: { id: string; label: string; needsReconnection: boolean }[];
   /** The personal space, where an account is connected to serve it; absent: out of the credential's reach. */
   connectIn?: string;
   /** The tools an agent may use, as far as they are known. */
@@ -187,16 +190,12 @@ export async function readAddableFacts(
       "usable",
       rows.map((row) => row.id),
     )
-  ).filter(
-    (row) =>
-      !row.needsReconnection &&
-      Object.hasOwn(manifests.get(row.integrationId)?.auths ?? {}, row.authKey),
-  );
+  ).filter((row) => Object.hasOwn(manifests.get(row.integrationId)?.auths ?? {}, row.authKey));
   const accountsOf = Map.groupBy(connections, (row) => row.integrationId);
   const catalogs = await readToolCatalogs(
     { orgId, spaceId },
     new Map(rows.map((row) => [row.id, row.manifest])),
-    connections.map((row) => row.id),
+    connections.filter((row) => !row.needsReconnection).map((row) => row.id),
   );
 
   const reached = sight.spaces.some((space) => space.id === spaceId);
@@ -211,11 +210,17 @@ export async function readAddableFacts(
       active,
       account:
         accounts.length > 0
-          ? "connected"
+          ? accounts.every((row) => row.needsReconnection)
+            ? "needs_reconnection"
+            : "connected"
           : isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest)
             ? "not_needed"
             : "none",
-      accounts: accounts.map((row) => ({ id: row.id, label: row.label })),
+      accounts: accounts.map(({ id, label, needsReconnection }) => ({
+        id,
+        label,
+        needsReconnection,
+      })),
       ...(reached ? { connectIn: spaceId } : {}),
       tools: catalog.flatMap(({ name, description, status }) =>
         status === "available" ? [{ name, ...(description ? { description } : {}) }] : [],
@@ -227,18 +232,40 @@ export async function readAddableFacts(
 
 const ON_ASSISTANT_PAGE = "on their **My assistant** page";
 
-/** How an assistant gets an account to serve an integration that has none. */
+type Accounts = Pick<AddableFacts, "account" | "accounts">;
+
+/** No account can serve it until the person connects one, or reconnects theirs. */
+export const lacksAccount = ({ account }: Pick<AddableFacts, "account">): boolean =>
+  account === "none" || account === "needs_reconnection";
+
+const ONE_OF_ACCOUNTS = "the `connection_id` of one of its `accounts`";
+
+/** What the person does to have an account serve an integration that {@link lacksAccount}. */
+function connecting({ account, accounts }: Accounts): string {
+  if (account === "none") return "connect one";
+  return accounts.length > 1 ? "reconnect the one to use" : "reconnect it";
+}
+
+/** How an assistant gets an account to serve an integration that {@link lacksAccount}. */
 export function howToConnect(
-  { connectIn, onList = false }: Pick<AddableFacts, "connectIn"> & { onList?: boolean },
+  integration: Accounts & Pick<AddableFacts, "connectIn"> & { onList?: boolean },
   { connects }: AssistantMeans,
 ): string {
+  const { account, accounts, connectIn, onList = false } = integration;
+  const act = connecting(integration);
   if (!connects) {
     // That page shows the integrations of the list alone.
-    return `tell the person to connect one ${onList ? ON_ASSISTANT_PAGE : "on the integration's page in their personal space"}`;
+    return `tell the person to ${act} ${onList ? ON_ASSISTANT_PAGE : "on the integration's page in their personal space"}`;
   }
-  return connectIn
-    ? `offer to connect one (\`initiateIntegrationConnect\`, with \`space_id: "${connectIn}"\`, their personal space)`
-    : "this conversation is limited to other spaces, so tell the person to connect theirs themselves, on the integration's page in their personal space or in a conversation that is not limited";
+  if (!connectIn) {
+    return `this conversation is limited to other spaces, so tell the person to ${act} themselves, on the integration's page in their personal space or in a conversation that is not limited`;
+  }
+  // Without its id, a second account would stand beside the one that no longer signs in.
+  const which =
+    account === "none"
+      ? ""
+      : ` and ${accounts.length > 1 ? ONE_OF_ACCOUNTS : `\`connection_id: "${accounts[0]?.id}"\``}`;
+  return `offer to ${act} (\`initiateIntegrationConnect\`, with \`space_id: "${connectIn}"\`, their personal space${which && `,${which}`})`;
 }
 
 /**
@@ -247,16 +274,10 @@ export function howToConnect(
  * as the person accepts the card.
  */
 export function howToAdd(
-  {
-    account,
-    accounts,
-    connectIn,
-    source,
-    tools,
-    pendingTools,
-  }: Pick<AddableFacts, "account" | "accounts" | "connectIn" | "source" | "tools" | "pendingTools">,
+  integration: Accounts & Pick<AddableFacts, "connectIn" | "source" | "tools" | "pendingTools">,
   means: AssistantMeans,
 ): string {
+  const { account, accounts, source, tools, pendingTools } = integration;
   if (tools.length === 0 && pendingTools > 0) {
     return "Every tool its server lists waits for the approval of someone who manages the organization's integrations: tell the person.";
   }
@@ -264,14 +285,21 @@ export function howToAdd(
     return "Its tools are not declared: the person adds it themselves, on the page of their assistant.";
   }
   const { proposes, connects } = means;
-  if (account === "none" && !proposes && !connects) {
-    return `No account serves it: tell the person to add it ${ON_ASSISTANT_PAGE} and connect one there, and what you will do with it.`;
+  const lacks = lacksAccount(integration);
+  const gap =
+    account === "none"
+      ? "No account serves it"
+      : accounts.length > 1
+        ? "None of its accounts signs in any more"
+        : "Its account no longer signs in";
+  if (lacks && !proposes && !connects) {
+    return `${gap}: tell the person to add it ${ON_ASSISTANT_PAGE} and ${connecting(integration)} there, and what you will do with it.`;
   }
   const add = proposes
-    ? `propose adding it with \`${PROPOSE_TOOL}\`${accounts.length > 1 ? " and the `connection_id` of one of its `accounts`" : ""}: once the person accepts, its tools are yours from the next message.`
+    ? `propose adding it with \`${PROPOSE_TOOL}\`${accounts.length > 1 ? ` and ${ONE_OF_ACCOUNTS}` : ""}: once the person accepts, its tools are yours from the next message.`
     : `tell the person to add it ${ON_ASSISTANT_PAGE}, and what you will do with it.`;
-  return account === "none"
-    ? `No account serves it: ${howToConnect({ connectIn }, means)}, then ${add}`
+  return lacks
+    ? `${gap}: ${howToConnect(integration, means)}, then ${add}`
     : add.charAt(0).toUpperCase() + add.slice(1);
 }
 

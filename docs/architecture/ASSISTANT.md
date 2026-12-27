@@ -152,17 +152,21 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   in their personal space (`services/addable-integrations.ts`). It pins the published version, says it
   will switch the integration on (`switches_on`), and never makes it `required`. One whose tools are
   known is proposed even with no account to serve it: the person connects one before or after. One no
-  tool of which is known is refused with the next step: an account to connect, tools waiting for
-  approval or not declared. A remote server never listed is listed for the proposal, through the
+  tool of which is known is refused with the next step: an account to connect or to reconnect, tools
+  waiting for approval or not declared. A remote server never listed is listed for the proposal, through the
   account it would use. `@appstrate/platform` itself is changed on the page alone.
 - **A choice of account is settled by the proposal.** It is refused, with the accounts to name one of
   in `connection_id`, when several could serve the integration and none is chosen, when the one chosen
-  gives none of the tools named, or when the person set the integration to use none and has one.
+  gives none of the tools named, or when the person set the integration to use none and has one. An
+  account that no longer signs in counts, as it does at launch: it is listed with
+  `needs_reconnection`, and reconnected by its id rather than replaced. Where an admin pin or an
+  enforced default closes the space's set, naming another account is refused.
 - `planChanges` (`changes.ts`) turns the request into what the ordinary services would write **and**
   into the card, from the same stored facts. The model's own words appear once, as its `reason`.
 - A schedule's card also describes the run it makes: its model, which the organization must serve, its
-  integrations with their accounts and tools, and which tools can write. An integration is read only
-  unless the change says `access: "write"`; a writing tool is refused otherwise.
+  integrations with their accounts and tools, and which tools can write. An integration added is read
+  only unless the change says `access: "write"`. One already on the list keeps its `api_access` when
+  the change says nothing of it. A writing tool it did not hold yet is refused without `"write"`.
 - **Accept** (`acceptProposal`) plans the stored request again as the person stands at the click, asking
   each right again, and compares the card with the one stored. The same card is written by the ordinary
   services in one transaction, behind a lock on the proposal's row, what it switches on included; any

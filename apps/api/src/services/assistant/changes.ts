@@ -12,6 +12,7 @@ import {
   parseManifestIntegrations,
   parseManifestSkills,
   writeManifestIntegrations,
+  type ManifestIntegrationEntry,
 } from "@appstrate/core/dependencies";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import { PLATFORM_INTEGRATION_ID, type ConnectionOverrides } from "@appstrate/core/integration";
@@ -23,6 +24,7 @@ import { invalidRequest } from "../../lib/errors.ts";
 import {
   assistantMeans,
   howToAdd,
+  lacksAccount,
   readAddableFacts,
   type AddableFacts,
   type AddableSight,
@@ -215,11 +217,18 @@ export async function planChanges(
     for (const change of integrationChanges) {
       if (change.action === "set") assertAccountChosen(change, planned, integrations.reachable);
     }
+    for (const { code, integrationId: id, connectionId } of planned.errors) {
+      const facts = integrations.facts.get(id);
+      if (!facts || code !== "needs_reconnection") continue;
+      // The one it would use, chosen or alone, whatever others still sign in.
+      const accounts = facts.accounts.filter((row) => row.id === connectionId);
+      integrations.facts.set(id, { ...facts, account: "needs_reconnection", accounts });
+    }
     const unread = [...integrations.facts].filter(
-      ([id, { source, account, pendingTools }]) =>
-        source === "remote" &&
-        account !== "none" &&
-        pendingTools === 0 &&
+      ([id, facts]) =>
+        facts.source === "remote" &&
+        !lacksAccount(facts) &&
+        facts.pendingTools === 0 &&
         !after.usable.get(id)?.size,
     );
     if (runId && unread.length > 0) {
@@ -236,7 +245,9 @@ export async function planChanges(
     }
     for (const change of integrationChanges) {
       if (change.action === "set") {
-        assertToolsUsable(change, after, integrations.facts.get(change.id)!, runId);
+        const facts = integrations.facts.get(change.id)!;
+        assertToolsUsable(change, facts, after, runId);
+        assertWritingAsked(change, integrations.current.get(change.id), before, after);
       }
       shown.set(change, {
         kind: "integration",
@@ -335,7 +346,11 @@ async function planIntegrations(
   const activating = new Set<string>();
   /** Of each integration to put on the list, or to change there. */
   const facts = new Map<string, AddableFacts>();
-  if (changes.length === 0) return { manifest, accounts, activating, facts, reachable: [] };
+  const current: ReadonlyMap<string, ManifestIntegrationEntry> = new Map(
+    parseManifestIntegrations(manifest).map((entry) => [entry.id, entry]),
+  );
+  if (changes.length === 0)
+    return { manifest, accounts, activating, facts, current, reachable: [] };
   const ids = changes.flatMap(({ action, id }) => (action === "set" ? [id] : []));
   const [addable, reachable] = await Promise.all([
     readAddableFacts(assistant.scope, assistant.userId, sight, ids),
@@ -346,7 +361,7 @@ async function planIntegrations(
     ),
   ]);
   for (const integration of addable) facts.set(integration.integration_package_id, integration);
-  const entries = new Map(parseManifestIntegrations(manifest).map((entry) => [entry.id, entry]));
+  const entries = new Map(current);
   for (const change of changes) {
     const { id } = change;
     if (id === PLATFORM_INTEGRATION_ID) {
@@ -355,9 +370,9 @@ async function planIntegrations(
         "id",
       );
     }
-    const current = entries.get(id);
+    const entry = entries.get(id);
     if (change.action === "remove") {
-      if (!current) throw invalidRequest(`'${id}' is not on the assistant's list`, "id");
+      if (!entry) throw invalidRequest(`'${id}' is not on the assistant's list`, "id");
       entries.delete(id);
       continue;
     }
@@ -369,13 +384,13 @@ async function planIntegrations(
       );
     }
     if (!addable.active) activating.add(id);
-    const api_access: ApiAccess | undefined = apiAccessFor(
-      change.access ?? "read",
-      current?.api_access,
-    );
+    const api_access: ApiAccess | undefined =
+      entry && !change.access
+        ? entry.api_access
+        : apiAccessFor(change.access ?? "read", entry?.api_access);
     entries.set(id, {
-      ...(current ?? { id, version: caretRange(addable.manifest.version) }),
-      tools: change.tools ?? current?.tools ?? [],
+      ...(entry ?? { id, version: caretRange(addable.manifest.version) }),
+      tools: change.tools ?? entry?.tools ?? [],
       api_access,
     });
     if (change.connection_id) {
@@ -393,7 +408,7 @@ async function planIntegrations(
   }
   const next = structuredClone(manifest);
   writeManifestIntegrations(next, [...entries.values()]);
-  return { manifest: next, accounts, activating, facts, reachable };
+  return { manifest: next, accounts, activating, facts, current, reachable };
 }
 
 /**
@@ -434,6 +449,12 @@ function assertAccountChosen(
         own.filter((row) => row.id !== chosen),
       );
     }
+    case "override_outranked":
+      throw invalidRequest(
+        `The person's space imposes the accounts of '${id}', and adds none to them. Leave ` +
+          "`connection_id` out",
+        "connection_id",
+      );
     case "integration_unbound":
       // Imposed on the space, it is no choice of an account.
       if (verdict.source !== "member_pin" && verdict.source !== "org_default") return;
@@ -441,19 +462,22 @@ function assertAccountChosen(
   }
 }
 
-/** Each tool named exists and may be used; under `read`, none can change anything. */
+const nameList = (names: readonly string[]) => names.slice(0, 40).join(", ") || "none";
+
+/** Each tool named exists and may be used. */
 function assertToolsUsable(
   change: RequestOf<"integration">,
-  after: AssistantAccess,
   facts: AddableFacts,
+  after: AssistantAccess,
   runId: string | undefined,
 ): void {
-  const { account, source, pendingTools } = facts;
   const usable = after.usable.get(change.id) ?? new Map<string, boolean>();
   const named = after.integrations.get(change.id)?.tools ?? [];
-  const list = (names: string[]) => names.slice(0, 40).join(", ") || "none";
   const unknown = named.filter(({ name }) => !usable.has(name)).map(({ name }) => name);
-  if (usable.size === 0 && (account === "none" || source !== "remote" || pendingTools > 0)) {
+  if (
+    usable.size === 0 &&
+    (lacksAccount(facts) || facts.source !== "remote" || facts.pendingTools > 0)
+  ) {
     throw invalidRequest(
       `No tool of '${change.id}' can be used yet. ${howToAdd({ ...facts, tools: [] }, assistantMeans(runId))}`,
       "id",
@@ -461,19 +485,34 @@ function assertToolsUsable(
   }
   if (named.length === 0 || unknown.length > 0) {
     throw invalidRequest(
-      `${named.length === 0 ? "Name the tools" : `Not usable: ${list(unknown)}`}. Tools of ` +
-        `'${change.id}' usable in the person's space: ${list([...usable.keys()])}`,
+      `${named.length === 0 ? "Name the tools" : `Not usable: ${nameList(unknown)}`}. Tools of ` +
+        `'${change.id}' usable in the person's space: ${nameList([...usable.keys()])}`,
       "tools",
     );
   }
-  const writing = named.filter(({ writes }) => writes).map(({ name }) => name);
-  if (change.access !== "write" && writing.length > 0) {
-    throw invalidRequest(
-      `These tools can change something: ${list(writing)}. Leave them out, or pass access ` +
-        '"write" when the work needs them: the card then says so',
-      "access",
-    );
-  }
+}
+
+/** Without `access: "write"`, no tool can change anything, but those `entry` keeps that power of. */
+function assertWritingAsked(
+  { id, access }: RequestOf<"integration">,
+  entry: ManifestIntegrationEntry | undefined,
+  before: AssistantAccess,
+  after: AssistantAccess,
+): void {
+  if (access === "write") return;
+  const had = new Map(before.integrations.get(id)?.tools.map(({ name, writes }) => [name, writes]));
+  // A list of all its tools holds those only another account lists.
+  const kept = (name: string) => !access && (had.get(name) ?? entry?.tools === "*");
+  const writing = (after.integrations.get(id)?.tools ?? []).filter(
+    ({ name, writes }) => writes && !kept(name),
+  );
+  if (writing.length === 0) return;
+  throw invalidRequest(
+    `These tools can change something: ${nameList(writing.map(({ name }) => name))}. Leave them out, or ` +
+      'pass access "write" when the work needs them: the card then says so. With "read", ' +
+      "`api_call` is added for GET and HEAD alone",
+    "access",
+  );
 }
 
 const scheduleShown = (schedule: ScheduleWireDto): ScheduleShown => ({

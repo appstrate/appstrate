@@ -659,7 +659,7 @@ const RUN_TOOLS: RunTool[] = [
       "other answer comes with their next message. After the call, say in one sentence what you " +
       "will do once they accept, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
-      "the schedule. A tool that can change something needs " +
+      "the schedule. A tool you add that can change something needs " +
       '`access: "write"`: ask for it only when the work needs it. An account comes first: when ' +
       "none serves an integration, follow the `next_step` that `search` gives of it, then propose. " +
       "Accepting also switches the integration on in the person's space when it is off.\n\n" +

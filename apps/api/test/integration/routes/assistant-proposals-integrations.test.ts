@@ -10,7 +10,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
-import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import {
+  parseManifestIntegrations,
+  writeManifestIntegrations,
+  type ManifestIntegrationEntry,
+} from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID, type IntegrationManifest } from "@appstrate/core/integration";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
 import {
@@ -169,14 +173,23 @@ const connect = (id: string, accountId?: string, authKey = "primary") =>
     { token: TOKEN },
     accountId,
   );
-/** The person's own choice of accounts for an integration of their assistant. */
-const choose = (integrationId: string, connectionIds: string[]) =>
+const expire = (connectionId: string) =>
+  db
+    .update(integrationConnections)
+    .set({ needsReconnection: true })
+    .where(eq(integrationConnections.id, connectionId));
+/** The person's own choice of accounts for an integration of their assistant, or the space's. */
+const choose = (
+  integrationId: string,
+  connectionIds: string[],
+  userId: string | null = member.user.id,
+) =>
   db.insert(integrationPins).values({
     spaceId: personal,
     packageId: assistant.packageId,
     integrationId,
     connectionIds,
-    userId: member.user.id,
+    userId,
   });
 
 type Change = Record<string, unknown>;
@@ -242,12 +255,18 @@ const placement = async (id: string) =>
       .from(spacePackages)
       .where(and(eq(spacePackages.packageId, id), eq(spacePackages.spaceId, personal)))
   )[0];
-const listed = async () => {
+const manifestOf = async () => {
   const [row] = await db.select().from(packages).where(eq(packages.id, assistant.packageId));
-  return parseManifestIntegrations(row!.draftManifest as Record<string, unknown>).map(
-    ({ id }) => id,
-  );
+  return row!.draftManifest as Record<string, unknown>;
 };
+const list = async () => parseManifestIntegrations(await manifestOf());
+const listed = async () => (await list()).map(({ id }) => id);
+/** The person puts an integration on the list themselves, on the assistant's page. */
+async function putOnList(entry: Pick<ManifestIntegrationEntry, "id" | "tools" | "api_access">) {
+  const draftManifest = await manifestOf();
+  writeManifestIntegrations(draftManifest, [...(await list()), { version: "^1.0.0", ...entry }]);
+  await db.update(packages).set({ draftManifest }).where(eq(packages.id, assistant.packageId));
+}
 const activations = () =>
   db.select().from(auditEvents).where(eq(auditEvents.action, "package.activated"));
 
@@ -668,6 +687,107 @@ describe("an integration several accounts could serve", () => {
     await connect(CRM, "support@acme.test");
     expect(await accepted(card)).toBe("out_of_date");
   });
+});
+
+describe("an integration on the list already, changed with no `access`", () => {
+  const entry = async (id: string) => (await list()).find((item) => item.id === id);
+
+  it("keeps its writing when the card only switches it on", async () => {
+    await seedIntegration(crm());
+    await connect(CRM);
+    await putOnList({ id: CRM, tools: ["api_call"] });
+    const { tools: _named, ...switchedOn } = add(CRM, []);
+    const card = await cardOf(switchedOn);
+    const held = { tools: [{ name: "api_call", writes: true }], api_access: null };
+    expect(card.changes[0]).toMatchObject({ switches_on: true, before: held, after: held });
+    expect(await accepted(card)).toBe("applied");
+    expect(await entry(CRM)).toMatchObject({ tools: ["api_call"] });
+    expect((await entry(CRM))!.api_access).toBeUndefined();
+  });
+
+  it("keeps the limit the person set when the card only chooses the account", async () => {
+    await seedIntegration(crm(), { enabled: true });
+    await connect(CRM, "sales@acme.test");
+    const support = await connect(CRM, "support@acme.test");
+    const api_access = {
+      methods: ["GET" as const, "POST" as const],
+      uris: ["https://crm.example.com/leads/**"],
+    };
+    await putOnList({ id: CRM, tools: ["api_call"], api_access });
+    const card = await cardOf(add(CRM, ["api_call"], { connection_id: support }));
+    expect(card.changes[0]).toMatchObject({ after: { api_access, accounts: [{ id: support }] } });
+    expect(await accepted(card)).toBe("applied");
+    expect((await entry(CRM))!.api_access).toEqual(api_access);
+
+    // Said in full, each keeps its meaning.
+    const [read] = (await cardOf(add(CRM, ["api_call"], { access: "read" }))).changes;
+    expect(read).toMatchObject({
+      after: { api_access: { methods: ["GET", "HEAD"], uris: api_access.uris } },
+    });
+    const [write] = (await cardOf(add(CRM, ["api_call"], { access: "write" }))).changes;
+    expect(write).toMatchObject({ after: { api_access: { uris: api_access.uris } } });
+  });
+
+  it("is told to ask for reading alone when direct calls are what it gains", async () => {
+    await seedIntegration(crm(), { enabled: true });
+    await connect(CRM);
+    await putOnList({ id: CRM, tools: [] });
+    const asked = add(CRM, ["api_call"]);
+    expect(await refusalOf(asked)).toContain("`api_call` is added for GET and HEAD alone");
+    const [read] = (await cardOf({ ...asked, access: "read" })).changes;
+    expect(read).toMatchObject({ after: { api_access: { methods: ["GET", "HEAD"] } } });
+  });
+
+  it("keeps every tool of a list of all of them, once the account to list them by is chosen", async () => {
+    await seedIntegration(docs(), { enabled: true });
+    await connect(DOCS, "sales@acme.test");
+    const support = await connect(DOCS, "support@acme.test");
+    await putOnList({ id: DOCS, tools: "*" });
+    const { tools: _named, ...chosen } = add(DOCS, [], { connection_id: support });
+    const card = await cardOf(chosen);
+    expect(card.changes[0]).toMatchObject({
+      after: {
+        tools: expect.arrayContaining([{ name: "write_page", writes: true }]),
+        accounts: [{ id: support }],
+      },
+    });
+  });
+});
+
+describe("an account that no longer signs in", () => {
+  it("is to be reconnected, not replaced, and no server is listed by it", async () => {
+    await seedIntegration(docs());
+    const dead = await connect(DOCS, "sales@acme.test");
+    await expire(dead);
+    const asked = add(DOCS, ["find_page"], { access: "write" });
+    const told = await refusalOf(asked);
+    expect(told).toContain("reconnect it (`initiateIntegrationConnect`");
+    expect(told).toContain(dead);
+    expect(told).not.toContain("connect one");
+
+    // Another one signs in: the one named is told of alike.
+    const live = await connect(DOCS, "support@acme.test");
+    const several = await refusalOf(asked);
+    expect(several).toContain(`'${dead}' (sales@acme.test, to reconnect first)`);
+    expect(several).toContain(`'${live}' (support@acme.test)`);
+    expect(await refusalOf({ ...asked, connection_id: dead })).toBe(told);
+    expect(server.requests).toEqual([]);
+    expect((await cardOf({ ...asked, connection_id: live })).changes[0]).toMatchObject({
+      after: { accounts: [{ id: live }] },
+    });
+  });
+});
+
+it("is not proposed with an account where the space imposes its own", async () => {
+  await seedIntegration(crm(), { enabled: true });
+  const sales = await connect(CRM);
+  await choose(CRM, [], null);
+  const told = await refusalOf(add(CRM, ["api_call"], { connection_id: sales }));
+  expect(told).toContain("imposes");
+  expect(told).toContain("Leave `connection_id` out");
+  const card = await cardOf(add(CRM, ["api_call"]));
+  expect(card.changes[0]).toMatchObject({ after: { accounts: [] } });
+  expect(await accepted(card)).toBe("applied");
 });
 
 it("is not proposed as set to use no account, while the person has one", async () => {

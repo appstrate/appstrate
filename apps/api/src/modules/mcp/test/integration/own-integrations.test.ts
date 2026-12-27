@@ -755,6 +755,66 @@ describe("integrations, for an agent", () => {
       expect(find(await search(await run()), "@acme/crm")).not.toHaveProperty("accounts");
     });
 
+    it("has an account that no longer signs in reconnected, rather than another connected", async () => {
+      await seedIntegration(remote("@acme/docs", "Docs"), personal);
+      const dead = await connect("@acme/docs", "sales@acme.test");
+      await snapshotTools({ orgId: member.orgId, packageId: "@acme/docs" }, [tool("find_page")], {
+        connectionId: dead,
+      });
+      await db.update(integrationConnections).set({ needsReconnection: true });
+      const described = async (headers: Record<string, string>) =>
+        (await call(headers, "describe", { kind: "integration_tool", id: "@acme/docs" })).data;
+      const toAdd = await message();
+      for (const docs of [find(await search(toAdd), "@acme/docs")!, await described(toAdd)]) {
+        // Its tools were listed through an account that no longer answers for them.
+        expect(docs).toMatchObject({ account: "needs_reconnection", tools: [] });
+        expect(docs).not.toHaveProperty("accounts");
+        expect(docs.next_step).toStartWith("Its account no longer signs in: offer to reconnect it");
+      }
+      expect(await step(toAdd, "@acme/docs")).toContain("then propose adding it");
+      // What it says is what the call takes.
+      const [, operation_id, space_id, connection_id] = (await step(toAdd, "@acme/docs")).match(
+        /`(initiateIntegrationConnect)`, with `space_id: "([^"]+)"`.*`connection_id: "([^"]+)"`/,
+      )!;
+      expect(connection_id).toBe(dead);
+      const offered = await call(toAdd, "invoke_operation", {
+        operation_id,
+        space_id,
+        path_params: { packageId: "@acme/docs", authKey: "api" },
+        body: { connection_id },
+      });
+      expect(offered.data).toMatchObject({ status: 200, space: { id: personal } });
+      expect(JSON.stringify(await search(await run()))).not.toContain(dead);
+      const byThePerson = await step(await message([], {}, []), "@acme/docs");
+      expect(byThePerson).toContain("reconnect");
+      expect(byThePerson).not.toContain("`");
+
+      // A second account makes it a choice, the first one still in it.
+      const live = await connect("@acme/docs", "support@acme.test");
+      const both = find(await search(toAdd), "@acme/docs")!;
+      expect(both.account).toBe("connected");
+      expect(both.accounts).toHaveLength(2);
+      expect(both.accounts).toEqual(
+        expect.arrayContaining([
+          { id: dead, label: "sales@acme.test", needs_reconnection: true },
+          { id: live, label: "support@acme.test" },
+        ]),
+      );
+      expect(both.next_step).toContain("the `connection_id` of one of its `accounts`");
+
+      await db.update(integrationConnections).set({ needsReconnection: true });
+      const none = find(await search(toAdd), "@acme/docs")!;
+      expect(none.account).toBe("needs_reconnection");
+      expect(none.accounts).toHaveLength(2);
+      expect(none.next_step).toMatch(/reconnect the one to use.*one of its `accounts`/);
+
+      // Of the list, and still held by the loop that found it dead.
+      await db.delete(integrationConnections).where(eq(integrationConnections.id, live));
+      const listed = await step(await message(["@acme/docs"]), "@acme/docs");
+      expect(listed).toContain("with no account that still signs in: offer to reconnect it");
+      expect(listed).toContain(dead);
+    });
+
     it("tells another agent what it holds, whatever the personal space has", async () => {
       await seedIntegration(api("@acme/held", "Held"), personal, false);
       await seedIntegration(api("@acme/missing", "Missing"), personal);

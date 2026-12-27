@@ -43,8 +43,9 @@ const changeRequestSchema = z.discriminatedUnion("kind", [
       .enum(["read", "write"])
       .optional()
       .describe(
-        "read when absent: `api_call` then sends GET and HEAD alone. write when the work changes " +
-          "something there, or when the API reads through POST, as many search and scraping APIs do",
+        "read: `api_call` sends GET and HEAD alone. write: when the work changes something there, " +
+          "or when the API reads through POST, as many search and scraping APIs do. When absent, an " +
+          "integration of your list keeps the access it has, and one you add gets read",
       ),
     connection_id: z.uuid().optional().describe("The account to use, when the person has several"),
   }),

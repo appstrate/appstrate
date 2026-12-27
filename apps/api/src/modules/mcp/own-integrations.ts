@@ -11,6 +11,7 @@ import {
   howToAdd,
   howToConnect,
   howToSwitchOn,
+  lacksAccount,
   type AddableIntegration,
   type AddableIntegrations,
   type AssistantMeans,
@@ -36,8 +37,9 @@ export const OWN_INTEGRATIONS_DESCRIPTION =
   " You act through an integration only with the tools you hold of it, those of your own list. " +
   "`integration_tools` lists the integrations your person could give you, one item each: " +
   "`display_name`, the names of its `tools` as far as they are known, `on_list` (already on your " +
-  "list), `active` (switched on in their personal space), `account` (`connected`, `none`, or " +
-  "`not_needed`), `accounts` when several could serve it, and `next_step`, which says how to get " +
+  "list), `active` (switched on in their personal space), `account` (`connected`, " +
+  "`needs_reconnection`, `none`, or `not_needed`), `accounts` when several could serve it, with " +
+  "`needs_reconnection` on one that no longer signs in, and `next_step`, which says how to get " +
   "it. `space_id` does not apply to it.";
 
 /** What `describe` says of the kind, for its description. */
@@ -48,9 +50,10 @@ export const OWN_INTEGRATION_DESCRIBED =
 /** What the agent does about an integration, in one line. */
 function nextStep(integration: AddableIntegration, assistant: AssistantMeans | null): string {
   const { onList, held, active, account } = integration;
+  const lacks = lacksAccount(integration);
   if (onList) {
     // The switch and the account are the personal space's: another agent may run elsewhere.
-    if (held && (!assistant || (active && account !== "none"))) {
+    if (held && (!assistant || (active && !lacks))) {
       return "It is on your list: call its tools, which are tools of yours, unless you were told that it did not start.";
     }
     if (!assistant) {
@@ -58,13 +61,19 @@ function nextStep(integration: AddableIntegration, assistant: AssistantMeans | n
     }
     const missing = [
       ...(active ? [] : ["switched off in the personal space"]),
-      ...(account === "none" ? ["with no account to serve it"] : []),
+      ...(lacks
+        ? [
+            account === "none"
+              ? "with no account to serve it"
+              : "with no account that still signs in",
+          ]
+        : []),
     ];
     if (missing.length === 0) {
       return "It is on your list, but you hold no tool of it in this message. Why, and what puts it back, is what you were told of it; if you were told nothing, it was added since, and the next message has it.";
     }
     const steps = [
-      ...(account === "none" ? [howToConnect(integration, assistant)] : []),
+      ...(lacks ? [howToConnect(integration, assistant)] : []),
       ...(active ? [] : [howToSwitchOn(assistant)]),
     ];
     return `It is on your list, ${missing.join(" and ")}: ${steps.join(", then ")}.`;
@@ -94,7 +103,15 @@ function item(integration: AddableIntegration, assistant: AssistantMeans | null)
     active,
     account,
     // Another agent's run is read by others than the person, whose accounts these are.
-    ...(assistant && accounts.length > 1 ? { accounts } : {}),
+    ...(assistant && accounts.length > 1
+      ? {
+          accounts: accounts.map(({ id, label, needsReconnection }) => ({
+            id,
+            label,
+            ...(needsReconnection ? { needs_reconnection: true } : {}),
+          })),
+        }
+      : {}),
     ...(pendingTools > 0 ? { pending_approval: pendingTools } : {}),
     next_step: nextStep(integration, assistant),
   };
