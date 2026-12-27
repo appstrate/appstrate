@@ -11,7 +11,6 @@ import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { TextSkeleton } from "../../components/loading-skeletons";
-import { useAssistant } from "../../hooks/use-assistant";
 import { useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
@@ -24,6 +23,7 @@ import {
 } from "./conversation-panel-page";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
+import { useConversationAgent } from "./use-conversation-lists";
 import { TOOL_STATUS_LABEL, useConversationTools, useToolLabel } from "./use-conversation-tools";
 
 /** « Tour 82 · 16 s », then how the call stands when it is not answered well. */
@@ -50,15 +50,20 @@ function CallFacts({ call: { turn, item, status } }: { call: ConversationToolCal
   );
 }
 
-/** The call's line in the Trace of the run that made it, which is one of the assistant's. */
-function ViewInTraceAction({ call: { runId, item } }: { call: ConversationToolCall }) {
+/** The call's line in the Trace of run `runId`, which made it: none once its agent is deleted. */
+function ViewInTraceAction({
+  runId,
+  item,
+  active,
+}: {
+  runId: string;
+  item: ConversationToolCall["item"];
+  active: boolean;
+}) {
   const { t } = useTranslation("agents");
-  const { data: assistant } = useAssistant();
+  const { run } = useConversationAgent(runId, active);
   const lineOf = useTraceLink();
-  const href =
-    runId && assistant
-      ? lineOf({ id: runId, packageId: assistant.id, spaceId: assistant.spaceId }, item)
-      : undefined;
+  const href = run && lineOf(run, item);
   if (!href) return null;
   return (
     <ArtifactAction
@@ -121,7 +126,7 @@ export function AssistantCallPage({
       actions={
         <>
           <ShowInThreadAction onShowInThread={onShowInThread} />
-          <ViewInTraceAction call={call} />
+          {call.runId && <ViewInTraceAction runId={call.runId} item={call.item} active={active} />}
         </>
       }
     >

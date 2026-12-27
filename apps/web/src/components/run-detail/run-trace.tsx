@@ -84,13 +84,14 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
   });
   /** What « Unfold all » or « Fold all » last did, until a search opens what it finds. */
   const [all, setAll] = useState<boolean | null>(null);
-  /** What the reader opened or closed since. */
+  /** What the reader opened or closed since: a line closed before a search is open once found. */
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const [detailId, setDetailId] = useState<string | null>(null);
 
   const search = (next: string) => {
     setQuery(next);
     if (all === false) setAll(null);
+    setChosen((prev) => Object.fromEntries(Object.entries(prev).filter(([, opened]) => opened)));
   };
   const reset = () => {
     search("");

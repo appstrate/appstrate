@@ -153,6 +153,9 @@ describe("a search of the Trace", () => {
     expect(unfolded(page)).toEqual([]);
     await page.type("");
     expect(lines(page)).toHaveLength(8);
+    // Closed before, it is found again all the same.
+    await page.type("quarante");
+    expect(unfolded(page)).toEqual(["crm__find"]);
     // One found by its name says it already.
     const named = await trace();
     await named.type("crm__find");

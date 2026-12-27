@@ -21,6 +21,7 @@ import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { RunLaunchRecovery } from "../run-launch-recovery";
+import { RunsReadError } from "../runs-read-error";
 import { useMessageDraft } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
@@ -74,6 +75,7 @@ export function MessageBox({
   const takes = isAtRest(last) || pending === "answer";
   const ready = !!read && thread.known && !!agent && takes;
   const empty = !message.trim();
+  const hidden = thread.end < thread.turns.length;
   const submit = () => {
     if (!empty && ready && !launcher.isPending) send(message.trim());
   };
@@ -81,13 +83,21 @@ export function MessageBox({
     ? t("run.thread.exchangeError")
     : read && (!isTerminalRunStatus(read.status) || (thread.known && read.answered))
       ? t("run.message.wait")
-      : thread.end < thread.turns.length
+      : hidden
         ? t("run.message.after", { number: row.runNumber })
         : last.version_ref === VERSION_DRAFT
           ? t("run.question.draft")
           : null;
   return (
     <div className={cn("mx-auto px-4 pb-4", THREAD_WIDTH_CLASS)}>
+      {/* Drawn in the thread, that run says it itself. */}
+      {hidden && !read && query.error && (
+        <RunsReadError
+          message={t("run.thread.partError")}
+          error={query.error}
+          retry={() => void query.refetch()}
+        />
+      )}
       <form
         data-testid="exchange-message"
         className="border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2"

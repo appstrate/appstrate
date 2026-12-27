@@ -30,8 +30,8 @@ function valueText(value: unknown): string | null {
 
 /**
  * What a person said to launch `run`, its detail (`GET /api/runs/{id}`): an inline run's prompt, or
- * the value of its message field. `null` when they said nothing, as to a task agent: its
- * input is on the run's overview.
+ * the value of its message field. `null` when they said nothing, as to a task agent: its input is
+ * values (`PersonSide`).
  */
 export function runSaid(run: EnrichedRun, canReadAgent: boolean): RunSaid | null {
   const field = run.message_field;

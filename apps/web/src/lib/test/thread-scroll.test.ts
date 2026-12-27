@@ -61,11 +61,16 @@ const partOf = (id: string) =>
 const entryOf = (id: string) => {
   const line = entries[id];
   return line
-    ? elementAt(
-        () => offsetOf(line.part) + line.at,
-        () => line.height,
-        () => entries[id] === line,
-      )
+    ? {
+        ...elementAt(
+          () => offsetOf(line.part) + line.at,
+          () => line.height,
+          () => entries[id] === line,
+        ),
+        focus: () => {
+          focused = `line ${id}`;
+        },
+      }
     : null;
 };
 
@@ -107,7 +112,7 @@ beforeAll(() => {
     document: {
       body: "body",
       get activeElement() {
-        return focused || "body";
+        return focused === "link" ? { tagName: "A" } : focused || "body";
       },
       // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
       getElementById: (elementId: string) =>
@@ -352,6 +357,36 @@ describe("a thread opened on an entry", () => {
     expect(scrollTop).toBe(1800);
     grow("a", 1200);
     expect(scrollTop).toBe(2000);
+  });
+
+  it("gives it the focus of the link, once, and takes none from the reader", () => {
+    const line = { "7": { part: "b", at: 1000, height: 100 } };
+    const scroll = attached({ a: 1000, b: 2000 });
+    scroll.open("b", "7", "end");
+    expect(focused).toBe("");
+    entries = line;
+    resized();
+    expect(focused).toBe("line 7");
+    focused = "";
+    grow("a", 1200);
+    expect(focused).toBe("");
+    // The link is still there for a moment when its panel closes on the line it names.
+    focused = "link";
+    scroll.open("b", null, "end");
+    scroll.open("b", "7", "end");
+    expect(focused).toBe("line 7");
+    // The reader went elsewhere before it was drawn.
+    for (const leave of [() => void (focused = "search"), () => scrollTo(100)]) {
+      entries = {};
+      focused = "";
+      scroll.open("b", null, "end");
+      scroll.open("b", "7", "end");
+      leave();
+      const before = focused;
+      entries = line;
+      resized();
+      expect(focused).toBe(before);
+    }
   });
 
   it("holds the line whose detail is opened, whatever folds above it", () => {

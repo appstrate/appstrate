@@ -1048,6 +1048,33 @@ describe("the message box", () => {
     expect(boxOf(page)!.textContent).not.toContain(AFTER_2);
   });
 
+  it("says that a last run out of the screen could not be read, and reads it again", async () => {
+    const unread: Record<string, Error> = { run_2: new ApiError("internal_error", "down", 500) };
+    const page = await view([message(1, null), message(2, 1)], {
+      at: "run_1",
+      unread,
+      permissions: WRITER,
+    });
+    const alerts = ({ elements }: Page) =>
+      elements()
+        .filter(({ attributes }) => attributes.get("role") === "alert")
+        .map(({ textContent }) => textContent);
+    await page.type("Question 3", page.area());
+    expect(sending(page)).toBe(false);
+    expect(alerts(page)).toEqual([expect.stringContaining("Ce run n’a pas pu être lu.")]);
+    delete unread.run_2;
+    await page.press("Réessayer");
+    await page.settle();
+    expect(alerts(page)).toEqual([]);
+    expect(sending(page)).toBe(true);
+    // Drawn, it says so where it is, alone.
+    unread.run_2 = new ApiError("internal_error", "down", 500);
+    const whole = await view([message(1, null), message(2, 1)], {
+      ...{ at: "run_1", unread, permissions: WRITER, whole: true },
+    });
+    expect(alerts(whole)).toHaveLength(1);
+  });
+
   it("stays at a click on another run, whatever is being read", async () => {
     const page = await view([message(1, null), message(2, 1)], {
       whole: true,

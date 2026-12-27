@@ -555,12 +555,24 @@ describe("the page of a call", () => {
     expect(text).not.toContain(i18n.t("chat:context.calls.agent"));
   });
 
-  it("leads to its line in the Trace of the run that made it, the assistant's", () => {
+  it("leads to its line in the Trace of the run that made it, while its agent exists", () => {
     const client = stored([{}, { calls: [toolPart("a")] }]);
     const label = `aria-label="${i18n.t("agents:run.viewInTrace")}"`;
-    // No assistant is known: no agent for that run to be the one of.
+    const madeBy = (packageId: string | null) =>
+      client.setQueryData(
+        [
+          "get",
+          "/api/orgs/{orgId}/runs/{id}",
+          { params: { path: { orgId: "org_1", id: "trn_1" } } },
+        ],
+        { id: "trn_1", packageId, spaceId: "spc_a" },
+      );
     expect(callPage("a", client)).not.toContain(label);
-    client.setQueryData(assistantKey("org_1"), { id: "@acme/assistant-1", spaceId: "spc_a" });
+    // Of an assistant deleted since, whichever is the reader's now.
+    client.setQueryData(assistantKey("org_1"), { id: "@acme/assistant-2", spaceId: "spc_a" });
+    madeBy(null);
+    expect(callPage("a", client)).not.toContain(label);
+    madeBy("@acme/assistant-1");
     const link = callPage("a", client).match(new RegExp(`<a[^>]*${label}[^>]*>`))?.[0];
     const href = /href="([^"]*)"/.exec(link ?? "")?.[1]?.replace(/&amp;/g, "&");
     // The assistant's message of the second turn is the fifth entry.

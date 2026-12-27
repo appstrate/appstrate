@@ -35,6 +35,8 @@ export function createThreadScroll() {
   let opened: { runId: string; itemId: string | null; start: ThreadStart } | null = null;
   /** A version was asked for: the run it opens takes the place already held. */
   let asked: { step: VersionStep; in: () => Element | null } | null = null;
+  /** A link names a line that is not drawn yet: it takes the focus from the link. */
+  let named = false;
   /** The last scroll offset written or seen. */
   let last = 0;
   /** How far the thread could be scrolled when it was last put in its place. */
@@ -63,6 +65,7 @@ export function createThreadScroll() {
   };
   const take = (next: Stand) => {
     stand = next;
+    named = false;
     tell();
   };
   /** Has the thread end `height` down at the earliest; its column keeps its size, which is watched. */
@@ -99,6 +102,14 @@ export function createThreadScroll() {
     return !!line && top(line) >= 0 && top(line) < scroller!.clientHeight;
   };
 
+  /** The link that led here went away with the focus, or is about to (`fromLink`): `el` takes it. */
+  const takeFocus = (el: Element | null, fromLink = false) => {
+    const active = document.activeElement;
+    if (active === document.body || (fromLink && active?.tagName === "A")) {
+      (el as HTMLElement | null)?.focus({ preventScroll: true });
+    }
+  };
+
   const settle = () => {
     if (!scroller) return;
     const el = stand === "end" ? null : stand.find();
@@ -110,6 +121,8 @@ export function createThreadScroll() {
       if (roomy) makeRoom(top(el) + scroller.scrollTop - at + scroller.clientHeight);
       const by = top(el) - at;
       if (Math.abs(by) >= 1) scroller.scrollTop += by;
+      if (named) takeFocus(el, true);
+      named = false;
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
     reach = scroller.scrollHeight - scroller.clientHeight;
@@ -178,14 +191,14 @@ export function createThreadScroll() {
         if (another || before?.itemId !== itemId) {
           const line = `[data-item-id="${CSS.escape(itemId)}"]`;
           place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
+          named = true;
         }
       } else if (another ? !version && !seen : stops) place(standOf(start, runId));
       settle();
       if (version) focusVersionStep(version.in(), version.step);
-      // The link that led here went away with the focus.
-      else if (before && another && document.activeElement === document.body) {
+      else if (before && another) {
         const question = start === "question" && byId(threadQuestionId(runId))();
-        (question || byId(threadPartId(runId))())?.focus({ preventScroll: true });
+        takeFocus(question || byId(threadPartId(runId))());
       }
       if (another) asked = null;
     },
