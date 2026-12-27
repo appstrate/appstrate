@@ -25,7 +25,7 @@ installSpaStorage({
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { paginatedRunsKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { paginatedRunsKeys, runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { makeConversation } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
@@ -737,13 +737,13 @@ describe("going to another run of the exchange by its link", () => {
       expect(page.parts()[0] === first).toBe(true);
       await page.settle();
       expect(page.address()).toBe("PUSH run_1#journal");
-      expect(page.parts()).toHaveLength(1);
+      // The side of the answer being written.
+      expect(page.questions()).toEqual(["Question 1", "Question 2"]);
 
-      await page.press("Afficher le run suivant");
-      await page.follow("Run #3");
+      await page.press("Version suivante");
       expect(page.parts()[0] === first).toBe(true);
       await page.settle();
-      expect(page.address()).toBe("PUSH run_3#journal");
+      expect(page.address()).toBe("REPLACE run_3#journal");
       expect(page.said()).toMatch(/Réponse 1.*Réponse 3/);
       expect(page.parts()[0] === first).toBe(true);
 
@@ -1046,6 +1046,194 @@ describe("the message box", () => {
     expect(page.address()).toBe("REPLACE run_3#journal");
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(boxOf(page)!.textContent).not.toContain(AFTER_2);
+  });
+
+  describe("keeps to the side being read while something is written", () => {
+    /** The page of run 1, which runs 2 then 3 go on from, all drawn; what was sent, and after which run. */
+    const reading = async (last = message(3, 2)) => {
+      const runs = [message(1, null), message(2, 1), last];
+      const sent: unknown[] = [];
+      const page = await view(runs, {
+        at: "run_1",
+        whole: true,
+        permissions: WRITER,
+        transcripts: last.question ? { run_3: ASKS } : {},
+        post: (path, { params, body }) => {
+          sent.push(body.previous_response_id ?? [path, params.path]);
+          return new Promise(() => {});
+        },
+      });
+      /** Runs `[n, the one it continues]`, found by one read. */
+      const arrive = (...rows: [number, number][]) =>
+        page.moves(() => void runs.push(...rows.map(([n, after]) => message(n, after))));
+      return { ...page, runs, sent, arrive };
+    };
+    const field = (page: Page) =>
+      elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA")!;
+    const note = (page: Page) => boxOf(page)!.textContent;
+
+    it.each<[string, [number, number][][], string, string]>([
+      ["a run beside it", [[[4, 2]]], "run_3", "run_4"],
+      ["a run after it", [[[4, 3]]], "run_4", "run_4"],
+      ["a second run after its end", [[[4, 3]], [[5, 3]]], "run_4", "run_5"],
+      [
+        "two runs after its end, in one read",
+        [
+          [
+            [4, 3],
+            [5, 3],
+          ],
+        ],
+        "run_5",
+        "run_5",
+      ],
+      ["runs on both", [[[4, 2]], [[5, 3]], [[6, 4]], [[7, 3]]], "run_5", "run_7"],
+    ])("%s: the message goes after its last run", async (_what, reads, written, unwritten) => {
+      for (const [draft, after] of [
+        ["Et là ?", written],
+        ["  ", unwritten],
+      ] as const) {
+        const page = await reading();
+        await page.type(draft, field(page));
+        for (const rows of reads) await page.arrive(...rows);
+        await page.type("Et là ?", field(page));
+        await page.submit();
+        expect(page.sent).toEqual([after]);
+      }
+    });
+
+    it("until it is erased", async () => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await page.arrive([4, 2]);
+      expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+      expect(note(page)).not.toContain("Part à la suite");
+      await page.type("", field(page));
+      expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+      expect(note(page)).toContain("Part à la suite du run #4");
+    });
+
+    it.each(["read again", "forgotten"])("from another tab too, the runs %s there", async (how) => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await page.go(agentPage("run_1").replace("#journal", "#trace"));
+      await page.settle();
+      page.runs.push(message(4, 2));
+      const of = { queryKey: runConversationKeys.all };
+      if (how === "forgotten") page.queryClient.removeQueries(of);
+      else await act(() => page.queryClient.refetchQueries({ ...of, type: "all" }));
+      await page.go(agentPage("run_1"));
+      await page.settle();
+      expect(note(page)).toContain("Part à la suite du run #3");
+      await page.submit();
+      expect(page.sent).toEqual(["run_3"]);
+    });
+
+    it("unless its reader goes to a run that is not on it, whose side is then kept", async () => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await page.arrive([4, 2]);
+      await page.follow("Run #2");
+      await page.settle();
+      expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+      await page.press("Version suivante");
+      await page.settle();
+      expect(page.address()).toBe("REPLACE run_4#journal");
+      expect(page.written()).toEqual(["Et là ?"]);
+      await page.arrive([5, 3]);
+      await page.follow("Run #1");
+      await page.settle();
+      expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 4"]);
+      await page.submit();
+      expect(page.sent).toEqual(["run_4"]);
+    });
+
+    it("unless its last run is deleted", async () => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await page.arrive([4, 2]);
+      await page.moves(() => void page.runs.splice(2, 1));
+      await page.submit();
+      expect(page.sent).toEqual(["run_4"]);
+    });
+
+    it("to the run it launched, the other side never read meanwhile", async () => {
+      const runs = [message(1, null), message(2, 1), message(3, 2)];
+      const page = await view(runs, {
+        at: "run_1",
+        permissions: WRITER,
+        post: () => {
+          const next = message(5, 3, { status: "running" });
+          runs.push(next);
+          return launched(next);
+        },
+      });
+      await page.type("Question 5", page.area());
+      await page.moves(() => void runs.push(message(4, 2)));
+      await page.submit();
+      await page.settle();
+      expect(page.address()).toBe("REPLACE run_5#journal");
+      expect(page.written()).toEqual([""]);
+      expect(page.reads).not.toContain("run run_4");
+      // Nothing is written any more: that run deleted, the side it was on is held no longer.
+      await page.go(agentPage("run_3"));
+      await page.settle();
+      await page.moves(() => void runs.pop());
+      await page.go(agentPage("run_1"));
+      await page.settle();
+      expect(note(page)).toContain("Part à la suite du run #4");
+    });
+
+    describe("on the card of the question it ends on", () => {
+      const waiting = () => reading(asking({ question: question({ can_answer: true }) }, 3, 2));
+
+      it("the answer goes to the run that asks", async () => {
+        const page = await waiting();
+        await page.type("En A4", page.area());
+        await page.arrive([4, 2]);
+        expect(page.written()).toEqual(["En A4", ""]);
+        await page.submit();
+        expect(page.sent).toEqual([["/api/runs/{id}/answer", { id: "run_3" }]]);
+      });
+
+      it("not for an answer that says nothing", async () => {
+        const page = await waiting();
+        await page.type("  ", page.area());
+        await page.arrive([4, 2]);
+        expect(page.byTestId("run-question")).toEqual([]);
+      });
+
+      it("not for one kept for another side", async () => {
+        const page = await waiting();
+        await page.type("En A4", page.area());
+        await page.arrive([4, 2]);
+        await page.press("Version suivante");
+        await page.settle();
+        await page.follow("Run #1");
+        await page.settle();
+        await page.arrive([5, 3]);
+        expect(note(page)).toContain("Part à la suite du run #5");
+      });
+
+      it.each<[string, object, [number, number][]]>([
+        [
+          "answered",
+          settled,
+          [
+            [4, 3],
+            [5, 2],
+          ],
+        ],
+        ["abandoned", { status: "cancelled", question: null }, [[5, 2]]],
+      ])("not once it is %s elsewhere", async (_how, over, rows) => {
+        const page = await waiting();
+        await page.type("En A4", page.area());
+        Object.assign(page.runs[2]!, over);
+        await page.arrive(...rows);
+        expect(note(page)).toContain("Part à la suite du run #5");
+        expect(page.reads).not.toContain("run run_4");
+      });
+    });
   });
 
   it("says nothing of a last run that is on screen", async () => {

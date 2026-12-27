@@ -60,9 +60,9 @@ export function MessageBox({
     !last.message_session_id;
 
   const pending = pendingQuestion(last, viewerId);
-  const [message, setMessage] = useMessageDraft();
+  const [message, setMessage, clearMessage] = useMessageDraft();
   const { send, error, ...launcher } = useSendMessage(last, last.message_field ?? "", {
-    onSent: () => setMessage(""),
+    onSent: () => clearMessage(last.id),
   });
 
   if (!(last.can_message ?? likely)) return null;
