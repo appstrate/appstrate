@@ -3,7 +3,7 @@
 /**
  * The runs column set over {@link DataTable}. The status leads, in a column of its
  * own: finding what failed or still runs is reading down the list, and that needs
- * the badges lined up at the edge the eye starts from.
+ * the icons lined up at the edge the eye starts from.
  *
  * The set is ONE array of column literals. Widths, breakpoint behaviour,
  * alignment and content sit together per column, so adding one is one edit
@@ -12,6 +12,7 @@
 
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
 import type { TreeRun } from "../hooks/use-run-tree";
@@ -23,7 +24,7 @@ import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
 import { RunConversationLink } from "./run-conversation-link";
 import { lineCost } from "./run-cost";
 import { SpendReadout } from "./run-total-cost";
-import { RunStatusBadge } from "./status-badge";
+import { RunStatusMark } from "./status-badge";
 import { RunTrigger } from "./run-trigger";
 import { useSpaceColumn } from "./space-column";
 import { UnfoldLead } from "./unfold-lead";
@@ -81,15 +82,12 @@ export function useRunColumns({
     {
       id: "status",
       header: t("runs.column.status"),
-      // The badge says it is a status: a head would only take room.
+      // The icon says it is a status: a head would only take room.
       hideHeader: true,
-      // The pill alone plus the cell's padding (12px each side): the unread dot
-      // is absolute and overflows into that padding. The longest pill,
-      // « en attente », measures 98.3px (100 with room); the compact icon is 16px.
-      width: 124,
-      // In a table under 32rem the compact badge is its icon alone: the column follows.
-      narrowWidth: 40,
-      cell: ({ run }) => <RunStatusBadge status={run.status} compact unread={isLineUnread(run)} />,
+      // The 16px icon plus the cell's padding (12px each side), which the unread dot overflows into.
+      width: 40,
+      cell: ({ run }) => <RunStatusMark status={run.status} unread={isLineUnread(run)} />,
+      placeholder: <Skeleton className="size-4 shrink-0 rounded-full" />,
     },
     {
       id: "run",

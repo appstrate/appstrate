@@ -843,7 +843,7 @@ picks a model uses this component.
     shares what is left. A header that truncates at 1440 px is a column too narrow, fix the width.
     Text a cell truncates carries its full value in `title` (a name, an email, a list); a column
     that holds a name has a floor that fits a usual one. A column whose cells say what they are (a
-    status badge) sets `hideHeader`: its head is read by screen readers and named in the column
+    run's status) sets `hideHeader`: its head is read by screen readers and named in the column
     menu, but not drawn.
   - Every column the reader keeps is drawn, at every width, and a table too wide for its container
     scrolls sideways: the width never hides a column, the column menu does.
@@ -900,6 +900,8 @@ picks a model uses this component.
   - A list is on one « Niveau »: « Racines » (the runs page's default) unfolds each run's sub-runs
     in place, « Tous » (an agent's tab's) is flat: nothing unfolds there. When the filters
     also match sub-runs, or their count failed, a strip above the roots says so and leads to « Tous ».
+  - The status leads as its icon alone at every width (`RunStatusMark`), its word on hover: the
+    column is read down, and the same word on every line would only take the names' room.
   - A run takes two lines at every width (`RunIdentity`), wherever it is listed: what does not fit
     is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
@@ -1097,7 +1099,8 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
 
 - **Status badge**: `RunStatusBadge` from `components/status-badge.tsx` maps a run status (success,
   failed, running, pending, timeout, cancelled) to the `packages/ui` `Badge` variant, icon and
-  translated label; `compact` is a bare icon on a phone, `unread` adds the dot. Other statuses have
+  translated label; `compact` is a bare icon in a narrow container. A list of runs (the runs table,
+  `RunRow`) draws `RunStatusMark`, the icon alone, where `unread` adds the dot. Other statuses have
   their own small component, same `packages/ui` `Badge`: `ScheduleStatusBadge`,
   `ModelUnavailableBadge`, `HealthIssueBadge`; an integration's tool wears one badge from
   `toolStatusBadge` (`lib/tool-status.ts`), what the label leaves out (the space, the date) drawn

@@ -6,12 +6,32 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { runStatusValues } from "@appstrate/core/run-status";
+import { RunStatusIcon } from "@appstrate/ui/components/run-status";
 import { RunStatusBadge } from "../status-badge.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+
+describe("RunStatusIcon", () => {
+  const shape = (status: string) =>
+    render(<RunStatusIcon status={status} />).match(/<svg[^>]*>(.*)<\/svg>/s)?.[1];
+
+  it("gives every status a shape of its own: the tone alone never tells two apart", () => {
+    const shapes = runStatusValues.map(shape);
+    expect(shapes).not.toContain(undefined);
+    expect(new Set(shapes).size).toBe(runStatusValues.length);
+  });
+
+  it("turns only while the run is going", () => {
+    const turning = runStatusValues.filter((status) =>
+      render(<RunStatusIcon status={status} />).includes("animate-spin"),
+    );
+    expect(turning).toEqual(["running"]);
+  });
+});
 
 describe("RunStatusBadge compact", () => {
   const html = render(<RunStatusBadge status="success" compact />);

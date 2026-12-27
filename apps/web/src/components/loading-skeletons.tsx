@@ -1201,16 +1201,13 @@ function RowSpaceNameSkeleton() {
   );
 }
 
-/** `RunRow`: its identity, its space when `spanning`, its status: a glyph in a narrow row. */
+/** `RunRow`: its identity, its space when `spanning`, its status's icon. */
 function RunRowSkeleton({ spanning = false }: { spanning?: boolean }) {
   return (
     <div className="@container flex min-h-16 items-center gap-3 px-4 py-3">
       <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />
       {spanning && <RowSpaceNameSkeleton />}
-      {/* `RunStatusBadge`'s own wrapper: its line box makes the row's badge column taller than the badge. */}
-      <span className="relative shrink-0">
-        <SkeletonBadge className="w-16 @max-lg:w-4" />
-      </span>
+      <Skeleton className="size-4 shrink-0 rounded-full" />
     </div>
   );
 }

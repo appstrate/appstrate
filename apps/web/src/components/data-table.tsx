@@ -49,7 +49,7 @@ export interface DataColumn<T> {
   /** Drawn instead of `header` when the head is a control rather than a word. */
   headerNode?: ReactNode;
   /**
-   * A column whose cells say what they are (a status badge) needs no word above
+   * A column whose cells say what they are (a run's status) needs no word above
    * them: the head stays for screen readers and the column menu, but is not drawn.
    */
   hideHeader?: true;
@@ -57,8 +57,7 @@ export interface DataColumn<T> {
   width: number;
   /**
    * Pixels, while the table is narrower than 32rem (`@lg`), for a cell that
-   * collapses there — a compact status badge turns into its icon at that same
-   * width. A width the reader chose applies at every width.
+   * does with less there. A width the reader chose applies at every width.
    */
   narrowWidth?: number;
   /** Takes its share of the room the fixed columns leave. */

@@ -201,7 +201,7 @@ describe("a head that is not drawn", () => {
 });
 
 describe("a column narrower in a narrow table", () => {
-  // `num` collapses in a table under 32rem (a compact badge does): its width, the floor and the offset of
+  // `num` takes less room in a table under 32rem: its width, the floor and the offset of
   // the held name after it all switch with the table.
   const columns = COLUMNS.map((c) =>
     c.id === "num"

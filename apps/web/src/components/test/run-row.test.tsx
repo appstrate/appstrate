@@ -49,8 +49,16 @@ describe("RunRow — where it leads", () => {
     const html = drawn({ sub_runs: makeSubRuns() });
     expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
     expect(html).toContain("1 sous-run<");
-    const id = html.match(/<a [^>]*aria-describedby="([^"]*)"/)![1];
-    expect(html.slice(html.indexOf(`id="${id}"`))).toContain("succès");
+    // In the link and over its cover: its word shows on hover, a click on it opens the run.
+    const link = html.match(/<a [^>]*>[\s\S]*?<\/a>/)![0];
+    expect(link).toMatch(
+      /<span class="relative z-10[^"]*">.*<span class="sr-only">succès<\/span>/s,
+    );
+  });
+
+  it("shows its status as the icon alone", () => {
+    const words = drawn({ status: "failed" }).match(/<span[^>]*>échoué<\/span>/g);
+    expect(words).toEqual(['<span class="sr-only">échoué</span>']);
   });
 
   it("opens the conversation its run is a message of, counting its messages alone", () => {
