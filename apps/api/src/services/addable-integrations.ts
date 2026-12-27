@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import {
+  displayAccountId,
   isConnectionOptional,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
@@ -47,6 +48,15 @@ import { integrationIdentity, type IntegrationIdentity } from "./tool-presentati
 /** The tool of `@appstrate/platform` by which a personal assistant proposes a change of itself. */
 const PROPOSE_TOOL = "propose_settings";
 
+/** An account of the person, as a proposal chooses one. */
+export interface AccountFacts {
+  id: string;
+  label: string;
+  needsReconnection: boolean;
+  /** False: nothing tells which account it is, so it is replaced, never reconnected in place. */
+  renewable: boolean;
+}
+
 /** An integration that can be put on an agent's list and switched on in its person's own space. */
 export interface AddableFacts extends IntegrationIdentity {
   /** Of the published version a list pins. */
@@ -61,7 +71,7 @@ export interface AddableFacts extends IntegrationIdentity {
    */
   account: "connected" | "needs_reconnection" | "none" | "not_needed";
   /** The accounts of the person there, those that no longer sign in included, as a launch counts them. */
-  accounts: { id: string; label: string; needsReconnection: boolean }[];
+  accounts: AccountFacts[];
   /** The personal space, where an account is connected to serve it; absent: out of the credential's reach. */
   connectIn?: string;
   /** The tools an agent may use, as far as they are known. */
@@ -216,11 +226,7 @@ export async function readAddableFacts(
           : isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest)
             ? "not_needed"
             : "none",
-      accounts: accounts.map(({ id, label, needsReconnection }) => ({
-        id,
-        label,
-        needsReconnection,
-      })),
+      accounts: accounts.map(accountFacts),
       ...(reached ? { connectIn: spaceId } : {}),
       tools: catalog.flatMap(({ name, description, status }) =>
         status === "available" ? [{ name, ...(description ? { description } : {}) }] : [],
@@ -230,6 +236,15 @@ export async function readAddableFacts(
   });
 }
 
+export const accountFacts = (
+  row: Omit<AccountFacts, "renewable"> & { accountId: string },
+): AccountFacts => ({
+  id: row.id,
+  label: row.label,
+  needsReconnection: row.needsReconnection,
+  renewable: displayAccountId(row.accountId) !== null,
+});
+
 const ON_ASSISTANT_PAGE = "on their **My assistant** page";
 
 type Accounts = Pick<AddableFacts, "account" | "accounts">;
@@ -238,12 +253,29 @@ type Accounts = Pick<AddableFacts, "account" | "accounts">;
 export const lacksAccount = ({ account }: Pick<AddableFacts, "account">): boolean =>
   account === "none" || account === "needs_reconnection";
 
-const ONE_OF_ACCOUNTS = "the `connection_id` of one of its `accounts`";
+const renewableOf = ({ accounts }: Accounts) => accounts.filter((row) => row.renewable);
+
+/** All it has are accounts that can only be replaced. */
+const toReplace = (integration: Accounts): boolean =>
+  integration.account === "needs_reconnection" && renewableOf(integration).length === 0;
 
 /** What the person does to have an account serve an integration that {@link lacksAccount}. */
-function connecting({ account, accounts }: Accounts): string {
+function connecting(integration: Accounts): string {
+  const { account, accounts } = integration;
   if (account === "none") return "connect one";
-  return accounts.length > 1 ? "reconnect the one to use" : "reconnect it";
+  if (toReplace(integration)) return "connect another, as reconnecting is not possible";
+  if (accounts.length === 1) return "reconnect it";
+  return renewableOf(integration).length === accounts.length
+    ? "reconnect the one to use"
+    : "reconnect one that can be, or connect another";
+}
+
+/** The account a proposal names: every one it has counts, those that no longer sign in included. */
+function naming(integration: Accounts): string | null {
+  if (toReplace(integration)) {
+    return "the `connection_id` of the new account, which another search lists";
+  }
+  return integration.accounts.length > 1 ? "the `connection_id` of one of its `accounts`" : null;
 }
 
 /** How an assistant gets an account to serve an integration that {@link lacksAccount}. */
@@ -251,7 +283,7 @@ export function howToConnect(
   integration: Accounts & Pick<AddableFacts, "connectIn"> & { onList?: boolean },
   { connects }: AssistantMeans,
 ): string {
-  const { account, accounts, connectIn, onList = false } = integration;
+  const { connectIn, onList = false } = integration;
   const act = connecting(integration);
   if (!connects) {
     // That page shows the integrations of the list alone.
@@ -261,10 +293,11 @@ export function howToConnect(
     return `this conversation is limited to other spaces, so tell the person to ${act} themselves, on the integration's page in their personal space or in a conversation that is not limited`;
   }
   // Without its id, a second account would stand beside the one that no longer signs in.
+  const ids = renewableOf(integration).map(({ id }) => `\`connection_id: "${id}"\``);
   const which =
-    account === "none"
+    ids.length === 0
       ? ""
-      : ` and ${accounts.length > 1 ? ONE_OF_ACCOUNTS : `\`connection_id: "${accounts[0]?.id}"\``}`;
+      : ` and${ids.length < integration.accounts.length ? ", to reconnect," : ""} ${ids.join(" or ")}`;
   return `offer to ${act} (\`initiateIntegrationConnect\`, with \`space_id: "${connectIn}"\`, their personal space${which && `,${which}`})`;
 }
 
@@ -286,6 +319,7 @@ export function howToAdd(
   }
   const { proposes, connects } = means;
   const lacks = lacksAccount(integration);
+  const named = naming(integration);
   const gap =
     account === "none"
       ? "No account serves it"
@@ -296,18 +330,33 @@ export function howToAdd(
     return `${gap}: tell the person to add it ${ON_ASSISTANT_PAGE} and ${connecting(integration)} there, and what you will do with it.`;
   }
   const add = proposes
-    ? `propose adding it with \`${PROPOSE_TOOL}\`${accounts.length > 1 ? ` and ${ONE_OF_ACCOUNTS}` : ""}: once the person accepts, its tools are yours from the next message.`
+    ? `propose adding it with \`${PROPOSE_TOOL}\`${named ? ` and ${named}` : ""}: once the person accepts, its tools are yours from the next message.`
     : `tell the person to add it ${ON_ASSISTANT_PAGE}, and what you will do with it.`;
   return lacks
     ? `${gap}: ${howToConnect(integration, means)}, then ${add}`
     : add.charAt(0).toUpperCase() + add.slice(1);
 }
 
-/** How an assistant gets an integration of its list switched on. */
-export const howToSwitchOn = ({ proposes }: AssistantMeans): string =>
-  proposes
-    ? `propose it with \`${PROPOSE_TOOL}\`: accepting switches it on, and its tools are yours from the next message`
-    : "tell the person to switch it on, on the integration's page in their personal space";
+/**
+ * What is left to do for an integration of the list once an account can serve it: to choose that
+ * account, to switch the integration on. `null`: nothing.
+ */
+export function howToPutBack(
+  integration: Accounts & Pick<AddableFacts, "active">,
+  { proposes }: AssistantMeans,
+): string | null {
+  const { active } = integration;
+  const named = naming(integration);
+  if (active && !named) return null;
+  if (proposes) {
+    return `propose it with \`${PROPOSE_TOOL}\`${named ? ` and ${named}` : ""}: accepting ${active ? "chooses that account" : "switches it on"}, and its tools are yours from the next message`;
+  }
+  const acts = [
+    ...(named ? [`choose the account to use ${ON_ASSISTANT_PAGE}`] : []),
+    ...(active ? [] : ["switch it on, on the integration's page in their personal space"]),
+  ];
+  return `tell the person to ${acts.join(" and to ")}`;
+}
 
 /** The integrations the agent of `runId` is given, and whether it is its person's assistant. */
 async function readAgentList(orgId: string, runId: string | undefined) {

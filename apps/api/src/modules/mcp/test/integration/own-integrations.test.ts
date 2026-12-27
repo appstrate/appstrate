@@ -44,7 +44,11 @@ import {
   seedSpacePackage,
 } from "../../../../../test/helpers/seed.ts";
 import { snapshotTools, tool } from "../../../../../test/helpers/tool-policy.ts";
-import { PLATFORM_INTEGRATION_ID, type IntegrationManifest } from "@appstrate/core/integration";
+import {
+  PLACEHOLDER_ACCOUNT_ID,
+  PLATFORM_INTEGRATION_ID,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
 import { proposeSettingsSchema } from "../../../../services/assistant/change-requests.ts";
 import { readConnectToken } from "../../../../services/connect/connect-session.ts";
 import { createProposal } from "../../../../services/assistant/proposals.ts";
@@ -813,6 +817,40 @@ describe("integrations, for an agent", () => {
       const listed = await step(await message(["@acme/docs"]), "@acme/docs");
       expect(listed).toContain("with no account that still signs in: offer to reconnect it");
       expect(listed).toContain(dead);
+    });
+
+    it("has an account that nothing identifies replaced, never reconnected by its id", async () => {
+      await seedIntegration(api("@acme/crm", "CRM"), personal);
+      const dead = await connect("@acme/crm", PLACEHOLDER_ACCOUNT_ID);
+      const expired = () => db.update(integrationConnections).set({ needsReconnection: true });
+      await expired();
+      const toAdd = await message();
+      const alone = await step(toAdd, "@acme/crm");
+      expect(alone).toMatch(
+        /offer to connect another.*`initiateIntegrationConnect`.*propose adding/,
+      );
+      expect(alone).toContain("the `connection_id` of the new account");
+      expect(alone).not.toContain(dead);
+
+      // Beside one that can be reconnected, that one alone is named.
+      const known = await connect("@acme/crm", "sales@acme.test");
+      await expired();
+      const mixed = await step(toAdd, "@acme/crm");
+      expect(mixed).toContain("reconnect one that can be, or connect another");
+      expect(mixed).toContain(`to reconnect, \`connection_id: "${known}"\``);
+      expect(mixed).toContain("the `connection_id` of one of its `accounts`");
+      expect(mixed).not.toContain(dead);
+
+      // On the list, the new one is still to be chosen.
+      await db.delete(integrationConnections).where(eq(integrationConnections.id, known));
+      const proposes = await step(await message(["@acme/crm"]), "@acme/crm");
+      expect(proposes).toMatch(
+        /connect another.*, then propose it with `propose_settings` and the/,
+      );
+      expect(proposes).toContain("accepting chooses that account");
+      const byThePerson = await step(await message([], {}, []), "@acme/crm");
+      expect(byThePerson).toMatch(/connect another.*, then tell the person to choose the account/);
+      expect(byThePerson).not.toContain("`");
     });
 
     it("tells another agent what it holds, whatever the personal space has", async () => {

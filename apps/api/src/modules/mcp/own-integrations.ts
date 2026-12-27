@@ -10,7 +10,7 @@ import type { PresentationSubject } from "@appstrate/core/mcp-presentation";
 import {
   howToAdd,
   howToConnect,
-  howToSwitchOn,
+  howToPutBack,
   lacksAccount,
   type AddableIntegration,
   type AddableIntegrations,
@@ -73,9 +73,9 @@ function nextStep(integration: AddableIntegration, assistant: AssistantMeans | n
       return "It is on your list, but you hold no tool of it in this message. Why, and what puts it back, is what you were told of it; if you were told nothing, it was added since, and the next message has it.";
     }
     const steps = [
-      ...(lacks ? [howToConnect(integration, assistant)] : []),
-      ...(active ? [] : [howToSwitchOn(assistant)]),
-    ];
+      lacks ? howToConnect(integration, assistant) : null,
+      howToPutBack(integration, assistant),
+    ].filter((step) => step !== null);
     return `It is on your list, ${missing.join(" and ")}: ${steps.join(", then ")}.`;
   }
   if (!assistant) {

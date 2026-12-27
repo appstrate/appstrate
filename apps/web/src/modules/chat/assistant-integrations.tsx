@@ -274,7 +274,17 @@ function connectionProblem(
     };
   }
   if (code === "needs_reconnection") {
-    return { said: t("assistant.integrationExpired"), deed: t("common:btn.reconnect") };
+    // One that nothing identifies is replaced: the Connexions tab offers that.
+    const renewable = resolution.candidates.some(
+      ({ id, needs_reconnection, allowed_actions }) =>
+        needs_reconnection &&
+        resolution.resolved_connection_ids.includes(id) &&
+        allowed_actions.includes("reconnect"),
+    );
+    return {
+      said: t("assistant.integrationExpired"),
+      deed: t(renewable ? "common:btn.reconnect" : "assistant.integrationConnections"),
+    };
   }
   if (code === "must_choose_connection") {
     return { said: t("assistant.integrationNotChosen"), deed: t("assistant.integrationChoose") };

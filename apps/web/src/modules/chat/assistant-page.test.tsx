@@ -310,8 +310,19 @@ describe("its integrations", () => {
     ];
   }
   const without = (error_code: string | null, warning: object | null = null) => ({
-    resolution: { error_code, warning, resolved_connection_ids: [] },
+    resolution: { error_code, warning, resolved_connection_ids: [], candidates: [] as object[] },
   });
+  /** Its account no longer signs in, and `allowed_actions` say what its owner may do of it. */
+  const expired = (...allowed_actions: string[]) => {
+    const { resolution } = without("needs_reconnection");
+    return {
+      resolution: {
+        ...resolution,
+        resolved_connection_ids: ["dead"],
+        candidates: [{ id: "dead", needs_reconnection: true, allowed_actions }],
+      },
+    };
+  };
   const linksOf = (page: Awaited<ReturnType<typeof open>>) =>
     page
       .elements()
@@ -377,7 +388,8 @@ describe("its integrations", () => {
     const cases = [
       [without("not_connected"), "Aucun compte connecté", "Connecter"],
       [without(null, { code: "not_connected" }), "Aucun compte connecté", "Connecter"],
-      [without("needs_reconnection"), "Connexion expirée ou révoquée", "Reconnecter"],
+      [expired("rename", "reconnect"), "Connexion expirée ou révoquée", "Reconnecter"],
+      [expired("rename"), "Connexion expirée ou révoquée", "Voir les connexions"],
       [without("must_choose_connection"), "Aucun compte choisi parmi", "Choisir"],
       [
         without("insufficient_scopes"),

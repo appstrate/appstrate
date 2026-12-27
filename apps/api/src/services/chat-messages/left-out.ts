@@ -52,22 +52,24 @@ export function leftOutSection(leftOut: LeftOut): string {
  * or a manifest's own text. `proposes`: the message holds `propose_settings`.
  */
 export function leftOutOnConnection(item: ResolutionFieldError, proposes: boolean): string {
-  const mine = item.owned_by_actor === true && !item.remedy;
+  const chosenBy = (first: string) =>
+    proposes
+      ? `${first} propose it with \`${platformToolName("propose_settings")}\`: its \`connection_id\` is that of one of the \`accounts\` the search lists for it.`
+      : ON_THE_PAGE;
   switch (item.code) {
     case "not_connected":
       return `no account of the user's is connected to it. Connecting one${connectTarget(item)} puts it back.`;
     case "auth_key_mismatch":
       return `the user's accounts use another authentication than the one it is set to. Connecting one${connectTarget(item)} puts it back.`;
     case "needs_reconnection":
-      return `its account no longer signs in. ${mine ? `Reconnecting it${connectTarget(item)} puts it back.` : `Its owner reconnects it. ${ON_THE_PAGE}`}`;
+      if (item.remedy === "new_connection") {
+        return `its account no longer signs in and cannot be reconnected. Connecting another one${connectTarget({ ...item, connection_id: undefined })}, then choosing it, puts it back. ${chosenBy("Once it is connected,")}`;
+      }
+      return `its account no longer signs in. ${item.owned_by_actor && !item.remedy ? `Reconnecting it${connectTarget(item)} puts it back.` : `Its owner reconnects it. ${ON_THE_PAGE}`}`;
     case "insufficient_scopes":
-      return `its account lacks permissions its tools need. ${mine ? `Reconnecting it${connectTarget(item)} puts it back.` : ON_THE_PAGE}`;
+      return `its account lacks permissions its tools need. ${ON_THE_PAGE}`;
     case "must_choose_connection":
-      return `several accounts could serve it and none is chosen. ${
-        proposes
-          ? `Ask the user which one, then propose it with \`${platformToolName("propose_settings")}\`: its \`connection_id\` is that of one of the \`accounts\` the search lists for it.`
-          : ON_THE_PAGE
-      }`;
+      return `several accounts could serve it and none is chosen. ${chosenBy("Ask the user which one, then")}`;
     case "integration_not_active":
       return "it is switched off in the user's personal space. Switching it on there puts it back.";
     case "integration_unbound":

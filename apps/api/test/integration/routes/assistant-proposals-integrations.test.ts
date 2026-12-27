@@ -15,7 +15,11 @@ import {
   writeManifestIntegrations,
   type ManifestIntegrationEntry,
 } from "@appstrate/core/dependencies";
-import { PLATFORM_INTEGRATION_ID, type IntegrationManifest } from "@appstrate/core/integration";
+import {
+  PLACEHOLDER_ACCOUNT_ID,
+  PLATFORM_INTEGRATION_ID,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
 import {
   assistantProposals,
@@ -771,6 +775,51 @@ describe("an account that no longer signs in", () => {
     expect(several).toContain(`'${dead}' (sales@acme.test, to reconnect first)`);
     expect(several).toContain(`'${live}' (support@acme.test)`);
     expect(await refusalOf({ ...asked, connection_id: dead })).toBe(told);
+    expect(server.requests).toEqual([]);
+    expect((await cardOf({ ...asked, connection_id: live })).changes[0]).toMatchObject({
+      after: { accounts: [{ id: live }] },
+    });
+  });
+});
+
+describe("an account that no longer signs in and that nothing identifies", () => {
+  /** Accounts of one person bear distinct labels. */
+  async function unidentified(label: string) {
+    const id = await connect(DOCS, label);
+    await db
+      .update(integrationConnections)
+      .set({ accountId: PLACEHOLDER_ACCOUNT_ID })
+      .where(eq(integrationConnections.id, id));
+    return id;
+  }
+
+  it("is to be replaced, and is no choice beside another", async () => {
+    await seedIntegration(docs());
+    const dead = await unidentified("first key");
+    await expire(dead);
+    const asked = add(DOCS, ["find_page"], { access: "write" });
+    const told = await refusalOf(asked);
+    expect(told).toContain("connect another");
+    expect(told).toContain("the `connection_id` of the new account");
+    expect(told).not.toContain(dead);
+
+    const other = await unidentified("second key");
+    await expire(other);
+    expect(await refusalOf(asked)).toContain("None of its accounts signs in any more: offer");
+
+    const live = await unidentified("third key");
+    for (const [change, why] of [
+      [asked, "none is chosen"],
+      [{ ...asked, connection_id: dead }, "cannot be reconnected"],
+    ] as const) {
+      const several = await refusalOf(change);
+      expect(several).toContain(why);
+      expect(several).toContain(live);
+      expect(several).not.toContain(dead);
+    }
+    // Set by the person themselves, it is told alike.
+    await choose(DOCS, [dead]);
+    expect(await refusalOf(asked)).toContain("cannot be reconnected");
     expect(server.requests).toEqual([]);
     expect((await cardOf({ ...asked, connection_id: live })).changes[0]).toMatchObject({
       after: { accounts: [{ id: live }] },

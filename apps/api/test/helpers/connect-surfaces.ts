@@ -49,9 +49,16 @@ export async function hostedSubmit(
     },
   );
   expect(mint.status).toBe(200);
-  const token = new URL(
-    ((await mint.json()) as { connect_url: string }).connect_url,
-  ).searchParams.get("token")!;
+  return submitLink(((await mint.json()) as { connect_url: string }).connect_url, credentials);
+}
+
+/** Open a connect link and submit its form, as the person does. */
+export async function submitLink(
+  connectUrl: string,
+  credentials: Record<string, unknown>,
+): Promise<Response> {
+  const app = getTestApp();
+  const token = new URL(connectUrl).searchParams.get("token")!;
   const start = await app.request(
     `/api/integrations/connect/start?token=${encodeURIComponent(token)}`,
     { redirect: "manual" },

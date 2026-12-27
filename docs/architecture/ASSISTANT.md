@@ -159,7 +159,8 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   in `connection_id`, when several could serve the integration and none is chosen, when the one chosen
   gives none of the tools named, or when the person set the integration to use none and has one. An
   account that no longer signs in counts, as it does at launch: it is listed with
-  `needs_reconnection`, and reconnected by its id rather than replaced. Where an admin pin or an
+  `needs_reconnection`, and reconnected by its id rather than replaced. One that nothing identifies (an
+  API key, as a rule) cannot be: another is connected, and the card names it. Where an admin pin or an
   enforced default closes the space's set, naming another account is refused.
 - `planChanges` (`changes.ts`) turns the request into what the ordinary services would write **and**
   into the card, from the same stored facts. The model's own words appear once, as its `reason`.

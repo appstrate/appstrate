@@ -22,10 +22,12 @@ import type { ScheduleWireDto } from "@appstrate/shared-types";
 import type { AgentManifest, LoadedPackage } from "../../types/index.ts";
 import { invalidRequest } from "../../lib/errors.ts";
 import {
+  accountFacts,
   assistantMeans,
   howToAdd,
   lacksAccount,
   readAddableFacts,
+  type AccountFacts,
   type AddableFacts,
   type AddableSight,
 } from "../addable-integrations.ts";
@@ -422,10 +424,7 @@ function assertAccountChosen(
   reachable: Awaited<ReturnType<typeof listReachableConnections>>,
 ): void {
   const verdict = [...errors, ...warnings].find((item) => item.integrationId === id);
-  const refuse = (
-    why: string,
-    accounts: readonly { id: string; label: string; needsReconnection: boolean }[],
-  ) =>
+  const refuse = (why: string, accounts: readonly AccountFacts[]) =>
     invalidRequest(
       `${why}. ` +
         (accounts.length > 0
@@ -434,12 +433,22 @@ function assertAccountChosen(
           : "Leave `connection_id` out, or name other tools"),
       "connection_id",
     );
-  const own = reachable.filter((row) => row.integrationId === id);
+  /** Those that sign in, or will once reconnected. */
+  const able = (rows: readonly Parameters<typeof accountFacts>[0][]) =>
+    rows.map(accountFacts).filter((row) => !row.needsReconnection || row.renewable);
+  const own = able(reachable.filter((row) => row.integrationId === id));
   switch (verdict?.code) {
-    case "must_choose_connection":
+    case "must_choose_connection": {
+      const accounts = verdict.candidateConnections ? able(verdict.candidateConnections) : own;
+      if (accounts.length === 0) return;
+      throw refuse(`Several accounts could serve '${id}' and none is chosen`, accounts);
+    }
+    case "needs_reconnection":
+      // Without a remedy it is reconnected; imposed on the space, naming another changes nothing.
+      if (!verdict.remedy || verdict.remedy === "rebind_by_admin" || own.length === 0) return;
       throw refuse(
-        `Several accounts could serve '${id}' and none is chosen`,
-        verdict.candidateConnections ?? own,
+        `The account chosen for '${id}' no longer signs in and cannot be reconnected`,
+        own,
       );
     case "auth_serves_no_selected_tool":
     case "override_connection_unavailable": {

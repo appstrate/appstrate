@@ -9,6 +9,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  assistantProposals,
   connectionCalls,
   integrationConnections,
   integrationToolBlocks,
@@ -16,7 +17,7 @@ import {
   organizations,
   runs,
 } from "@appstrate/db/schema";
-import type { IntegrationManifest } from "@appstrate/core/integration";
+import { PLACEHOLDER_ACCOUNT_ID, type IntegrationManifest } from "@appstrate/core/integration";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { _resetCacheForTesting } from "@appstrate/env";
@@ -32,7 +33,12 @@ import {
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import { assistantOf, changePlatformTools, giveIntegration } from "../../helpers/assistant.ts";
-import { authHeaders, memberContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  memberContext,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import {
   chatOf,
   messageOf,
@@ -51,6 +57,7 @@ import {
   seedProxyConnection,
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
+import { submitLink } from "../../helpers/connect-surfaces.ts";
 import { db } from "../../helpers/db.ts";
 import {
   startFakeMcpServer,
@@ -123,12 +130,14 @@ describe("the integrations of an assistant's list in a message", () => {
   const connected = (integrationId: string, account?: string) =>
     seedProxyConnection(home, integrationId, "primary", { token: TOKEN }, account);
 
-  /** A remote integration on the list, its server at `url`. */
-  async function giveRemote(
-    url: string,
-    given: Parameters<typeof giveIntegration>[2] = {},
-    oauth?: Record<string, unknown>,
-  ) {
+  const expire = (connectionId: string) =>
+    db
+      .update(integrationConnections)
+      .set({ needsReconnection: true })
+      .where(eq(integrationConnections.id, connectionId));
+
+  /** A remote integration, its server at `url`, off the list. */
+  async function seedRemote(url: string, oauth?: Record<string, unknown>) {
     const manifest = remoteIntegrationManifest({
       name: DOCS,
       url,
@@ -139,6 +148,15 @@ describe("the integrations of an assistant's list in a message", () => {
       ...manifest,
       ...(oauth ? { auths: { primary: oauth } } : {}),
     } as IntegrationManifest);
+  }
+
+  /** The same, on the list. */
+  async function giveRemote(
+    url: string,
+    given: Parameters<typeof giveIntegration>[2] = {},
+    oauth?: Record<string, unknown>,
+  ) {
+    await seedRemote(url, oauth);
     await giveIntegration(ctx, DOCS, { tools: "*", ...given });
   }
 
@@ -326,6 +344,101 @@ describe("the integrations of an assistant's list in a message", () => {
     });
   });
 
+  describe("one whose account no longer signs in serves again by following each `next_step`", () => {
+    /** What the last tool answered, as the model reads it. */
+    const answered = ({ messages }: ModelRequest) => textOf(messages.at(-1));
+    /** The arguments of the connection that the search's `next_step` says to offer. */
+    const offerIn = (found: string) => {
+      const step = found.replaceAll("\\", "");
+      return {
+        name: "appstrate_platform__invoke_operation",
+        arguments: {
+          operation_id: "initiateIntegrationConnect",
+          space_id: /`space_id: "([^"]+)"`/.exec(step)![1]!,
+          path_params: { packageId: DOCS, authKey: "primary" },
+          body: Object.fromEntries(
+            [/`connection_id: "([^"]+)"`/.exec(step)?.[1]].flatMap((of) =>
+              of ? [["connection_id", of]] : [],
+            ),
+          ),
+        },
+      };
+    };
+    const SEARCH = {
+      name: "appstrate_platform__search",
+      arguments: { query: "docs", kinds: ["integration_tool"] },
+    };
+
+    for (const { account, replaced } of [
+      { account: PLACEHOLDER_ACCOUNT_ID, replaced: true },
+      { account: "sales@acme.test", replaced: false },
+    ]) {
+      it(`${replaced ? "another account, the first being of nobody known" : "the same, reconnected by its id"}`, async () => {
+        await seedRemote(serve().url);
+        const dead = await connected(DOCS, account);
+        await expire(dead);
+
+        const first = script((request) => {
+          if (request.messages.at(-1)!.role !== "tool") return SEARCH;
+          return answered(request).includes("next_step") ? offerIn(answered(request)) : "Voici.";
+        });
+        expect((await chat.say(id, "ajoute Docs")).status).toBe("success");
+        const step = answered(first.requests[1]!);
+        expect(step.includes(dead)).toBe(!replaced);
+        expect(step).toContain(replaced ? "connect another" : "reconnect it");
+        const url = /http[^"\\\s]+connect\/start\?token=[^"\\\s]+/.exec(
+          JSON.stringify(await chat.transcript(id)),
+        );
+        const submitted = await submitLink(url![0], { token: TOKEN, email: "sales@acme.test" });
+        expect(submitted.status, await submitted.clone().text()).toBe(200);
+
+        const connections = await db.select().from(integrationConnections);
+        expect(connections).toHaveLength(replaced ? 2 : 1);
+        const live = connections.find((row) => !row.needsReconnection)!.id;
+        expect(live === dead).toBe(!replaced);
+
+        const second = script((request) => {
+          if (request.messages.at(-1)!.role !== "tool") return SEARCH;
+          if (!answered(request).includes("next_step")) return "Voici la carte.";
+          return {
+            name: "appstrate_platform__propose_settings",
+            arguments: {
+              reason: "To read the documents",
+              changes: [
+                {
+                  kind: "integration",
+                  action: "set",
+                  id: DOCS,
+                  tools: ["search"],
+                  access: "write",
+                  ...(replaced ? { connection_id: live } : {}),
+                },
+              ],
+            },
+          };
+        });
+        await chat.say(id, "c'est fait");
+        const found = answered(second.requests[1]!);
+        expect(found.includes("the `connection_id` of one of its `accounts`")).toBe(replaced);
+        expect(found.includes(live)).toBe(replaced);
+
+        // The person's click has the platform open the next message.
+        const [card] = await db.select().from(assistantProposals);
+        const { requests } = script(() => "Merci.");
+        const clicked = await getTestApp().request(
+          `/api/orgs/${ctx.orgId}/assistant/proposals/${card!.id}/accept`,
+          { method: "POST", headers: orgOnlyHeaders(ctx) },
+        );
+        expect(await clicked.json()).toMatchObject({ status: "applied" });
+        await waitUntil("the next message", async () => requests.length > 0);
+        expect(toolNames(requests[0]!)).toContain("acme_docs__search");
+        expect((await chat.ended(id)).resolvedConnections).toMatchObject({
+          [DOCS]: [{ connectionId: live }],
+        });
+      });
+    }
+  });
+
   describe("one that cannot be had leaves the message to answer, and is told with its fix", () => {
     /** Says two messages: the first is told `expected` of `integration`, the second nothing again. */
     async function expectTold(integration: string, ...expected: string[]) {
@@ -356,11 +469,18 @@ describe("the integrations of an assistant's list in a message", () => {
     it("an account that no longer signs in", async () => {
       await giveRemote(serve().url);
       const connectionId = await connected(DOCS);
-      await db
-        .update(integrationConnections)
-        .set({ needsReconnection: true })
-        .where(eq(integrationConnections.id, connectionId));
-      await expectTold(DOCS, "no longer signs in", connectionId);
+      await expire(connectionId);
+      await expectTold(DOCS, "Reconnecting it", connectionId);
+    });
+
+    it("an account that no longer signs in, of a service that never said whose it is", async () => {
+      await giveRemote(serve().url);
+      const connectionId = await connected(DOCS, PLACEHOLDER_ACCOUNT_ID);
+      await expire(connectionId);
+      const [request] = await expectTold(DOCS, "cannot be reconnected. Connecting another one");
+      expect(missingOf(request!)).toContain("(auth `primary`), then choosing it");
+      expect(missingOf(request!)).toContain("propose_settings`");
+      expect(missingOf(request!)).not.toContain(connectionId);
     });
 
     it("several accounts, none chosen", async () => {
