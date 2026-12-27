@@ -218,9 +218,9 @@ describe("a line that stands for a conversation", () => {
 
   it("opens the thread of its newest run, and unfolds nothing beside a run that does", () => {
     const { labels, buttons, hrefs } = table({ runs: [TALK, ROOT], unfolded: [] });
-    // Its messages are counted, not the sub-runs of the last one.
+    // Its runs are counted, not the sub-runs of the last one.
     expect(labels).toEqual([
-      "Run #53 (Assistant), 3 messages, 1 échec, 1 en cours",
+      "Run #53 (Assistant), 3 runs, 1 échec, 1 en cours",
       "Run #42 (Veille), 3 sous-runs, 1 échec",
     ]);
     expect(hrefs).toEqual([PAGE, "/o/acme/s/spc_a/agents/@acme/reporter/runs/root"]);

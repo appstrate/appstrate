@@ -98,7 +98,7 @@ test("an exchange's line opens the Journal of its newest run, one branch at a ti
   await page.goto(studio("runs"));
   await page
     .getByRole("table", { name: "Liste des runs" })
-    .getByRole("link", { name: `Run #55 (${AGENT}), 5 messages, 1 échec`, exact: true })
+    .getByRole("link", { name: `Run #55 (${AGENT}), 5 runs, 1 échec`, exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`${studio(journal("dernier"))}$`));
 

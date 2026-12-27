@@ -134,7 +134,7 @@ test("a conversation held with runs is one line, which leads to its last run and
 
   const table = page.getByRole("table", { name: "Liste des runs" });
   const run = (name: string) => table.getByRole("link", { name, exact: true });
-  const line = run(`Run #53 (${agent_name}), 3 messages, 1 échec`);
+  const line = run(`Run #53 (${agent_name}), 3 runs, 1 échec`);
   await expect(line).toBeVisible();
   await expect(table.getByRole("link", { name: /^Run #5/ })).toHaveCount(1);
 
@@ -148,7 +148,7 @@ test("a conversation held with runs is one line, which leads to its last run and
   // On a phone the name leaves its room to the figures, and nothing is drawn past the line.
   await page.setViewportSize({ width: 375, height: 844 });
   await expect(line.getByText("3", { exact: true })).toBeVisible();
-  await expect(line.getByText("3 messages", { exact: true })).toBeHidden();
+  await expect(line.getByText("3 runs", { exact: true })).toBeHidden();
   await page.setViewportSize({ width: 1280, height: 844 });
 
   await page.getByRole("button", { name: /^Mode/ }).click();

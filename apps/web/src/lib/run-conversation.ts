@@ -2,7 +2,6 @@
 
 import type { TFunction } from "i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { isTalkedTo } from "./exchange-message";
 import { describeRunCounts } from "./sub-runs";
 
 /** What a listed line says of the conversation it stands for; a run read without it has none. */
@@ -32,19 +31,12 @@ export const runRowKey = (
 export const isLineUnread = (run: ConversationLine & Pick<EnrichedRun, "unread">): boolean =>
   run.conversation?.unread ?? run.unread;
 
-/**
- * What a line says of the exchange it stands for, its runs counted as messages for an agent made to be
- * talked to; nothing while its run is the only one.
- */
+/** What a line says of the exchange it stands for; nothing while its run is the only one. */
 export const describeExchange = (
-  run: ConversationLine & Parameters<typeof isTalkedTo>[0],
+  { conversation }: ConversationLine & Pick<EnrichedRun, "id">,
   t: TFunction,
 ) => {
-  const { conversation } = run;
   if (!conversation || conversation.total < 2) return null;
-  const whole = t(isTalkedTo(run) ? "runs.messages" : "run.tree.runs", {
-    ns: "agents",
-    count: conversation.total,
-  });
+  const whole = t("run.tree.runs", { ns: "agents", count: conversation.total });
   return { counts: conversation, words: describeRunCounts(conversation, whole, t) };
 };

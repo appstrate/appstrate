@@ -904,13 +904,12 @@ picks a model uses this component.
   - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`; `everyRun`
     for a read that counts runs and draws none). The line shows the message the API chose, and says
     of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`) and, from two
-    runs on, their number (`ExchangePill`: « 2 messages » for an agent made to be talked to,
-    « 2 runs » for any other). From the first run on it unfolds nothing and does not count its
-    sub-runs (`isConversationLine`). It opens that run's page, or the chat for a message of it
-    (`useRunLineLink`: a list's line goes through it, a link that names one run keeps
+    runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it unfolds nothing and
+    does not count its sub-runs (`isConversationLine`). It opens that run's page, or the chat for a
+    message of it (`useRunLineLink`: a list's line goes through it, a link that names one run keeps
     `useRunPageLink`): on the Journal for an agent made to be talked to and for a run that waits for
-    an answer, on the overview otherwise. « Mode » (« Tâches », « Conversations ») is another
-    filter than « Type » (agent, inline).
+    an answer, on the overview otherwise. « Mode » (« Tâches », « Conversations ») is another filter
+    than « Type » (agent, inline).
   - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
     an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
     number.

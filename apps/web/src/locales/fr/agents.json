@@ -310,8 +310,6 @@
   "runs.subRunsActive_other": "{{count}} en cours",
   "runs.subRunsOf": "Sous-runs de {{run}}",
   "runs.subRunsError": "Les sous-runs n’ont pas pu être chargés.",
-  "runs.messages_one": "{{count}} message",
-  "runs.messages_other": "{{count}} messages",
   "runs.matchingSubRuns_one": "{{count}} sous-run correspond aussi.",
   "runs.matchingSubRuns_other": "{{count}} sous-runs correspondent aussi.",
   "runs.maybeMatchingSubRuns": "Des sous-runs peuvent aussi correspondre.",
