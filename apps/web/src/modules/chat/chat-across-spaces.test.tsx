@@ -166,19 +166,19 @@ function conversationPage(
 const NOT_FOUND = "Cette page n'existe pas ici.";
 
 describe("a conversation and the address's scope", () => {
-  it("names the open conversation, its parent the scope's chat", () => {
+  it("names the open conversation, in its space and under « Tous les espaces »", () => {
     const budget = row("chs_1", "Budget", ["spc_a"]);
     const inSpace = conversationPage("chs_1", { overview: false, listed: [budget] });
-    expect(inSpace.trails).toContainEqual(["Chat", "Budget", false, "/o/acme/s/spc_a/chat"]);
+    expect(inSpace.trails).toContainEqual(["Chat", "Budget", false]);
     const inAll = conversationPage("chs_1", { overview: true, listed: [budget] });
-    expect(inAll.trails).toContainEqual(["Chat", "Budget", false, "/o/acme/s/all/chat"]);
+    expect(inAll.trails).toContainEqual(["Chat", "Budget", false]);
   });
 
   it("opens a conversation of another space under « Tous les espaces »", () => {
     const other = row("chs_2", "Ailleurs", ["spc_b"]);
     const { html, trails } = conversationPage("chs_2", { overview: true, detail: other });
     expect(html).not.toContain(NOT_FOUND);
-    expect(trails).toContainEqual(["Chat", "Ailleurs", false, "/o/acme/s/all/chat"]);
+    expect(trails).toContainEqual(["Chat", "Ailleurs", false]);
   });
 
   it("answers not-found for a conversation the space did not touch", () => {
@@ -195,7 +195,7 @@ describe("a conversation and the address's scope", () => {
         detail: row("chs_3", "Partagée", spaceIds),
       });
       expect(html).not.toContain(NOT_FOUND);
-      expect(trails).toContainEqual(["Chat", "Partagée", false, "/o/acme/s/spc_a/chat"]);
+      expect(trails).toContainEqual(["Chat", "Partagée", false]);
     }
   });
 
@@ -203,7 +203,7 @@ describe("a conversation and the address's scope", () => {
     const { html, trails, threadMounted } = conversationPage("chs_4", { overview: false });
     expect(html).toContain("Chargement...");
     expect(html).not.toContain(NOT_FOUND);
-    // The trail stands meanwhile: the scope's chat, the conversation not named yet.
+    // The trail stands meanwhile, the conversation not named yet.
     expect(trails[trails.length - 1]?.slice(0, 2)).toEqual(["Chat", null]);
     expect(threadMounted).toBe(false);
   });
