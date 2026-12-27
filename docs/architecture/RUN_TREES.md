@@ -159,8 +159,9 @@ conversation (`RunThread`), and a run is drawn the same whether the page is its 
 platform wrote to the agent and its routine steps are in the Trace of each run, never here.
 
 - **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
-  again whenever a run of the organization moves, so it never asks for an input or a result. What was
-  asked and the transcript are read run by run, one screen ahead of the reader.
+  again whenever a run of the conversation, or of the tree of one of its messages, moves
+  (`handleSSEMessage`), so it never asks for an input or a result. What was asked and the transcript are
+  read run by run, one screen ahead of the reader.
 - **A transcript is read once for as long as the reader moves along the conversation**
   (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview, the
   Journal and the Trace share it, and going to the next run, to another branch or to any run by its link reads what

@@ -84,11 +84,11 @@ describe("a conversation's read", () => {
     moved(over).filter(([family]) => family === runConversationKeys.all[0]);
 
   it("is read again for its messages and for the runs below them, whose frames name their root alone", () => {
-    const held = [runConversationKeys.inOrg("org_1")];
+    const held = [runConversationKeys.of("org_1", "run_1")];
     expect(conversationsMoved({ previousResponseId: "run_2", conversationId: "run_1" })).toEqual(
       held,
     );
-    expect(conversationsMoved({ rootRunId: "run_other" })).toEqual(held);
+    expect(conversationsMoved({ rootRunId: "run_2" })).toEqual(held);
   });
 
   it("reads again the run that waits there for the answer the frame may be, and no other", () => {
