@@ -92,6 +92,8 @@ type ProxiedMcpOperationInput = McpOperationInput & {
         reach: ProxyReach;
         /** The version the exchange is authorized against; the latest published one when omitted. */
         version?: ResolvedIntegrationVersion;
+        /** `ProxyCallPath.beforeActivation` */
+        beforeActivation?: boolean;
       }
     | { run: ProxyRunSelection }
   );
@@ -470,7 +472,11 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         mcpTransport: true,
         ...("run" in input
           ? { run: input.run }
-          : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
+          : {
+              reach: input.reach,
+              ...(input.version ? { version: input.version } : {}),
+              beforeActivation: input.beforeActivation,
+            }),
         integrationId: input.integrationId,
         method,
         target: href,

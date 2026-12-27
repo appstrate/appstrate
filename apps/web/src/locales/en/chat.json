@@ -216,6 +216,8 @@
   "proposal.integrationAdd": "Add the integration “{{name}}”",
   "proposal.integrationEdit": "Change the integration “{{name}}”",
   "proposal.integrationRemove": "Remove the integration “{{name}}”",
+  "proposal.switchesOn": "It will be switched on in your personal space.",
+  "proposal.schedulesToo": "Your schedules get it too.",
   "proposal.account_one": "Account",
   "proposal.account_other": "Accounts",
   "proposal.tools": "Tools",

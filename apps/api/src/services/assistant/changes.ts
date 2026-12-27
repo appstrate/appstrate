@@ -20,8 +20,13 @@ import { caretRange } from "@appstrate/core/semver";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
 import type { AgentManifest, LoadedPackage } from "../../types/index.ts";
 import { invalidRequest } from "../../lib/errors.ts";
-import { listActiveIntegrationIds, listReachableConnections } from "../integration-connections.ts";
-import { readPublishedIntegrationManifests } from "../integration-service.ts";
+import {
+  howToAdd,
+  readAddableFacts,
+  type AddableFacts,
+  type AddableSight,
+} from "../addable-integrations.ts";
+import { listReachableConnections } from "../integration-connections.ts";
 import {
   readPackageSettingLayers,
   resolvePackageSettings,
@@ -42,6 +47,7 @@ import {
   type IntegrationAccess,
 } from "./access.ts";
 import type { Assistant } from "./assistant.ts";
+import { listToolsToPropose } from "./remote-listing.ts";
 import { touchedThing, type ChangeRequest, type RequestOf } from "./change-requests.ts";
 import { REQUEST_FIELD } from "./request-field.ts";
 import {
@@ -87,6 +93,8 @@ export type ShownChange =
   | {
       kind: "integration";
       id: string;
+      /** It is off in the person's space: accepting switches it on there. */
+      switches_on?: true;
       before: IntegrationAccess | null;
       after: IntegrationAccess | null;
     }
@@ -123,6 +131,13 @@ export interface ChangePlan {
 const of = <K extends ChangeRequest["kind"]>(requests: readonly ChangeRequest[], kind: K) =>
   requests.filter((change): change is RequestOf<K> => change.kind === kind);
 
+/** Who a plan is made for: what they know of the person's space, and the run that proposes it. */
+export interface PlanReader {
+  sight: AddableSight;
+  /** In its name, a server whose tools are not known is listed; without one, none is. */
+  runId?: string;
+}
+
 /**
  * What `requests` would write on the assistant as it stands, and what the card shows of it. Asks
  * nothing of the person's rights ({@link requiredPermissions}); refuses what cannot be applied, in
@@ -131,6 +146,7 @@ const of = <K extends ChangeRequest["kind"]>(requests: readonly ChangeRequest[],
 export async function planChanges(
   assistant: Assistant,
   requests: readonly ChangeRequest[],
+  { sight, runId }: PlanReader,
 ): Promise<ChangePlan> {
   const things = requests.map(touchedThing);
   const twice = things.find((thing, i) => things.indexOf(thing) !== i);
@@ -153,7 +169,7 @@ export async function planChanges(
   }
   const skills = await planSkills(assistant, state.manifest, of(requests, "skill"), shown);
   const integrationChanges = of(requests, "integration");
-  const integrations = await planIntegrations(assistant, skills, integrationChanges);
+  const integrations = await planIntegrations(assistant, skills, integrationChanges, sight);
   if (integrations.manifest !== state.manifest) write.manifest = integrations.manifest;
 
   const agentWith = (manifest: Record<string, unknown>, prompt: string): LoadedPackage => ({
@@ -176,22 +192,52 @@ export async function planChanges(
   const plan: ChangePlan = {
     state,
     write,
-    firing: { agent, packageSettings },
+    firing: { agent, packageSettings, activating: integrations.activating },
     accounts: integrations.accounts,
     schedules: [],
     shown: [],
   };
 
   if (integrationChanges.length > 0) {
-    const [before, after] = await Promise.all([
-      readAccess(assistant, agentWith(state.manifest, state.instructions), null),
-      readAccess(assistant, agent, overridesOf(plan.accounts)),
+    const { activating } = integrations;
+    const readAfter = () => readAccess(assistant, plan.firing, overridesOf(plan.accounts));
+    const [before, planned] = await Promise.all([
+      // Activated too, so that an integration switched on since the card changes no line of it.
+      readAccess(
+        assistant,
+        { agent: agentWith(state.manifest, state.instructions), activating },
+        null,
+      ),
+      readAfter(),
     ]);
+    let after = planned;
+    const unread = [...integrations.facts].filter(
+      ([id, { source, account, pendingTools }]) =>
+        source === "remote" &&
+        account !== "none" &&
+        pendingTools === 0 &&
+        !after.usable.get(id)?.size,
+    );
+    if (runId && unread.length > 0) {
+      await Promise.all(
+        unread.map(async ([id, facts]) => {
+          const connectionId =
+            plan.accounts.find((named) => named.integrationId === id)?.connectionId ??
+            after.integrations.get(id)?.accounts[0]?.id;
+          const pendingTools = await listToolsToPropose(assistant, facts, connectionId, runId);
+          integrations.facts.set(id, { ...facts, pendingTools });
+        }),
+      );
+      after = await readAfter();
+    }
     for (const change of integrationChanges) {
-      if (change.action === "set") assertToolsUsable(change, after);
+      if (change.action === "set") {
+        assertToolsUsable(change, after, integrations.facts.get(change.id)!);
+      }
       shown.set(change, {
         kind: "integration",
         id: change.id,
+        ...(activating.has(change.id) ? { switches_on: true } : {}),
         before: before.integrations.get(change.id) ?? null,
         after: after.integrations.get(change.id) ?? null,
       });
@@ -279,20 +325,23 @@ async function planIntegrations(
   assistant: Assistant,
   manifest: Record<string, unknown>,
   changes: RequestOf<"integration">[],
+  sight: AddableSight,
 ) {
   const accounts: ChangePlan["accounts"] = [];
-  if (changes.length === 0) return { manifest, accounts };
-  const { orgId, spaceId } = assistant.scope;
-  const ids = changes.map(({ id }) => id);
-  const [published, active, reachable] = await Promise.all([
-    readPublishedIntegrationManifests(ids, orgId),
-    listActiveIntegrationIds(ids, spaceId),
+  const activating = new Set<string>();
+  /** Of each integration to put on the list, or to change there. */
+  const facts = new Map<string, AddableFacts>();
+  if (changes.length === 0) return { manifest, accounts, activating, facts };
+  const ids = changes.flatMap(({ action, id }) => (action === "set" ? [id] : []));
+  const [addable, reachable] = await Promise.all([
+    readAddableFacts(assistant.scope, assistant.userId, sight, ids),
     listReachableConnections(
-      { spaceId, actor: { type: "user", id: assistant.userId } },
+      { spaceId: assistant.scope.spaceId, actor: { type: "user", id: assistant.userId } },
       "usable",
       ids,
     ),
   ]);
+  for (const integration of addable) facts.set(integration.integration_package_id, integration);
   const entries = new Map(parseManifestIntegrations(manifest).map((entry) => [entry.id, entry]));
   for (const change of changes) {
     const { id } = change;
@@ -308,16 +357,20 @@ async function planIntegrations(
       entries.delete(id);
       continue;
     }
-    const version = published.manifests.get(id)?.version;
-    if (!active.has(id) || !version) {
-      throw invalidRequest(`No integration '${id}' is active in the person's space`, "id");
+    const addable = facts.get(id);
+    if (!addable) {
+      throw invalidRequest(
+        `No integration '${id}' that the person could give you: \`search\` lists those they can`,
+        "id",
+      );
     }
+    if (!addable.active) activating.add(id);
     const api_access: ApiAccess | undefined = apiAccessFor(
       change.access ?? "read",
       current?.api_access,
     );
     entries.set(id, {
-      ...(current ?? { id, version: caretRange(version) }),
+      ...(current ?? { id, version: caretRange(addable.manifest.version) }),
       tools: change.tools ?? current?.tools ?? [],
       api_access,
     });
@@ -336,15 +389,26 @@ async function planIntegrations(
   }
   const next = structuredClone(manifest);
   writeManifestIntegrations(next, [...entries.values()]);
-  return { manifest: next, accounts };
+  return { manifest: next, accounts, activating, facts };
 }
 
 /** Each tool named exists and may be used; under `read`, none can change anything. */
-function assertToolsUsable(change: RequestOf<"integration">, after: AssistantAccess): void {
+function assertToolsUsable(
+  change: RequestOf<"integration">,
+  after: AssistantAccess,
+  facts: AddableFacts,
+): void {
+  const { account, source, pendingTools } = facts;
   const usable = after.usable.get(change.id) ?? new Map<string, boolean>();
   const named = after.integrations.get(change.id)?.tools ?? [];
   const list = (names: string[]) => names.slice(0, 40).join(", ") || "none";
   const unknown = named.filter(({ name }) => !usable.has(name)).map(({ name }) => name);
+  if (usable.size === 0 && (account === "none" || source !== "remote" || pendingTools > 0)) {
+    throw invalidRequest(
+      `No tool of '${change.id}' can be used yet. ${howToAdd({ ...facts, tools: [] })}`,
+      "id",
+    );
+  }
   if (named.length === 0 || unknown.length > 0) {
     throw invalidRequest(
       `${named.length === 0 ? "Name the tools" : `Not usable: ${list(unknown)}`}. Tools of ` +
@@ -469,7 +533,7 @@ async function scheduledRun(
   );
   if (!cascade) throw invalidRequest("The organization has no model for a scheduled run");
   const model = requireBoundModel(cascade.model, null);
-  const { integrations, errors } = await readAccess(assistant, firing.agent, connections);
+  const { integrations, errors } = await readAccess(assistant, firing, connections);
   if (errors.length > 0) {
     throw invalidRequest(
       `A scheduled run could not start: ${errors.map(({ message }) => message).join(" ")}`,

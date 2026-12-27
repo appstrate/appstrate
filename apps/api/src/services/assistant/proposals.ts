@@ -8,7 +8,7 @@
  */
 
 import type { Context } from "hono";
-import { and, asc, eq, getTableColumns, gt, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gt, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { isForeignKeyViolation } from "@appstrate/db/errors";
 import { prefixedId } from "@appstrate/db/ids";
@@ -16,8 +16,11 @@ import { assistantProposals, packages, runs } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../../lib/errors.ts";
+import { placementAccessSpaces } from "../../lib/package-access.ts";
 import { personStanding } from "../../lib/person-standing.ts";
+import { ceilingReach } from "../../lib/run-bearer.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
+import type { AddableSight } from "../addable-integrations.ts";
 import { pinsBindingActor } from "../admin-pins-in-force.ts";
 import {
   recordAuditFromContext,
@@ -39,6 +42,7 @@ import {
   toSchedule,
   writeSchedulePatch,
 } from "../scheduler.ts";
+import { activatePackageWithin } from "../space-packages.ts";
 import { findAssistant, type Assistant } from "./assistant.ts";
 import { requiredPermissions, touchedThing, type ChangeRequest } from "./change-requests.ts";
 import { planChanges, type ChangePlan, type ShownChange } from "./changes.ts";
@@ -99,7 +103,10 @@ export async function createProposal(
       detail: `The person's role does not let them do this (${missing.join(", ")}): tell them so`,
     });
   }
-  const plan = await planChanges(assistant, requests);
+  const plan = await planChanges(assistant, requests, {
+    sight: await sightOfRun(assistant, message.runId),
+    runId: message.runId,
+  });
   // Its foreign keys hold the organization, then the message: `ASSISTANT.md` § "Lock order".
   const [row] = await db
     .insert(assistantProposals)
@@ -115,6 +122,29 @@ export async function createProposal(
       throw isForeignKeyViolation(err) ? notFound("Chat session not found") : err;
     });
   return proposalWire({ ...row!, chatSessionId: message.chatSessionId });
+}
+
+/**
+ * What message `runId` may know of its person's space: what a search it makes there lists. One
+ * that holds no tool to search with has no bound but the person's own.
+ */
+async function sightOfRun(
+  { scope: { orgId, spaceId }, userId }: Assistant,
+  runId: string,
+): Promise<AddableSight> {
+  const [run] = await db
+    .select({ ceiling: runs.platformCeiling })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
+  const ceiling = run?.ceiling ?? { permissions: null, spaceIds: null, chatSessionId: null };
+  // A conversation limited to some spaces still proposes a change of the assistant itself.
+  const held = await ceilingReach(orgId, userId, { ...ceiling, spaceIds: null });
+  return {
+    permissions: held.find((space) => space.spaceId === spaceId)?.permissions ?? new Set(),
+    spaces: held.flatMap(({ spaceId: id, permissions }) =>
+      !ceiling.spaceIds || ceiling.spaceIds.includes(id) ? [{ id, permissions }] : [],
+    ),
+  };
 }
 
 export interface ProposalOwner {
@@ -215,22 +245,29 @@ export async function acceptProposal(
   const pins = await readPins(assistant);
   let plan: ChangePlan;
   try {
-    plan = await planChanges(assistant, requests);
+    plan = await planChanges(assistant, requests, {
+      sight: {
+        permissions: c.get("permissions") ?? new Set(),
+        spaces: await placementAccessSpaces(c),
+      },
+    });
   } catch (err) {
     if (isRefusal(err)) return settle(owner, id, "out_of_date");
     throw err;
   }
-  if (!Bun.deepEquals(plan.shown, shownOf(proposal))) return settle(owner, id, "out_of_date");
+  if (!Bun.deepEquals(plan.shown, cardNow(proposal, plan))) return settle(owner, id, "out_of_date");
 
   const judged = await judgePlan(c, plan);
   let applied: Awaited<ReturnType<typeof applyPlan>> | null;
   try {
     applied = await db.transaction(async (tx) => {
-      // Before the proposal, which an erasure's cascade reaches with the package held.
+      // Before the proposal, which an erasure's cascade reaches with the assistant's package held;
+      // in id order, with the integrations to switch on, which a personal space's sweep holds too.
       await tx
         .select({ id: packages.id })
         .from(packages)
-        .where(eq(packages.id, assistant.packageId))
+        .where(inArray(packages.id, [assistant.packageId, ...plan.firing.activating]))
+        .orderBy(asc(packages.id))
         .for("key share");
       const locked = await loadProposal(owner, id, tx, { lock: true });
       if (locked.status !== "open") return null;
@@ -264,6 +301,14 @@ export async function acceptProposal(
   return getProposal(owner, id);
 }
 
+/** The lines of `row`'s card, one saying it switches on an integration already on since left out. */
+const cardNow = (row: ProposalRow, { firing }: ChangePlan) =>
+  shownOf(row).map((line) => {
+    if (line.kind !== "integration" || firing.activating.has(line.id)) return line;
+    const { switches_on: _, ...rest } = line;
+    return rest;
+  });
+
 const readPins = ({ scope, packageId, userId }: Assistant, executor: DbOrTx = db) =>
   pinsBindingActor(executor, scope.spaceId, packageId, userId);
 
@@ -277,12 +322,7 @@ async function judgePlan(c: Context<AppEnv>, plan: ChangePlan) {
     plan.schedules.map(async (change) => {
       if (change.action === "remove") return change;
       if (change.action === "create") {
-        const { actor, write } = await prepareScheduleCreate(
-          c,
-          firing.agent,
-          change.data,
-          firing.packageSettings,
-        );
+        const { actor, write } = await prepareScheduleCreate(c, firing.agent, change.data, firing);
         return { action: change.action, actor, write };
       }
       const { existing, data } = change;
@@ -341,6 +381,17 @@ async function applyPlan(
     });
   }
   await writeAssistant(tx, writer, assistant, plan.state, judged.write);
+  // Last: an activation locks the space's row of the package, which nothing here waits behind.
+  for (const integrationId of [...plan.firing.activating].sort()) {
+    const { wasActive } = await activatePackageWithin(tx, scope, integrationId);
+    if (wasActive) continue;
+    audits.push({
+      action: "package.activated",
+      resourceType: "package",
+      resourceId: integrationId,
+      after: { spaceId: scope.spaceId },
+    });
+  }
   return { armed, removed, audits };
 }
 

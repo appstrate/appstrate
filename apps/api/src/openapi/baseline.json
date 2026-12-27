@@ -59030,7 +59030,7 @@
       },
       "AssistantIntegrationAccess": {
         "type": "object",
-        "description": "What a scheduled run of the assistant may do with an integration, worked out by the platform.",
+        "description": "What the assistant may do with an integration, in a conversation and in its scheduled runs alike, worked out by the platform.",
         "required": ["id", "display_name", "tools", "api_access", "accounts"],
         "properties": {
           "id": {
@@ -59254,6 +59254,11 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "switches_on": {
+                      "type": "boolean",
+                      "enum": [true],
+                      "description": "The integration is off in the person's personal space, and accepting switches it on there. Absent when it is already on."
                     }
                   }
                 },

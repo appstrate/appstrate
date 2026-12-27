@@ -7,16 +7,15 @@
  */
 
 import type { PresentationSubject } from "@appstrate/core/mcp-presentation";
-import type {
-  AddableIntegration,
-  AddableIntegrations,
+import {
+  howToAdd,
+  howToConnect,
+  type AddableIntegration,
+  type AddableIntegrations,
 } from "../../services/addable-integrations.ts";
 import { integrationSubject } from "../../services/tool-presentation.ts";
 import { rankByKeywords } from "./search.ts";
 import type { Refusal } from "./tool-results.ts";
-
-/** The tool of `@appstrate/platform` by which a personal assistant proposes a change of itself. */
-const PROPOSE_TOOL = "propose_settings";
 
 /** Tools of one integration a search names, and a describe details; `tool_count` gives the total. */
 const MAX_NAMED_TOOLS = 20;
@@ -45,28 +44,17 @@ export const OWN_INTEGRATION_DESCRIBED =
 
 /** What the agent does about an integration, in one line. */
 function nextStep(integration: AddableIntegration, ofAssistant: boolean): string {
-  const { onList, account, source, tools, pendingTools } = integration;
-  if (onList) {
-    if (account !== "none") return "It is on your list: call its tools, which are tools of yours.";
+  if (integration.onList) {
+    if (integration.account !== "none")
+      return "It is on your list: call its tools, which are tools of yours.";
     return ofAssistant
-      ? "It is on your list, with no account to serve it: offer to connect one (`initiateIntegrationConnect`)."
+      ? `It is on your list, with no account to serve it: ${howToConnect(integration)}.`
       : "It is on your list, with no account to serve it: say in your answer that one must be connected.";
   }
   if (!ofAssistant) {
     return "Say in your answer that you need it and what for: the person adds it to your list.";
   }
-  if (tools.length > 0) {
-    return `Propose adding it with \`${PROPOSE_TOOL}\`: once the person accepts${account === "none" ? " and an account of theirs is connected" : ""}, its tools are yours from the next message.`;
-  }
-  if (pendingTools > 0) {
-    return "Every tool its server lists waits for the approval of someone who manages the organization's integrations: tell the person.";
-  }
-  if (source !== "remote") {
-    return "Its tools are not declared: the person adds it themselves, on the page of their assistant.";
-  }
-  return account === "none"
-    ? `Its tools are not known until an account is connected: offer to connect one (\`initiateIntegrationConnect\`), then propose adding it with \`${PROPOSE_TOOL}\`.`
-    : `Its server was not listed yet: propose adding it with \`${PROPOSE_TOOL}\`.`;
+  return howToAdd(integration);
 }
 
 function item(integration: AddableIntegration, ofAssistant: boolean) {

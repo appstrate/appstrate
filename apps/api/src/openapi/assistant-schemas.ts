@@ -47,10 +47,14 @@ const ACCESS_OR_NULL = {
   oneOf: [{ $ref: "#/components/schemas/AssistantIntegrationAccess" }, { type: "null" }],
 } as const;
 
-const shownChange = (kind: string, properties: Record<string, object>) => ({
+const shownChange = (
+  kind: string,
+  properties: Record<string, object>,
+  optional: Record<string, object> = {},
+) => ({
   type: "object",
   required: ["kind", ...Object.keys(properties)],
-  properties: { kind: { type: "string", enum: [kind] }, ...properties },
+  properties: { kind: { type: "string", enum: [kind] }, ...properties, ...optional },
 });
 
 export const assistantSchemas = {
@@ -130,7 +134,7 @@ export const assistantSchemas = {
   AssistantIntegrationAccess: {
     type: "object",
     description:
-      "What a scheduled run of the assistant may do with an integration, worked out by the platform.",
+      "What the assistant may do with an integration, in a conversation and in its scheduled runs alike, worked out by the platform.",
     required: ["id", "display_name", "tools", "api_access", "accounts"],
     properties: {
       id: { type: "string" },
@@ -202,11 +206,22 @@ export const assistantSchemas = {
               display_name: { type: "string" },
             }),
             shownChange("model", { before: MODEL_VALUES, after: MODEL_VALUES }),
-            shownChange("integration", {
-              id: { type: "string" },
-              before: ACCESS_OR_NULL,
-              after: ACCESS_OR_NULL,
-            }),
+            shownChange(
+              "integration",
+              {
+                id: { type: "string" },
+                before: ACCESS_OR_NULL,
+                after: ACCESS_OR_NULL,
+              },
+              {
+                switches_on: {
+                  type: "boolean",
+                  enum: [true],
+                  description:
+                    "The integration is off in the person's personal space, and accepting switches it on there. Absent when it is already on.",
+                },
+              },
+            ),
             shownChange("schedule", {
               id: { type: ["string", "null"], description: "`null` for a schedule to create." },
               before: SCHEDULE_VALUES,

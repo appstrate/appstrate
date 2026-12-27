@@ -20,7 +20,7 @@ import { resolveConnectionsForRun, toLaunchOverrides } from "../integration-conn
 import { readIntegrationIdentities } from "../integration-service.ts";
 import { loadEffectiveToolCatalog } from "../integration-tool-catalog.ts";
 import { seedPinnedIntegrationManifests } from "../run-integration-versions.ts";
-import type { LoadedPackage } from "../../types/index.ts";
+import type { FiringAgent } from "../schedule-writes.ts";
 import type { Assistant } from "./assistant.ts";
 
 export interface IntegrationAccess {
@@ -86,7 +86,7 @@ export interface AssistantAccess {
 /** What a run of `agent` would hold, launched now with `connections` over the saved choices. */
 export async function readAccess(
   assistant: Assistant,
-  agent: LoadedPackage,
+  { agent, activating }: Pick<FiringAgent, "agent" | "activating">,
   connections: ConnectionOverrides | null,
 ): Promise<AssistantAccess> {
   const { orgId } = assistant.scope;
@@ -108,6 +108,7 @@ export async function readAccess(
       scope: assistant.scope,
       ...(launchOverrides ? { launchOverrides } : {}),
       noFallback: false,
+      activating,
       manifestCache,
     }),
     readIntegrationIdentities(

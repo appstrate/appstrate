@@ -8,8 +8,8 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { desc, eq } from "drizzle-orm";
+import { packages, runs } from "@appstrate/db/schema";
 import { assistantOf, runHeaders } from "../../../../../test/helpers/assistant.ts";
 import {
   createTestContext,
@@ -45,6 +45,9 @@ import {
 } from "../../../../../test/helpers/seed.ts";
 import { snapshotTools, tool } from "../../../../../test/helpers/tool-policy.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import { proposeSettingsSchema } from "../../../../services/assistant/change-requests.ts";
+import { readConnectToken } from "../../../../services/connect/connect-session.ts";
+import { createProposal } from "../../../../services/assistant/proposals.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -115,7 +118,7 @@ describe("integrations, for an agent", () => {
   /** The headers of a message of `member`, its assistant holding `list`. */
   async function message(
     list: readonly string[] = [],
-    limit: { spaceIds?: string[]; permissions?: string[] } = {},
+    limit: { spaceIds?: string[]; permissions?: string[]; originSpaceId?: string } = {},
   ) {
     const { packageId } = await assistantOf(member);
     const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
@@ -135,7 +138,14 @@ describe("integrations, for an agent", () => {
         },
       })
       .where(eq(packages.id, packageId));
-    const run = await seedMessage(member, packageId, await seedConversation(member));
+    const chatSessionId = await seedConversation(member);
+    const run = await seedMessage(member, packageId, chatSessionId, {
+      platformCeiling: {
+        permissions: limit.permissions ?? null,
+        spaceIds: limit.spaceIds ?? null,
+        chatSessionId,
+      },
+    });
     return messageHeaders(member, member.orgId, {
       permissions: everyPermission(),
       ...limit,
@@ -354,6 +364,70 @@ describe("integrations, for an agent", () => {
       );
     });
 
+    it("lists exactly what a proposal of the assistant accepts, or says the same of it", async () => {
+      const board = await seedSpace({ orgId: member.orgId, name: "Board", visibility: "private" });
+      const other = await seedSpace({ orgId: member.orgId, name: "Atelier", visibility: "closed" });
+      await seedSpaceMember({ spaceId: other.id, userId: member.user.id, presetRole: "builder" });
+      await seedIntegration(api("@acme/on", "On"), personal);
+      await seedIntegration(api("@acme/off", "Off"), personal, false);
+      await seedIntegration(api("@acme/reachable", "Reachable"), member.defaultSpaceId);
+      await seedIntegration(api("@acme/elsewhere", "Elsewhere"), other.id);
+      await seedIntegration(api("@acme/unused", "Unused"), member.defaultSpaceId, false);
+      await seedIntegration(api("@acme/hidden", "Hidden"), board.id);
+      await seedIntegration(remote("@acme/unlisted", "Unlisted"), personal, false);
+      await seedIntegration(
+        { ...localIntegrationManifest({ name: "@acme/box", auths }), tools_policy: undefined },
+        personal,
+      );
+      const ids = ["on", "off", "reachable", "elsewhere", "unused", "hidden", "unlisted", "box"];
+      const [reading, writing] = [["integrations:read"], ["integrations:connect"]].map((held) =>
+        everyPermission().filter((p) => !p.startsWith("integrations:") || held.includes(p)),
+      );
+      const outcomes: Record<string, string[]> = {};
+      for (const [who, limit] of Object.entries({
+        unlimited: {},
+        "limited to a space": { spaceIds: [member.defaultSpaceId] },
+        "reading integrations": { permissions: reading! },
+        "not reading them": { permissions: writing! },
+      })) {
+        const headers = await message([], limit);
+        const items = await search(headers);
+        const [asking] = await db.select().from(runs).orderBy(desc(runs.startedAt)).limit(1);
+        const assistant = await assistantOf(member);
+        outcomes[who] = [];
+        for (const id of ids.map((name) => `@acme/${name}`)) {
+          const refusal = await createProposal(
+            assistant,
+            { runId: asking!.id, chatSessionId: asking!.messageSessionId! },
+            proposeSettingsSchema.parse({
+              changes: [{ kind: "integration", action: "set", id, tools: ["api_call"] }],
+              reason: "They asked for it",
+            }),
+          ).then(
+            () => null,
+            (err: Error) => err.message,
+          );
+          const item = find(items, id);
+          const label = `${who}, ${id}: ${refusal}`;
+          // Nothing it can give is refused as unknown, and nothing else is accepted.
+          expect(refusal?.startsWith("No integration ") ?? false, label).toBe(!item);
+          // One it can name no tool of yet is refused with the step the search gives.
+          if (item) {
+            expect(refusal === null, label).toBe(item.tools.length > 0);
+            if (refusal !== null) expect(refusal, label).toContain(item.next_step);
+          }
+          if (refusal === null) outcomes[who].push(id.slice("@acme/".length));
+        }
+      }
+      expect(outcomes).toEqual({
+        unlimited: ["on", "off", "reachable", "elsewhere"],
+        "limited to a space": ["on", "off", "reachable"],
+        "reading integrations": ["on", "off", "reachable", "elsewhere"],
+        "not reading them": [],
+      });
+      expect(upstreamHits).toBe(0);
+    });
+
     it("reads the tools a server last listed, of the person's account before any other", async () => {
       await seedIntegration(remote("@acme/docs", "Docs"), personal);
       const target = { orgId: member.orgId, packageId: "@acme/docs" };
@@ -421,7 +495,8 @@ describe("integrations, for an agent", () => {
         "@acme/here",
         "@acme/mine",
       ]);
-      const limited = await message([], { spaceIds: [member.defaultSpaceId] });
+      // On the assistant's list or not.
+      const limited = await message(["@acme/elsewhere"], { spaceIds: [member.defaultSpaceId] });
       expect((await ids(limited)).sort()).toEqual(["@acme/here", "@acme/mine"]);
       const described = await call(limited, "describe", {
         kind: "integration_tool",
@@ -455,24 +530,93 @@ describe("integrations, for an agent", () => {
     const step = async (headers: Record<string, string>, id: string) =>
       find(await search(headers), id)!.next_step;
 
-    it("has the assistant propose what it knows the tools of, account or not", async () => {
-      await seedIntegration(api("@acme/crm", "CRM"), personal);
-      const headers = await message();
-      expect(await step(headers, "@acme/crm")).toContain("`propose_settings`");
-      expect(await step(headers, "@acme/crm")).not.toContain("initiateIntegrationConnect");
+    for (const [what, manifest] of [
+      ["its tools are known", () => api("@acme/new", "New")],
+      ["its tools depend on the account", () => remote("@acme/new", "New")],
+    ] as const) {
+      it(`has the assistant offer the account first, then propose it: ${what}`, async () => {
+        await seedIntegration(manifest(), personal, false);
+        const headers = await message();
+        const first = await step(headers, "@acme/new");
+        expect(first.indexOf("`initiateIntegrationConnect`")).toBeGreaterThan(0);
+        expect(first.indexOf("`propose_settings`")).toBeGreaterThan(
+          first.indexOf("`initiateIntegrationConnect`"),
+        );
+        // Off in the personal space, it is connected there all the same.
+        const { data } = await call(headers, "invoke_operation", {
+          operation_id: "importIntegrationConnection",
+          path_params: { packageId: "@acme/new", authKey: "api" },
+          body: { credentials: { token: "secret" } },
+        });
+        expect(data).toMatchObject({ status: 200, space: { id: personal } });
+        const then = await step(headers, "@acme/new");
+        expect(then).toContain("`propose_settings`");
+        expect(then).not.toContain("initiateIntegrationConnect");
+      });
+    }
+
+    it("names the space to connect in, whichever one the conversation was opened in", async () => {
+      await seedIntegration(remote("@acme/docs", "Docs"), personal, false);
+      const headers = await message([], { originSpaceId: member.defaultSpaceId });
+      const [, operation_id, space_id] = (await step(headers, "@acme/docs")).match(
+        /`(initiateIntegrationConnect)`, with `space_id: "([^"]+)"`/,
+      )!;
+      const path_params = { packageId: "@acme/docs", authKey: "api" };
+      const offered = await call(headers, "invoke_operation", {
+        operation_id,
+        space_id,
+        path_params,
+      });
+      expect(offered.data).toMatchObject({ status: 200, space: { id: personal } });
+      // What the person does on that card.
+      const { connect_url } = offered.data.body as { connect_url: string };
+      const token = new URL(connect_url).searchParams.get("token")!;
+      expect(readConnectToken(token)).toMatchObject({ space_id: personal });
+      const connected = await call(headers, "invoke_operation", {
+        operation_id: "importIntegrationConnection",
+        space_id,
+        path_params,
+        body: { credentials: { token: "secret" } },
+      });
+      expect(connected.data).toMatchObject({ status: 200 });
+      expect(find(await search(headers), "@acme/docs")!.account).toBe("connected");
     });
 
-    it("has it offer the account first when the tools depend on one", async () => {
-      await seedIntegration(remote("@acme/docs", "Docs"), personal);
-      const headers = await message();
-      const unknown = await step(headers, "@acme/docs");
-      expect(unknown.indexOf("`initiateIntegrationConnect`")).toBeGreaterThan(0);
-      expect(unknown.indexOf("`propose_settings`")).toBeGreaterThan(
-        unknown.indexOf("`initiateIntegrationConnect`"),
-      );
+    it("offers no connect card in a conversation limited to other spaces, then proposes there", async () => {
+      await seedIntegration(remote("@acme/docs", "Docs"), personal, false);
+      await seedIntegration(api("@acme/listed", "Listed"), member.defaultSpaceId);
+      const limited = await message(["@acme/listed"], { spaceIds: [member.defaultSpaceId] });
+      const items = await search(limited);
+      const { data } = await call(limited, "describe", {
+        kind: "integration_tool",
+        id: "@acme/docs",
+      });
+      expect(find(items, "@acme/docs")!.next_step).toContain("`propose_settings`");
+      expect(find(items, "@acme/listed")).toMatchObject({ on_list: true, account: "none" });
+      for (const told of [
+        find(items, "@acme/docs")!.next_step,
+        find(items, "@acme/listed")!.next_step,
+        String(data.next_step),
+      ]) {
+        expect(told).toContain("limited to other spaces");
+        expect(told).toContain("the integration's page in their personal space");
+        expect(told).not.toContain("initiateIntegrationConnect");
+      }
+      // The card would open in a space the integration is not of.
+      const offered = await call(limited, "invoke_operation", {
+        operation_id: "initiateIntegrationConnect",
+        path_params: { packageId: "@acme/docs", authKey: "api" },
+      });
+      expect(offered.data).toMatchObject({ status: 404, space: { id: member.defaultSpaceId } });
+
       await connect("@acme/docs");
-      expect(await step(headers, "@acme/docs")).not.toContain("initiateIntegrationConnect");
-      expect(await step(headers, "@acme/docs")).toContain("`propose_settings`");
+      expect(await step(limited, "@acme/docs")).toMatch(/^Propose adding it/);
+
+      // A limit that holds the personal space leaves the card where it serves.
+      const within = await message(["@acme/listed"], {
+        spaceIds: [personal, member.defaultSpaceId],
+      });
+      expect(await step(within, "@acme/listed")).toContain("`initiateIntegrationConnect`");
     });
 
     it("has it tell the person when every known tool waits for an approval", async () => {

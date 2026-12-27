@@ -110,6 +110,9 @@ export type PackageAccessSpace = Pick<
   "id" | "name" | "isDefault" | "visibility" | "defaultRole" | "ownerUserId"
 > & { permissions: ReadonlySet<string> };
 
+/** What the reach of a package asks of a space: all a caller with no request has to say of it. */
+export type SpacePermissions = Pick<PackageAccessSpace, "id" | "permissions">;
+
 /**
  * A package read that crosses into ANOTHER organization, with the standing the
  * caller holds THERE. Both halves travel together because neither is derivable
@@ -197,7 +200,7 @@ type PackageReachLevel = "sight" | "read";
 /** The permission half of package reach, shared by the catalog, home and typed detail. */
 function spaceIdsWithReach(
   type: PackageType,
-  accessible: readonly PackageAccessSpace[],
+  accessible: readonly SpacePermissions[],
   level: PackageReachLevel,
 ) {
   const opens =
@@ -211,7 +214,7 @@ function spaceIdsWithReach(
 function spaceIdsReaching(
   pkg: { type: PackageType; source: string; homeSpaceId: string | null },
   placedIn: readonly string[],
-  accessible: readonly PackageAccessSpace[],
+  accessible: readonly SpacePermissions[],
   level: PackageReachLevel,
 ): string[] {
   return spaceIdsWithReach(pkg.type, accessible, level).filter(
@@ -386,7 +389,7 @@ export async function packagesInSight(
     source: string;
     homeSpaceId: string | null;
   }[],
-  accessible: readonly PackageAccessSpace[],
+  accessible: readonly SpacePermissions[],
 ): Promise<Set<string>> {
   const placed = await placedSpaceIdsByPackage(
     orgId,

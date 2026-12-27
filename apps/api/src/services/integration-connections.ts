@@ -958,6 +958,30 @@ export async function assertIntegrationActive(packageId: string, spaceId: string
   }
 }
 
+/**
+ * What a listing of an integration's tools asks instead of {@link assertIntegrationActive} when a
+ * person decides on it before switching it on: `spaceId` is the actor's own personal space, and
+ * places the integration, on or off.
+ */
+export async function assertPlacedInOwnSpace(
+  packageId: string,
+  { spaceId, actor }: { spaceId: string; actor: Actor },
+): Promise<void> {
+  const [own] =
+    actor.type === "user"
+      ? await db
+          .select({ id: spaces.id })
+          .from(spaces)
+          .where(and(eq(spaces.id, spaceId), eq(spaces.ownerUserId, actor.id)))
+      : [];
+  if (
+    !own ||
+    (await resolveIntegrationActivations([packageId], spaceId)).get(packageId)!.via === null
+  ) {
+    throw notFound(`Integration '${packageId}' is not in this space`);
+  }
+}
+
 // ─────────────────────────────────────────────
 // Identity extraction
 // ─────────────────────────────────────────────

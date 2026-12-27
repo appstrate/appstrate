@@ -24,7 +24,11 @@ import {
   packages,
   runs,
 } from "@appstrate/db/schema";
-import { packagesInSight, placementAccessSpaces } from "../lib/package-access.ts";
+import {
+  packagesInSight,
+  placementAccessSpaces,
+  type SpacePermissions,
+} from "../lib/package-access.ts";
 import { notEphemeralFilter, orgOrSystemFilter } from "../lib/package-helpers.ts";
 import { personStanding } from "../lib/person-standing.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -39,19 +43,30 @@ import {
 import { activeHereSql, placedSql } from "./package-activation.ts";
 import { integrationIdentity, type IntegrationIdentity } from "./tool-presentation.ts";
 
-export interface AddableIntegration extends IntegrationIdentity {
+/** The tool of `@appstrate/platform` by which a personal assistant proposes a change of itself. */
+const PROPOSE_TOOL = "propose_settings";
+
+/** An integration that can be put on an agent's list and switched on in its person's own space. */
+export interface AddableFacts extends IntegrationIdentity {
+  /** Of the published version a list pins. */
+  manifest: IntegrationManifest;
   description: string;
   source: IntegrationSourceKind;
-  /** On the list of the agent whose run asks. */
-  onList: boolean;
   /** Switched on in the personal space. */
   active: boolean;
   /** `connected`: an account of the person serves it there; `not_needed`: it is used without one. */
   account: "connected" | "none" | "not_needed";
+  /** The personal space, where an account is connected to serve it; absent: out of the credential's reach. */
+  connectIn?: string;
   /** The tools an agent may use, as far as they are known. */
   tools: { name: string; description?: string }[];
   /** How many more its server lists that the organization has yet to approve. */
   pendingTools: number;
+}
+
+export interface AddableIntegration extends AddableFacts {
+  /** On the list of the agent whose run asks. */
+  onList: boolean;
 }
 
 export interface AddableIntegrations {
@@ -78,8 +93,38 @@ export async function readAddableIntegrations(
   const { ofAssistant } = agent;
   const personal = standing?.spaces.find((space) => space.personal);
   if (!personal?.permissions.has("integrations:read")) return { integrations: [], ofAssistant };
-  const spaceId = personal.space.id;
+  const facts = await readAddableFacts({ orgId, spaceId: personal.space.id }, userId, {
+    permissions: personal.permissions,
+    spaces: await placementAccessSpaces(c),
+  });
+  return {
+    ofAssistant,
+    integrations: facts.map((integration) => ({
+      ...integration,
+      onList: agent.list.has(integration.integration_package_id),
+    })),
+  };
+}
 
+/** What a credential lets who holds it know of a person's own personal space. */
+export interface AddableSight {
+  /** What it holds in that space. */
+  permissions: ReadonlySet<string>;
+  /** The spaces it reaches: what a team space shares with the personal one is known through it. */
+  spaces: readonly SpacePermissions[];
+}
+
+/**
+ * The integrations the activation of a package accepts in `scope`, the personal space of `userId`,
+ * on or not, as far as `sight` lets know of them; of `ids` alone when given.
+ */
+export async function readAddableFacts(
+  { orgId, spaceId }: { orgId: string; spaceId: string },
+  userId: string,
+  sight: AddableSight,
+  ids?: readonly string[],
+): Promise<AddableFacts[]> {
+  if (!sight.permissions.has("integrations:read") || ids?.length === 0) return [];
   const placed = await db
     .select({
       id: packages.id,
@@ -97,14 +142,13 @@ export async function readAddableIntegrations(
         orgOrSystemFilter(orgId),
         notEphemeralFilter(),
         placedSql(spaceId),
+        ids && inArray(packages.id, [...ids]),
       ),
     );
-  // What comes from a team space is known through that space, which a credential bound to a set
-  // may not reach.
   const inSight = await packagesInSight(
     orgId,
     placed.filter((row) => !row.own),
-    await placementAccessSpaces(c),
+    sight.spaces,
   );
   const known = placed.filter((row) => row.own || inSight.has(row.id));
 
@@ -135,28 +179,57 @@ export async function readAddableIntegrations(
     connections.map((row) => row.id),
   );
 
-  return {
-    ofAssistant,
-    integrations: rows.map(({ manifest, ...row }) => {
-      const catalog = catalogs.get(row.id)!;
-      return {
-        ...integrationIdentity(row.id, manifest),
-        description: typeof manifest.description === "string" ? manifest.description : "",
-        source: sourceKindOrNone(manifest),
-        onList: agent.list.has(row.id),
-        active: row.active,
-        account: connected.has(row.id)
-          ? "connected"
-          : isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest)
-            ? "not_needed"
-            : "none",
-        tools: catalog.flatMap(({ name, description, status }) =>
-          status === "available" ? [{ name, ...(description ? { description } : {}) }] : [],
-        ),
-        pendingTools: catalog.filter(({ status }) => status === "pending").length,
-      };
-    }),
-  };
+  const reached = sight.spaces.some((space) => space.id === spaceId);
+  return rows.map(({ id, active, manifest }) => {
+    const catalog = catalogs.get(id)!;
+    return {
+      ...integrationIdentity(id, manifest),
+      manifest,
+      description: typeof manifest.description === "string" ? manifest.description : "",
+      source: sourceKindOrNone(manifest),
+      active,
+      account: connected.has(id)
+        ? "connected"
+        : isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest)
+          ? "not_needed"
+          : "none",
+      ...(reached ? { connectIn: spaceId } : {}),
+      tools: catalog.flatMap(({ name, description, status }) =>
+        status === "available" ? [{ name, ...(description ? { description } : {}) }] : [],
+      ),
+      pendingTools: catalog.filter(({ status }) => status === "pending").length,
+    };
+  });
+}
+
+/** How an assistant gets an account to serve an integration that has none. */
+export const howToConnect = ({ connectIn }: Pick<AddableFacts, "connectIn">): string =>
+  connectIn
+    ? `offer to connect one (\`initiateIntegrationConnect\`, with \`space_id: "${connectIn}"\`, their personal space)`
+    : "this conversation is limited to other spaces, so tell the person to connect theirs themselves, on the integration's page in their personal space or in a conversation that is not limited";
+
+/**
+ * How an assistant gets an integration that is not on its list, for the search that finds it and
+ * for the refusal of a proposal made too early: an account first, so that its tools work as soon
+ * as the person accepts the card.
+ */
+export function howToAdd({
+  account,
+  connectIn,
+  source,
+  tools,
+  pendingTools,
+}: Pick<AddableFacts, "account" | "connectIn" | "source" | "tools" | "pendingTools">): string {
+  if (tools.length === 0 && pendingTools > 0) {
+    return "Every tool its server lists waits for the approval of someone who manages the organization's integrations: tell the person.";
+  }
+  if (tools.length === 0 && source !== "remote") {
+    return "Its tools are not declared: the person adds it themselves, on the page of their assistant.";
+  }
+  const propose = `propose adding it with \`${PROPOSE_TOOL}\`: once the person accepts, its tools are yours from the next message.`;
+  return account === "none"
+    ? `No account serves it: ${howToConnect({ connectIn })}, then ${propose}`
+    : `P${propose.slice(1)}`;
 }
 
 /** The integrations the agent of `runId` is given, and whether it is its person's assistant. */

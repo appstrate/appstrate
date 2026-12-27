@@ -9052,7 +9052,7 @@ export interface components {
             generation: components["schemas"]["ModelGenerationSettings"] | null;
             memory_enabled: boolean;
         };
-        /** @description What a scheduled run of the assistant may do with an integration, worked out by the platform. */
+        /** @description What the assistant may do with an integration, in a conversation and in its scheduled runs alike, worked out by the platform. */
         AssistantIntegrationAccess: {
             id: string;
             display_name: string;
@@ -9137,6 +9137,11 @@ export interface components {
                 id: string;
                 before: components["schemas"]["AssistantIntegrationAccess"] | null;
                 after: components["schemas"]["AssistantIntegrationAccess"] | null;
+                /**
+                 * @description The integration is off in the person's personal space, and accepting switches it on there. Absent when it is already on.
+                 * @enum {boolean}
+                 */
+                switches_on?: true;
             } | {
                 /** @enum {string} */
                 kind: "schedule";

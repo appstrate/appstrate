@@ -1172,6 +1172,8 @@ interface ResolveConnectionsForRunInput {
   includeInert?: boolean;
   noFallback?: boolean;
   noServeWithoutConnection?: boolean;
+  /** Integrations the write being judged switches on in the space: resolved as active there. */
+  activating?: ReadonlySet<string>;
   manifestCache?: IntegrationManifestCache;
 }
 
@@ -1356,7 +1358,9 @@ export async function resolveConnectionsForRun(
     noServeWithoutConnection: input.noServeWithoutConnection,
     inactive: {
       spaceId: input.scope.spaceId,
-      integrationIds: new Set(integrationIds.filter((id) => !activeIds.has(id))),
+      integrationIds: new Set(
+        integrationIds.filter((id) => !activeIds.has(id) && !input.activating?.has(id)),
+      ),
     },
   });
 }

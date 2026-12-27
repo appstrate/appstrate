@@ -207,9 +207,9 @@ describe("the card", () => {
   it("says what accepting it takes: the accounts only when it names one", async () => {
     const needs = async (...changes: ChangeRequest[]) =>
       (await propose(changes)).required_permissions;
-    expect(await needs(crmChange())).toEqual(["agents:write"]);
+    expect(await needs(crmChange())).toEqual(["agents:run"]);
     expect(await needs(crmChange({ connection_id: connectionId }), DAILY)).toEqual([
-      "agents:write",
+      "agents:run",
       "integrations:connect",
       "schedules:write",
     ]);
@@ -292,11 +292,7 @@ describe("the card", () => {
     const operator = await memberContext(ctx, "member");
     await personalRole("operator");
     const theirs = await assistantOf(operator);
-    await expectRefused(
-      [{ kind: "integration", action: "remove", id: CRM }],
-      /role does not let them.*agents:write/,
-      theirs,
-    );
+    await expectRefused([DAILY], /role does not let them.*schedules:write/, theirs);
   });
 });
 
@@ -480,10 +476,9 @@ describe("the click", () => {
   it("asks the person's rights at the click, and leaves the card open without them", async () => {
     const member = await memberContext(ctx, "member");
     const theirs = await assistantOf(member);
-    await seedSpacePackage(theirs.scope.spaceId, CRM);
     const chatSessionId = await seedConversation(member);
     const { id } = await seedMessage(member, theirs.packageId, chatSessionId, theirs.scope);
-    const card = await propose([{ kind: "memory", enabled: false }, crmChange()], theirs, {
+    const card = await propose([{ kind: "memory", enabled: false }, DAILY], theirs, {
       runId: id,
       chatSessionId,
     });

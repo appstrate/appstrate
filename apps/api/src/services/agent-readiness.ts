@@ -42,6 +42,8 @@ interface AgentReadinessParams {
   /** The resolver's `noFallback`. */
   noFallback?: boolean;
   noServeWithoutConnection?: boolean;
+  /** The resolver's `activating`. */
+  activating?: ReadonlySet<string>;
   /**
    * Per-call-graph memo for integration manifest fetches. The run kickoff
    * path threads one Map so this readiness pass, the resolver snapshot pass,
@@ -188,6 +190,7 @@ export async function collectAgentReadiness(params: AgentReadinessParams): Promi
     ...(launchOverrides ? { launchOverrides } : {}),
     noFallback: params.noFallback,
     noServeWithoutConnection: params.noServeWithoutConnection,
+    activating: params.activating,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });
   errors.push(...unloadable, ...resolution.errors.map(translateResolutionError));

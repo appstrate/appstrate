@@ -86,8 +86,8 @@ export function requiredPermissions(requests: readonly ChangeRequest[]): Permiss
   const needed = requests.flatMap((change): Permission[] => {
     if (change.kind === "integration") {
       return change.action === "set" && change.connection_id
-        ? ["agents:write", "integrations:connect"]
-        : ["agents:write"];
+        ? ["agents:run", "integrations:connect"]
+        : ["agents:run"];
     }
     if (change.kind === "schedule") {
       return change.action === "remove" ? ["schedules:delete"] : ["schedules:write"];
