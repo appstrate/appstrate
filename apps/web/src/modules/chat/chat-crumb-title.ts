@@ -2,18 +2,12 @@
 
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
 
-/** The chat's trail: "Chat" alone, a slot while the name loads, else "Chat / <name>". */
+/** The chat's trail, one segment: the conversation's name, a slot while it loads, else "Chat". */
 export function chatTrailEntries(
   chat: string,
   title: string | null,
   loading: boolean,
-  chatHref: string,
 ): BreadcrumbEntry[] {
-  if (title !== null) return [{ label: chat, href: chatHref }, { label: title }];
-  return loading
-    ? [
-        { label: chat, href: chatHref },
-        { label: "", slot: true },
-      ]
-    : [{ label: chat }];
+  if (title !== null) return [{ label: title }];
+  return loading ? [{ label: "", slot: true }] : [{ label: chat }];
 }
