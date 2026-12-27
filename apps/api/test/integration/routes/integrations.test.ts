@@ -422,6 +422,15 @@ describe("GET /api/integrations/:packageId", () => {
         const tool = body.tool_catalog.find((entry) => entry.name === name);
         expect(tool!.description).toContain("any other agent");
       }
+      // And which ones a conversation goes without; the chat has a `start_run` of its own.
+      const withoutInChat = body.tool_catalog.filter((tool) =>
+        tool.description!.includes("goes without it in a chat conversation"),
+      );
+      expect(withoutInChat.map((tool) => tool.name).sort()).toEqual([
+        "cancel_run",
+        "log",
+        "notify",
+      ]);
     } finally {
       restore();
     }

@@ -7,7 +7,7 @@
  * instance token, keeps the direct call and its search (`integration-tools.test.ts`).
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { desc, eq } from "drizzle-orm";
 import { packages, runs } from "@appstrate/db/schema";
 import { assistantOf, runHeaders } from "../../../../../test/helpers/assistant.ts";
@@ -44,10 +44,11 @@ import {
   seedSpacePackage,
 } from "../../../../../test/helpers/seed.ts";
 import { snapshotTools, tool } from "../../../../../test/helpers/tool-policy.ts";
-import type { IntegrationManifest } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, type IntegrationManifest } from "@appstrate/core/integration";
 import { proposeSettingsSchema } from "../../../../services/assistant/change-requests.ts";
 import { readConnectToken } from "../../../../services/connect/connect-session.ts";
 import { createProposal } from "../../../../services/assistant/proposals.ts";
+import { holdRunTreeScope } from "../../../../services/run-tree.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -78,7 +79,11 @@ describe("integrations, for an agent", () => {
   let member: TestContext;
   let owner: TestContext;
   let personal: string;
+  const releases: (() => void)[] = [];
 
+  afterEach(() => {
+    for (const release of releases.splice(0)) release();
+  });
   beforeEach(async () => {
     await truncateAll();
     upstreamHits = 0;
@@ -115,10 +120,11 @@ describe("integrations, for an agent", () => {
   const connect = (id: string) =>
     seedProxyConnection({ ...member, defaultSpaceId: personal }, id, "api", { token: "t" });
 
-  /** The headers of a message of `member`, its assistant holding `list`. */
+  /** The headers of a message of `member`, its assistant holding `list` and the platform's `tools`. */
   async function message(
     list: readonly string[] = [],
     limit: { spaceIds?: string[]; permissions?: string[]; originSpaceId?: string } = {},
+    tools = ["propose_settings", "invoke_operation"],
   ) {
     const { packageId } = await assistantOf(member);
     const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
@@ -146,6 +152,12 @@ describe("integrations, for an agent", () => {
         chatSessionId,
       },
     });
+    releases.push(
+      holdRunTreeScope(run.id, {
+        tools: new Map([[PLATFORM_INTEGRATION_ID, new Set(tools)]]),
+        apiAccess: new Map(),
+      }),
+    );
     return messageHeaders(member, member.orgId, {
       permissions: everyPermission(),
       ...limit,
@@ -617,6 +629,34 @@ describe("integrations, for an agent", () => {
         spaceIds: [personal, member.defaultSpaceId],
       });
       expect(await step(within, "@acme/listed")).toContain("`initiateIntegrationConnect`");
+    });
+
+    it("names no tool the assistant does not hold: the person does that part", async () => {
+      await seedIntegration(api("@acme/new", "New"), personal);
+      await seedIntegration(api("@acme/ready", "Ready"), personal);
+      await seedIntegration(api("@acme/listed", "Listed"), personal);
+      await connect("@acme/ready");
+      const told = async (tools: string[]) => {
+        const items = await search(await message(["@acme/listed"], {}, tools));
+        return ["new", "ready", "listed"].map((name) => find(items, `@acme/${name}`)!.next_step);
+      };
+      const page = "on their **My assistant** page";
+
+      const [toAdd, connected, onList] = await told(["invoke_operation"]);
+      expect(toAdd).toMatch(/`initiateIntegrationConnect`.*, then tell the person to add it/);
+      expect(toAdd).toContain(page);
+      expect(connected).toStartWith(`Tell the person to add it ${page}`);
+      expect(onList).toContain("`initiateIntegrationConnect`");
+
+      const [proposed, then, listed] = await told(["propose_settings"]);
+      expect(proposed).toMatch(/the integration's page in their personal space, then propose/);
+      expect(then).toStartWith("Propose adding it");
+      expect(listed).toContain(`tell the person to connect one ${page}`);
+
+      const without = await told([]);
+      expect(without[0]).toContain(`tell the person to add it ${page} and connect one there`);
+      expect([toAdd, connected, ...without].join()).not.toContain("propose_settings");
+      expect([proposed, listed, ...without].join()).not.toContain("initiateIntegrationConnect");
     });
 
     it("has it tell the person when every known tool waits for an approval", async () => {

@@ -136,6 +136,12 @@ export function loopHoldings(runId: string): LoopHoldings {
   throw notHosted();
 }
 
+/** Whether the loop of `runId` holds the platform's `tool`; not one this process does not host. */
+export function loopHoldsPlatformTool(runId: string, tool: string): boolean {
+  const held = hostedScopes.get(runId);
+  return held !== undefined && holdsTool(held.tools, PLATFORM_INTEGRATION_ID, tool);
+}
+
 /**
  * Calls `listener` once the loop of `runId` runs in this process, now if it does: a child waits for
  * its slot first. One listener per run, its parent's watch.
@@ -370,8 +376,8 @@ export function undeclaredByParent(
       code: "run_tree_integration_not_held",
       title: "Forbidden",
       detail:
-        `The child run declares the integration '${integration}', which this run does not: a child ` +
-        "run holds only what its parent holds. Remove it from `manifest.dependencies.integrations`." +
+        `The run declares the integration '${integration}', which you do not have: an inline run ` +
+        "holds only what its launcher holds. Remove it from `manifest.dependencies.integrations`." +
         remedy(parent),
     });
   }
@@ -446,14 +452,14 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
         title: "Forbidden",
         detail:
           held === undefined
-            ? `The child run uses the integration '${id}', which this run started without: a child run holds only what its parent holds. Remove it from \`manifest.dependencies.integrations\`.`
+            ? `The run uses the integration '${id}', which you started without: an inline run holds only what its launcher holds. Remove it from \`manifest.dependencies.integrations\`.`
             : missing === "*"
-              ? `The child run selects every tool of '${id}', which this run does not hold. List in ${key} only tools this run holds.` +
+              ? `The run selects every tool of '${id}', which you do not hold. List in ${key} only tools you hold.` +
                 remedy(parent)
-              : `The child run selects the tool '${missing}' of '${id}', which this run does not hold: a child run holds only its parent's tools. ${
+              : `The run selects the tool '${missing}' of '${id}', which you do not hold: an inline run holds only its launcher's tools. ${
                   tools instanceof Set
-                    ? `Remove it from ${key}, or leave ${key} out to give the child this run's tools.`
-                    : `List in ${key} the tools the child needs, without that one.`
+                    ? `Remove it from ${key}, or leave ${key} out to give the run your tools.`
+                    : `List in ${key} the tools the run needs, without that one.`
                 }` + remedy(parent),
       });
     }
@@ -470,14 +476,14 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
       const key = `manifest.integrations_configuration["${id}"]`;
       const narrowed = held?.[wider]?.length
         ? `In \`${key}._meta["${API_META_KEY}"]\`, give only \`${wider}\` listed here, written the ` +
-          `same, or leave \`${wider}\` out to take this run's. Otherwise select`
+          `same, or leave \`${wider}\` out to take yours. Otherwise select`
         : "Select";
       return new ApiError({
         status: 403,
         code: "run_tree_api_access_not_held",
         title: "Forbidden",
         detail:
-          `The child run's \`api_call\` of '${id}' goes past this run's on \`${wider}\`: this run's ` +
+          `The run's \`api_call\` of '${id}' goes past yours on \`${wider}\`: yours ` +
           `${held ? describeApiAccess(held) : "does not exist"}. ${narrowed} no \`api_call\` or ` +
           `\`api_upload\` in \`${key}.tools\`.` +
           remedy(parent),
@@ -494,11 +500,11 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
         code: "run_tree_connection_not_held",
         title: "Forbidden",
         detail:
-          `The child run is bound to the connection '${foreign.label}' of '${id}', which this run ` +
-          "is not: a child run uses its parent's connections. Remove it from " +
+          `The run is bound to the connection '${foreign.label}' of '${id}', which you are not: ` +
+          "an inline run uses its launcher's connections. Remove it from " +
           `\`connection_overrides["${id}"]\`.` +
           (apart
-            ? " If you did not name it there, the child's space gives this connection to every " +
+            ? " If you did not name it there, its space gives this connection to every " +
               "run: launch it in another space."
             : ""),
       });

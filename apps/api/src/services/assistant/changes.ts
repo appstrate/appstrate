@@ -21,6 +21,7 @@ import type { ScheduleWireDto } from "@appstrate/shared-types";
 import type { AgentManifest, LoadedPackage } from "../../types/index.ts";
 import { invalidRequest } from "../../lib/errors.ts";
 import {
+  assistantMeans,
   howToAdd,
   readAddableFacts,
   type AddableFacts,
@@ -232,7 +233,7 @@ export async function planChanges(
     }
     for (const change of integrationChanges) {
       if (change.action === "set") {
-        assertToolsUsable(change, after, integrations.facts.get(change.id)!);
+        assertToolsUsable(change, after, integrations.facts.get(change.id)!, runId);
       }
       shown.set(change, {
         kind: "integration",
@@ -397,6 +398,7 @@ function assertToolsUsable(
   change: RequestOf<"integration">,
   after: AssistantAccess,
   facts: AddableFacts,
+  runId: string | undefined,
 ): void {
   const { account, source, pendingTools } = facts;
   const usable = after.usable.get(change.id) ?? new Map<string, boolean>();
@@ -405,7 +407,7 @@ function assertToolsUsable(
   const unknown = named.filter(({ name }) => !usable.has(name)).map(({ name }) => name);
   if (usable.size === 0 && (account === "none" || source !== "remote" || pendingTools > 0)) {
     throw invalidRequest(
-      `No tool of '${change.id}' can be used yet. ${howToAdd({ ...facts, tools: [] })}`,
+      `No tool of '${change.id}' can be used yet. ${howToAdd({ ...facts, tools: [] }, assistantMeans(runId))}`,
       "id",
     );
   }

@@ -13,6 +13,7 @@ import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
 import { flattenName } from "@appstrate/core/mcp-spaces";
 import { getMeResultSchema } from "@appstrate/core/me-context";
 import { logger } from "../../lib/logger.ts";
+import { warnReadFailed } from "./platform-connection.ts";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { compare } from "./space-acts.ts";
 
@@ -81,7 +82,7 @@ const OPEN_STANDING = {
     "no tool offered until someone who configures integrations approves the ones its server lists",
   unread: "its server never listed",
   empty: "its server lists no tool",
-  draft: "draft only (no tool to call outside a run)",
+  draft: "draft only",
 } as const;
 type OpenStanding = keyof typeof OPEN_STANDING;
 
@@ -221,7 +222,7 @@ export async function readSpaceDetails(
     client.callTool({ name: "get_me", arguments: { space_id: space.id } }, { signal }).then(
       (result) => parseDetail(space, result),
       (err: unknown) => {
-        logger.warn("get_me of a space failed — left out", {
+        warnReadFailed(signal, "get_me of a space failed — left out", {
           spaceId: space.id,
           err: String(err),
         });
@@ -428,7 +429,7 @@ function renderLists(details: readonly SpaceDetail[], level: "full" | "names"): 
       .map((detail) => ({ space: detail.space, total: detail.unauthenticatedTotal }));
     lines.push(
       "",
-      "Integrations:",
+      "Integrations, for the agents there (you use only those of your list):",
       ...(integrations.length || counted.length || countedOpen.length
         ? integrations
         : ["- none connected, to connect or usable without a connection"]),

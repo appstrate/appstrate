@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { and, eq } from "drizzle-orm";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
-import type { IntegrationManifest } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, type IntegrationManifest } from "@appstrate/core/integration";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
 import {
   assistantProposals,
@@ -30,6 +30,7 @@ import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 import type { ProposalWire } from "../../../src/services/assistant/proposals.ts";
 import { _setRemoteToolTimeoutsForTesting } from "../../../src/services/credential-proxy/remote-tools.ts";
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
+import { holdRunTreeScope } from "../../../src/services/run-tree.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import {
@@ -79,6 +80,7 @@ let assistant: Assistant;
 let personal: string;
 let run: Parameters<typeof buildRunTools>[0];
 let uninstall: () => void;
+let release: () => void;
 let restoreEgress: () => void;
 let server: FakeMcpServer;
 
@@ -109,9 +111,20 @@ beforeEach(async () => {
     ofAssistant: true,
     messageSessionId: chatSessionId,
   };
+  release = hold(["propose_settings", "invoke_operation"]);
   await seedDefaultOrgModel(owner);
 });
-afterEach(() => uninstall());
+afterEach(() => {
+  release();
+  uninstall();
+});
+
+/** What the message holds of the platform's tools, until released. */
+const hold = (tools: string[]) =>
+  holdRunTreeScope(run.id, {
+    tools: new Map([[PLATFORM_INTEGRATION_ID, new Set(tools)]]),
+    apiAccess: new Map(),
+  });
 
 const auths = { primary: bearerApiKeyAuth(["https://crm.example.com/**"]) };
 const crm = () =>
@@ -448,6 +461,14 @@ describe("an integration whose tools are not known", () => {
       told.indexOf("`initiateIntegrationConnect`"),
     );
     expect(server.requests).toEqual([]);
+  });
+
+  it("offers no connect card without `invoke_operation`: the person connects first", async () => {
+    release = hold(["propose_settings"]);
+    await seedIntegration(docs());
+    const told = await refusalOf(add(DOCS, ["find_page"]));
+    expect(told).toContain("on the integration's page in their personal space, then propose");
+    expect(told).not.toContain("initiateIntegrationConnect");
   });
 
   it("is proposed from a conversation limited to another space, once connected outside it", async () => {

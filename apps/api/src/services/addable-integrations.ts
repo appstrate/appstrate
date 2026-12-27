@@ -41,6 +41,7 @@ import {
   resolveEffectiveToolCatalog,
 } from "./integration-tool-catalog.ts";
 import { activeHereSql, placedSql } from "./package-activation.ts";
+import { loopHoldsPlatformTool } from "./run-tree.ts";
 import { integrationIdentity, type IntegrationIdentity } from "./tool-presentation.ts";
 
 /** The tool of `@appstrate/platform` by which a personal assistant proposes a change of itself. */
@@ -71,8 +72,22 @@ export interface AddableIntegration extends AddableFacts {
 
 export interface AddableIntegrations {
   integrations: AddableIntegration[];
-  /** The run that asks is of its person's assistant, whose list a proposal changes. */
-  ofAssistant: boolean;
+  /** Set when the run that asks is of its person's assistant. */
+  assistant: AssistantMeans | null;
+}
+
+/** What an assistant does by itself for an integration it lacks; the person does the rest. */
+export interface AssistantMeans {
+  /** It holds `propose_settings`. */
+  proposes: boolean;
+  /** It holds `invoke_operation`, which offers a connection. */
+  connects: boolean;
+}
+
+/** The {@link AssistantMeans} of the assistant's run `runId`; none without a run. */
+export function assistantMeans(runId: string | undefined): AssistantMeans {
+  const holds = (tool: string) => runId !== undefined && loopHoldsPlatformTool(runId, tool);
+  return { proposes: holds(PROPOSE_TOOL), connects: holds("invoke_operation") };
 }
 
 /** The {@link AddableIntegrations} of the person of `c`; `runId`: the run that asks, if any. */
@@ -90,15 +105,15 @@ export async function readAddableIntegrations(
       : personStanding(orgId, userId, { permissions: ceiling ? [...ceiling] : null }),
     readAgentList(orgId, runId),
   ]);
-  const { ofAssistant } = agent;
+  const assistant = agent.ofAssistant ? assistantMeans(runId) : null;
   const personal = standing?.spaces.find((space) => space.personal);
-  if (!personal?.permissions.has("integrations:read")) return { integrations: [], ofAssistant };
+  if (!personal?.permissions.has("integrations:read")) return { integrations: [], assistant };
   const facts = await readAddableFacts({ orgId, spaceId: personal.space.id }, userId, {
     permissions: personal.permissions,
     spaces: await placementAccessSpaces(c),
   });
   return {
-    ofAssistant,
+    assistant,
     integrations: facts.map((integration) => ({
       ...integration,
       onList: agent.list.has(integration.integration_package_id),
@@ -202,34 +217,53 @@ export async function readAddableFacts(
   });
 }
 
+const ON_ASSISTANT_PAGE = "on their **My assistant** page";
+
 /** How an assistant gets an account to serve an integration that has none. */
-export const howToConnect = ({ connectIn }: Pick<AddableFacts, "connectIn">): string =>
-  connectIn
+export function howToConnect(
+  { connectIn, onList = false }: Pick<AddableFacts, "connectIn"> & { onList?: boolean },
+  { connects }: AssistantMeans,
+): string {
+  if (!connects) {
+    // That page shows the integrations of the list alone.
+    return `tell the person to connect one ${onList ? ON_ASSISTANT_PAGE : "on the integration's page in their personal space"}`;
+  }
+  return connectIn
     ? `offer to connect one (\`initiateIntegrationConnect\`, with \`space_id: "${connectIn}"\`, their personal space)`
     : "this conversation is limited to other spaces, so tell the person to connect theirs themselves, on the integration's page in their personal space or in a conversation that is not limited";
+}
 
 /**
  * How an assistant gets an integration that is not on its list, for the search that finds it and
  * for the refusal of a proposal made too early: an account first, so that its tools work as soon
  * as the person accepts the card.
  */
-export function howToAdd({
-  account,
-  connectIn,
-  source,
-  tools,
-  pendingTools,
-}: Pick<AddableFacts, "account" | "connectIn" | "source" | "tools" | "pendingTools">): string {
+export function howToAdd(
+  {
+    account,
+    connectIn,
+    source,
+    tools,
+    pendingTools,
+  }: Pick<AddableFacts, "account" | "connectIn" | "source" | "tools" | "pendingTools">,
+  means: AssistantMeans,
+): string {
   if (tools.length === 0 && pendingTools > 0) {
     return "Every tool its server lists waits for the approval of someone who manages the organization's integrations: tell the person.";
   }
   if (tools.length === 0 && source !== "remote") {
     return "Its tools are not declared: the person adds it themselves, on the page of their assistant.";
   }
-  const propose = `propose adding it with \`${PROPOSE_TOOL}\`: once the person accepts, its tools are yours from the next message.`;
+  const { proposes, connects } = means;
+  if (account === "none" && !proposes && !connects) {
+    return `No account serves it: tell the person to add it ${ON_ASSISTANT_PAGE} and connect one there, and what you will do with it.`;
+  }
+  const add = proposes
+    ? `propose adding it with \`${PROPOSE_TOOL}\`: once the person accepts, its tools are yours from the next message.`
+    : `tell the person to add it ${ON_ASSISTANT_PAGE}, and what you will do with it.`;
   return account === "none"
-    ? `No account serves it: ${howToConnect({ connectIn })}, then ${propose}`
-    : `P${propose.slice(1)}`;
+    ? `No account serves it: ${howToConnect({ connectIn }, means)}, then ${add}`
+    : add.charAt(0).toUpperCase() + add.slice(1);
 }
 
 /** The integrations the agent of `runId` is given, and whether it is its person's assistant. */

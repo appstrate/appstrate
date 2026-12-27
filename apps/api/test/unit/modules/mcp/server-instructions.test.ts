@@ -650,13 +650,28 @@ describe("MCP server instructions — org-wide space choice", () => {
         cards ? "do NOT paste the link" : "Give the caller that `connect_url`",
       );
       expect(text).toContain("with or without a `connect_url`");
-      expect(text).toContain(
-        cards
-          ? "the team spaces whose `can` holds `inline_runs`"
-          : "team spaces with launch permission: spc_team.",
-      );
+      expect(text).toContain("team spaces with launch permission: spc_team.");
       expect(text).toContain("name that space alongside connecting one's own");
     }
+  });
+
+  it("sends an agent's loop to a team's agent for a team's account, never to an inline run", () => {
+    const loop = [
+      orgSpace("spc_mine", "Mine", "builder", true, AUTHOR, "own_list"),
+      orgSpace("spc_team", "Team", "builder", false, AUTHOR, "own_list"),
+    ];
+    const text = orgWideInstructionsFor(loop, true);
+    const teamAccount = "An account a team shares is used through an agent of that team";
+    expect(text).toContain(`${teamAccount}: launch one in its space.`);
+    expect(text).toContain("launching an agent of a named team space that uses it there");
+    expect(text).not.toContain("using it in a named team space");
+    expect(text).not.toContain("name that space alongside connecting one's own");
+    expect(orgWideInstructionsFor([mine, team], true)).not.toContain(teamAccount);
+    // The right to launch in their own space launches no agent of a team.
+    const reader = orgSpace("spc_team", "Team", "custom", false, ["mcp:invoke"], "own_list");
+    expect(orgWideInstructionsFor([loop[0]!, reader], true)).toContain(
+      `${teamAccount}, which your person launches.`,
+    );
   });
 
   it("offers direct calls in proxy-enabled teams even when they cannot launch an agent", () => {

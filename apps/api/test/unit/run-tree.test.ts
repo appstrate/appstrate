@@ -244,7 +244,7 @@ describe("childScopeRefusal", () => {
       expect(error).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
       expect(error?.message).toContain(`on \`${axis}\``);
       // Leaving the key out helps only where the parent has a limit to give.
-      expect(error?.message.includes("to take this run's")).toBe(!!parent?.[axis]?.length);
+      expect(error?.message.includes("to take yours")).toBe(!!parent?.[axis]?.length);
     });
 
     it("says what the parent allows and which key to change", () => {

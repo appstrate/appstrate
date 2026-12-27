@@ -657,7 +657,7 @@ const RUN_TOOLS: RunTool[] = [
       "accept. When they accept a card that gives you more on an integration and holds no schedule, " +
       "the conversation goes on by itself: a new message tells you so, and you hold the new tools. Any " +
       "other answer comes with their next message. After the call, say in one sentence what you " +
-      "proposed, never that it is done.\n\n" +
+      "will do once they accept, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
       "the schedule. A tool that can change something needs " +
       '`access: "write"`: ask for it only when the work needs it. An account comes first: when ' +
@@ -709,8 +709,22 @@ const APPSTRATE_TOOL_DESCRIPTIONS: Record<AppstrateToolName, string> = {
   import_package_file: "Import an agent, a skill or an integration from its archive.",
 };
 
+/**
+ * What a message goes without: its person reads its progress and its answer, and the runs it
+ * launches are not its children.
+ */
+const NOT_FOR_A_MESSAGE: ReadonlySet<string> = new Set(["log", "notify", "cancel_run"]);
+
 const RUN_TOOL_DESCRIPTIONS = new Map([
-  ...RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description] as const),
+  ...RUN_TOOLS.map(
+    ({ descriptor: { name, description } }) =>
+      [
+        name,
+        NOT_FOR_A_MESSAGE.has(name)
+          ? `${description} A personal assistant goes without it in a chat conversation.`
+          : description,
+      ] as const,
+  ),
   ...Object.entries(APPSTRATE_TOOL_DESCRIPTIONS),
   // The model is told how to use it; who chooses the tools, which agent is given it.
   [
@@ -748,19 +762,9 @@ const ASSISTANT_ONLY: ReadonlySet<string> = new Set(
 );
 
 /**
- * What a message goes without: its person reads its progress and its answer, and the runs it
- * launches, by the chat's own `start_run` (`chat-messages/run-tools.ts`), are not its children.
- */
-const NOT_FOR_A_MESSAGE: ReadonlySet<string> = new Set([
-  "log",
-  "notify",
-  "start_run",
-  "cancel_run",
-]);
-
-/**
  * Whether `run` goes without the tool `name` of this module though its agent selects it, and is
- * told nothing. Only an assistant is served an `assistantOnly` one; `ask_user` is the chat's.
+ * told nothing. Only an assistant is served an `assistantOnly` one; the chat serves its messages
+ * `ask_user` and a `start_run` of its own (`chat-messages/run-tools.ts`).
  */
 export const runGoesWithout = (
   run: Pick<RunToolsRun, "ofAssistant" | "messageSessionId">,
@@ -768,7 +772,7 @@ export const runGoesWithout = (
 ): boolean =>
   name === ASK_USER_TOOL_NAME ||
   (!run.ofAssistant && ASSISTANT_ONLY.has(name)) ||
-  (!!run.messageSessionId && NOT_FOR_A_MESSAGE.has(name));
+  (!!run.messageSessionId && (name === "start_run" || NOT_FOR_A_MESSAGE.has(name)));
 
 /** The tools bound to `run`, whose actor decides the default persistence scope. */
 export function buildRunTools(

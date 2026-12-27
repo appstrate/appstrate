@@ -178,7 +178,6 @@ describe("platform MCP surface key purity", () => {
     expect(instructions).toContain("createAgent");
     expect(instructions + tools).not.toContain(own);
     expect(instructions + tools).not.toContain(owner.defaultSpaceId);
-    expect(instructions).toContain("the team spaces whose `can` holds");
   });
 
   it("finds the integrations a message could be given and calls none, whatever the space's proxy switch", async () => {

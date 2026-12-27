@@ -12,6 +12,7 @@ import {
   howToConnect,
   type AddableIntegration,
   type AddableIntegrations,
+  type AssistantMeans,
 } from "../../services/addable-integrations.ts";
 import { integrationSubject } from "../../services/tool-presentation.ts";
 import { rankByKeywords } from "./search.ts";
@@ -35,7 +36,7 @@ export const OWN_INTEGRATIONS_DESCRIPTION =
   "`integration_tools` lists the integrations your person could give you, one item each: " +
   "`display_name`, the names of its `tools` as far as they are known, `on_list` (already on your " +
   "list), `active` (switched on in their personal space), `account` (`connected`, `none`, or " +
-  "`not_needed`) and `next_step`, which says how to get it. `space_id` changes nothing to it.";
+  "`not_needed`) and `next_step`, which says how to get it. `space_id` does not apply to it.";
 
 /** What `describe` says of the kind, for its description. */
 export const OWN_INTEGRATION_DESCRIBED =
@@ -43,21 +44,21 @@ export const OWN_INTEGRATION_DESCRIBED =
   "whether it is on your list and, if not, how it is added.";
 
 /** What the agent does about an integration, in one line. */
-function nextStep(integration: AddableIntegration, ofAssistant: boolean): string {
+function nextStep(integration: AddableIntegration, assistant: AssistantMeans | null): string {
   if (integration.onList) {
     if (integration.account !== "none")
       return "It is on your list: call its tools, which are tools of yours.";
-    return ofAssistant
-      ? `It is on your list, with no account to serve it: ${howToConnect(integration)}.`
+    return assistant
+      ? `It is on your list, with no account to serve it: ${howToConnect(integration, assistant)}.`
       : "It is on your list, with no account to serve it: say in your answer that one must be connected.";
   }
-  if (!ofAssistant) {
+  if (!assistant) {
     return "Say in your answer that you need it and what for: the person adds it to your list.";
   }
-  return howToAdd(integration);
+  return howToAdd(integration, assistant);
 }
 
-function item(integration: AddableIntegration, ofAssistant: boolean) {
+function item(integration: AddableIntegration, assistant: AssistantMeans | null) {
   const {
     integration_package_id: id,
     display_name,
@@ -75,13 +76,13 @@ function item(integration: AddableIntegration, ofAssistant: boolean) {
     active,
     account,
     ...(pendingTools > 0 ? { pending_approval: pendingTools } : {}),
-    next_step: nextStep(integration, ofAssistant),
+    next_step: nextStep(integration, assistant),
   };
 }
 
 /** The section of a search, ranked by `tokens`; an integration's tools the query names come first. */
 export function searchOwnIntegrations(
-  { integrations, ofAssistant }: AddableIntegrations,
+  { integrations, assistant }: AddableIntegrations,
   { tokens, limit }: { tokens: readonly string[]; limit: number },
 ): { section: Record<string, unknown>; subjects: PresentationSubject[] } {
   const matches = rankByKeywords(integrations, tokens, (integration) => ({
@@ -103,7 +104,7 @@ export function searchOwnIntegrations(
         })).map((match) => match.item.name);
         const names = new Set([...named, ...integration.tools.map((tool) => tool.name)]);
         return {
-          ...item(integration, ofAssistant),
+          ...item(integration, assistant),
           tools: [...names].slice(0, MAX_NAMED_TOOLS),
           ...(names.size > MAX_NAMED_TOOLS ? { tool_count: names.size } : {}),
         };
@@ -117,7 +118,7 @@ export function searchOwnIntegrations(
 
 /** One integration in full, or the refusal of an id a search does not list. */
 export function describeOwnIntegration(
-  { integrations, ofAssistant }: AddableIntegrations,
+  { integrations, assistant }: AddableIntegrations,
   id: string,
 ): { described: Record<string, unknown> } | { refusal: Refusal } {
   const integration = integrations.find((candidate) => candidate.integration_package_id === id);
@@ -133,7 +134,7 @@ export function describeOwnIntegration(
   return {
     described: {
       kind: "integration_tool",
-      ...item(integration, ofAssistant),
+      ...item(integration, assistant),
       tools: integration.tools.slice(0, MAX_DESCRIBED_TOOLS).map(({ name, description }) => ({
         name,
         ...(description ? { description: excerpt(description) } : {}),

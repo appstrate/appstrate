@@ -84,7 +84,7 @@ describe("formatSpaceDetails", () => {
       SPACE_DETAILS_HEADING,
       "As read at the start of this turn, for Perso, Ventes.",
       "",
-      "Integrations:",
+      "Integrations, for the agents there (you use only those of your list):",
       '- `@appstrate/gmail` (Gmail) — usable in Perso; switched off in Ventes. Connections: "Pro" (yours), "Équipe" (a colleague\'s)',
       "- `@appstrate/slack` — not connected in Ventes",
       "",
@@ -170,7 +170,7 @@ describe("formatSpaceDetails", () => {
       0,
     );
     expect(text).toContain(
-      "- `@acme/docs` (Docs) — usable without a connection in Perso; without a connection: draft only (no tool to call outside a run) in Ventes",
+      "- `@acme/docs` (Docs) — usable without a connection in Perso; without a connection: draft only in Ventes",
     );
     // A capped list is counted, never cut.
     expect(
