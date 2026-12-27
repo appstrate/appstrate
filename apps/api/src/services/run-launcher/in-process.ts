@@ -405,6 +405,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   // One controller for the loop: the run's own signal, the safety net, a required integration
   // that fails and a subscription token that cannot be resolved all end it.
   const loop = new AbortController();
+  // Its tools end with it, and before its terminal is written: a source still starting would be
+  // refused for a run that is over.
+  const toolsOver = new AbortController();
+  const toolsSignal = AbortSignal.any([loop.signal, toolsOver.signal]);
   const forward = () => loop.abort(input.signal.reason);
   if (input.signal.aborted) return stopped;
   input.signal.addEventListener("abort", forward, { once: true });
@@ -526,6 +530,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           await openedSandbox?.flushCalls();
           if (loop.signal.aborted) return;
           heartbeat?.stop();
+          toolsOver.abort();
           await opened.finalize(artifacts ? { ...result, artifacts } : result);
         } finally {
           heartbeat?.stop();
@@ -605,7 +610,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             host,
             specs,
             requiredIntegrationIds: required,
-            signal: loop.signal,
+            signal: toolsSignal,
             emit: sink.emit,
             connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
             ...(plan.servedWithoutConnection
@@ -621,9 +626,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               }),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
-            // A source ended by the loop's own abort (a stop, the timeout) did not fail.
+            // A source ended with the loop (its end, a stop, the timeout) did not fail.
             onRequiredFailure: (integrationId, error) => {
-              if (!loop.signal.aborted) fail(requiredFailure(integrationId, error));
+              if (!toolsSignal.aborted) fail(requiredFailure(integrationId, error));
             },
             workspace,
             ...(backend

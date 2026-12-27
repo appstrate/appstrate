@@ -2546,6 +2546,40 @@ describe("a run whose plan holds a local source", () => {
       expectReleased(runId);
     });
 
+    it("counts for no failure once the run has ended without it", async () => {
+      model.turns.push({ text: "done" });
+      let over = false;
+      class Lingering extends PiRunner {
+        override async run(...args: Parameters<PiRunner["run"]>) {
+          await super.run(...args);
+          // The terminal is written, the teardown is not begun: time to ask the sandbox again.
+          over = true;
+          await Bun.sleep(600);
+        }
+      }
+      const warn = spyOn(logger, "warn");
+      try {
+        const { runId, done } = await launchLocal({
+          required: false,
+          declaredTools,
+          tools: {
+            tools: { [LOCAL]: [{ name: "exec" }] },
+            definitions: listed,
+            state: () => (over ? { state: "failed", error: "cut" } : { state: "starting" }),
+          },
+          deps: { createRunner: (options) => new Lingering(options) },
+        });
+        await done;
+        expect((await statusOf(runId))?.status).toBe("success");
+        expect(warn.mock.calls.map(([message]) => message)).not.toContain(
+          "integration tool source failed to start",
+        );
+        expectReleased(runId);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     /** A runner that tells when its loop has ended and the run's closing has begun. */
     function closingRunner() {
       let finalizing = false;
