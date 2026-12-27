@@ -20,10 +20,13 @@ import { RouterProvider } from "react-router/dom";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import i18n from "../i18n.ts";
+import i18n, { i18nReady } from "../i18n.ts";
 import { TranslatedUiLabels } from "../components/translated-ui-labels.tsx";
 import type { FileDto } from "../hooks/use-files.ts";
 import type { RouteHandle } from "../hooks/use-route-handle.ts";
+
+// A component drawn before its texts are there suspends, and nothing waits for it here.
+await i18nReady;
 
 /**
  * Render `node` inside the providers the run/agent surfaces need: a query

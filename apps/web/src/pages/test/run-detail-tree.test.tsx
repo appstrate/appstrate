@@ -21,6 +21,7 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const SPACES = [testSpace("spc_a", ["runs:read", "agents:read"])];
 
