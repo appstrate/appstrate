@@ -321,7 +321,7 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
   await expect.poll(() => under(subRuns, longName)).toBe(true);
 });
 
-test("the launch record of a run is drawn only under a filter, in its Journal and in a sub-run opened there", async ({
+test("the launch record of a run is drawn in its Trace, neither in its Journal nor in a sub-run opened there", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -352,15 +352,13 @@ test("the launch record of a run is drawn only under a filter, in its Journal an
   await page.getByRole("tab", { name: /Journal/ }).click();
 
   const record = page.getByText("Environnement prêt", { exact: true });
-  await expect(page.getByRole("button", { name: "Message reçu par l’agent" })).toBeVisible();
   await page.getByRole("button", { name: /^Recherche web/ }).click();
   await expect(
     page.getByText("Aucun transcript n’est conservé pour ce run.", { exact: true }),
   ).toBeVisible();
   await expect(record).toHaveCount(0);
 
-  await page.getByRole("button", { name: /^Filtres/ }).click();
-  await page.getByRole("button", { name: /^Type/ }).click();
-  await page.getByRole("option", { name: /^Étapes/ }).click();
+  await page.getByRole("tab", { name: "Trace" }).click();
+  await expect(page.getByRole("button", { name: "Message reçu par l’agent" })).toBeVisible();
   await expect(record).toBeVisible();
 });

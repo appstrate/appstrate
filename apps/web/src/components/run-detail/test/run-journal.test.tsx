@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The run Journal: the transcript under its toolbar, its kind filter, its entry link, what a part says of its tools. */
+/** A run in its Journal: the way back to its end, a transcript missing or cut, its external tools, its actions' calls. */
 
 import { describe, it, expect } from "bun:test";
-import { act, type ComponentProps, type ReactElement } from "react";
+import { act } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
-import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { installPlainDocument } from "../../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 
@@ -22,16 +21,11 @@ const { ApiError } = await import("../../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { CALL } = await import("../../../test/integration-call-fixture.ts");
 const { nameOf } = await import("../../../test/mount-node.tsx");
-const { render } = await import("../../../test/render.tsx");
-const { makeRun } = await import("../../../test/run-fixture.ts");
 const { message, runPage } = await import("../../../test/run-page.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
-const { findElement } = await import("../../../test/testid-walker.tsx");
-const { DetailSheet } = await import("../../detail-sheet.tsx");
-const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
-const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
-const { RunActionDetail, RunExecutionView } = await import("../run-execution-view.tsx");
+const { ThreadScroller } = await import("../../run-thread/thread-scroller.tsx");
+const { RunActionDetail } = await import("../run-action-detail.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -44,93 +38,19 @@ const entries: PublicTranscriptEntry[] = [
     id: "1",
     turn_id: "trn_1",
     kind: "message",
-    role: "user",
-    parts: [{ type: "text", content: "Résume la boîte" }],
-  },
-  { id: "2", turn_id: "trn_1", kind: "step", type: "compaction", level: "info", data: {} },
-  {
-    id: "3",
-    turn_id: "trn_1",
-    kind: "step",
-    type: "retry",
-    level: "info",
-    data: { message: "lecture" },
-  },
-  {
-    id: "4",
-    turn_id: "trn_1",
-    kind: "step",
-    type: "error",
-    level: "error",
-    data: { message: "quota dépassé" },
-  },
-  {
-    id: "5",
-    turn_id: "trn_1",
-    kind: "message",
     role: "assistant",
     parts: [{ type: "text", content: "Fini." }],
   },
 ];
 
-function reading(over: Partial<TranscriptReading> = {}): TranscriptReading {
-  return {
-    entries,
-    live: [],
-    lastId: "5",
-    settled: [],
-    status: "ready",
-    error: null,
-    ...over,
-  } as TranscriptReading;
-}
-
-function journal(transcript: TranscriptReading, opts: { filter?: "errors" } = {}): string {
-  return render(
-    <RunExecutionView
-      run={makeRun({ status: "failed" })}
-      transcript={transcript}
-      agentName="Rapport"
-      initialFilter={opts.filter}
-    />,
-    { initialEntries: ["/o/acme/s/spc_a/runs/run_1"] },
-  );
-}
-
 /** The Journal of `run`, mounted over its transcript. */
-const opened = async (transcript: unknown[], over: Partial<EnrichedRun> = {}, rest = "#journal") =>
+const opened = (transcript: unknown[], over: Partial<EnrichedRun> = {}) =>
   view([message(1, null, { message_field: null, input: null, ...over })], {
     transcripts: { run_1: transcript },
-    rest,
   });
 
-type Page = Awaited<ReturnType<typeof opened>>;
-
-/** « Défilement automatique », in the menu of the actions, and the way back once `scroller` is left. */
-function following(page: Page, scroller: ReturnType<Page["elements"]>[number]) {
-  const auto = () =>
-    findElement<ComponentProps<typeof DropdownMenuCheckboxItem>>(
-      page.propsOf(PageActionsMenu)[0]!.children,
-      (el) => el.type === DropdownMenuCheckboxItem,
-    )!.props;
-  return {
-    auto: () => auto().checked,
-    back: () => page.names().includes("Aller au plus récent"),
-    leave: () => {
-      const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
-      Object.assign(scroller, { getBoundingClientRect });
-      const elementFromPoint = () => Object.assign(scroller.firstChild!, { getBoundingClientRect });
-      Object.assign(document, { elementFromPoint });
-      return act(async () => auto().onCheckedChange!(false, null as never));
-    },
-  };
-}
-
-describe("the thread", () => {
-  const threadOf = (page: Page) =>
-    page.elements().find((at) => at.attributes.get("role") === "log")!;
-
-  it("offers the way back to who left it, while its run goes or waits for an answer", async () => {
+describe("the way back to the end", () => {
+  it("is offered to who left it, while the run goes or waits for an answer", async () => {
     for (const [over, offered] of [
       [{ status: "running" }, true],
       [{ status: "input_required", answered: false }, true],
@@ -138,49 +58,20 @@ describe("the thread", () => {
       [{ status: "success" }, false],
     ] as const) {
       const page = await opened(entries, over);
-      const { back, leave } = following(page, threadOf(page));
+      const back = () => page.names().includes("Aller au plus récent");
       expect(back()).toBe(false);
-      await leave();
+      const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
+      const log = page.elements().find((at) => at.attributes.get("role") === "log")!;
+      Object.assign(log, { getBoundingClientRect });
+      Object.assign(log.firstChild!, { getBoundingClientRect });
+      Object.assign(document, { elementFromPoint: () => log.firstChild });
+      await act(async () => page.propsOf(ThreadScroller)[0]!.scroll.follow(false));
       expect(back()).toBe(offered);
     }
   });
-
-  it("is out of sight under a search, and back after it", async () => {
-    const page = await opened(entries);
-    const hidden = () => threadOf(page).attributes.get("class")!.split(" ").includes("invisible");
-    expect(hidden()).toBe(false);
-    await page.type("Fini");
-    expect(hidden()).toBe(true);
-    await page.type("");
-    expect(hidden()).toBe(false);
-  });
 });
 
-describe("RunExecutionView", () => {
-  it("draws the transcript, its system steps folded, under the Journal's tools", async () => {
-    const page = await opened(entries);
-    expect(page.elements().map((at) => at.attributes.get("placeholder"))).toContain(
-      "Rechercher dans le journal…",
-    );
-    expect(page.said()).toMatch(/Message reçu par l’agent.*2 étapes système.*Fini\./);
-    expect(page.said()).toContain("quota dépassé");
-    expect(page.said()).not.toContain("Résume la boîte");
-    expect(page.said()).not.toContain("lecture");
-  });
-
-  it("opens on the overview's filter: errors only, nothing folded", () => {
-    const html = journal(reading(), { filter: "errors" });
-    expect(html).toContain("quota dépassé");
-    expect(html).not.toContain("Résume la boîte");
-    expect(html).not.toContain("étapes système");
-  });
-
-  it("opens the group holding the linked entry and marks it", async () => {
-    const page = await opened(entries, {}, "?entry=3#journal");
-    expect(page.said()).toContain("lecture");
-    expect(page.elements().map((at) => at.attributes.get("data-entry-id"))).toContain("3");
-  });
-
+describe("a run's transcript", () => {
   it("says a run with no transcript has none, and holds its lines' place while they load", async () => {
     const none = await opened([]);
     expect(none.said()).toMatch(/^Run #1.*Aucun transcript n’est conservé pour ce run\.$/);
@@ -206,7 +97,7 @@ describe("RunExecutionView", () => {
       },
     });
     const retry = () => shown.buttons().find((button) => nameOf(button) === "Réessayer")!;
-    expect(shown.said()).toContain("Le journal n’a pas pu être lu en entier");
+    expect(shown.said()).toContain("Ce run n’a pas pu être lu en entier");
     expect(retry().hasAttribute("disabled")).toBe(false);
     await shown.press("Réessayer");
     expect(retry().hasAttribute("disabled")).toBe(true);
@@ -218,42 +109,8 @@ describe("RunExecutionView", () => {
       transcripts: { run_1: [] },
       stream: () => new Response(null, { status: 403 }),
     });
-    expect(page.said()).toContain("Le suivi en direct de ce journal a été refusé");
+    expect(page.said()).toContain("Le suivi en direct de ce run a été refusé");
     expect(page.said()).not.toContain("transcript stream refused");
-  });
-});
-
-describe("the lines a search or a filter keeps", () => {
-  const NARROWED = "?journalFilter=errors";
-  const lines = (page: Page) => page.byTestId("matching-lines")[0];
-
-  it("marks the one the address names", async () => {
-    const page = await opened(entries, {}, `${NARROWED}&entry=4#journal`);
-    const marked = page
-      .elements()
-      .filter((at) => at.attributes.has("aria-current") && at.attributes.has("data-entry-id"));
-    // In the thread under them too.
-    expect(marked.map((at) => lines(page)!.contains(at))).toEqual([false, true]);
-  });
-
-  it("is followed as the thread is, with the same way back to its end", async () => {
-    const page = await opened(entries, { status: "running" }, `${NARROWED}#journal`);
-    const { auto, back, leave } = following(page, lines(page)!);
-    expect([auto(), back()]).toEqual([true, false]);
-    await leave();
-    expect([auto(), back()]).toEqual([false, true]);
-    await page.press("Aller au plus récent");
-    expect([auto(), back()]).toEqual([true, false]);
-    await leave();
-    // Nothing to go to.
-    await page.type("introuvable");
-    expect(page.names()).not.toContain("Aller au plus récent");
-  });
-
-  it("show the words searched in what the run was asked", async () => {
-    const page = await opened(entries);
-    await page.type("Résume");
-    expect(lines(page)!.textContent).toContain("Résume la boîte");
   });
 });
 
@@ -364,53 +221,6 @@ const actions: PublicTranscriptEntry[] = [
     ],
   },
 ];
-
-describe("the open line", () => {
-  /** The sheet the Journal draws at `search`: a portal renders nothing without a DOM. */
-  const sheetAt = (search: string) => {
-    let sheet: ComponentProps<typeof DetailSheet> | undefined;
-    const Probe = () => {
-      const tree = RunExecutionView({
-        run: makeRun({ status: "success" }),
-        transcript: reading({ entries: [...entries, ...actions], lastId: "7" }),
-        agentName: "Rapport",
-      });
-      sheet = findElement<ComponentProps<typeof DetailSheet>>(
-        tree,
-        (el) => el.type === DetailSheet,
-      )?.props;
-      return tree;
-    };
-    render(<Probe />, { initialEntries: [`/o/acme/s/spc_a/runs/run_1${search}`] });
-    const body = sheet?.children as ReactElement<{ action?: ToolCallItem; value?: unknown }> | null;
-    return {
-      open: sheet?.open,
-      title: sheet?.title,
-      action: body?.props.action?.callId,
-      raw: body?.props.value,
-    };
-  };
-
-  it("is the action its link names among those of the entry", () => {
-    expect(sheetAt("?entry=6&action=call_1")).toMatchObject({ open: true, action: "call_1" });
-    expect(sheetAt("?entry=6&action=call_0").action).toBe("call_0");
-    expect(sheetAt("?entry=6&action=call_1").title).toBe("crm__list_deals");
-  });
-
-  it("is the entry as it is stored without one, or for an action the entry does not hold", () => {
-    for (const search of ["?entry=6", "?entry=6&action=gone", "?entry=5&action=call_1"]) {
-      const { open, title, action, raw } = sheetAt(search);
-      expect([search, open, title, action]).toEqual([
-        search,
-        true,
-        "Détail de l’événement",
-        undefined,
-      ]);
-      expect(raw).toMatchObject({ kind: "message", role: "assistant" });
-    }
-    expect(sheetAt("").open).toBe(false);
-  });
-});
 
 describe("an action's calls", () => {
   const item = (running = false) =>

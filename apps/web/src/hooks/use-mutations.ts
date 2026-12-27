@@ -352,15 +352,20 @@ function useOpenNextRun() {
       // waits for it, told that it is of its exchange.
       navigate(href, { replace: true, state: { exchange } satisfies RunPageState });
     }
-    // The lists follow the run as it goes (`useGlobalRunSync`).
-    return qc.invalidateQueries({ queryKey: runConversationKeys.of(orgId, exchange) });
+    // The lists follow the run as it goes (`useGlobalRunSync`). The one it continues may have asked:
+    // its detail says that it was answered.
+    return Promise.all([
+      qc.invalidateQueries({ queryKey: runConversationKeys.of(orgId, exchange) }),
+      qc.invalidateQueries({
+        queryKey: runKeys.detail(orgId, launched.spaceId, launched.previous_response_id),
+      }),
+    ]);
   };
 }
 
 /** Answers the question `run` asks, then opens the run the answer launched. */
 export function useAnswerRun(run: ExchangeRun) {
   const qc = useQueryClient();
-  const orgId = useCurrentOrgId();
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useMutation({
@@ -378,10 +383,7 @@ export function useAnswerRun(run: ExchangeRun) {
       }
       // Stale, not refetched: the change feed moves the list on screen.
       void qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
-      return Promise.all([
-        open(launched, sentFrom),
-        qc.invalidateQueries({ queryKey: runKeys.detail(orgId, run.spaceId, run.id) }),
-      ]);
+      return open(launched, sentFrom);
     },
     // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
     onError: () => void refreshRuns(qc),

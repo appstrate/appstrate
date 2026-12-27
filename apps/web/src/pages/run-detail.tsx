@@ -15,7 +15,6 @@ import { useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
 import type { MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
-import { HeaderActionButton } from "../components/header-action-button";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
@@ -35,16 +34,17 @@ import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
 import { NO_THREAD_DRAFTS, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
-import { RunExecutionView } from "../components/run-detail/run-execution-view";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
+import { RunTrace } from "../components/run-detail/run-trace";
+import { RunJournal } from "../components/run-thread/run-journal";
 import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import {
   createTranscriptHolder,
   TranscriptHolderContext,
   type TranscriptReading,
 } from "@appstrate/ui/transcript/use-transcript";
-import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
+import { LayoutGrid, FileText, ListTree, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
@@ -58,15 +58,15 @@ import {
 } from "@appstrate/ui/transcript/rows";
 import { pendingQuestion } from "../lib/pending-question";
 import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
-import { JOURNAL_FILTER_PARAM, parseJournalFilter } from "../lib/run-journal";
+import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "../lib/run-trace";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
 import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { authStore } from "../stores/auth-store";
-import { packageRest, RUN_THREAD_HASH } from "../lib/addresses";
+import { packageRest, RUN_THREAD_HASH, RUN_TRACE_HASH } from "../lib/addresses";
 
-const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
+const RUN_DETAIL_TABS = ["overview", "journal", "results", "trace"] as const;
 type RunDetailTab = (typeof RUN_DETAIL_TABS)[number];
 
 /** Read in the run's own space (`ResourceReadSpace`). */
@@ -155,14 +155,14 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   const { data: agent } = usePackageDetail("agent", isInlinePath ? undefined : packageId);
   const [tab, setTab] = useTabWithHash(RUN_DETAIL_TABS, "overview");
   const runNumber = run.runNumber ?? stateNumber;
-  const journalFilter = parseJournalFilter(
-    new URLSearchParams(location.search).get(JOURNAL_FILTER_PARAM),
-  );
-  // A tab of this run, the journal on `filter`; the rest of the query stays.
-  const openTab = (hash: typeof RUN_THREAD_HASH | "#results", filter?: TranscriptFilter) => {
+  // A tab of this run, the Trace on `filter` and no line; the rest of the query stays.
+  const openTab = (
+    hash: typeof RUN_THREAD_HASH | typeof RUN_TRACE_HASH | "#results",
+    filter?: TranscriptFilter,
+  ) => {
     const search = new URLSearchParams(location.search);
-    if (filter) search.set(JOURNAL_FILTER_PARAM, filter);
-    else search.delete(JOURNAL_FILTER_PARAM);
+    for (const param of [TRACE_FILTER_PARAM, ENTRY_PARAM, ACTION_PARAM]) search.delete(param);
+    if (filter) search.set(TRACE_FILTER_PARAM, filter);
     navigate({ pathname: location.pathname, search: searchOf(search), hash });
   };
 
@@ -188,7 +188,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
     return {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
-      journalCounts: transcriptCounts(items),
+      counts: transcriptCounts(items),
       handedOver: items.some(
         (item) => item.kind === "tool" && item.client && item.state === "handed_over",
       ),
@@ -198,7 +198,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
       launches: runLaunches(transcript.entries),
     };
   }, [transcript.entries, isRunning, handsOver]);
-  const { structuredOutput, turnRows, journalCounts, handedOver } = facts;
+  const { structuredOutput, turnRows, counts, handedOver } = facts;
   const { externalResults, launches } = facts;
 
   // An unreadable transcript cannot say what the run launched.
@@ -215,7 +215,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   const execResult = run.result as components["schemas"]["Run"]["result"];
   const finalOutput =
     structuredOutput || (execResult?.output as Record<string, unknown> | undefined) || null;
-  const hasOutput = !!finalOutput && Object.keys(finalOutput).length > 0;
   const modelFallback = useMemo(() => findModelFallback(transcript.entries), [transcript.entries]);
   const errorReason = useMemo(() => findRunErrorReason(transcript.entries), [transcript.entries]);
   // Run-level memory rows (only those touched during this run).
@@ -224,8 +223,6 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
   const memoryLoading = memoriesLoading || pinnedLoading;
   const runMemoryCount = (runMemories?.length ?? 0) + (runPinned?.length ?? 0);
   const hasRunMemory = runMemoryCount > 0;
-  const hasDurableResults =
-    hasOutput || !!run.final_message || run.file_counts.output > 0 || hasRunMemory;
 
   // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
@@ -313,6 +310,7 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
     { value: "overview", label: t("run.tabOverview"), icon: LayoutGrid },
     { value: "journal", label: t("run.tabJournal"), icon: ScrollText },
     { value: "results", label: t("run.tabResults"), icon: FileText },
+    { value: "trace", label: t("run.tabTrace"), icon: ListTree },
   ];
 
   return (
@@ -370,35 +368,25 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             key={runId}
             run={enrichedRun}
             turns={turnRows}
-            journalCounts={journalCounts}
+            counts={counts}
             below={inTree.below}
             mcpLaunches={launched && launched.mcpRuns}
             externalResults={externalResults}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
-            journalLoading={transcriptLoading}
+            transcriptLoading={transcriptLoading}
             memoryLoading={memoryLoading}
             modelFallback={modelFallback}
             errorReason={errorReason}
-            onOpenJournal={(filter) => openTab(RUN_THREAD_HASH, filter)}
+            onOpenTrace={(filter) => openTab(RUN_TRACE_HASH, filter)}
             onOpenResults={() => openTab("#results")}
           />
         </DetailTabPanel>
 
         <DetailTabPanel value="journal">
-          <RunExecutionView
+          <RunJournal
             run={enrichedRun}
-            transcript={transcript}
             agentName={agent?.display_name || knownAgentName || packageId}
-            initialFilter={journalFilter}
-            headerActions={
-              run.status === "success" && hasDurableResults ? (
-                <HeaderActionButton onClick={() => setTab("results")}>
-                  {t("run.viewResults")}
-                  <ArrowRight className="size-3.5" />
-                </HeaderActionButton>
-              ) : undefined
-            }
           />
         </DetailTabPanel>
 
@@ -414,6 +402,11 @@ function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean })
             outputLoading={transcriptLoading}
             memoryLoading={memoryLoading}
           />
+        </DetailTabPanel>
+
+        <DetailTabPanel value="trace">
+          {/* It starts afresh on another run, and on the line or the filter an address names. */}
+          <RunTrace key={`${runId}${location.search}`} run={enrichedRun} transcript={transcript} />
         </DetailTabPanel>
       </div>
     </DetailTabs>

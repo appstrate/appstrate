@@ -81,7 +81,7 @@ const column = {
 const card = {
   clientHeight: 500,
   firstElementChild: column,
-  // `[data-entry-id~="7"]`, whichever line is marked as the open one.
+  // `[data-item-id="7"]`, whichever line is marked as the open one.
   querySelector: (selector: string) => entryOf(selector.match(/"(.*)"/)![1]!),
   children: [],
   get scrollHeight() {
@@ -175,7 +175,7 @@ const scrollTo = (top: number) => {
 const press = (el: ReturnType<typeof elementAt>, expanded: "true" | "false" | null) => {
   const pressed = Object.assign(Object.create(el) as typeof el, { getAttribute: () => expanded });
   const closest = (selector: string) =>
-    expanded !== null || selector.includes("[data-entry-id]") ? pressed : null;
+    expanded !== null || selector.includes("[data-item-id]") ? pressed : null;
   listeners.get("click")!({ target: { closest } });
 };
 const foldAt = (offset: number) =>

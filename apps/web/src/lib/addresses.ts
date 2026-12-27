@@ -143,6 +143,9 @@ export const runRest = (packageId: string, runId: string): StudioRest =>
 /** The tab of a run's page its exchange is read in. */
 export const RUN_THREAD_HASH = "#journal";
 
+/** The tab where all a run did is read, line by line. */
+export const RUN_TRACE_HASH = "#trace";
+
 export const scheduleRest = (scheduleId: string): StudioRest =>
   `schedules/${encodeURIComponent(scheduleId)}`;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A recorded call opens the same detail from the integration's « Appels » and from the Journal of
+ * A recorded call opens the same detail from the integration's « Appels » and from the Trace of
  * the run that made it. The call, the run and its transcript are fixtures; the integration, the
  * addresses, the history and the panels are the application's.
  */
@@ -19,7 +19,7 @@ const RUN_ID = "run_call_detail";
 const RUN_PACKAGE = "@inline/call-detail";
 const ACTION_ID = "call_1";
 
-test("a call opens in a panel, then as its action in the run's journal", async ({
+test("a call opens in a panel, then as its line in the run's Trace", async ({
   authedPage: page,
   apiClient,
   browserCtx,
@@ -98,19 +98,16 @@ test("a call opens in a panel, then as its action in the run's journal", async (
 
   await row.click();
   await panel.getByRole("link", { name: "Voir dans le run" }).click();
-  const action = new RegExp(`/runs/${RUN_ID}\\?entry=12&action=${ACTION_ID}#journal$`);
+  const action = new RegExp(`/runs/${RUN_ID}\\?entry=12&action=${ACTION_ID}#trace$`);
   await expect(page).toHaveURL(action);
-  // The Journal's own panel, not the first one sliding out.
-  await expect(panel.getByRole("button", { name: "Copier le lien" })).toBeVisible();
-  await expect(panel).toContainText("gagné");
+  // The line itself, marked and unfolded, with no panel over it.
+  const line = page.locator("[data-item-id][aria-current]");
+  await expect(line).toContainText("gagné");
+  await expect(line).toContainText("42 affaires");
+  await expect(panel).toHaveCount(0);
+
+  await line.getByRole("button", { name: "Détails", exact: true }).click();
   await expect(panel).toContainText("Compte ventes");
   await panel.getByRole("button", { name: "Copier le lien" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(action);
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
-
-  await page.getByRole("button", { name: "1 action" }).click();
-  await page.getByRole("button", { name: "Détails", exact: true }).click();
-  await expect(page).toHaveURL(action);
-  await expect(panel).toContainText("Compte ventes");
 });

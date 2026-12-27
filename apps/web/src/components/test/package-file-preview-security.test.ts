@@ -90,8 +90,8 @@ const CALLERS = [
     allowedObjectUrls: ["return data ? URL.createObjectURL(data) : null;"],
   },
   {
-    // The Journal's JSON export: the run's transcript entries, serialised by the page.
-    file: "../run-detail/run-execution-view.tsx",
+    // The Trace's JSON export: the run's transcript entries, serialised by the page.
+    file: "../run-detail/run-trace.tsx",
     from: '"../../lib/blob-download"',
     calls: ["triggerBlobDownload(json, filename)"],
   },

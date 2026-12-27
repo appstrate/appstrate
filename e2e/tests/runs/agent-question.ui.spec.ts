@@ -56,12 +56,14 @@ test("from the notification to the answer, then to the next run and the next mes
     // What is on screen as the answer leaves is still the same once it stands on the next run.
     const card = await form(page).elementHandle();
     const height = await heightOf(form(page));
+    const message = page.getByTestId("exchange-message");
+    const stood = await message.boundingBox();
     await form(page).getByText("Clients", { exact: true }).click();
     await expect(page).not.toHaveURL(new RegExp(`${asking}#`));
     await expect(page).toHaveURL(/#journal$/);
     await expect(parts(page)).toHaveCount(2);
     expect(await card!.evaluate((el) => el.isConnected)).toBe(true);
-    await expect(page.getByText("Instructions système", { exact: true })).toHaveCount(2);
+    expect(await message.boundingBox()).toEqual(stood);
     await expectOutOfUse(form(page), height);
     await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
     // The answer opens the run it launched: the card says nothing of it.
@@ -88,9 +90,7 @@ test("from the notification to the answer, then to the next run and the next mes
       }),
     );
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("exchange-message").getByRole("alert")).toContainText(
-      "Trop de requêtes",
-    );
+    await expect(message.getByRole("alert")).toContainText("Trop de requêtes");
     await expect(box).toHaveValue("Et maintenant ?");
     await page.unroute(launch);
     await page.keyboard.press("Enter");
@@ -107,14 +107,14 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
     // Under the card, the button may be out of view: the click would scroll to it.
     await following(page).scrollIntoViewIfNeeded();
-    const stood = (await form(page).boundingBox())!.y;
+    const cardTop = (await form(page).boundingBox())!.y;
     await following(page).click();
     await expect(parts(page)).toHaveCount(3);
     // The button pressed is gone: a keyboard goes on from the run it brought, drawn in its place.
     await expect(parts(page).nth(1)).toBeFocused();
     await expect(parts(page).nth(1)).toBeInViewport();
     await expect(parts(page).nth(1)).toContainText("Rangé dans Clients.");
-    expect((await form(page).boundingBox())!.y).toBeCloseTo(stood, 0);
+    expect((await form(page).boundingBox())!.y).toBeCloseTo(cardTop, 0);
   });
 });
 
@@ -134,7 +134,11 @@ test("who comes to answer sees the start of a card taller than the view", async 
     });
   await withAskingModel(apiClient, [FOLDER, NAME], async () => {
     const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
-    const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
+    const asking = await launchUntilAsked(
+      apiClient,
+      agent,
+      Array.from({ length: 40 }, (_, i) => `Range la facture ${i + 1}`).join("\n"),
+    );
 
     // It fits: whole on screen, whatever is above it.
     await page.setViewportSize({ width: 1280, height: 1000 });
@@ -146,13 +150,11 @@ test("who comes to answer sees the start of a card taller than the view", async 
     await expect.poll(async () => (await card()).offset).toBe(0);
     expect((await card()).over).toBeGreaterThan(0);
 
-    // Reading above it, there is a way back to it once it is out of view.
+    // What was asked is taller than the view too: reading it, there is a way back to the card.
     const back = page.getByRole("button", { name: "Aller au plus récent" });
     await form(page).hover();
     await page.mouse.wheel(0, -2000);
     await expect.poll(async () => (await card()).offset).toBeGreaterThan(0);
-    await expect(back).toHaveCount(0);
-    await page.getByRole("button", { name: "Instructions système" }).click();
     await back.click();
     await expect.poll(async () => (await card()).offset).toBe(0);
     await expect(back).toHaveCount(0);

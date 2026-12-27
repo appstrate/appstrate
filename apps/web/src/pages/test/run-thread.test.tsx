@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import {
@@ -32,6 +32,10 @@ const { handleSSEMessage } = await import("../../hooks/use-global-run-sync.ts");
 const { RunLaunchRecovery } = await import("../../components/run-launch-recovery.tsx");
 const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
+const { DetailSheet } = await import("../../components/detail-sheet.tsx");
+const { RunActionDetail } = await import("../../components/run-detail/run-action-detail.tsx");
+const { RunInputFacts } = await import("../../components/run-detail/run-input-facts.tsx");
+const { ACTION_ROW_CLASS } = await import("@appstrate/ui/transcript/turn-footer");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -39,6 +43,7 @@ await i18n.changeLanguage("fr");
 const { view, markedRead } = runPage(container);
 type Page = Awaited<ReturnType<typeof view>>;
 
+const WRITER = ["runs:read", "agents:read", "agents:run"];
 /** A task agent's run, given values and told nothing. */
 const TASK: Partial<EnrichedRun> = { message_field: null, input: { sujet: "Les baleines" } };
 /** What the organization's stream says of a run that ends. */
@@ -58,6 +63,32 @@ const ENDED: Omit<RunUpdateEvent, "id" | "previousResponseId"> = {
   startedAt: null,
   completedAt: null,
   duration: null,
+};
+/** An action, and what it answered. */
+const ACTS = [
+  {
+    ...said("", "2"),
+    parts: [{ type: "tool_call", id: "c1", name: "crm__find", arguments: { q: "baleine" } }],
+  },
+  {
+    ...said("", "3"),
+    role: "tool",
+    parts: [{ type: "tool_call_response", id: "c1", response: "ok", is_error: false }],
+  },
+];
+/** The panel open beside the thread: a portal draws nothing on the plain document. */
+const panelOf = (page: Page) => {
+  const panel = page.propsOf(DetailSheet).find(({ open }) => open);
+  if (!panel) return null;
+  const shown = [panel.children].flat().find(Boolean) as ReactElement<Record<string, unknown>>;
+  const link = panel.actions as ReactElement<{ render: ReactElement<{ to: string }> }> | undefined;
+  return {
+    title: panel.title,
+    of: shown.type,
+    props: shown.props,
+    trace: link?.props.render.props.to,
+    close: () => act(async () => panel.onClose()),
+  };
 };
 const FORBIDDEN = new ApiError("forbidden", "no", 403);
 const agentPage = (id: string) => `/o/acme/s/spc_a/agents/@acme/reporter/runs/${id}#journal`;
@@ -87,10 +118,20 @@ describe("the parts of a thread", () => {
     ]);
   });
 
-  it("are the agent's alone for a run on its own, without what it was given", async () => {
+  it("are a line for the input and the agent's side, when no field of it holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toBe("Run #1Ce runsuccès4,2 sMessage de l’agentRéponse 1");
+    expect(page.said()).toBe("Run #1Ce runsuccès4,2 sEntrée · 1 champMessage de l’agentRéponse 1");
     expect(page.hrefs()).toEqual([]);
+    expect(panelOf(page)).toBeNull();
+    await page.press("Entrée · 1 champ");
+    const panel = panelOf(page)!;
+    expect([panel.title, panel.of, panel.trace]).toEqual(["Entrées", RunInputFacts, undefined]);
+    expect(panel.props.run).toMatchObject({ input: { sujet: "Les baleines" } });
+    await panel.close();
+    expect(panelOf(page)).toBeNull();
+    // Launched with nothing, it has no such line.
+    const bare = await view([message(1, null, { ...TASK, input: {} })]);
+    expect(bare.said()).toBe("Run #1Ce runsuccès4,2 sMessage de l’agentRéponse 1");
   });
 
   it("are read once near the screen only, and keep their run's line until then", async () => {
@@ -113,16 +154,7 @@ describe("the parts of a thread", () => {
   });
 
   it("start the agent's words and its settled work on the column's edge, without an icon", async () => {
-    const call = { type: "tool_call", id: "c1", name: "crm__find", arguments: {} };
-    const response = { type: "tool_call_response", id: "c1", response: "ok", is_error: false };
-    const transcripts = {
-      run_1: [
-        said("J’ouvre le CRM"),
-        { ...said("", "2"), parts: [call] },
-        { ...said("", "3"), role: "tool", parts: [response] },
-        said("Réponse 1", "4"),
-      ],
-    };
+    const transcripts = { run_1: [said("J’ouvre le CRM"), ...ACTS, said("Réponse 1", "4")] };
     const page = await view([message(1, null)], { transcripts });
     expect(page.said()).toMatch(
       /Message de l’agentJ’ouvre le CRM1 action.*Message de l’agentRéponse 1/,
@@ -136,33 +168,73 @@ describe("the parts of a thread", () => {
     expect(icons).toEqual([]);
   });
 
-  it("fold what the platform wrote to the agent, on the page's own run alone", async () => {
-    const told = [
-      { ...said("Tu es un agent."), role: "system" },
-      { ...said("## Launch", "2"), role: "user" },
-      said("Fini.", "3"),
+  it("draw the same lines whichever run the page is of, none the platform wrote", async () => {
+    const lines = [
+      { ...said("Tu es un agent.", "0"), role: "system" },
+      { ...said("## Launch", "1"), role: "user" },
+      ...ACTS,
+      said("Fini.", "4"),
     ];
-    const transcripts = { run_1: told, run_2: told };
-    const page = await view([message(1, null), message(2, 1)], { transcripts });
-    expect(page.said().match(/Instructions système|Message reçu par l’agent/g)).toEqual([
-      "Instructions système",
-      "Message reçu par l’agent",
-    ]);
-    expect(page.said()).not.toContain("## Launch");
-    await page.press("Message reçu par l’agent");
-    expect(page.said()).toContain("## Launch");
+    const drawn = [];
+    for (const at of ["run_1", "run_2"]) {
+      const page = await view([message(1, null), message(2, 1)], {
+        at,
+        whole: true,
+        transcripts: { run_1: lines, run_2: lines },
+      });
+      expect(page.said()).not.toMatch(/Instructions système|Message reçu par l’agent/);
+      drawn.push(page.said().replace("Ce run", ""));
+    }
+    expect(drawn[0]).toMatch(/Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.$/);
+    expect(drawn[1]).toBe(drawn[0]);
   });
 
-  it("keep those lines once the thread has gone on from their run", async () => {
-    const lines = [{ ...said("Tu es un agent."), role: "system" }, said("Fini.", "2")];
-    const transcripts = { run_1: lines, run_2: lines };
-    const page = await view([message(1, null), message(2, 1)], { at: "run_1", transcripts });
-    const count = () => page.said().match(/Instructions système/g)?.length;
-    expect(count()).toBe(1);
-    await page.go(agentPage("run_2"));
+  it("open an action beside the thread, another run's as the page's own", async () => {
+    const page = await view([message(1, null), message(2, 1)], {
+      whole: true,
+      transcripts: { run_1: [...ACTS, said("Fini.", "4")] },
+    });
+    await page.press("1 action");
+    await page.press("crm__find");
+    const panel = panelOf(page)!;
+    expect([panel.title, panel.of]).toEqual(["crm__find", RunActionDetail]);
+    expect(panel.props).toMatchObject({ run: { id: "run_1" }, action: { callId: "c1" } });
+    expect(panel.trace).toBe(agentPage("run_1").replace("#journal", "?entry=2&action=c1#trace"));
+    await panel.close();
+    expect(panelOf(page)).toBeNull();
+  });
+
+  it("end on one row each, there before the run is read: that it works, then who answered", async () => {
+    const signed = { model_label: "Opus", model_connection_label: "Équipe" };
+    const runs = [message(1, null, signed), message(2, 1, { ...signed, status: "running" })];
+    const page = await view(runs, { whole: true, near: [] });
+    const rows = () =>
+      page.elements().filter(({ attributes }) => attributes.get("class") === ACTION_ROW_CLASS);
+    const working = () => page.byTestId("turn-status").length;
+    expect([rows().length, working()]).toEqual([2, 1]);
+    const [first, second] = rows();
+    expect(first!.textContent).toBe("");
+    await page.comeNear("run_1");
     await page.settle();
-    expect(page.said()).toMatch(/Run #2Ce run/);
-    expect(count()).toBe(2);
+    expect(first!.textContent).toContain("Répondu par Opus · Connexion : Équipe");
+    await page.moves(() => Object.assign(runs[1]!, { status: "success" }));
+    expect(working()).toBe(0);
+    expect(rows().map((row, at) => row === [first, second][at])).toEqual([true, true]);
+    expect(second!.textContent).toContain("Répondu par Opus");
+    expect(page.names().filter((name) => name === "Copy")).toHaveLength(2);
+    // Nothing said, nothing to copy; and it says which model failed.
+    const failed = message(1, null, { ...signed, status: "failed", error: "x" });
+    const mute = await view([failed], { transcripts: { run_1: ACTS } });
+    expect(mute.said()).toContain("Échec avec Opus");
+    expect(mute.names()).not.toContain("Copy");
+  });
+
+  it("say of a run that has written nothing yet that it works, not that it is empty", async () => {
+    const page = await view([message(1, null, { status: "running" })], {
+      transcripts: { run_1: [] },
+    });
+    expect(page.byTestId("turn-status")).toHaveLength(1);
+    expect(page.said()).not.toContain("encore rien écrit");
   });
 
   it("open one stream, for the run in progress", async () => {
@@ -244,7 +316,8 @@ describe("the person's side", () => {
     expect(withheld.said()).toMatch(/Indisponible.*Réponse 1.*Réponse 2/);
     // The same refusal holds for every message: the first one says it.
     expect(withheld.said().match(/Indisponible/g)).toHaveLength(1);
-    expect(await asked({ ...TASK, input: null }, ["runs:read"])).not.toContain("Indisponible");
+    // The input of an agent that names no message field is no more theirs to read.
+    expect(await asked({ ...TASK, input: null }, ["runs:read"])).toContain("Indisponible");
   });
 
   it("says above the page's run too which run brought the result of an external tool", async () => {
@@ -277,9 +350,11 @@ describe("what a run came to", () => {
     expect(refused.reads).not.toContain("files run_1");
     expect(refused.said()).not.toContain("rapport.md");
     expect(refused.said()).toContain("Indisponible");
-    // A task agent's are on its overview.
+    // A task agent's are in its input.
     const task = await view([{ ...run, ...TASK }], { files });
-    expect(task.said()).toMatch(/succès4,2 sMessage de l’agentRéponse 1.*rapport\.md/);
+    expect(task.said()).toMatch(
+      /succès4,2 sEntrée · 1 champMessage de l’agentRéponse 1.*rapport\.md/,
+    );
   });
 
   it("shows the files of a message in the order they were given", async () => {
@@ -410,7 +485,7 @@ describe("where a thread opens", () => {
   });
 
   it("is the chat for a chat message: its run alone, and the way there", async () => {
-    const chat = { message_session_id: "chs_1", message_field: null };
+    const chat = { message_session_id: "chs_1", message_field: null, input: null };
     const page = await view([message(1, null, chat), message(2, 1, chat)]);
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
@@ -728,11 +803,9 @@ describe("a run on screen", () => {
 });
 
 describe("what the page holds of the run shown", () => {
-  const permissions = ["runs:read", "agents:read", "agents:run"];
-
   it("leaves with it: a message refused is not said under another branch", async () => {
     const page = await view([message(1, null), message(2, 1), message(3, 1)], {
-      permissions,
+      permissions: WRITER,
       post: () => {
         throw new ApiError("rate_limited", "no", 429);
       },
@@ -748,25 +821,11 @@ describe("what the page holds of the run shown", () => {
     expect(page.written()).toEqual(["Et là ?"]);
   });
 
-  it("leaves with it: the search and the filter of its Journal", async () => {
-    const page = await view([message(1, null), message(2, 1)], {
-      at: "run_1",
-      rest: "?journalFilter=errors#journal",
-    });
-    const narrowed = () => page.byTestId("matching-lines").length > 0;
-    await page.type("Question");
-    expect(narrowed()).toBe(true);
-    await page.go(agentPage("run_2"));
-    await page.settle();
-    expect(narrowed()).toBe(false);
-    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
-  });
-
   it("leaves with it: the connections a re-run asked for, and how its results were shown", async () => {
     const output = { result: { output: { total_ttc: 42 } } };
     const task = { ...TASK, ...output };
     const page = await view([message(1, null, task), message(2, 1, task)], {
-      permissions,
+      permissions: WRITER,
       post: () => {
         throw new ApiError("missing_integration_connection", "no", 409);
       },
@@ -871,7 +930,7 @@ describe("going on from the Journal", () => {
     const runs = [message(1, null), message(2, 1)];
     const sent: unknown[] = [];
     const page = await view(runs, {
-      permissions: ["runs:read", "agents:read", "agents:run"],
+      permissions: WRITER,
       post: (path, { body }) => {
         sent.push([path, body]);
         const next = message(3, 2, { status: "running" });
@@ -910,7 +969,7 @@ describe("going on from the Journal", () => {
       const answer = Promise.withResolvers<void>();
       const next = message(2, 1);
       const page = await view([run], {
-        permissions: ["runs:read", "agents:read", "agents:run"],
+        permissions: WRITER,
         post: () => answer.promise.then(() => ({ ...next, warnings: [] })),
       });
       if (run.question) await page.press("Passer");
@@ -930,19 +989,144 @@ describe("going on from the Journal", () => {
   });
 
   it("has no box where a message cannot follow", async () => {
-    const permissions = ["runs:read", "agents:read", "agents:run"];
     const boxed = async (runs: EnrichedRun[], shown: Parameters<typeof view>[1] = {}) =>
-      (await view(runs, { permissions, ...shown })).byTestId("exchange-message").length > 0;
+      (await view(runs, { permissions: WRITER, ...shown })).byTestId("exchange-message").length > 0;
     expect(await boxed([message(1, null)])).toBe(true);
+    const others = question({ awaiting: null });
     const elsewhere: [EnrichedRun[], Parameters<typeof view>[1]?][] = [
       [[message(1, null, TASK)]],
       [[message(1, null, { userId: "usr_other" })]],
-      [[message(1, null), message(2, 1)], { at: "run_1" }],
+      // Nobody may answer it any more, or a run its reader is not told of did.
       [[asking()]],
+      [[asking({ answered: true, answered_by_run_id: null, question: others })]],
       [[message(1, null)], { permissions: ["runs:read", "agents:read"] }],
       [[message(1, null, { input: { message: 12 } })], { message: "number" }],
+      // The exchange ends on someone else's run.
+      [[message(1, null), message(2, 1, { userId: "usr_other" })], { at: "run_1" }],
     ];
     for (const [runs, shown] of elsewhere) expect(await boxed(runs, shown)).toBe(false);
+  });
+});
+
+describe("the message box", () => {
+  /** The box while `page` does something: the same one all along. */
+  const boxOf = (page: Page) => page.byTestId("exchange-message")[0];
+  const AFTER_2 = "Part à la suite du run #2";
+  const sending = (page: Page) =>
+    !elementsOf(boxOf(page)!)
+      .find(({ tagName }) => tagName === "BUTTON")!
+      .attributes.has("disabled");
+
+  it("follows the last run of the thread, and names it while it is not on screen", async () => {
+    const runs = [message(1, null), message(2, 1)];
+    const sent: unknown[] = [];
+    const page = await view(runs, {
+      at: "run_1",
+      permissions: WRITER,
+      post: (_path, { body }) => {
+        sent.push(body.previous_response_id);
+        const next = message(3, 2, { status: "running" });
+        runs.push(next);
+        return { ...structuredClone(next), warnings: [] };
+      },
+    });
+    expect(boxOf(page)!.textContent).toContain(AFTER_2);
+    await page.type("Question 3", page.area());
+    expect(sending(page)).toBe(true);
+    await page.submit();
+    await page.settle();
+    expect(sent).toEqual(["run_2"]);
+    // The page goes to the new run, all that was hidden before it drawn.
+    expect(page.address()).toBe("REPLACE run_3#journal");
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+    expect(boxOf(page)!.textContent).not.toContain(AFTER_2);
+  });
+
+  it("says nothing of a last run that is on screen", async () => {
+    const runs = [message(1, null), message(2, 1)];
+    const page = await view(runs, { at: "run_1", whole: true, permissions: WRITER });
+    expect(boxOf(page)!.textContent).not.toContain(AFTER_2);
+  });
+
+  it("stays at a click on another run, whatever is being read", async () => {
+    const page = await view([message(1, null), message(2, 1)], {
+      whole: true,
+      permissions: WRITER,
+    });
+    const box = boxOf(page);
+    await page.type("Et là ?", page.area());
+    for (const run of ["Run #1", "Run #2"]) {
+      await page.follow(run);
+      expect(boxOf(page) === box).toBe(true);
+      await page.settle();
+      expect(boxOf(page) === box).toBe(true);
+      expect(page.written()).toEqual(["Et là ?"]);
+    }
+  });
+
+  it("answers the question the last run waits on, and stays until the next one ends", async () => {
+    const runs = [asking({ question: question({ can_answer: true }) })];
+    const answer = Promise.withResolvers<void>();
+    const sent: unknown[] = [];
+    const page = await view(runs, {
+      transcripts: { run_1: ASKS },
+      permissions: WRITER,
+      post: async (_path, { body }) => {
+        sent.push(body);
+        await answer.promise;
+        const next = message(2, 1, { status: "running" });
+        Object.assign(runs[0]!, settled);
+        runs.push(next);
+        return { ...structuredClone(next), warnings: [] };
+      },
+    });
+    const box = boxOf(page);
+    const area = elementsOf(box!).find(({ tagName }) => tagName === "TEXTAREA")!;
+    expect(area.attributes.get("placeholder")).toBe("Répondre à la question…");
+    await page.type("En PDF", area);
+    const form = page.elements().filter(({ tagName }) => tagName === "FORM");
+    await page.submit(1, form.indexOf(box!));
+    expect(sent).toMatchObject([{ input: { message: "En PDF" }, previous_response_id: "run_1" }]);
+    expect(boxOf(page) === box).toBe(true);
+    answer.resolve();
+    await page.settle();
+    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(boxOf(page) === box).toBe(true);
+    expect(box!.textContent).toContain("L’agent travaille");
+    // The run that asked is read again: its question stays drawn, out of use.
+    expect(page.reads.filter((read) => read === "run run_1")).toHaveLength(2);
+    const buttons = elementsOf(page.byTestId("run-question")[0]!).filter(
+      ({ tagName }) => tagName === "BUTTON",
+    );
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.every(({ attributes }) => attributes.has("disabled"))).toBe(true);
+    await page.type("Merci", area);
+    expect(sending(page)).toBe(false);
+    await page.moves(() => Object.assign(runs[1]!, { status: "success" }));
+    expect(boxOf(page) === box).toBe(true);
+    expect(sending(page)).toBe(true);
+  });
+
+  it("waits, just answered, for the run its answer launched", async () => {
+    const waits = asking({ question: question({ can_answer: true }) });
+    const runs = [waits];
+    const page = await view(runs, {
+      transcripts: { run_1: ASKS },
+      permissions: WRITER,
+      unread: { run_2: new ApiError("not_found", "gone", 404) },
+    });
+    const box = boxOf(page);
+    await page.moves(() => Object.assign(waits, settled));
+    expect(boxOf(page) === box).toBe(true);
+    await page.type(
+      "Merci",
+      elementsOf(box!).find(({ tagName }) => tagName === "TEXTAREA"),
+    );
+    expect(sending(page)).toBe(false);
+    // Launched elsewhere, that run is known before it is read.
+    await page.moves(() => void runs.push(message(2, 1)));
+    expect(boxOf(page) === box).toBe(true);
+    expect(sending(page)).toBe(false);
   });
 });
 

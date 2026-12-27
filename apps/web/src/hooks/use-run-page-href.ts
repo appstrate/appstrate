@@ -2,8 +2,10 @@
 
 import { useCallback } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { RUN_THREAD_HASH, runRest } from "../lib/addresses";
 import { isTalkedTo } from "../lib/exchange-message";
+import { entryLink } from "../lib/run-trace";
 import { useReachableSpaceLink } from "./use-can-reach";
 import { useChatPath, useStudioPath } from "./use-scope";
 
@@ -40,6 +42,21 @@ export function useRunThreadLink(): (run: RunPageTarget) => string | undefined {
     (run) => {
       const page = runPage(run);
       return page && page + RUN_THREAD_HASH;
+    },
+    [runPage],
+  );
+}
+
+/** An action of a run, on its line of the run's Trace: none until it is stored. */
+export function useTraceLink(): (
+  run: RunPageTarget,
+  action: Pick<ToolCallItem, "entryId" | "callId">,
+) => string | undefined {
+  const runPage = useRunPageLink();
+  return useCallback(
+    (run, { entryId, callId }) => {
+      const page = entryId && runPage(run);
+      return page ? entryLink(page, entryId, callId) : undefined;
     },
     [runPage],
   );

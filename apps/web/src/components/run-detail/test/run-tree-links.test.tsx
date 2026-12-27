@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A run's page and the runs around it: their lines in its Journal, and the way back to its parent. */
+/** A run's page and the runs around it: their lines in its transcript, and the way back to its parent. */
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
-const { RunExecutionView } = await import("../run-execution-view.tsx");
+const { RunTrace } = await import("../run-trace.tsx");
 const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
 const { useLaunchedRunFacts } = await import("../../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../../hooks/use-run-tree.ts");
@@ -65,7 +65,7 @@ function fail(queryClient: QueryClient, query: { queryKey: readonly unknown[] })
     .setState({ status: "error", fetchStatus: "idle", error: new ApiError("internal", "x", 500) });
 }
 
-describe("a child's line in the Journal", () => {
+describe("a child's line in its parent's transcript", () => {
   const base = { turn_id: "trn_1" };
   /** `run_p` launched `run_c` without waiting, cancelled it, and was told so by `cancel_run` alone. */
   const cancelled: PublicTranscriptEntry[] = [
@@ -106,13 +106,13 @@ describe("a child's line in the Journal", () => {
       ],
     },
   ];
-  const journal = (
+  const drawn = (
     queryClient: QueryClient,
     entries: PublicTranscriptEntry[] = cancelled,
     over: Partial<EnrichedRun> = { sub_runs: makeSubRuns() },
   ) => {
     return inAtelier(
-      <RunExecutionView
+      <RunTrace
         run={published({ id: "run_p", status: "success", ...over })}
         transcript={
           {
@@ -123,9 +123,6 @@ describe("a child's line in the Journal", () => {
             status: "ready",
           } as unknown as TranscriptReading
         }
-        agentName="reporter"
-        // What the thread draws is read as it comes on screen; these lines are drawn at once.
-        initialFilter="tools"
       />,
       queryClient,
     )
@@ -152,7 +149,7 @@ describe("a child's line in the Journal", () => {
   it("says how the child ended off the page's own tree, no other read", () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(treeKey, [child({ status: "cancelled", root_run_id: "run_p" })]);
-    expect(journal(queryClient)).toContain("annulé");
+    expect(drawn(queryClient)).toContain("annulé");
     expect(reads(queryClient)).toEqual({ tree: true, mcp: false });
   });
 
@@ -168,7 +165,7 @@ describe("a child's line in the Journal", () => {
         sub_runs: makeSubRuns({ total: 3, failed: 1 }),
       }),
     ]);
-    const text = journal(queryClient);
+    const text = drawn(queryClient);
     expect(text).toContain("Rapport trimestriel");
     expect(text).toContain("terminé · 1 min 12 s · 14 outils · 3 sous-runs (1 échec)");
   });
@@ -195,7 +192,7 @@ describe("a child's line in the Journal", () => {
 
   it("asks for the runs launched through MCP, which no tree holds, and for no tree", () => {
     const queryClient = memberSpaceClient(SPACES);
-    journal(queryClient, throughMcp, { sub_runs: null });
+    drawn(queryClient, throughMcp, { sub_runs: null });
     expect(reads(queryClient)).toEqual({ tree: false, mcp: true });
     queryClient.setQueryData(listOf(queryClient).queryKey, {
       object: "list",
@@ -203,14 +200,14 @@ describe("a child's line in the Journal", () => {
       total: 1,
       hasMore: false,
     });
-    const text = journal(queryClient, throughMcp, { sub_runs: null });
+    const text = drawn(queryClient, throughMcp, { sub_runs: null });
     expect(text).toContain("Relance");
     expect(text).toContain("terminé · 1 min 12 s");
   });
 
   it("asks for nothing when the run launched none", () => {
     const queryClient = memberSpaceClient(SPACES);
-    journal(queryClient, [], { sub_runs: null });
+    drawn(queryClient, [], { sub_runs: null });
     expect(reads(queryClient)).toEqual({ tree: false, mcp: false });
   });
 });

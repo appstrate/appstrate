@@ -216,7 +216,7 @@ test("a thread opens on its run alone, and each side comes without moving what i
   expect(await main.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 });
 
-test("a search draws the matching lines of the page's run alone, and gives the thread back where it was", async ({
+test("the Trace is the page's run alone, and its search draws the matching lines", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -224,20 +224,18 @@ test("a search draws the matching lines of the page's run alone, and gives the t
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(journal("variante")));
   await more(page, "Afficher le run précédent").click();
-  await expect(part(page, "premier").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
-  const { offset } = await standing(page, "variante");
-  const search = page.getByPlaceholder("Rechercher dans le journal…");
+  await expect(part(page, "premier")).toBeVisible();
+  await page.getByRole("tab", { name: "Trace" }).click();
+  await expect(thread(page)).toContainText("Plus formel");
+  await expect(thread(page)).not.toContainText("Résume la réunion");
+  const search = page.getByPlaceholder("Rechercher dans la Trace…");
   await search.fill("Paragraphe 24");
-  const lines = page.getByTestId("matching-lines");
-  await expect(lines).toContainText("Version formelle.");
-  await expect(lines).not.toContainText("Voici le résumé.");
-  await expect(part(page, "premier")).toBeHidden();
+  await expect(thread(page)).toContainText("Version formelle.");
+  await expect(thread(page)).not.toContainText("Plus formel");
   await search.fill("Voici le résumé");
-  await expect(lines).toContainText("Aucun log correspondant");
-  await search.fill("");
-  await expect(lines).toHaveCount(0);
-  await expect(part(page, "variante")).toBeVisible();
-  expect(Math.abs((await standing(page, "variante")).offset - offset)).toBeLessThan(2);
+  await expect(thread(page)).toContainText("Aucune entrée correspondante");
+  await more(page, "Tout effacer").click();
+  await expect(thread(page)).toContainText("Plus formel");
 });
 
 test.describe("on a phone", () => {

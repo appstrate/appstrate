@@ -288,7 +288,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "integration.connect.handoff.", // components/integration-connect/handoff-steps.tsx — stepLabel()/stepNote()
   "integration.structure.type.", // components/package-detail/integration-structure.tsx
   "integrations.source.", // components/integration-source-label.tsx — one per source_kind
-  "log.kind.", // components/run-detail/run-execution-view.tsx — t(`log.kind.${value}`), one per TRANSCRIPT_FILTERS
+  "log.kind.", // components/run-detail/run-trace.tsx — t(`log.kind.${value}`), one per TRANSCRIPT_FILTERS
   "models.generation.levels.", // packages/ui — model-generation-labels.ts buildGenerationLabels()
   "notifications.credentialCause.", // lib/notification-row.ts — one per credential_needs_reconnection cause
   "oauthClients.scopeLabels.", // modules/oidc/components/oauth-client-form-modal.tsx

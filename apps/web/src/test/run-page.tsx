@@ -351,10 +351,10 @@ export function runPage(container: () => HTMLElement) {
       area: () => areas()[0],
       /** What is written in each field. */
       written: () => areas().map((area) => (propsOf(area) as unknown as { value: string }).value),
-      /** Sends the form, `clicks` times at once. */
-      submit: (clicks = 1) =>
+      /** Sends the first form, or the one `at`, `clicks` times at once. */
+      submit: (clicks = 1, at = 0) =>
         act(async () => {
-          const form = elements().find(({ tagName }) => tagName === "FORM")!;
+          const form = elements().filter(({ tagName }) => tagName === "FORM")[at]!;
           const { onSubmit } = propsOf(form) as unknown as { onSubmit: (event: object) => void };
           for (let click = 0; click < clicks; click += 1) onSubmit({ preventDefault() {} });
         }),

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
@@ -18,34 +17,23 @@ import {
 } from "lucide-react";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
-import { extractFileIds } from "@appstrate/core/file-uri";
 import { RunTurnsDetail } from "./run-turns-detail";
 import type { RunTurnRow } from "../../lib/run-transcript-facts";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
 import type { RunsBelow } from "../../hooks/use-run-tree";
-import { useFiles, type FileDto } from "../../hooks/use-files";
+import { useFiles } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
-import { DocumentListPanel } from "../document-list-panel";
-import { JsonView } from "../json-view";
-import { humanizeInputKey } from "../../lib/agent-input";
-import { runFileDirection } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
-import { launchedOnResultsAlone, runInputWithheld } from "../../lib/run-external-tools";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
 import { OverviewCardAction } from "../overview-card-action";
-import {
-  externalToolResult,
-  type ClientResultItem,
-  type TranscriptFilter,
-} from "@appstrate/ui/transcript/rows";
+import type { ClientResultItem, TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
+import { RunInputFacts, SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
@@ -61,28 +49,28 @@ import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
 import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
-import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useStudioPath } from "../../hooks/use-scope";
 
 export function RunSnapshotInspector({
   run,
   turns,
-  journalCounts,
+  counts,
   below,
   mcpLaunches,
   externalResults,
   structuredOutput,
-  journalLoading,
+  transcriptLoading,
   memoryChangeCount,
   memoryLoading,
   modelFallback,
   errorReason,
-  onOpenJournal,
+  onOpenTrace,
   onOpenResults,
 }: {
   run: EnrichedRun;
   turns: RunTurnRow[];
-  /** The Journal's lines, counted by kind (`transcriptCounts`). */
-  journalCounts: Record<TranscriptFilter, number>;
+  /** The Trace's lines, counted by kind (`transcriptCounts`). */
+  counts: Record<TranscriptFilter, number>;
   /** The runs below it (`useRunInTree`). */
   below: RunsBelow | null;
   /** The runs its transcript says it launched through MCP; `null` when it could not be read. */
@@ -91,7 +79,7 @@ export function RunSnapshotInspector({
   externalResults: readonly ClientResultItem[];
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
-  journalLoading: boolean;
+  transcriptLoading: boolean;
   memoryChangeCount: number;
   /** The run's memory rows are still being read. */
   memoryLoading: boolean;
@@ -99,7 +87,7 @@ export function RunSnapshotInspector({
   modelFallback: RunModelFallback | null;
   /** The structured reason of the run's model refusal, read off its error step, when it names one. */
   errorReason: ModelErrorReason | null;
-  onOpenJournal: (filter?: TranscriptFilter) => void;
+  onOpenTrace: (filter?: TranscriptFilter) => void;
   onOpenResults: () => void;
 }) {
   const { t } = useTranslation("agents");
@@ -126,8 +114,8 @@ export function RunSnapshotInspector({
   const runnerLabel =
     run.runner_name ??
     (run.runOrigin === "remote" ? t("run.infoRunnerRemote") : t("run.infoRunnerPlatform"));
-  // Counted by the Journal's own filters: each count opens its filter there.
-  const journalTotal = journalCounts.messages + journalCounts.tools + journalCounts.steps;
+  // Counted by the Trace's own filters: each count opens its filter there.
+  const entryCount = counts.messages + counts.tools + counts.steps;
   const structuredFieldCount = Object.keys(structuredOutput ?? {}).length;
   // What ended the run, and what it lost on the way (`RunWarnings`), is part of
   // its story, so it is told here, not in a banner over every tab: a failure or a timeout opens the overview as its
@@ -148,9 +136,7 @@ export function RunSnapshotInspector({
         tone: "blocking",
         itemTitle: runErrorText(run, t, errorReason),
         actions: (
-          <HealthAction onClick={() => onOpenJournal("errors")}>
-            {t("run.overview.problemJournal")}
-          </HealthAction>
+          <HealthAction onClick={() => onOpenTrace("errors")}>{t("run.viewInTrace")}</HealthAction>
         ),
       }
     : cancelled
@@ -254,25 +240,21 @@ export function RunSnapshotInspector({
               icon={Activity}
               bodyClassName="p-0"
               headerAction={
-                journalTotal > 0
+                entryCount > 0
                   ? {
-                      label: t("run.overview.openJournal"),
-                      onClick: () => onOpenJournal(),
+                      label: t("run.overview.openTrace"),
+                      onClick: () => onOpenTrace(),
                     }
                   : undefined
               }
             >
               <StatGrid
-                loading={journalLoading}
+                loading={transcriptLoading}
                 stats={[
-                  [t("run.overview.logEvents"), journalTotal, () => onOpenJournal()],
-                  [t("run.overview.toolCalls"), journalCounts.tools, () => onOpenJournal("tools")],
-                  [
-                    t("run.overview.warnings"),
-                    journalCounts.warnings,
-                    () => onOpenJournal("warnings"),
-                  ],
-                  [t("run.overview.errors"), journalCounts.errors, () => onOpenJournal("errors")],
+                  [t("run.overview.events"), entryCount, () => onOpenTrace()],
+                  [t("run.overview.toolCalls"), counts.tools, () => onOpenTrace("tools")],
+                  [t("run.overview.warnings"), counts.warnings, () => onOpenTrace("warnings")],
+                  [t("run.overview.errors"), counts.errors, () => onOpenTrace("errors")],
                 ]}
               />
             </DetailSectionCard>
@@ -298,7 +280,7 @@ export function RunSnapshotInspector({
                     t("run.overview.structuredFields"),
                     structuredFieldCount,
                     onOpenResults,
-                    journalLoading,
+                    transcriptLoading,
                   ],
                   [
                     t("run.overview.memoryChanges"),
@@ -348,7 +330,7 @@ export function RunSnapshotInspector({
                         </Fact>
                       ),
                   )}
-                  {journalLoading ? (
+                  {transcriptLoading ? (
                     <Fact label={t("run.usageContext")}>
                       <SkeletonLine className="w-24" />
                     </Fact>
@@ -361,7 +343,7 @@ export function RunSnapshotInspector({
                   )}
                 </FactGrid>
               </div>
-              {journalLoading ? (
+              {transcriptLoading ? (
                 <div className="flex min-h-9 w-full items-center border-t px-4 py-2">
                   <Skeleton className="h-4 w-32" />
                 </div>
@@ -384,7 +366,7 @@ export function RunSnapshotInspector({
                 filesDenied={filesDenied}
                 canReadAgent={can("agents:read")}
                 results={externalResults}
-                resultsLoading={journalLoading}
+                resultsLoading={transcriptLoading}
               />
             </DetailSectionCard>
 
@@ -437,7 +419,7 @@ export function RunSnapshotInspector({
                 <FactGrid columns={3}>
                   {Object.entries(metadata).map(([key, value]) => (
                     <Fact key={key} label={key}>
-                      {snapshotValue(value)}
+                      <SnapshotValue value={value} />
                     </Fact>
                   ))}
                 </FactGrid>
@@ -505,128 +487,6 @@ function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean
   );
 }
 
-/**
- * The input the run was given: the results of external tools that opened it, its values, then the
- * files it consumed. Fed an already-resolved file list, so what it says without `files:read`,
- * without `agents:read` or under a capped page is testable without a query harness.
- */
-export function RunInputFacts({
-  run,
-  files,
-  hasMore,
-  isLoading,
-  error,
-  filesDenied,
-  canReadAgent,
-  results,
-  resultsLoading,
-}: {
-  run: EnrichedRun;
-  /** The run's whole file container; its inputs are read off it here. */
-  files: FileDto[];
-  /** The 100-row page was capped: the container holds more rows. */
-  hasMore: boolean;
-  isLoading: boolean;
-  error: unknown;
-  /** The caller may not list files, so none were fetched. */
-  filesDenied: boolean;
-  /** Without it, the run carries no input value ({@link runInputWithheld}). */
-  canReadAgent: boolean;
-  results: readonly ClientResultItem[];
-  /** The transcript holding the results is still being read. */
-  resultsLoading: boolean;
-}) {
-  const { t } = useTranslation("agents");
-  const spaceId = useCurrentSpaceId();
-  const filesRefusal = useRoleRefusal(spaceId, FILES_READ, filesDenied);
-  const inputDenied = runInputWithheld(run, canReadAgent);
-  const inputRefusal = useRoleRefusal(spaceId, RUN_INPUT_READ, inputDenied);
-  const inputDocuments = files.filter((file) => runFileDirection(file, run.id) === "input");
-  const input = (run.input as Record<string, unknown> | null) ?? null;
-  const inputEntries = input ? Object.entries(input) : [];
-  const isDocumentEntry = ([, value]: [string, unknown]) => extractFileIds(value).length > 0;
-  const inputValueEntries = inputEntries.filter((entry) => !isDocumentEntry(entry));
-  const inputDocumentEntries = inputEntries.filter(isDocumentEntry);
-  const inputFileCount = run.file_counts.input;
-  const inputDocumentLabel =
-    inputDocumentEntries.length === 1
-      ? humanizeInputKey(inputDocumentEntries[0]![0])
-      : t("run.snapshotInputFiles");
-  // `hasMore` describes the whole container: the inputs are cut only when
-  // fewer of them arrived than the run says it consumed.
-  const inputsCut = hasMore && inputDocuments.length < inputFileCount;
-  // The run already says how many input files it consumed: a run with none has no files row to wait for.
-  const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
-
-  const awaitsResults = launchedOnResultsAlone(run, canReadAgent) && resultsLoading;
-  const showFacts =
-    results.length > 0 || awaitsResults || inputValueEntries.length > 0 || showFiles;
-  const notice = inputDenied
-    ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
-    : !showFacts &&
-      // An answer, or results that could not be read: the Journal shows either.
-      t(run.previous_response_id !== null ? "run.snapshotContinues" : "run.snapshotNoInput");
-
-  return (
-    <div className="flex flex-col gap-4">
-      {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
-      {showFacts && (
-        <FactGrid columns={1}>
-          {results.map((result) => (
-            <Fact
-              key={result.id}
-              label={
-                <>
-                  {t("common:externalTool")} · <code>{result.name}</code>
-                </>
-              }
-            >
-              <div className="max-h-80 overflow-y-auto">
-                {snapshotValue(externalToolResult(result))}
-              </div>
-            </Fact>
-          ))}
-          {results.length === 0 && awaitsResults && (
-            <Fact label={t("common:externalTool")}>
-              <SkeletonLine className="w-48" />
-            </Fact>
-          )}
-          {inputValueEntries.map(([key, value]) => (
-            <Fact key={key} label={humanizeInputKey(key)}>
-              {snapshotValue(value)}
-            </Fact>
-          ))}
-          {showFiles && (
-            <Fact label={inputDocumentLabel}>
-              <div className="min-w-0">
-                <DocumentListPanel
-                  documents={inputDocuments}
-                  isLoading={isLoading}
-                  error={error}
-                  empty={{
-                    message: filesDenied
-                      ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
-                      : t("run.snapshotInputFilesUnavailable"),
-                    compact: true,
-                  }}
-                  display="compact"
-                  footer={
-                    inputsCut && (
-                      <p className="text-muted-foreground text-xs">
-                        {t("run.truncated", { ns: "files" })}
-                      </p>
-                    )
-                  }
-                />
-              </div>
-            </Fact>
-          )}
-        </FactGrid>
-      )}
-    </div>
-  );
-}
-
 /** The network ceiling the run's sandbox started under; what `closed` withholds, on hover. */
 function SandboxEgressValue({ mode }: { mode: NonNullable<EnrichedRun["sandbox_egress"]> }) {
   const { t } = useTranslation("agents");
@@ -652,15 +512,6 @@ function versionText(run: EnrichedRun, t: TFunction<"agents">): string {
   return run.version_label && run.version_label !== "draft"
     ? `${t("run.draft")} (v${run.version_label} ${t("run.versionModified")})`
     : t("run.draft");
-}
-
-/** A scalar as text; an array or an object as the payload itself, never a summary of it. */
-function snapshotValue(value: unknown): ReactNode {
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  if (value == null) return "—";
-  return <JsonView data={value} />;
 }
 
 /**
@@ -705,7 +556,7 @@ export function RunOverviewSkeleton() {
           <StatGrid
             loading
             stats={[
-              [t("run.overview.logEvents"), 0, noop],
+              [t("run.overview.events"), 0, noop],
               [t("run.overview.toolCalls"), 0, noop],
               [t("run.overview.warnings"), 0, noop],
               [t("run.overview.errors"), 0, noop],

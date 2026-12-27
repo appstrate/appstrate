@@ -70,7 +70,7 @@ function detail(options: {
       spaceId: "spc_hidden",
       queryClient,
       rest: kind === "integration" ? INTEGRATION_REST : "agents/@acme/a/runs/run_1",
-      search: "?journalFilter=tools",
+      search: "?traceFilter=tools",
       readFallback: options.picked
         ? { pathname: INTEGRATION_ALL, spaceId: options.picked }
         : undefined,

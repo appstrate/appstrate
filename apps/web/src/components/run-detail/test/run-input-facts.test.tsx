@@ -19,7 +19,7 @@ import type { FileDto } from "../../../hooks/use-files.ts";
 import { fileFixture } from "../../../test/render.tsx";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { continuing, makeRun } from "../../../test/run-fixture.ts";
-import { RunInputFacts } from "../run-snapshot-inspector.tsx";
+import { RunInputFacts } from "../run-input-facts.tsx";
 
 // The working space, where the reader is a Lecteur: the refusal names that role.
 const ATELIER = { ...testSpace("spc_a", []), role: { preset_role: "viewer", name: "viewer" } };
@@ -57,6 +57,7 @@ function facts(
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
+    spaceId: "spc_a",
     input: extra.input ?? null,
     client_tools: extra.clientTools ?? null,
     ...(extra.continues && continuing()),

@@ -32,7 +32,7 @@ export type ThreadStart = "end" | "head" | "question" | "top";
 export function createThreadScroll() {
   let scroller: HTMLElement | null = null;
   let stand: Stand = "end";
-  let opened: { runId: string; entryId: string | null; start: ThreadStart } | null = null;
+  let opened: { runId: string; itemId: string | null; start: ThreadStart } | null = null;
   /** A version was asked for: the run it opens takes the place already held. */
   let asked: { step: VersionStep; in: () => Element | null } | null = null;
   /** The last scroll offset written or seen. */
@@ -134,7 +134,7 @@ export function createThreadScroll() {
   };
   /** What the reader unfolds stays under their pointer, and away from the end the line they press. */
   const onClick = (event: Event) => {
-    const el = (event.target as Element).closest("[aria-expanded], [data-entry-id]");
+    const el = (event.target as Element).closest("[aria-expanded], [data-item-id]");
     if (el && (stand !== "end" || el.getAttribute("aria-expanded") === "false")) holdElement(el);
   };
 
@@ -157,18 +157,18 @@ export function createThreadScroll() {
       };
     },
     /**
-     * Stands on the entry a link names (`entryId`), else at the `start` of the run opened, when it is
+     * Stands on the line a link names (`itemId`), else at the `start` of the run opened, when it is
      * another. A run followed to its end is followed to the question it stops on.
      */
-    open(runId: string, entryId: string | null, start: ThreadStart) {
+    open(runId: string, itemId: string | null, start: ThreadStart) {
       const before = opened;
-      opened = { runId, entryId, start };
+      opened = { runId, itemId, start };
       const another = before?.runId !== runId;
       const version = another && asked?.in() ? asked : null;
       const stops = start === "question" && before?.start !== "question" && stand === "end";
-      if (entryId !== null) {
-        if (another || before?.entryId !== entryId) {
-          const line = `[data-entry-id~="${CSS.escape(entryId)}"]`;
+      if (itemId !== null) {
+        if (another || before?.itemId !== itemId) {
+          const line = `[data-item-id="${CSS.escape(itemId)}"]`;
           place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
         }
       } else if (another ? !version : stops) place(standOf(start, runId));
