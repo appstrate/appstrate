@@ -168,9 +168,11 @@ describe("GET /api/realtime/transcript", () => {
       const host = await openTranscriptLive({ runId }, runId);
       host.delta({ type: "text", index: 0, delta: "Hel" });
       host.delta({ type: "text", index: 0, delta: "lo" });
-      const key = host.endMessage();
-      await append(say("Hello"));
-      host.settled(key);
+      let key: string | undefined;
+      await host.storeMessage({ kind: "message", role: "assistant", parts: [] }, (keyed) => {
+        key = keyed.message;
+        return append(say("Hello"));
+      });
       await host.close();
 
       const received = await frames;

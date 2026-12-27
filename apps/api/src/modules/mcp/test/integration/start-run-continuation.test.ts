@@ -5,7 +5,7 @@
  * instance token call it: the run the route would create, and the route's refusals.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
@@ -23,18 +23,15 @@ import {
   type JsonRpcEnvelope,
 } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import {
-  inlineAgentManifest,
-  waitForRunPipelineSettled,
-} from "../../../../../test/helpers/run-connection-fixtures.ts";
+import { inlineAgentManifest } from "../../../../../test/helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/runtime-bound-system-packages.ts";
-import { scriptModel, seedScriptedModel } from "../../../../../test/helpers/scripted-model.ts";
+import {
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../../../../test/helpers/scripted-model.ts";
 import { seedAgent, seedPublishedVersion } from "../../../../../test/helpers/seed.ts";
 import { setDefaultModel } from "../../../../services/org-models.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../../services/run-launcher/run-transport.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
 
 const app = getTestApp();
@@ -53,13 +50,13 @@ describe("MCP start_run with previous_response_id", () => {
   let operator: TestContext;
   let agentId: string;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
 
   beforeAll(async () => {
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
   });
   afterAll(() => restoreSystemPackages());
 
+  scriptedRuns();
   beforeEach(async () => {
     await truncateAll();
     owner = await createTestContext({ orgSlug: "mcpcontinue" });
@@ -69,12 +66,7 @@ describe("MCP start_run with previous_response_id", () => {
     await seedAgent({ id: agentId, orgId: owner.orgId, createdBy: owner.user.id });
     await seedPublishedVersion(agentId, "1.0.0");
     await activatePackage({ orgId: owner.orgId, spaceId: owner.defaultSpaceId }, agentId);
-    transport = inProcessRunTransport();
     scriptModel(async () => "Done.");
-  });
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
   });
 
   async function startRun(bearer: string, args: Record<string, unknown>) {

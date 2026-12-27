@@ -2,8 +2,8 @@
 
 /**
  * What a conversation adds to the shared projection of a transcript (`buildTranscriptHistory`):
- * how its user messages read (attachments, launches, directives), which preset wrote each message,
- * the notices of the runs it launched, and the connect offers a stored result must not repeat.
+ * how its user messages read (attachments, launches, directives), the notices of the runs it
+ * launched, and the connect offers a stored result must not repeat.
  * The transcript is the only durable history: every turn rebuilds its session from it, and no Pi
  * JSONL is written.
  */
@@ -107,49 +107,8 @@ export interface ConversationHostOptions {
   userText: Omit<UserTextContext, "pdfReceipts">;
   /** The summary the turn opens on: what it replaced takes none of the launches' budget. */
   checkpoint?: Pick<SummaryCheckpoint, "startIndex">;
-  /**
-   * The model now running, as earlier turns recorded it. A message is handed back as the
-   * session's own model (Pi then keeps its reasoning) only when both match: the preset alone
-   * cannot tell a model repointed under it, the model name alone two presets of one model behind
-   * different keys, whose encrypted reasoning neither can read. Absent for an alias, whose backing
-   * may have been repointed to another provider since.
-   */
-  running?: {
-    /** The preset id its turns' `turn_end` records (`model_id`). */
-    presetId: string;
-    /**
-     * The `model` its assistant entries record (`TranscriptDriverOptions.model`), which names the
-     * model apart from the id the session addresses it by (often the preset, when proxied).
-     */
-    model: string;
-  };
-}
-
-/**
- * The preset each assistant entry's turn ran on: the `model_id` of the `turn_end` closing it. A
- * turn closed by none (cut off) names no preset.
- */
-function turnPresets(entries: readonly TranscriptEntry[]): Map<string, string | undefined> {
-  const presets = new Map<string, string | undefined>();
-  let open: string[] = [];
-  const close = (preset: string | undefined) => {
-    for (const id of open) presets.set(id, preset);
-    open = [];
-  };
-  for (const entry of entries) {
-    if (entry.kind === "step") {
-      if (entry.type !== "turn_end") continue;
-      const preset = entry.data.model_id;
-      close(typeof preset === "string" ? preset : undefined);
-    } else if (entry.role === "user") {
-      // A turn's user entry opens it: whatever the previous one left open was never closed.
-      close(undefined);
-    } else if (entry.role === "assistant") {
-      open.push(entry.id);
-    }
-  }
-  close(undefined);
-  return presets;
+  /** Whose reasoning the model is handed back: its own (`writtenBy`). */
+  byRunningModel: TranscriptHost["byRunningModel"];
 }
 
 /**
@@ -190,15 +149,11 @@ const withoutOffers: NonNullable<TranscriptHost["toolResponse"]> = (call, respon
 /** How the loop reads the stored `entries` (the turn's own user entry excluded: it is the prompt). */
 export function conversationHost(
   entries: readonly TranscriptEntry[],
-  { userText, running, checkpoint }: ConversationHostOptions,
+  { userText, checkpoint, byRunningModel }: ConversationHostOptions,
 ): TranscriptHost {
   const launchTexts = droppedLaunches(entries.slice(checkpoint?.startIndex ?? 0));
-  const presets = running ? turnPresets(entries) : undefined;
   return {
-    byRunningModel: (entry) =>
-      running !== undefined &&
-      entry.model === running.model &&
-      presets?.get(entry.id) === running.presetId,
+    byRunningModel,
     userContent: (entry) => ({
       texts: userModelText(entry, userText, launchTexts.get(entry.id)),
       images: [...(userText.sent.get(entry.id)?.values() ?? [])],

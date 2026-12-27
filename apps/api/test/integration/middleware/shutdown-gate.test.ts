@@ -4,11 +4,10 @@
  * Shutdown gate — what the API still answers between SIGTERM and exit.
  *
  * `lib/shutdown.ts` waits for the in-flight runs before it tears the process
- * down. A run can only finish through the API it is being drained from: its
- * inference goes through the metered llm-proxy, its events and its terminal
- * result are POSTed to the run sink. A gate that refuses every mutating
- * request therefore starves exactly the runs the drain is waiting for — the
- * wait can only time out, and the run fails on its next LLM call.
+ * down. A remote run can only finish through the API it is being drained from:
+ * its events and its terminal result are POSTed to the run sink. A gate that
+ * refuses every mutating request therefore starves exactly the runs the drain
+ * is waiting for.
  *
  * The rule under test: while the runs drain, requests on the run-scoped
  * surfaces keep reaching their handler (whose own run token / sink signature
@@ -29,11 +28,6 @@ import { truncateAll } from "../../helpers/db.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
-import { signRunToken } from "../../../src/lib/run-token.ts";
-import {
-  IN_PROCESS_PLATFORM_ORIGIN,
-  inProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import {
   beginShutdownDrain,
   endShutdownDrain,
@@ -44,15 +38,6 @@ const app = getTestApp();
 
 const AGENT = "@test/drain-agent";
 const RUN_SECRET = "a".repeat(43);
-const LLM_PROXY_PATH = "/internal/llm-proxy/openai-completions/v1/chat/completions";
-
-/** A hosted loop's model call: the app re-entered in process, the only way into that mount. */
-function postLlmProxy(init: RequestInit): Promise<Response> {
-  return inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}${LLM_PROXY_PATH}`, {
-    method: "POST",
-    ...init,
-  });
-}
 
 /** The type `HttpSink` sends a body in: an event is a CloudEvent, the end of the run plain JSON. */
 const sentAs = (body: string) =>
@@ -136,21 +121,6 @@ describe("shutdown gate", () => {
       expect(row?.lastEventSequence).toBe(1);
     });
 
-    it("lets a running run's LLM call through to the proxy", async () => {
-      const res = await postLlmProxy({
-        headers: {
-          authorization: `Bearer ${signRunToken(runId)}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ model: "any", messages: [{ role: "user", content: "hi" }] }),
-      });
-
-      // The seeded run pins no model, so the proxy itself refuses the call —
-      // which is the point: the answer comes from the route, not the gate.
-      expect(await errorCode(res)).not.toBe("shutting_down");
-      expect(res.status).not.toBe(503);
-    });
-
     it("leaves authentication of the run-scoped surfaces to their routes", async () => {
       const body = JSON.stringify(progressEvent(runId, 1));
       const unsigned = await app.request(`/api/runs/${runId}/events`, {
@@ -160,8 +130,9 @@ describe("shutdown gate", () => {
       });
       expect(unsigned.status).toBe(401);
 
-      const noToken = await postLlmProxy({
-        headers: { "content-type": "application/json" },
+      const noToken = await app.request("/internal/integration-calls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: "{}",
       });
       expect(noToken.status).toBe(401);

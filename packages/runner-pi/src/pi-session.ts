@@ -7,7 +7,7 @@
  */
 
 import { createIsolatedResourceLoader } from "./isolated-resource-loader.ts";
-import { piChatModelRuntimeOptions } from "./model-binding.ts";
+import { piModelRuntimeOptions } from "./model-binding.ts";
 import type {
   Api,
   ExtensionFactory,
@@ -108,7 +108,7 @@ interface PiSessionOptions<S> {
   systemPrompt: string;
   /**
    * Where Pi keeps credentials: `memory` is a fresh store per session that no host login can
-   * outrank (`piChatModelRuntimeOptions`); `authPath` is a file.
+   * outrank (`piModelRuntimeOptions`); `authPath` is a file.
    */
   credentials: "memory" | { authPath: string };
   /** Registered under `model.provider`. Absent: none is registered. */
@@ -159,7 +159,7 @@ export async function createPiSession<S = PiAgentSession>(
     "modelRuntime",
     sdk.ModelRuntime.create(
       options.credentials === "memory"
-        ? piChatModelRuntimeOptions()
+        ? piModelRuntimeOptions()
         : { authPath: options.credentials.authPath, modelsPath: null, allowModelNetwork: false },
     ),
   );

@@ -125,7 +125,7 @@ Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency inject
 | `chat.ts`             | `seedChat()`, `useChatScript()` (`script(answer)`, `script.held()` until `open()`), `chatOf(ctx)` — a conversation sent and read over the API     |
 | `message-fixtures.ts` | `seedConversation()`, `seedMessage()`, `seedLaunchedRun()`, `messageClaim()`, `said()` — a conversation's rows, without a model                   |
 | `assistant.ts`        | `assistantOf()`, `writeSkill()`, `storedAgent()`, `chatHeaders()` / `runHeaders()` — a person's assistant and the credentials acting for them     |
-| `scripted-model.ts`   | `scriptModel()` / `scriptProvider()`, `seedScriptedModel()`, `runEnded()` — in-process runs whose model answers from the test                     |
+| `scripted-model.ts`   | `scriptModel()`, `seedScriptedModel()`, `runEnded()` — in-process runs whose model answers from the test                                          |
 | `pg-locks.ts`         | `heldTransactions()`, `waitsOn()`, `quiet()` — two writers at once on a real PostgreSQL                                                           |
 | `test-modules.ts`     | `withModules(modules, test)` — other modules for the time of one test                                                                             |
 

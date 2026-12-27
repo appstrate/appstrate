@@ -41,11 +41,8 @@
  *   - Body size capped via `LLM_PROXY_LIMITS.max_request_bytes`
  *     (default 10 MiB).
  *
- * A platform run on an API-key model — platform-provided or the org's own —
- * reaches the same pipeline at `/internal/llm-proxy/<api>/*` with its run token,
- * dispatched in process by the loop this platform hosts and answered 404 to any
- * request over a socket — see {@link createRunLlmProxyRouter}. A conversation's message needs no
- * credential: `inProcessLlmProxy` (`services/llm-proxy/call.ts`).
+ * A loop this platform hosts, a run's or a chat message's, reaches the same pipeline with no route
+ * and no credential: `inProcessLlmProxy` (`services/llm-proxy/call.ts`).
  *
  * Observability:
  *   - `X-Run-Id` request header (optional) pins
@@ -61,10 +58,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { rateLimit } from "../middleware/rate-limit.ts";
-import { bodyLimit } from "../middleware/body-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { invalidRequest, forbidden, notFound } from "../lib/errors.ts";
-import { isInProcessDispatch } from "../services/run-launcher/run-transport.ts";
+import { invalidRequest } from "../lib/errors.ts";
 import { assertBearerOnly, bearerCaller } from "../lib/bearer-only.ts";
 import { proxyStatusMarker } from "../lib/proxy-status.ts";
 import {
@@ -72,14 +67,13 @@ import {
   llmProxyRoutePattern,
   type ProxiedApiShape,
 } from "@appstrate/runner-pi/llm-proxy-routes";
-import { isServedByLlmProxy, requireAttributableRun } from "../services/state/runs.ts";
+import { requireAttributableRun } from "../services/state/runs.ts";
 import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
 import { enforceSystemProxyAdmission } from "../services/system-proxy-admission.ts";
 import { PROXIED_API_SHAPES, serveLlmProxyCall } from "../services/llm-proxy/call.ts";
 import { buildLlmProxyPrincipal } from "../services/llm-proxy/types.ts";
 import { getLlmProxyLimits, type LlmProxyLimits } from "../services/proxy-limits.ts";
 import type { AppEnv } from "../types/index.ts";
-import { verifyRunToken } from "../lib/verify-run-token.ts";
 
 export function createLlmProxyRouter() {
   const router = new Hono<AppEnv>();
@@ -98,51 +92,6 @@ export function createLlmProxyRouter() {
     );
   }
 
-  return router;
-}
-
-/**
- * A platform run's own inference, at `RUN_LLM_PROXY_MOUNT`, called with the run
- * token by the loop this process hosts, through its in-process transport
- * (`services/run-launcher/run-transport.ts`). Serves the run's pinned model whatever the body
- * or the URL names. Rate-limited by the `/internal/*` limiter; the body cap below is the
- * only one (`index.ts` exempts the mount from the global cap).
- */
-export function createRunLlmProxyRouter() {
-  const router = new Hono<AppEnv>();
-  const limits = getLlmProxyLimits();
-  // Served only to this process's own loops: the same path over a socket, run token or not,
-  // is a route that does not exist.
-  router.use("/*", async (c, next) => {
-    if (!isInProcessDispatch(c.req.raw)) throw notFound("Not found");
-    return next();
-  });
-  router.use("/*", proxyStatusMarker());
-  router.use("/*", bodyLimit(limits.max_request_bytes));
-
-  for (const apiShape of PROXIED_API_SHAPES) {
-    router.post(llmProxyRoutePattern(apiShape), async (c) => {
-      const { runId, run } = await verifyRunToken(c);
-      if (!isServedByLlmProxy(run) || run.modelId === null) {
-        throw forbidden("This run's inference is not served by the platform LLM proxy");
-      }
-      const orgId = run.orgId;
-      return serveLlmProxyCall(c, apiShape, limits, {
-        principal: { kind: "run", orgId },
-        payerUserId: run.payerUserId,
-        runCredentialId: run.modelCredentialId,
-        runId,
-        chatSessionId: null,
-        presetId: run.modelId,
-        beforeUpstream: (resolved) =>
-          enforceSystemProxyAdmission({
-            orgId,
-            resolved,
-            usageContext: { context: "run_inference" },
-          }),
-      });
-    });
-  }
   return router;
 }
 

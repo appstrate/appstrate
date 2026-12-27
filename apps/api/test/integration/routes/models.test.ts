@@ -307,8 +307,7 @@ describe("Models API", () => {
       expect(withoutCacheRead.cost.output).toBeCloseTo(2);
       expect("cacheRead" in withoutCacheRead.cost).toBe(false);
 
-      // `cacheWrite` is never reported by this endpoint — it is never invented
-      // for either entry.
+      // `cacheWrite` by the same rule: neither entry publishes one.
       expect("cacheWrite" in withCacheRead.cost).toBe(false);
       expect("cacheWrite" in withoutCacheRead.cost).toBe(false);
     });

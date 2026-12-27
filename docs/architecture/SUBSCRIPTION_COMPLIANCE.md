@@ -73,7 +73,9 @@ run's loop runs in the platform process and calls the provider directly
 token of the subscription pinned to the run through the run's own door
 (`resolveRunOAuthToken`, `services/model-providers/token-resolver.ts`, which
 checks the run's pin, organization and payer), holds it in memory, and Pi
-sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`).
+sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`). A chat
+message is a run: its loop, and the title of its conversation, read the token
+through that run's door.
 
 After a provider `401` the token is refreshed once and the request replayed. The
 token is never handed to a tool or given to a run's sandbox (whose launch spec
@@ -83,8 +85,8 @@ serves Claude and Codex; Pi's fingerprint (user-agent, `anthropic-beta`,
 
 Nothing rewrites the body. The platform's model-alias feature is **rejected for
 oauth-subscription providers** at alias creation and update
-(`POST /api/models`, `PATCH /api/models/{id}` → 400), again fail-closed at run launch
-(`assertOauthRunNotAliased`), and refused by the subscription chat resolver —
+(`POST /api/models`, `PATCH /api/models/{id}` → 400), again fail-closed when an
+agent run or a chat message is bound to its model (`assertOauthRunNotAliased`) —
 so no alias ever reaches this path. Aliases remain available on API-key
 providers, whose runs are served by the platform LLM proxy, which does the
 alias↔real body swap.

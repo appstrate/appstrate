@@ -33,6 +33,7 @@ import {
   type MessageEnding,
   type MessageLoopInput,
 } from "../../../../src/services/chat-messages/loop.ts";
+import { writtenBy } from "../../../../src/services/run-launcher/run-history.ts";
 import { buildPlatformMcpTools } from "../../../../src/services/chat-messages/platform-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import type { AgentRun } from "../../../../src/services/chat-messages/owed-runs.ts";
@@ -45,8 +46,9 @@ import { createLargeResultStore, largeResults } from "@appstrate/runner-pi/large
 import { logger } from "../../../../src/lib/logger.ts";
 import { loadPiCodingAgentSdk, tokenRequestAuth, type ExtensionAPI } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
+import { withEnv } from "../../../helpers/env.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { orgModel, type OrgModel } from "./pi-turn.ts";
+import { NOT_STREAMED, orgModel, type OrgModel } from "./pi-turn.ts";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import {
   parseMcpPost,
@@ -579,6 +581,13 @@ async function runTurn(
       dispatch: fetch,
     })!;
 
+  const served = {
+    aliased: turn.aliased ?? false,
+    aliasId: "preset_live",
+    modelId: turn.modelName ?? "live-model",
+    cost: (turn.model ?? orgModel()).cost ?? null,
+  };
+
   /** What the message used, once it ended: one ending at most. */
   const endings: MessageEnding[] = [];
   const history = turn.history ?? [];
@@ -599,7 +608,7 @@ async function runTurn(
   const store = (entry: TranscriptEntryBody): number => {
     entries.push(entry);
     const id = Number(prompt.id) + entries.length;
-    stored.push({ ...entry, id: String(id) } as TranscriptEntry);
+    stored.push({ ...entry, id: String(id), turn_id: "trn_1" } as TranscriptEntry);
     return id;
   };
   const outcome = await runMessageLoop({
@@ -610,8 +619,10 @@ async function runTurn(
     userId: "user_live",
     chatSessionId: "chs_live",
     runId: "run_live",
-    modelName: turn.modelName ?? "live-model",
-    ...(turn.aliased ? { aliased: true } : {}),
+    model: served,
+    byRunningModel: writtenBy(served, [
+      { runId: "trn_1", modelId: "preset_live", modelCredentialId: null },
+    ]),
     ...(turn.requestId ? { requestId: turn.requestId } : {}),
     history,
     prompt,
@@ -621,6 +632,7 @@ async function runTurn(
         store(ending.step);
         endings.push(ending);
       },
+      live: NOT_STREAMED,
     }),
     readAttachment: turn.readAttachment ?? (async () => null),
     createSession: turn.createSession,
@@ -794,6 +806,7 @@ function runPlatform({
       }
       return [...last.values()];
     },
+    requireInFlight: async () => {},
   };
   return { fetch: platformFetch, organization, launches, details, touched };
 }
@@ -875,7 +888,7 @@ describe("runMessageLoop against a stub provider", () => {
       capture.bodies.length = 0;
       const readAttachment = mock(async () => ({ mime: "application/pdf", bytes: pdfBytes }));
       const { entries } = await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
+        model: { ...orgModel(), apiShape, piProvider, input: ["text", "image"] },
         text: "Read this document",
         files: [fileOf("pdf")],
         readAttachment,
@@ -921,12 +934,11 @@ describe("runMessageLoop against a stub provider", () => {
 
   describe("inline subscription usage", () => {
     function binding(window = 200_000, requests = subscriptionRequests("test-inline")) {
-      const oauth = createPiOAuthModelBinding(
+      return createPiOAuthModelBinding(
         {
           modelId: "claude-sonnet-4-5",
           apiShape: "anthropic-messages",
           baseUrl: ORIGIN,
-          accessToken: "test-inline",
           input: ["text"],
           contextWindow: window,
           maxTokens: 8_192,
@@ -940,10 +952,11 @@ describe("runMessageLoop against a stub provider", () => {
               { inputTokensAbove: 100_000, input: 5, output: 5, cacheRead: 5, cacheWrite: 5 },
             ],
           },
+          piProvider: "anthropic",
+          dialect: null,
         },
-        { pi_provider: "anthropic", pi_dialect: null },
+        requests,
       );
-      return { ...oauth, requests };
     }
 
     it.each([{ truncated: false }, { truncated: true }])(
@@ -994,6 +1007,14 @@ describe("runMessageLoop against a stub provider", () => {
       });
       // 21,000 tokens at $1 a million, then 112,000 at $5: the second call is past the tier.
       expect(endings[0]!.cost).toBeCloseTo(0.021 + 0.56, 6);
+    }, 30_000);
+
+    it("records what a model without a price used, and no cost: 0 would read as a free answer", async () => {
+      anthropicCompletion = () => ({ input: 12, output: 4 });
+      const model = { ...orgModel(), apiShape: "anthropic-messages", cost: null };
+      const { endings } = await runTurn({ model });
+      expect(endings[0]!.usage).toMatchObject({ input_tokens: 12, output_tokens: 4 });
+      expect(endings[0]!.cost).toBeUndefined();
     }, 30_000);
 
     it("records a settled provider call when the session then throws", async () => {
@@ -1219,7 +1240,7 @@ describe("runMessageLoop against a stub provider", () => {
       capture.bodies.length = 0;
       mcpSurface = connectorSurface([pdfResource]);
       const { entries } = await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
+        model: { ...orgModel(), apiShape, piProvider, input: ["text", "image"] },
       });
       expect(capture.bodies).toHaveLength(2);
       expect(capture.bodies[0]).not.toContain(toolPdfData);
@@ -1436,7 +1457,7 @@ describe("runMessageLoop against a stub provider", () => {
     const vision = (apiShape: OrgModel["apiShape"] = "openai-completions"): OrgModel => ({
       ...orgModel(),
       apiShape,
-      pi_provider: apiShape === "anthropic-messages" ? "anthropic" : "openai",
+      piProvider: apiShape === "anthropic-messages" ? "anthropic" : "openai",
       input: ["text", "image"],
     });
 
@@ -1740,17 +1761,18 @@ describe("runMessageLoop against a stub provider", () => {
             modelId: "codex-test",
             apiShape: "openai-codex-responses",
             baseUrl: codex.url.origin,
-            accessToken: `test.${claims}.test`,
             cost: null,
             contextWindow: 128000,
             maxTokens: 4096,
             reasoning: false,
             input: ["text", "image"],
+            piProvider: "openai-codex",
+            dialect: null,
           },
-          { pi_provider: "openai-codex", pi_dialect: null },
+          subscriptionRequests(`test.${claims}.test`),
         );
         const { entries } = await runTurn({
-          binding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
+          binding,
           ...attaching("pdf"),
           readAttachment: readFiles,
         });
@@ -1808,9 +1830,9 @@ describe("runMessageLoop against a stub provider", () => {
     const alias: OrgModel = {
       ...orgModel(),
       modelId: "deepseek-flash",
-      pi_provider: "deepseek",
+      piProvider: "deepseek",
       // As the listing resolves them off the record: its dialect and its reasoning.
-      pi_dialect: piModelDialect(getPiModel("deepseek", "deepseek-flash", "openai-completions")!),
+      dialect: piModelDialect(getPiModel("deepseek", "deepseek-flash", "openai-completions")!),
       reasoning: true,
     };
     await runTurn({
@@ -1849,8 +1871,8 @@ describe("runMessageLoop against a stub provider", () => {
       model: {
         ...orgModel(),
         apiShape: "anthropic-messages",
-        pi_provider: "anthropic",
-        pi_dialect: piModelDialect(record!),
+        piProvider: "anthropic",
+        dialect: piModelDialect(record!),
       },
       origin: ORIGIN,
       dispatch: fetch,
@@ -1868,7 +1890,7 @@ describe("runMessageLoop against a stub provider", () => {
 
   it("sends inference through the binding's dispatch, never over a socket to its origin", async () => {
     // The origin never resolves: a request sent over the global fetch would fail the turn, so
-    // only the in-process seam (the platform app re-entered) can answer.
+    // only the in-process seam (the llm-proxy itself) can answer.
     capture.bodies.length = 0;
     const dispatched: string[] = [];
     const dispatch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -1990,7 +2012,7 @@ describe("runMessageLoop against a stub provider", () => {
       const liveModel = (over: Partial<OrgModel> = {}): OrgModel => ({
         ...orgModel(),
         apiShape,
-        pi_provider: piProvider,
+        piProvider,
         ...over,
       });
 
@@ -2173,7 +2195,7 @@ describe("runMessageLoop against a stub provider", () => {
         const { last, next } = await acrossTurns({
           model: liveModel({
             modelId: reasoning,
-            pi_dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
+            dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
             reasoning: true,
           }),
           generation: { reasoning_level: "medium" },
@@ -2313,7 +2335,7 @@ describe("runMessageLoop against a stub provider", () => {
         },
       ];
       await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider },
+        model: { ...orgModel(), apiShape, piProvider },
         history,
         text: "et alors ?",
       });
@@ -2447,7 +2469,7 @@ describe("runMessageLoop against a stub provider", () => {
         },
       ];
       await runTurn({
-        model: { ...orgModel(), apiShape, pi_provider: piProvider },
+        model: { ...orgModel(), apiShape, piProvider },
         history,
         modelName: "preset_live",
         aliased,
@@ -2466,7 +2488,7 @@ describe("runMessageLoop against a stub provider", () => {
       calls: step === 1 ? [{ id: "call_1", name: "echo", arguments: "{}" }] : [],
     });
     const { outcome, stored } = await runTurn({
-      model: { ...orgModel(), apiShape: GEMINI_API, pi_provider: "google" },
+      model: { ...orgModel(), apiShape: GEMINI_API, piProvider: "google" },
     });
     expect(stored.findLast((entry) => entry.kind === "message")).toMatchObject({
       role: "assistant",
@@ -2475,50 +2497,32 @@ describe("runMessageLoop against a stub provider", () => {
     expect(outcome.answerText).toBe("Je regarde.");
   }, 30_000);
 
-  it("settles the live message and closes the live channel when the store fails", async () => {
+  it("stores its answer through the live channel, whatever the store answers", async () => {
     const calls: string[] = [];
+    const refused: TranscriptEntryBody[] = [];
     const { outcome } = await runTurn({
       sink: (base) => ({
         ...base,
         append: async (entry) => {
           if (entry.kind === "message" && entry.role === "assistant") {
+            refused.push(entry);
             throw new Error("store unavailable");
           }
           return base.append(entry);
         },
         live: {
           delta: () => calls.push("delta"),
-          endMessage: () => {
-            calls.push("endMessage");
-            return "live_1";
-          },
-          settled: (key) => calls.push(`settled:${key}`),
-          close: async () => {
-            calls.push("close");
+          storeMessage: (entry, store) => {
+            calls.push("store");
+            return store({ ...entry, message: "live_1" });
           },
         },
       }),
     });
     expect(outcome.answerText).toBe(ANSWER);
-    expect(calls).toContain("settled:live_1");
-    expect(calls.at(-1)).toBe("close");
-  }, 30_000);
-
-  it("stores the assistant entry with the key its pieces streamed under", async () => {
-    const { entries } = await runTurn({
-      sink: (base) => ({
-        ...base,
-        live: {
-          delta: () => {},
-          endMessage: () => "live_key",
-          settled: () => {},
-          close: async () => {},
-        },
-      }),
-    });
-    const assistant = entries.filter((e) => e.kind === "message" && e.role === "assistant");
-    expect(assistant.length).toBeGreaterThan(0);
-    for (const entry of assistant) expect(entry).toMatchObject({ message: "live_key" });
+    expect(refused).toMatchObject([{ message: "live_1" }]);
+    expect(calls).toContain("delta");
+    expect(calls.at(-1)).toBe("store");
   }, 30_000);
 
   it("stamps the bound model on the closing step of BOTH engine exits", async () => {
@@ -2582,19 +2586,17 @@ describe("runMessageLoop against a stub provider", () => {
           modelId: "live-model",
           apiShape: "openai-completions",
           baseUrl: `${server.url.origin}/v1`,
-          accessToken: "tok",
           cost: null,
           contextWindow: 128_000,
           maxTokens: 4_096,
           reasoning: false,
           input: null,
+          dialect: null,
         },
-        { pi_provider: null, pi_dialect: null },
+        subscriptionRequests("tok"),
       );
       const { entries } = await runTurn(
-        route === "a subscription"
-          ? { binding: { ...subscription, requests: subscriptionRequests("tok") } }
-          : {},
+        route === "a subscription" ? { binding: subscription } : {},
       );
       expect(turnEnd(entries)).toMatchObject({
         finish_reason: "error",
@@ -3051,7 +3053,7 @@ describe("runMessageLoop against a stub provider", () => {
       anthropicCompletion = (n) => ({ input: n === FULL ? 124_500 : 30_000, output: 4 });
 
       const { entries } = await runTurn({
-        model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+        model: { ...orgModel(), apiShape: "anthropic-messages", piProvider: "anthropic" },
       });
 
       expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
@@ -3240,7 +3242,7 @@ describe("runMessageLoop against a stub provider", () => {
     anthropicCompletion = (n) => ({ input: n === 1 ? 124_500 : 1_000, output: 4 });
     return runTurn({
       abortSignal: stop,
-      model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+      model: { ...orgModel(), apiShape: "anthropic-messages", piProvider: "anthropic" },
       sink: (base) => ({
         ...base,
         append: async (...entry) => {
@@ -3281,13 +3283,37 @@ describe("runMessageLoop against a stub provider", () => {
     }
   }, 20_000);
 
+  describe("the instance's model settings", () => {
+    it("asks a provider that is down once with MODEL_RETRY_ENABLED=false", async () => {
+      capture.bodies.length = 0;
+      providerRefusal = () => ({
+        status: 503,
+        message: "Service unavailable",
+        type: "server_error",
+      });
+      const { entries } = await withEnv({ MODEL_RETRY_ENABLED: "false" }, () => runTurn());
+      expect(capture.bodies).toHaveLength(1);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "error" });
+    }, 30_000);
+
+    it("goes on past the threshold without a summary with MODEL_COMPACTION_ENABLED=false", async () => {
+      const { entries } = await withEnv({ MODEL_COMPACTION_ENABLED: "false" }, () =>
+        summarizedTurn(async () => {}),
+      );
+      // The call, then the answer: no request for a summary between them.
+      expect(capture.bodies).toHaveLength(2);
+      expect(stepsOf(entries, "compaction")).toEqual([]);
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+    }, 30_000);
+  });
+
   describe("the skills a summary took out of the context", () => {
     const URI = "skill://spc_live/acme/tone/tone/SKILL.md";
     const SKILL_MD = "---\nname: tone\ndescription: Sets the tone.\n---\nAlways answer in rhyme.";
     const MODEL = {
       ...orgModel(),
       apiShape: "anthropic-messages" as const,
-      pi_provider: "anthropic",
+      piProvider: "anthropic",
     };
     /** Past the 123,904 tokens this model's context is summarized at. */
     const OVER = 124_500;

@@ -39,7 +39,7 @@ describe("modelSizing", () => {
         contextWindow: row.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
         maxTokens: row.maxTokens ?? DEFAULT_MAX_TOKENS,
       });
-      expect(modelSizing(row)).toEqual({
+      expect(modelSizing(row, true)).toEqual({
         window: engine.contextWindow,
         compactAt: engine.contextWindow - engine.compaction.reserveTokens,
         ...(row.contextWindow === null ? { windowAssumed: true } : {}),
@@ -48,12 +48,41 @@ describe("modelSizing", () => {
   });
 
   it("marks only a row that declares no window as assumed", () => {
-    expect(modelSizing({ contextWindow: null })?.windowAssumed).toBe(true);
-    expect(modelSizing({ contextWindow: 200_000 })).not.toHaveProperty("windowAssumed");
+    expect(modelSizing({ contextWindow: null }, true)?.windowAssumed).toBe(true);
+    expect(modelSizing({ contextWindow: 200_000 }, true)).not.toHaveProperty("windowAssumed");
   });
 
   it("knows nothing of an alias", () => {
-    expect(modelSizing({ aliased: true, contextWindow: null, maxTokens: null })).toBeNull();
+    expect(modelSizing({ aliased: true, contextWindow: null, maxTokens: null }, true)).toBeNull();
+  });
+});
+
+describe("on an instance that summarizes no history", () => {
+  const row = { contextWindow: 200_000, maxTokens: 64_000 };
+
+  it("a model has no threshold under its window", () => {
+    expect(modelSizing(row, false)).toEqual({ window: 200_000, compactAt: 200_000 });
+  });
+
+  it("a model warns past its window only, and never on an assumed one", () => {
+    const sizing = modelSizing(row, false);
+    expect(modelFit(200_000, sizing)).toBeNull();
+    expect(modelFit(200_001, sizing)).toBe("window");
+    // Within the margin of another model's tokenizer.
+    expect(modelFit(200_001, sizing, true)).toBeNull();
+    expect(modelFit(1_000_000, modelSizing({ contextWindow: null }, false))).toBeNull();
+  });
+
+  it("a measure fills against its window, whatever threshold it was taken with", () => {
+    const { context } = selectedModelReading(measured(150_000), "measuring", null, false);
+    expect(context).toMatchObject({ compactAt: 200_000, ratio: 0.75, level: "ok" });
+    const other = selectedModelReading(
+      measured(150_000),
+      "other",
+      { window: 160_000, compactAt: 160_000 },
+      false,
+    );
+    expect(other.context).toMatchObject({ compactAt: 160_000, level: "near" });
   });
 });
 
@@ -62,7 +91,7 @@ describe("selectedModelReading", () => {
 
   it("keeps the measure when the selected model measured it", () => {
     const context = measured(120_000);
-    expect(selectedModelReading(context, "measuring", small)).toEqual({
+    expect(selectedModelReading(context, "measuring", small, true)).toEqual({
       context,
       measuredWith: null,
       readAgainstSelected: false,
@@ -70,7 +99,7 @@ describe("selectedModelReading", () => {
   });
 
   it("reads the measure against another selected model's sizing", () => {
-    const reading = selectedModelReading(measured(120_000), "other", small);
+    const reading = selectedModelReading(measured(120_000), "other", small, true);
     expect(reading.readAgainstSelected).toBe(true);
     expect(reading.measuredWith).toBe("Claude");
     expect(reading.context).toMatchObject({ tokens: 120_000, ...small, level: "full", ratio: 1 });
@@ -78,18 +107,18 @@ describe("selectedModelReading", () => {
 
   it("takes the selected model's assumption, not the measuring one's", () => {
     const assumedMeasure = { ...measured(120_000), windowAssumed: true as const };
-    expect(selectedModelReading(assumedMeasure, "other", small).context).not.toHaveProperty(
+    expect(selectedModelReading(assumedMeasure, "other", small, true).context).not.toHaveProperty(
       "windowAssumed",
     );
     const assumed = { ...small, windowAssumed: true as const };
-    expect(selectedModelReading(measured(120_000), "other", assumed).context.windowAssumed).toBe(
-      true,
-    );
+    expect(
+      selectedModelReading(measured(120_000), "other", assumed, true).context.windowAssumed,
+    ).toBe(true);
   });
 
   it("keeps the measure, naming its model, when the selected one's sizing is unknown", () => {
     const context = measured(120_000);
-    expect(selectedModelReading(context, "alias", null)).toEqual({
+    expect(selectedModelReading(context, "alias", null, true)).toEqual({
       context,
       measuredWith: "Claude",
       readAgainstSelected: false,

@@ -230,11 +230,6 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason: "signed connect-run grant or verifyRunToken",
   },
   reportIntegrationCalls: { category: "internal", reason: "verifyRunToken" },
-  runLlmProxyAnthropicMessages: { category: "internal", reason: "verifyRunToken" },
-  runLlmProxyGoogleStreamGenerateContent: { category: "internal", reason: "verifyRunToken" },
-  runLlmProxyMistralChatCompletions: { category: "internal", reason: "verifyRunToken" },
-  runLlmProxyOpenaiChatCompletions: { category: "internal", reason: "verifyRunToken" },
-  runLlmProxyOpenaiResponses: { category: "internal", reason: "verifyRunToken" },
   runToolsMcpGet: { category: "internal", reason: "405 on every verb but POST" },
   runToolsMcpPost: { category: "internal", reason: "verifyRunSignature, remote-origin runs" },
 

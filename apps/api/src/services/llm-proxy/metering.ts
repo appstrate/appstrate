@@ -124,7 +124,7 @@ function syntheticAliasErrorResponse(
 const MAX_RETAINED_USAGE_FRAMES = 64;
 
 /** Default of `LLM_PROXY_LIMITS.max_request_bytes`. */
-export const DEFAULT_MAX_REQUEST_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_REQUEST_BYTES = 10 * 1024 * 1024;
 
 /**
  * Output a terminal frame may add to what the request sent: ≥ 128k output

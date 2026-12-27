@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The composer's context gauge: the size past which the engine summarizes the history, and how
- * much of it the conversation takes. Its detail sits in the panel's « Modèle » level; a ring beside
- * send says when the threshold is near. Nothing renders until a turn has measured something. After
- * a switch to a model whose sizing the catalog gives, the last measure is read against that
- * model's window and threshold.
+ * The composer's context gauge: the size past which the engine summarizes the history (the model's
+ * window on an instance that summarizes none), and how much of it the conversation takes. Its
+ * detail sits in the panel's « Modèle » level; a ring beside send says when the threshold is near.
+ * Nothing renders until a turn has measured something. After a switch to a model whose sizing the
+ * catalog gives, the last measure is read against that model's window and threshold.
  */
 
 import { cn } from "@appstrate/ui/cn";
@@ -19,7 +19,7 @@ import { Progress } from "@appstrate/ui/components/progress";
 import { useChatHost } from "./runtime-context.ts";
 import { useComposerPanel } from "./composer-panel.ts";
 import { thresholdShare, type ContextLevel } from "./turn-context.ts";
-import { modelFit } from "./model-fit.ts";
+import { fitSentenceKey, modelFit } from "./model-fit.ts";
 import { useConversationContext } from "./use-conversation-context.ts";
 
 const LEVEL_TEXT: Record<ContextLevel, string> = {
@@ -62,7 +62,7 @@ function Ring({ ratio }: { ratio: number }) {
 
 /** The last measure's figures and sentences, as the gauge reads them; `null` before any. */
 function useContextFigures() {
-  const { t, lang } = useChatHost();
+  const { t, lang, modelCompaction } = useChatHost();
   const reading = useConversationContext();
   if (!reading) return null;
   const { context, readAgainstSelected } = reading;
@@ -74,10 +74,12 @@ function useContextFigures() {
   const fit = modelFit(context.tokens, context, readAgainstSelected);
   const sentence =
     fit === "window"
-      ? t("model.fit.window")
-      : t(LEVEL_SENTENCE[context.level === "full" && !fit ? "ok" : context.level], {
-          threshold: formatCompactTokens(context.compactAt, lang),
-        });
+      ? t(fitSentenceKey(fit, modelCompaction))
+      : !modelCompaction
+        ? t("contextUsage.notSummarized")
+        : t(LEVEL_SENTENCE[context.level === "full" && !fit ? "ok" : context.level], {
+            threshold: formatCompactTokens(context.compactAt, lang),
+          });
   return { reading, counts, sentence };
 }
 
@@ -86,7 +88,7 @@ function useContextFigures() {
  * window belongs to. Nothing before a turn has measured something.
  */
 export function ContextDetail() {
-  const { t, lang, modelLabel } = useChatHost();
+  const { t, lang, modelLabel, modelCompaction } = useChatHost();
   const figures = useContextFigures();
   if (!figures) return null;
   const { reading, counts, sentence } = figures;
@@ -126,10 +128,12 @@ export function ContextDetail() {
       {measuredWith ? (
         <p className="text-muted-foreground">
           {readAgainstSelected && modelLabel
-            ? t("contextUsage.measuredWithReadAgainst", {
-                model: measuredWith,
-                selected: modelLabel,
-              })
+            ? t(
+                modelCompaction
+                  ? "contextUsage.measuredWithReadAgainst"
+                  : "contextUsage.measuredWithReadAgainstWindow",
+                { model: measuredWith, selected: modelLabel },
+              )
             : t("contextUsage.measuredWith", { model: measuredWith })}
         </p>
       ) : null}

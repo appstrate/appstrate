@@ -6,16 +6,12 @@
  * sandbox it starts.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { deleteFile as deleteStoredObject } from "@appstrate/db/storage";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { Tool } from "@appstrate/mcp-transport";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { createFileFromStream, cleanupExpiredFiles } from "../../../src/services/files.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
@@ -30,12 +26,14 @@ import {
 import { db, truncateAll } from "../../helpers/db.ts";
 import { withEnv } from "../../helpers/env.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
-import {
-  inlineAgentManifest,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { inlineAgentManifest } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { runEnded, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import {
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -67,7 +65,6 @@ const publish = (name: string, content: string) => call("publish_file", { name, 
 describe("the files of a continued run", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
   let sandbox: FakeSandbox;
   /** Without a sandbox; with one. */
   let reader: string;
@@ -76,12 +73,16 @@ describe("the files of a continued run", () => {
   let replies: Reply[];
   let bodies: string[];
 
+  scriptedRuns(() => {
+    sandbox.close();
+    restoreSystemPackages();
+  });
+
   beforeEach(async () => {
     await truncateAll();
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "turnfiles" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    transport = inProcessRunTransport();
     sandbox = useFakeSandboxBackend({
       definitions: { [SANDBOX]: SANDBOX_DEFINITIONS },
       tools: { [SANDBOX]: [{ name: "read" }] },
@@ -95,13 +96,6 @@ describe("the files of a continued run", () => {
       const reply = replies.shift() ?? "Done.";
       return typeof reply === "function" ? reply(body) : reply;
     });
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    sandbox.close();
-    restoreSystemPackages();
   });
 
   async function seedAssistant(name: string, integrations: Record<string, string>) {

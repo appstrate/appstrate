@@ -6,15 +6,11 @@
  * one workspace holds the files of every sandbox it starts.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { connectionCalls, files, runs, spacePackages } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { Tool } from "@appstrate/mcp-transport";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { cancelRun } from "../../../src/services/run-cancel.ts";
@@ -48,6 +44,7 @@ import {
   hang,
   launchInlineRun,
   runEnded,
+  scriptedRuns,
   scriptModel,
   seedScriptedModel,
 } from "../../helpers/scripted-model.ts";
@@ -78,7 +75,6 @@ const call = (name: string, args: Record<string, unknown>) => ({ name, arguments
 describe("a run tree and its sandboxes", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
-  let appTransport: ReturnType<typeof setInProcessRunTransport>;
   let sandbox: FakeSandbox;
   /** Every request body each run's model received, by the run's prompt. */
   let asked: Map<string, string[]>;
@@ -110,20 +106,17 @@ describe("a run tree and its sandboxes", () => {
     });
   }
 
+  scriptedRuns(() => {
+    sandbox.close();
+    restoreSystemPackages();
+  });
+
   beforeEach(async () => {
     await truncateAll();
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "treesandbox" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    appTransport = inProcessRunTransport();
     startSandboxes();
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(appTransport);
-    sandbox.close();
-    restoreSystemPackages();
   });
 
   /** Scripts each run by its prompt, an ancestor before its descendants: its transcript names theirs. */

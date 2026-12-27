@@ -72,7 +72,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
 
 - **Platform config**: `buildAppConfig()` runs once at boot and is injected into `index.html` as
   `window.__APP_CONFIG__`. `googleAuth`/`githubAuth`/`microsoftAuth`/`smtp` derive from env
-  presence; `localIntegrations` from a configured sandbox backend (`SANDBOX_ADAPTER`). A
+  presence; `modelCompaction` from `MODEL_COMPACTION_ENABLED`; `localIntegrations` from a
+  configured sandbox backend (`SANDBOX_ADAPTER`). A
   local-source integration, `@appstrate/sandbox` included, needs a sandbox: without one the SPA
   labels it « indisponible ici » and the launch refuses the run.
 - **External modules**: npm specifiers appended to `MODULES`. Declared but not installed = boot

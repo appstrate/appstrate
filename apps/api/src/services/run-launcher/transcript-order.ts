@@ -6,9 +6,8 @@
  *  - a run's transcript opens on its system instructions and the message that launched it:
  *    every step recorded before the runner's first `user` message (the launch's warnings, a tool
  *    source's) is held and stored right after it, in the order it came;
- *  - each assistant message is stored with the key its pieces streamed under (`message`), which
- *    retires the message in progress for a subscriber, and announced `settled` once the store
- *    answered, stored or not: the next message is published from then on.
+ *  - each assistant message is stored through the run's live channel
+ *    (`TranscriptLiveHost.storeMessage`).
  */
 
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
@@ -16,10 +15,11 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { TRANSCRIPT_ENTRY_EVENT, transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import { getErrorMessage } from "@appstrate/core/errors";
-import { ApiError } from "../../lib/errors.ts";
-import { logger } from "../../lib/logger.ts";
-import type { InProcessEventSink } from "../run-loop/in-process-sink.ts";
+import {
+  emitThrough,
+  reportDropped,
+  type InProcessEventSink,
+} from "../run-loop/in-process-sink.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 
@@ -36,29 +36,18 @@ function entryOf(event: RunEvent): TranscriptEntryBody | null {
 export function orderedRunSink(
   opened: InProcessEventSink,
   runId: string,
-  options: { launchSteps?: readonly TranscriptStep[]; live?: TranscriptLiveHost | null } = {},
+  { launchSteps = [], live }: { launchSteps?: readonly TranscriptStep[]; live: TranscriptLiveHost },
 ): OrderedRunSink {
-  const live = options.live ?? null;
-  let held: RunEvent[] | null = (options.launchSteps ?? []).map((step) =>
-    transcriptEntryEvent(runId, step),
-  );
-
-  /** A write the sink refused: at debug once the run is closed (410), else a warning. */
-  const report = (event: RunEvent) => (err: unknown) => {
-    const closed = err instanceof ApiError && err.status === 410;
-    logger[closed ? "debug" : "warn"]("in-process sink dropped an event", {
-      runId,
-      eventType: event.type,
-      error: getErrorMessage(err),
-    });
-  };
+  let held: RunEvent[] | null = launchSteps.map((step) => transcriptEntryEvent(runId, step));
 
   /** Store the held steps, in order, once (each write is started before this returns). */
   const flushHeld = async (): Promise<void> => {
     if (!held) return;
     const steps = held;
     held = null;
-    await Promise.all(steps.map((step) => opened.handle(step).catch(report(step))));
+    await Promise.all(
+      steps.map((step) => opened.handle(step).catch(reportDropped(runId, step.type))),
+    );
   };
 
   const handle = (event: RunEvent): Promise<EventReceipt | void> => {
@@ -72,16 +61,8 @@ export function orderedRunSink(
       void flushHeld();
       return stored;
     }
-    if (live && entry?.kind === "message" && entry.role === "assistant") {
-      const key = live.endMessage();
-      const stored = opened.handle({ ...event, entry: { ...entry, message: key } });
-      // Settled whatever the store answered: a message that failed to store has no entry to
-      // retire it, and its bubble must not stay.
-      void stored.then(
-        () => live.settled(key),
-        () => live.settled(key),
-      );
-      return stored;
+    if (entry?.kind === "message" && entry.role === "assistant") {
+      return live.storeMessage(entry, (keyed) => opened.handle({ ...event, entry: keyed }));
     }
     return opened.handle(event);
   };
@@ -94,10 +75,6 @@ export function orderedRunSink(
       await flushHeld();
       await opened.finalize(result);
     },
-    emit(event) {
-      const timestamp = typeof event.timestamp === "number" ? event.timestamp : Date.now();
-      const full = { ...event, runId, timestamp } as RunEvent;
-      handle(full).catch(report(full));
-    },
+    emit: emitThrough(runId, handle),
   };
 }

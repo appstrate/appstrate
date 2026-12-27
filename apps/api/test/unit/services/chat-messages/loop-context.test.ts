@@ -17,7 +17,7 @@ import type { ReadAttachment } from "@appstrate/runner-pi/attachment-inputs";
 import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 import { subscriptionRequests } from "./subscription-requests.ts";
 import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
-import { messageLoopInput, stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
+import { messageLoopInput, NOT_STREAMED, stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
 
 const PLATFORM_MCP = stubPlatformMcp([]);
 
@@ -143,14 +143,15 @@ async function turn(
       modelId: "claude-sonnet-4-5",
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.com",
-      accessToken: "oauth-secret-in-memory",
       input: readAttachment ? ["text", "image"] : ["text"],
       contextWindow,
       maxTokens: 16_384,
       reasoning: false,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      piProvider: "anthropic",
+      dialect: null,
     },
-    { pi_provider: "anthropic", pi_dialect: null },
+    subscriptionRequests("oauth-secret-in-memory"),
   );
   const promptEntry = prompt ?? userEntry(String(history.length + 1), "bonjour");
   const entries: TranscriptEntryBody[] = [];
@@ -163,7 +164,7 @@ async function turn(
   };
   const outcome = await runMessageLoop(
     messageLoopInput({
-      modelBinding: { ...binding, requests: subscriptionRequests(binding.runtimeApiKey) },
+      modelBinding: binding,
       chatSessionId,
       history,
       prompt: promptEntry,
@@ -172,6 +173,7 @@ async function turn(
         end: async (ending) => {
           store(ending.step);
         },
+        live: NOT_STREAMED,
       },
       platformMcp: PLATFORM_MCP,
       readAttachment: readAttachment ?? (async () => null),

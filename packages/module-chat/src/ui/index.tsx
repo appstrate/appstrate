@@ -185,6 +185,8 @@ export interface ChatPageProps {
   formatBytes: ChatHost["formatBytes"];
   /** The host's UI language (see `ChatHost`). */
   lang: ChatHost["lang"];
+  /** Whether a history is summarized (see `ChatHost`). */
+  modelCompaction: ChatHost["modelCompaction"];
   /** Refreshes the host's package lists (see `ChatHost`). Pass a stable function. */
   onPackagesChanged: ChatHost["onPackagesChanged"];
   /** Erases a memory of the assistant (see `ChatHost`). Pass a stable function. */
@@ -227,6 +229,7 @@ export function ChatPage({
   modelCredentials,
   formatBytes,
   lang,
+  modelCompaction,
   onPackagesChanged,
   deleteMemory,
   ProposalCard,
@@ -312,8 +315,8 @@ export function ChatPage({
   const selectedPreset = models.find((model) => model.id === selectedModel.id);
   const modelLabel = selectedPreset?.label ?? selectedPreset?.modelId ?? null;
   const selectedSizing = useMemo(
-    () => (selectedPreset ? modelSizing(selectedPreset) : null),
-    [selectedPreset],
+    () => (selectedPreset ? modelSizing(selectedPreset, modelCompaction) : null),
+    [selectedPreset, modelCompaction],
   );
   const host = useMemo<ChatHost>(
     () => ({
@@ -338,6 +341,7 @@ export function ChatPage({
       modelSends: selectedModel.sends,
       modelLabel,
       modelSizing: selectedSizing,
+      modelCompaction,
       renderSpaces,
       runHref,
       packageHref,
@@ -359,6 +363,7 @@ export function ChatPage({
       modelCredentials,
       formatBytes,
       lang,
+      modelCompaction,
       onPackagesChanged,
       deleteMemory,
       ProposalCard,
