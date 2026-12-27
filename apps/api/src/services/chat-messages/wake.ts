@@ -306,7 +306,12 @@ export async function messageEnded(
   { ended, signal }: Pick<StartedMessage, "ended" | "signal">,
 ): Promise<void> {
   await ended;
-  if (signal.aborted) await noticeOwed(conversation, { runsAlone: true });
+  if (signal.aborted) {
+    await noticeOwed(conversation, { runsAlone: true });
+    // A run its notice did not tell, or that ended since, opens nothing here: it waits for the sweep.
+    const cards = await telling(conversation, () => owedCards(conversation));
+    if (!cards?.length) return;
+  }
   await wakeConversation(conversation);
 }
 

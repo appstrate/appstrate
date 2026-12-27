@@ -423,6 +423,32 @@ describe("a card accepted that gives the assistant more on an integration", () =
       });
     }
 
+    it("opens nothing on a run its notice could not tell", async () => {
+      const { requests } = script(() => "Vu.");
+      const message = await ending();
+      const stopped = await head();
+      await seedLaunchedRun(ctx, id, { status: "success", completedAt: new Date() });
+      await stop();
+      // A notice is an entry of the conversation alone.
+      await db.execute(
+        `CREATE FUNCTION refuse_notice() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN IF NEW.run_id IS NULL THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$`,
+      );
+      await db.execute(
+        `CREATE TRIGGER refuse_notice BEFORE INSERT ON transcript_entries
+         FOR EACH ROW EXECUTE FUNCTION refuse_notice()`,
+      );
+      try {
+        await message.end();
+      } finally {
+        await db.execute(`DROP TRIGGER refuse_notice ON transcript_entries`);
+        await db.execute(`DROP FUNCTION refuse_notice()`);
+      }
+      expect(noticesOf(await chat.transcript(id))).toEqual([]);
+      expect(await head()).toBe(stopped);
+      expect(requests).toHaveLength(0);
+    });
+
     /** Its process died after the card was accepted: `silenced` by the person, it opens nothing. */
     async function opensNothing(silenced: (card: ProposalWire, runId: string) => Promise<void>) {
       const card = await propose([give()]);
