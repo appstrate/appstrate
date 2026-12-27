@@ -53,7 +53,10 @@ const REFUSED_NAMES_LOGGED = 20;
  */
 export class LocalServerError extends Error {}
 
-/** Whether all `spec` asks of its server, which listed `tools`, is blocked: a start gives none of it. */
+/**
+ * Whether `spec` asks nothing of its server, which listed `tools`, but what is blocked: a start gives
+ * none of it. A selection of named tools says so without any listing.
+ */
 function asksOnlyBlocked(
   { toolAllowlist, hiddenTools = [], blockedTools = [] }: IntegrationSpawnSpec,
   tools: readonly UpstreamTool[],
@@ -215,7 +218,10 @@ export function localToolSource(input: {
       )
     : spec.declaredTools
       ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
-      : null;
+      : // A message whose selection a start would add nothing to: no listing is waited for.
+        input.listsVersion !== undefined && !input.required && asksOnlyBlocked(spec, [])
+        ? []
+        : null;
   if (announcedTools) {
     const known = exposeSpecTools(spec, announcedTools, { from: "server" });
     // A stored listing that gives no tool counts for none: this start lists anew, where a manifest's
