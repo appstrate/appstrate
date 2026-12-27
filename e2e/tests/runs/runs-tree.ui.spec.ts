@@ -102,6 +102,7 @@ test("the filter on what waits for the reader is read whole, in both languages",
   ] as const) {
     expect((await apiClient.patch("/profile", { language })).ok()).toBe(true);
     await page.goto(addressesOf(browserCtx.org).studio("runs"));
+    await page.getByRole("button", { name: /^(Filtres|Filters)/ }).click();
     await page.getByRole("button", { name: new RegExp(`^${filter}`) }).click();
     const label = page.getByRole("option", { name: option, exact: true }).getByText(option);
     await expect(label).toBeVisible();
