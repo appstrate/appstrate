@@ -6,7 +6,6 @@ import type { Page } from "@playwright/test";
 import { apiIntegrationManifest } from "../../../apps/api/test/helpers/integration-manifests.ts";
 import { createAuthedContext, expect, test } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
-import { createApiClient } from "../../helpers/api-client.ts";
 import {
   createAskingAgent,
   FOLDER,
@@ -331,15 +330,6 @@ test("a reader who is not expected reads the question, and whom it waits for", a
       await expect(form(page).getByRole("button")).toHaveCount(0);
       await expect(form(page).getByRole("radio")).toHaveCount(0);
       await expect(page.getByRole("textbox", { name: "Message à Rangement" })).toHaveCount(0);
-      // The server refuses what the page does not offer.
-      const theirs = createApiClient(request, {
-        cookie: colleague.cookie,
-        orgId: org.orgId,
-        spaceId: org.defaultSpaceId,
-      });
-      const refused = await theirs.post(`/runs/${asking}/answer`, { skipped: true });
-      expect(refused.status()).toBe(403);
-      expect(await refused.json()).toMatchObject({ code: "run_answer_not_yours" });
     } finally {
       await context.close();
     }

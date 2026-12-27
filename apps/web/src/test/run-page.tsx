@@ -59,6 +59,11 @@ export const said = (text: string, id = "1") => ({
   parts: [{ type: "text", content: text }],
 });
 
+interface Posted {
+  params: { path?: object; query?: object };
+  body: Record<string, unknown>;
+}
+
 interface Shown {
   permissions?: string[];
   /** The run whose page it is; the last one by default. */
@@ -75,12 +80,18 @@ interface Shown {
   unread?: Record<string, Error>;
   /** The type of the message its agent takes. */
   message?: "number";
+  /** What else its agent's detail says. */
+  agent?: object;
+  /** The agents of the organization's library. */
+  library?: unknown[];
   /** The parts near the screen as the page opens; all of them by default. */
   near?: readonly string[];
   /** What a transcript's stream answers; it stays open, silent, by default. */
   stream?: () => Response;
   /** What a write answers; it never does by default. */
-  post?: (path: string, init: { body: Record<string, unknown> }) => unknown;
+  post?: (path: string, init: Posted) => unknown;
+  /** What marking a run read changes on the server. */
+  onRead?: () => void;
 }
 
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
@@ -109,6 +120,7 @@ export function runPage(container: () => HTMLElement) {
 
   let put: ReturnType<typeof spyOn>;
   let stream: Shown["stream"];
+  let onRead: Shown["onRead"];
   let leave = () => {};
   const streams: string[] = [];
   const slugs = orgSlugStore.getState();
@@ -143,10 +155,10 @@ export function runPage(container: () => HTMLElement) {
       }
       return new Promise(() => {});
     }) as unknown as typeof fetch;
-    put = spyOn(client, "PUT").mockImplementation((async () => ({
-      data: {},
-      response: new Response(),
-    })) as never);
+    put = spyOn(client, "PUT").mockImplementation((async () => {
+      onRead?.();
+      return { data: {}, response: new Response() };
+    }) as never);
   });
   afterEach(() => {
     leave();
@@ -159,7 +171,8 @@ export function runPage(container: () => HTMLElement) {
   async function view(messages: EnrichedRun[], shown: Shown = {}) {
     leave();
     streams.length = 0;
-    stream = shown.stream;
+    put.mockClear();
+    ({ stream, onRead } = shown);
     const { permissions = MEMBER, space = "spc_a", rest = "#journal", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
@@ -211,12 +224,15 @@ export function runPage(container: () => HTMLElement) {
               in_force: { values: {}, sources: {} },
             },
             manifest: {},
+            ...shown.agent,
           };
         }
         if (path === "/api/agents/{scope}/{name}/model") {
           return { in_force: { value: { modelId: null } } };
         }
-        if (path === "/api/library") return { object: "library", spaces: [], packages: {} };
+        if (path === "/api/library") {
+          return { object: "library", spaces: [], packages: { agent: shown.library ?? [] } };
+        }
         return list([]);
       };
       const data = await answer();
@@ -224,10 +240,7 @@ export function runPage(container: () => HTMLElement) {
       await Bun.sleep(2);
       return { data, response: new Response() };
     }) as never);
-    const post = spyOn(client, "POST").mockImplementation((async (
-      path: string,
-      init: { body: Record<string, unknown> },
-    ) => {
+    const post = spyOn(client, "POST").mockImplementation((async (path: string, init: Posted) => {
       if (!shown.post) return new Promise(() => {});
       return { data: await shown.post(path, init), response: new Response() };
     }) as never);
@@ -296,6 +309,7 @@ export function runPage(container: () => HTMLElement) {
     await settle();
     const elements = mounted.elements;
     const thread = () => elements().find((at) => at.attributes.get("role") === "log");
+    const areas = () => elements().filter(({ tagName }) => tagName === "TEXTAREA");
     return {
       ...mounted,
       reads,
@@ -325,6 +339,19 @@ export function runPage(container: () => HTMLElement) {
         ),
       /** What the thread says. */
       said: () => thread()?.textContent ?? "",
+      byTestId: (id: string) =>
+        elements().filter(({ attributes }) => attributes.get("data-testid") === id),
+      /** The first field to write in. */
+      area: () => areas()[0],
+      /** What is written in each field. */
+      written: () => areas().map((area) => (propsOf(area) as unknown as { value: string }).value),
+      /** Sends the form, `clicks` times at once. */
+      submit: (clicks = 1) =>
+        act(async () => {
+          const form = elements().find(({ tagName }) => tagName === "FORM")!;
+          const { onSubmit } = propsOf(form) as unknown as { onSubmit: (event: object) => void };
+          for (let click = 0; click < clicks; click += 1) onSubmit({ preventDefault() {} });
+        }),
       skeletons,
       /** How many times the whole page gave way to its fallback. */
       waits: () => waits,
@@ -335,10 +362,10 @@ export function runPage(container: () => HTMLElement) {
   }
   return {
     view,
-    /** The runs marked read. */
+    /** The runs marked read since the page opened. */
     markedRead: () =>
-      (put.mock.calls as unknown as [string, { params: { path: { id: string } } }][]).map(
-        ([, { params }]) => params.path.id,
-      ),
+      (put.mock.calls as unknown as [string, { params: { path: { id: string } } }][])
+        .filter(([path]) => path === "/api/runs/{id}/read")
+        .map(([, { params }]) => params.path.id),
   };
 }

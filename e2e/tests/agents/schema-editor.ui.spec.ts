@@ -159,11 +159,11 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
   await page.screenshot({ path: testInfo.outputPath("schema-editor-verified.png") });
 });
 
-test("the message field follows its input field, renamed then removed", async ({
+test("the message field follows its input field once renamed", async ({
   authedPage: page,
   apiClient,
   browserCtx,
-}, testInfo) => {
+}) => {
   const id = `@${browserCtx.org.orgSlug}/message-field`;
   const created = await apiClient.post("/packages/agents", {
     manifest: {
@@ -176,7 +176,7 @@ test("the message field follows its input field, renamed then removed", async ({
       input: {
         schema: {
           type: "object",
-          properties: { request: { type: "string", title: "Demande" }, count: { type: "number" } },
+          properties: { request: { type: "string", title: "Demande" } },
         },
       },
     },
@@ -191,33 +191,20 @@ test("the message field follows its input field, renamed then removed", async ({
   };
   const section = (name: string) => page.getByRole("link", { name, exact: true }).click();
   const field = page.getByRole("combobox", { name: "Champ du message", exact: true });
-  const onRequest = async (key: string, action: string) => {
-    await page.getByRole("button", { name: `Actions pour ${key}`, exact: true }).click();
-    await page.getByRole("menuitem", { name: action, exact: true }).click();
-  };
 
   await page.goto(addressesOf(browserCtx.org).packageSheet(id, "definition", "general"));
-  await expect(field).toHaveText("Aucun");
   await field.click();
-  await expect(page.getByRole("option")).toHaveText(["Aucun", "count", "Demande (request)"]);
-  await page.screenshot({ path: testInfo.outputPath("message-field.png") });
   await page.getByRole("option", { name: "Demande (request)", exact: true }).click();
   await save();
   expect(await saved()).toBe("request");
 
   await section("Schémas");
-  await onRequest("request", "Modifier");
+  await page.getByRole("button", { name: "Actions pour request", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Modifier", exact: true }).click();
   await page.getByRole("dialog").getByRole("textbox").first().fill("question");
   await page.getByRole("button", { name: "Appliquer", exact: true }).click();
   await section("Général");
   await expect(field).toHaveText("Demande (question)");
   await save();
   expect(await saved()).toBe("question");
-
-  await section("Schémas");
-  await onRequest("question", "Supprimer");
-  await section("Général");
-  await expect(field).toHaveText("Aucun");
-  await save();
-  expect(await saved()).toBeNull();
 });

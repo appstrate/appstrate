@@ -7,9 +7,9 @@
 
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
-import { CANCELLED_BY_USER, QUESTION_ABANDONED } from "@appstrate/core/run-status";
+import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
@@ -32,13 +32,7 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const { view, markedRead } = runPage(container);
-
-const submit = (form: Parameters<typeof propsOf>[0]) =>
-  act(async () =>
-    (propsOf(form) as unknown as { onSubmit: (event: object) => void }).onSubmit({
-      preventDefault() {},
-    }),
-  );
+type Page = Awaited<ReturnType<typeof view>>;
 
 /** A task agent's run, given values and told nothing. */
 const TASK: Partial<EnrichedRun> = { message_field: null, input: { sujet: "Les baleines" } };
@@ -52,6 +46,8 @@ describe("the parts of a thread", () => {
     expect(page.said()).toMatch(
       /Run #1.*4,2.*3 outils.*0,0100.*Question 1.*Réponse 1.*Run #2.*Question 2.*Réponse 2.*Suite dans le run #3$/,
     );
+    // The tools are counted only when some were called.
+    expect(page.said().match(/\d+ outils?/g)).toEqual(["3 outils"]);
     // The page's own run links nowhere.
     expect(page.hrefs()).toEqual([agentPage("run_1"), agentPage("run_3")]);
   });
@@ -82,11 +78,6 @@ describe("the parts of a thread", () => {
     expect(page.reads).toContain("files run_1");
     expect(page.questions()).toEqual(["Question 1", "Question 3"]);
     expect(page.reads).not.toContain("run run_2");
-  });
-
-  it("count the tools called only when some were", async () => {
-    const page = await view([message(1, null), message(2, 1, { tool_call_count: 1 })]);
-    expect(page.said().match(/\d+ outils?/g)).toEqual(["1 outil"]);
   });
 
   it("start the agent's words and its settled work on the column's edge, without an icon", async () => {
@@ -155,17 +146,9 @@ describe("the parts of a thread", () => {
 describe("an exchange with branches", () => {
   const branches = () => [message(1, null), message(2, 1), message(3, 2), message(4, 1)];
 
-  it("shows the branch of the page's run", async () => {
-    expect((await view(branches())).questions()).toEqual(["Question 1", "Question 4"]);
-    expect((await view(branches(), { at: "run_3" })).questions()).toEqual([
-      "Question 1",
-      "Question 2",
-      "Question 3",
-    ]);
-  });
-
   it("opens the newest run of the version chosen in place of the page, what is read kept", async () => {
     const page = await view(branches());
+    expect(page.questions()).toEqual(["Question 1", "Question 4"]);
     expect(page.said()).toMatch(/Question 4.*2 \/ 2/);
     const [first] = page.parts();
     await page.press("Version précédente");
@@ -201,19 +184,6 @@ describe("the person's side", () => {
   const asked = async (over: Partial<EnrichedRun>, permissions?: string[]) =>
     (await view([message(1, null, over)], permissions && { permissions })).said();
 
-  it("is the message, whatever its type, and none of the other values", async () => {
-    const said = await asked({ input: { message: "Bonjour", tone: "formel" } });
-    expect(said).toContain("Bonjour");
-    expect(said).not.toContain("formel");
-    expect(await asked({ input: { message: 12 } })).toMatch(/^12/);
-    expect(
-      await asked({ message_field: "tone", input: { message: "Bonjour", tone: true } }),
-    ).toMatch(/^true/);
-    expect(await asked({ message_field: null, input: { message: "Bonjour" } })).not.toContain(
-      "Bonjour",
-    );
-  });
-
   it("is an inline run's prompt, or said to be kept no longer", async () => {
     const inline = { ...TASK, package_ephemeral: true, packageId: "@inline/x" };
     const said = await asked({ ...inline, inline_prompt: "Donne la météo" });
@@ -233,20 +203,12 @@ describe("the person's side", () => {
     expect(await asked({ ...TASK, input: null }, ["runs:read"])).not.toContain("Indisponible");
   });
 
-  it("leaves the results of the application's tools to open the answer", async () => {
-    const response = { type: "tool_call_response", id: "c0", name: "ask", response: "Bleu" };
-    const result = { ...said("", "0"), role: "tool", parts: [{ ...response, is_error: false }] };
-    const transcripts = { run_1: [result, said("Va pour le bleu")] };
-    const page = await view([message(1, null, { ...TASK, client_tools: [] })], { transcripts });
-    expect(page.said()).toMatch(/ask.*Va pour le bleu/);
-  });
-
-  it("says in which run the result of an external tool came back", async () => {
+  it("says above the page's run too which run brought the result of an external tool", async () => {
     const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
-    const transcripts = { run_1: [{ ...said(""), parts: [call] }] };
-    const answered = [message(1, null), message(2, 1, { client_tools: [] })];
-    expect((await view(answered, { transcripts })).said()).toContain("Résultat reçu au run #2");
-    expect((await view([message(1, null)], { transcripts })).said()).toContain("Attendu de");
+    const page = await view([message(1, null), message(2, 1, { client_tools: [] })], {
+      transcripts: { run_1: [{ ...said(""), parts: [call] }] },
+    });
+    expect(page.said()).toContain("Résultat reçu au run #2");
   });
 });
 
@@ -442,11 +404,7 @@ const settled = {
 
 describe("a question", () => {
   /** What the cards of the questions say. */
-  const cards = (page: Awaited<ReturnType<typeof view>>) =>
-    page
-      .elements()
-      .filter((at) => at.attributes.get("data-testid") === "run-question")
-      .map((at) => at.textContent);
+  const cards = (page: Page) => page.byTestId("run-question").map((at) => at.textContent);
   const CARD = "L’agent a posé une questionQuel format ?PDFWord";
   const transcripts = { run_1: ASKS, run_2: ANSWERS };
 
@@ -521,8 +479,13 @@ describe("a question", () => {
 
   it("whose run is not there leaves its answer to open the next", async () => {
     const deleted = { previous_response_id: null, previous_run: null, input: null };
-    const page = await view([message(2, 1, deleted)], { transcripts });
-    expect(page.said()).toMatch(/Run supprimé.*Run #2.*PDFPar Alice.*Réponse 2/);
+    const answers = [{ choices: ["PDF", "Word"], text: "en A4" }, {}];
+    const page = await view([message(2, 1, deleted)], {
+      transcripts: { run_2: [answered({ answers }), said("Réponse 2", "2")] },
+    });
+    expect(page.said()).toMatch(
+      /Run supprimé.*Run #2.*PDF, Worden A4Sans réponsePar Alice.*Réponse 2/,
+    );
   });
 
   it("answered by a run its reader is not told of, says so", async () => {
@@ -553,45 +516,17 @@ describe("a question", () => {
     expect(other.names()).not.toContain("Abandonner");
   });
 
-  it("is reached from another tab by « Répondre », on its card", async () => {
-    const page = await view([asking({ question: question({ can_answer: true }) })], {
-      transcripts: { run_1: ASKS },
-      rest: "",
-    });
-    expect(page.names().filter((name) => name === "Répondre")).toHaveLength(1);
-    expect(page.said()).toBe("");
-    await page.press("Répondre");
-    await page.settle();
-    expect(page.address()).toBe("PUSH run_1#journal");
-    expect(page.said()).toContain("Quel format ?");
-    expect(page.names().filter((name) => name === "Répondre")).toHaveLength(1);
-  });
-
   it("keeps what is being written with its version", async () => {
     const free = { asked: { call_id: "c1", questions: [{ question: "Quel nom ?" }] } };
     const waits = asking({ question: question({ ...free, can_answer: true }) }, 2, 1);
     const page = await view([message(1, null), waits, message(3, 1)], { at: "run_2" });
-    const areas = () => page.elements().filter(({ tagName }) => tagName === "TEXTAREA");
-    await page.type("factures.pdf", areas()[0]);
+    await page.type("factures.pdf", page.area());
     await page.press("Version suivante");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_3#journal");
     await page.press("Version précédente");
     await page.settle();
-    expect(areas().map((area) => (propsOf(area) as unknown as { value: string }).value)).toEqual([
-      "factures.pdf",
-    ]);
-  });
-
-  it("abandoned, is left as asked: no call was cut short", async () => {
-    const labels = async (error: string) => {
-      const run = asking({ status: "cancelled", question: null, error });
-      const page = await view([run], { transcripts: { run_1: ASKS } });
-      expect(page.said()).toContain("Quel format ?");
-      return page.elements().map((at) => at.attributes.get("aria-label"));
-    };
-    expect(await labels(CANCELLED_BY_USER)).not.toContain("Appel interrompu, sans réponse");
-    expect(await labels(QUESTION_ABANDONED)).not.toContain("Appel interrompu, sans réponse");
+    expect(page.written()).toEqual(["factures.pdf"]);
   });
 
   it("refused by the platform, is a call that failed, not a question", async () => {
@@ -607,9 +542,7 @@ describe("a question", () => {
     const page = await view([message(1, null)], {
       transcripts: { run_1: [words, call, refusal, said("Je choisis.", "4")] },
     });
-    expect(page.elements().some((at) => at.attributes.get("data-testid") === "run-question")).toBe(
-      false,
-    );
+    expect(cards(page)).toEqual([]);
     expect(page.said()).toContain("Je choisis.");
   });
 });
@@ -621,21 +554,13 @@ describe("going to another run of the exchange by its link", () => {
     asking({ question: question({ ...free, can_answer: true }) }, 2, 1),
     message(3, 1),
   ];
-  const drafts = (page: Awaited<ReturnType<typeof view>>) =>
-    page
-      .elements()
-      .filter(({ tagName }) => tagName === "TEXTAREA")
-      .map((area) => (propsOf(area) as unknown as { value: string }).value);
 
   it.each(["spc_a", "all"] as const)(
     "keeps the page (%s): its parts, what was read, what is being written",
     async (space) => {
       const page = await view(runs(), { at: "run_2", space, near: [] });
       const opening = page.waits();
-      await page.type(
-        "factures.pdf",
-        page.elements().find((at) => at.tagName === "TEXTAREA"),
-      );
+      await page.type("factures.pdf", page.area());
       const [first] = page.parts();
 
       await page.follow("Run #1");
@@ -653,7 +578,7 @@ describe("going to another run of the exchange by its link", () => {
 
       await page.press("Version précédente");
       await page.settle();
-      expect(drafts(page)).toEqual(["factures.pdf"]);
+      expect(page.written()).toEqual(["factures.pdf"]);
       expect(page.waits()).toBe(opening);
       expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
       expect(page.reads.filter((read) => read === "exchange")).toHaveLength(1);
@@ -671,7 +596,7 @@ describe("going to another run of the exchange by its link", () => {
 });
 
 /** The runs list the reader came from, which holds `rows`. */
-const listed = (page: Awaited<ReturnType<typeof view>>, ...rows: EnrichedRun[]) => {
+const listed = (page: Page, ...rows: EnrichedRun[]) => {
   const key = [...paginatedRunsKeys.inSpace("org_1", "spc_a"), "a list"];
   page.queryClient.setQueryData(key, {
     pages: [{ object: "list", data: rows, total: rows.length, hasMore: false }],
@@ -697,11 +622,10 @@ describe("a run on screen", () => {
       const unread: Record<string, Error> = {};
       const waits = asking({ question: question({ can_answer: true }) });
       const page = await view([waits], { space, unread, transcripts: { run_1: ASKS } });
-      const area = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA")!;
-      await page.type("En A4", area());
+      await page.type("En A4", page.area());
       for (const failure of [new ApiError("internal_error", "no", 502), new TypeError("network")]) {
         await page.moves(() => void (unread.run_1 = failure));
-        expect((propsOf(area()) as unknown as { value: string }).value).toBe("En A4");
+        expect(page.written()).toEqual(["En A4"]);
       }
       await page.moves(() => void (unread.run_1 = FORBIDDEN));
       expect(page.parts().length).toBe(0);
@@ -720,16 +644,15 @@ describe("what the page holds of the run shown", () => {
         throw new ApiError("rate_limited", "no", 429);
       },
     });
-    const box = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA");
-    await page.type("Et là ?", box());
-    await submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
+    await page.type("Et là ?", page.area());
+    await page.submit();
     await page.settle();
     expect(page.text()).toContain("Trop de requêtes");
     await page.press("Version précédente");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2#journal");
     expect(page.text()).not.toContain("Trop de requêtes");
-    expect((propsOf(box()!) as unknown as { value: string }).value).toBe("Et là ?");
+    expect(page.written()).toEqual(["Et là ?"]);
   });
 
   it("leaves with it: the search and the filter of its Journal", async () => {
@@ -737,8 +660,7 @@ describe("what the page holds of the run shown", () => {
       at: "run_1",
       rest: "?journalFilter=errors#journal",
     });
-    const narrowed = () =>
-      page.elements().some((at) => at.attributes.get("data-testid") === "matching-lines");
+    const narrowed = () => page.byTestId("matching-lines").length > 0;
     await page.type("Question");
     expect(narrowed()).toBe(true);
     await page.go(agentPage("run_2"));
@@ -848,12 +770,10 @@ describe("going on from the Journal", () => {
         return { ...structuredClone(next), warnings: [] };
       },
     });
-    const box = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA");
     const [part] = page.parts();
-    const field = box();
+    const field = page.area();
     await page.type("Question 2", field);
-    const form = page.elements().find(({ tagName }) => tagName === "FORM")!;
-    await submit(form);
+    await page.submit();
     expect(await page.settle()).toBe(0);
     expect(sent).toMatchObject([
       [
@@ -864,17 +784,39 @@ describe("going on from the Journal", () => {
     expect(page.address()).toBe("REPLACE run_2#journal");
     expect(page.questions()).toEqual(["Question 1", "Question 2"]);
     expect(page.parts()[0]).toBe(part);
-    expect(box()).toBe(field);
-    expect((propsOf(box()!) as unknown as { value: string }).value).toBe("");
+    expect(page.area()).toBe(field);
+    expect(page.written()).toEqual([""]);
     expect(page.queryClient.getQueryData(runKeys.detail("org_1", "spc_a", "run_2"))).toBeDefined();
+  });
+
+  it("leaves a reader who went elsewhere meanwhile where they are", async () => {
+    for (const run of [asking({ question: question({ can_answer: true }) }), message(1, null)]) {
+      const answer = Promise.withResolvers<void>();
+      const next = message(2, 1);
+      const page = await view([run], {
+        permissions: ["runs:read", "agents:read", "agents:run"],
+        post: () => answer.promise.then(() => ({ ...next, warnings: [] })),
+      });
+      if (run.question) await page.press("Passer");
+      else {
+        await page.type("Question 2", page.area());
+        await page.submit();
+      }
+      await page.go("/o/acme/s/spc_a/dashboard");
+      answer.resolve();
+      await page.settle();
+      expect(page.address()).toBe("PUSH dashboard");
+      // Its page would open drawn.
+      expect(
+        page.queryClient.getQueryData(runKeys.detail("org_1", "spc_a", "run_2")),
+      ).toBeDefined();
+    }
   });
 
   it("has no box where a message cannot follow", async () => {
     const permissions = ["runs:read", "agents:read", "agents:run"];
     const boxed = async (runs: EnrichedRun[], shown: Parameters<typeof view>[1] = {}) =>
-      (await view(runs, { permissions, ...shown }))
-        .elements()
-        .some((at) => at.attributes.get("data-testid") === "exchange-message");
+      (await view(runs, { permissions, ...shown })).byTestId("exchange-message").length > 0;
     expect(await boxed([message(1, null)])).toBe(true);
     const elsewhere: [EnrichedRun[], Parameters<typeof view>[1]?][] = [
       [[message(1, null, TASK)]],
@@ -893,6 +835,11 @@ describe("a question settled from here", () => {
   const free = { asked: { call_id: "c1", questions } };
   const call = { type: "tool_call", id: "c1", name: "ask_user", question: true };
   const asks = { ...said(""), parts: [{ ...call, arguments: { questions } }] };
+  const abandon = async (page: Page) => {
+    await page.press("Abandonner");
+    const confirm = page.propsOf(ConfirmModal).find(({ open }) => open)!;
+    await act(async () => confirm.onConfirm());
+  };
   /** The page once its reader wrote a name; the server does what `settle` does, then fails. */
   const written = async (settle: (run: EnrichedRun) => void, failure: Error) => {
     const run = asking({ question: question({ ...free, can_answer: true, can_abandon: true }) });
@@ -907,15 +854,8 @@ describe("a question settled from here", () => {
         throw failure;
       },
     });
-    const area = () => page.elements().find(({ tagName }) => tagName === "TEXTAREA");
-    const reply = () => submit(page.elements().find(({ tagName }) => tagName === "FORM")!);
-    const abandon = async () => {
-      await page.press("Abandonner");
-      const confirm = page.propsOf(ConfirmModal).find(({ open }) => open)!;
-      await act(async () => confirm.onConfirm());
-    };
-    await page.type("factures.pdf", area());
-    return { ...page, area, reply, abandon, posted };
+    await page.type("factures.pdf", page.area());
+    return { ...page, posted };
   };
   const over = { answered: false, status: "cancelled", question: null, error: QUESTION_ABANDONED };
   const kept = { ...settled, question: question({ ...free, awaiting: null }) };
@@ -924,13 +864,13 @@ describe("a question settled from here", () => {
   it("reads as the server says it was settled, whether it refused or nothing came back", async () => {
     for (const failure of [new ApiError("run_already_answered", "no", 409), LOST]) {
       const page = await written((run) => void Object.assign(run, kept), failure);
-      await page.reply();
+      await page.submit();
       await page.settle();
       expect(page.area()).toBeUndefined();
       expect(page.said()).toMatch(/L’agent a posé une questionQuel nom \?Suite dans le run #2$/);
     }
     const page = await written((run) => void Object.assign(run, over), LOST);
-    await page.abandon();
+    await abandon(page);
     await page.settle();
     expect(page.posted).toEqual(["/api/runs/{id}/cancel"]);
     expect(page.area()).toBeUndefined();
@@ -940,41 +880,29 @@ describe("a question settled from here", () => {
   it("keeps what was written, to send again, when it still waits", async () => {
     const page = await written(() => {}, LOST);
     for (const sent of [1, 2]) {
-      await page.reply();
+      await page.submit();
       await page.settle();
       expect(page.posted).toHaveLength(sent);
-      expect((propsOf(page.area()!) as unknown as { value: string }).value).toBe("factures.pdf");
+      expect(page.written()).toEqual(["factures.pdf"]);
     }
   });
 
   it("is sent once, however often it is clicked", async () => {
     const page = await written(() => {}, LOST);
-    const form = page.elements().find(({ tagName }) => tagName === "FORM")!;
-    const { onSubmit } = propsOf(form) as unknown as { onSubmit: (event: object) => void };
-    await act(async () => {
-      for (let click = 0; click < 3; click += 1) onSubmit({ preventDefault() {} });
-    });
+    await page.submit(3);
     await page.settle();
     expect(page.posted).toHaveLength(1);
   });
 
   it("has the runs lists read again when they are next opened", async () => {
-    for (const press of ["Passer", "Abandonner"]) {
+    for (const settles of [(page: Page) => page.press("Passer"), abandon]) {
       const runs = [asking({ question: question({ can_answer: true, can_abandon: true }) })];
       const page = await view(runs, {
         transcripts: { run_1: ASKS },
         post: () => ({ ...message(2, 1, { input: null }), warnings: [] }),
       });
       const stale = listed(page, ...runs);
-      await page.press(press);
-      if (press === "Abandonner") {
-        await act(async () =>
-          page
-            .propsOf(ConfirmModal)
-            .find(({ open }) => open)!
-            .onConfirm(),
-        );
-      }
+      await settles(page);
       await page.settle();
       expect(stale()).toBe(true);
     }

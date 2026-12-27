@@ -225,8 +225,7 @@ describe("RunExecutionView", () => {
 
 describe("the lines a search or a filter keeps", () => {
   const NARROWED = "?journalFilter=errors";
-  const lines = (page: Awaited<ReturnType<typeof opened>>) =>
-    page.elements().find((at) => at.attributes.get("data-testid") === "matching-lines");
+  const lines = (page: Page) => page.byTestId("matching-lines")[0];
 
   it("marks the one the address names", async () => {
     const page = await opened(entries, {}, `${NARROWED}&entry=4#journal`);
@@ -255,32 +254,6 @@ describe("the lines a search or a filter keeps", () => {
     const page = await opened(entries);
     await page.type("Résume");
     expect(lines(page)!.textContent).toContain("Résume la boîte");
-  });
-});
-
-describe("a run that opens on the answer to a question whose run is gone", () => {
-  /** The words of the block that holds `outcome`, the reader's alone; who gave it comes last. */
-  const answered = async (outcome: object) => {
-    const content = [{ type: "text", text: "Answered.\n1. Which format?\nChosen: PDF" }];
-    const response = { content, ...outcome };
-    const part = { type: "tool_call_response", id: "c1", name: "ask_user", response };
-    const answer = { ...entries[0]!, role: "tool", parts: [{ ...part, is_error: false }] };
-    const page = await opened([answer, entries[4]!]);
-    return page.said().replace(/Message de l’agent.*/, "");
-  };
-
-  it("says each answer as it was given, in the reader's language", async () => {
-    expect(await answered({ answers: [{ choices: ["PDF"], text: "en A4" }] })).toBe(
-      "PDFen A4Par Alice",
-    );
-    expect(await answered({ answers: [{ choices: ["Mai", "Juin"] }, {}, { text: "Léa" }] })).toBe(
-      "Mai, JuinSans réponseLéaPar Alice",
-    );
-  });
-
-  it("says one passed, and leaves one answered by a message to the message", async () => {
-    expect(await answered({ skipped: true })).toContain("Passé, sans réponse.");
-    expect(await answered({ in_message: true })).toBe("");
   });
 });
 

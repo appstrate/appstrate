@@ -44,6 +44,7 @@ it("draws a question that arrives without taking the page back to its skeleton",
   await page.press("Répondre");
   await page.settle();
   expect(page.waits()).toBe(opening);
+  expect(page.address()).toBe("PUSH run_1#journal");
   expect(page.said()).toContain("Quel format ?");
   expect(page.names()).toContain("Passer");
 });
