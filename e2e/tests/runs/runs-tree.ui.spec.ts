@@ -67,6 +67,7 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
   await expect(run("Fiche fournisseur, sous-run de niveau 2")).toBeVisible();
   expect(treeReads).toEqual(["veille"]);
 
+  await page.getByRole("button", { name: /^Filtres/ }).click();
   await page.getByRole("button", { name: /^Statut/ }).click();
   await page.getByRole("option", { name: "échoué", exact: true }).click();
   await page.keyboard.press("Escape");
@@ -125,6 +126,7 @@ test("a conversation held with runs is one line, which leads to its page and has
   await expect(line.getByText("3 messages", { exact: true })).toBeHidden();
   await page.setViewportSize({ width: 1280, height: 844 });
 
+  await page.getByRole("button", { name: /^Filtres/ }).click();
   await page.getByRole("button", { name: /^Mode/ }).click();
   await page.getByRole("option", { name: "Tâches", exact: true }).click();
   await expect(line).toHaveCount(0);

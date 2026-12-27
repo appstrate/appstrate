@@ -288,7 +288,7 @@ describe("the agent index across spaces", () => {
     expect(html).toContain("1 élément");
   });
 
-  it("keeps the agents of the mark the address names, and offers the dimension", () => {
+  it("keeps the agents of the mark the address names, and counts it on « Filtres »", () => {
     const { html } = renderIn(
       true,
       <PackageIndexPage type="agent" />,
@@ -301,7 +301,7 @@ describe("the agent index across spaces", () => {
     );
     expect(rowsOf(html)).toHaveLength(1);
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/talks"');
-    expect(html).toContain("Type d'agent");
+    expect(html).toContain('aria-label="Filtres (1)"');
   });
 
   it("offers a row's run where one of the row's spaces grants it, whatever any page space", () => {

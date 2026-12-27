@@ -836,6 +836,9 @@ picks a model uses this component.
 - `DataTable` (`components/data-table.tsx`, the shadcn `Table`) under a `ListToolbar`
   (`components/list-toolbar.tsx`: search, filters behind one button, column menu; `ListFooter` for
   the count).
+  - The filter row is shut on every list until its reader presses « Filtres », whatever the address
+    or a default filters: the button counts what narrows the list, and « Réinitialiser » stands
+    beside it once the reader filtered.
   - A column's `width` is a number of pixels: fixed, or with `elastic` the floor of a column that
     shares what is left. A header that truncates at 1440 px is a column too narrow, fix the width.
     Text a cell truncates carries its full value in `title` (a name, an email, a list); a column
