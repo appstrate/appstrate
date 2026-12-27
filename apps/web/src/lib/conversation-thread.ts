@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { branchEnd } from "@appstrate/core/run-branch";
 import type { EnrichedRun } from "@appstrate/shared-types";
 
 type MessageRow = Pick<EnrichedRun, "id" | "previous_response_id" | "conversation_id">;
@@ -54,17 +55,20 @@ function place<T extends MessageRow>(messages: readonly T[]) {
 }
 
 /**
- * The branch the message `target` is on, oldest first: what led to it, it, and what follows it, by
- * the newest side at each fork. `messages`: all those of its conversation the reader may read, newest
- * first, as the run lists order them.
+ * The branch the message `target` is on, oldest first: what led to it, it, and what follows it, down
+ * to the last message under it ({@link branchEnd}). `messages`: all those of its conversation the
+ * reader may read, newest first, as the run lists order them.
  */
 export function conversationThread<T extends MessageRow>(
   messages: readonly T[],
   target: string,
 ): ConversationTurn<T>[] {
   const { placed, roots } = place(messages);
-  let at = placed.get(target) ?? null;
-  while (at?.children.length) at = at.children[at.children.length - 1]!;
+  const listed = [...placed.values()].map(({ message, parent }) => ({
+    id: message.id,
+    parentId: parent?.message.id ?? null,
+  }));
+  let at = placed.get(branchEnd(listed, target)) ?? null;
   const thread: ConversationTurn<T>[] = [];
   for (; at; at = at.parent) {
     const { message, gap, parent } = at;

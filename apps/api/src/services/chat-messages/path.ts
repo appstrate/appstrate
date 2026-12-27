@@ -14,6 +14,7 @@ import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import type { ChatPath } from "@appstrate/core/chat-contract";
+import { branchEnd } from "@appstrate/core/run-branch";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { conflict } from "../../lib/errors.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
@@ -97,10 +98,10 @@ export async function onCurrentPath(
   return row?.on === true;
 }
 
-/** The messages of a conversation, whatever their path, and its head. */
+/** The messages of a conversation, whatever their path, the oldest first, and its head. */
 export interface MessageTree {
   headRunId: string | null;
-  messages: ReadonlyMap<string, { previousRunId: string | null; startedAt: Date }>;
+  messages: ReadonlyMap<string, { previousRunId: string | null }>;
 }
 
 /** The first `count` entries of the run a query of `runs` reads. */
@@ -149,7 +150,6 @@ export async function readMessageTree(
       headRunId: chatSessions.headRunId,
       id: runs.id,
       previousRunId: runs.previousRunId,
-      startedAt: runs.startedAt,
     })
     .from(chatSessions)
     .leftJoin(runs, and(eq(runs.messageSessionId, chatSessions.id), eq(runs.orgId, orgId)))
@@ -159,8 +159,8 @@ export async function readMessageTree(
   return {
     headRunId: rows[0]!.headRunId,
     messages: new Map(
-      rows.flatMap(({ id, previousRunId, startedAt }) =>
-        id === null ? [] : [[id, { previousRunId, startedAt: startedAt! }] as const],
+      rows.flatMap(({ id, previousRunId }) =>
+        id === null ? [] : [[id, { previousRunId }] as const],
       ),
     ),
   };
@@ -198,21 +198,8 @@ export function pathOf(tree: MessageTree, headRunId = tree.headRunId): ChatPath 
   };
 }
 
-/**
- * The end of the path shown when the version `runId` is chosen: of the messages under it that none
- * continues, itself included, the one started last.
- */
-export function endUnder(tree: MessageTree, runId: string): string {
-  const next = versionsByPrevious(tree);
-  const ends: string[] = [];
-  const left = [runId];
-  for (let id = left.pop(); id !== undefined; id = left.pop()) {
-    const following = next.get(id);
-    if (following) left.push(...following);
-    else ends.push(id);
-  }
-  const startedAt = (id: string) => tree.messages.get(id)!.startedAt.getTime();
-  return ends.reduce((last, id) =>
-    startedAt(id) > startedAt(last) || (startedAt(id) === startedAt(last) && id > last) ? id : last,
-  );
+/** The end of the path shown when the version `runId` is chosen: {@link branchEnd}. */
+export function endUnder({ messages }: MessageTree, runId: string): string {
+  const listed = [...messages].map(([id, { previousRunId }]) => ({ id, parentId: previousRunId }));
+  return branchEnd(listed, runId);
 }
