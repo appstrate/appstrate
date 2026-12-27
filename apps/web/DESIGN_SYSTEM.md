@@ -1530,9 +1530,9 @@ from the reply's first frame to its last. While the turn runs it holds `WorkingS
 motion), « Réflexion en cours… » and the clock from 1 s, counted from the person's message. Whatever
 the turn is on, that is its only spark and its only status region; assistive tech hears the step in
 progress there. Settled, the row holds the model that answered and « Copier ». So nothing in the
-thread appears to go away: during a turn it only grows, and its end moves nothing. A turn its ended
-agents start goes on under the same row: the reply above leaves it as the next one starts, and has
-one again only if that turn ends signed by another model, or by none.
+thread appears to go away: during a turn it only grows, and its end moves nothing. A reply keeps its
+row when a turn its ended agents start follows it. While the conversation waits for them, « L’assistant
+reprendra quand l’agent aura terminé. » stands where that turn's row will.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the

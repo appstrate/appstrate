@@ -5,7 +5,7 @@
  * after a reload. A reply no turn closed names no model: `null`, never a guess.
  */
 
-import { agentsAloneAnswer, chatSourceOf, turnEndOf } from "./chat-thread.ts";
+import { agentsAloneAnswer, turnEndOf } from "./chat-thread.ts";
 import { turnFailed } from "./turn-end.ts";
 
 /**
@@ -25,22 +25,6 @@ export function turnConnectionLabel(message: unknown): string | null {
 /** The sentence the badge reads out: a failed turn names its model but answered nothing. */
 export function turnModelSentenceKey(message: unknown): "model.answeredBy" | "model.failedWith" {
   return turnFailed(turnEndOf(message)) ? "model.failedWith" : "model.answeredBy";
-}
-
-/**
- * `next` is one more reply of the same model (a turn its ended runs started): it holds the footer
- * for `message` too. A turn still running names no model yet and counts as the same one, so the
- * footer does not come and go; a settled reply naming none (a run's notice, an agent's answer) does
- * not, or the model would be named nowhere.
- */
-export function sameModelContinues(message: unknown, next: unknown): boolean {
-  const source = chatSourceOf(next);
-  if (source?.role !== "assistant") return false;
-  return (
-    source.running ||
-    (turnModelLabel(message) === turnModelLabel(next) &&
-      turnConnectionLabel(message) === turnConnectionLabel(next))
-  );
 }
 
 /** The org-model id a turn names; `null` when it carries none. */

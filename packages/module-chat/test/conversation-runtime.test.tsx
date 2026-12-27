@@ -182,6 +182,17 @@ describe("a send refused because a turn is in flight", () => {
   });
 });
 
+describe("a turn ended runs start", () => {
+  it("runs as soon as the transcript opens it, until its end", async () => {
+    const { running, receive } = await open();
+    expect(running()).toBe(false);
+    await receive(stepEntry("10", "reprompt", { reason: "runs_ended" }));
+    expect(running()).toBe(true);
+    await receive(assistantEntry("11", "Terminé."), turnEndEntry("12"));
+    expect(running()).toBe(false);
+  });
+});
+
 describe("sending a refused message again", () => {
   const resend = (c: Awaited<ReturnType<typeof open>>) =>
     c.act(() => c.page.path.resend(c.sources().at(-1)!.refused!.localId));

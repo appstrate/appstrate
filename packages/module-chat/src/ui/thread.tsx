@@ -69,12 +69,7 @@ import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
 import { ConversationContextProvider, useConversationContext } from "./use-conversation-context.ts";
-import {
-  sameModelContinues,
-  turnConnectionLabel,
-  turnModelLabel,
-  turnModelSentenceKey,
-} from "./turn-model.ts";
+import { turnConnectionLabel, turnModelLabel, turnModelSentenceKey } from "./turn-model.ts";
 import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
@@ -257,17 +252,20 @@ export function Thread({
   );
 }
 
-/** Under the last reply while no turn runs and agents go: what the conversation waits for. */
+/**
+ * Under the last reply while no turn runs and agents go: what the conversation waits for. Drawn as
+ * the row of the reply to come, which takes its place.
+ */
 function AwaitingAgentsLine({ count }: { count: number }) {
   const { t } = useChatHost();
   return (
-    <div
-      role="status"
-      data-testid="chat-awaiting-agents"
-      className={cn("text-muted-foreground py-2", THREAD_WIDTH_CLASS, READING_TEXT_CLASS)}
-    >
-      {t("thread.awaitingAgents", { count })}
-    </div>
+    <AgentTurn role="status" data-testid="chat-awaiting-agents">
+      <TurnFooter>
+        <span className="text-muted-foreground text-sm">
+          {t("thread.awaitingAgents", { count })}
+        </span>
+      </TurnFooter>
+    </AgentTurn>
   );
 }
 
@@ -903,18 +901,14 @@ function ReplyFooter() {
 }
 
 function AssistantMessage() {
-  // A plain boolean from the selector, never a derived object. See `turn-error-state.ts`.
-  const continued = useAuiState((s) =>
-    sameModelContinues(s.message, s.thread.messages[s.message.index + 1]),
-  );
   return (
     <MessagePrimitive.Root asChild>
-      <AgentTurn className={continued ? "pb-0" : undefined}>
+      <AgentTurn>
         <AgentTurnBody>
           <ChatReply />
           <MessageError />
         </AgentTurnBody>
-        {continued ? null : <ReplyFooter />}
+        <ReplyFooter />
       </AgentTurn>
     </MessagePrimitive.Root>
   );

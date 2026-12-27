@@ -187,8 +187,16 @@ export function useConversationRuntime({
   // A send is on its way to the server.
   const [sending, setSending] = useState(false);
   // The entry a turn runs since, until a `turn_end` follows it: the message of the last send the
-  // server accepted, or the last entry held when a send found a turn running.
+  // server accepted, or the last entry held when a send found a turn running or one opened by itself.
   const [awaitedSinceId, setAwaitedSinceId] = useState<string | null>(null);
+  const [held, setHeld] = useState(entries);
+  if (held !== entries) {
+    setHeld(entries);
+    // Ended runs start a turn: it runs as soon as it opens, before the server's row says so.
+    const last = held[held.length - 1];
+    if (last && !endsOpen(held) && endsOpen(entries) && entries.includes(last))
+      setAwaitedSinceId(last.id);
+  }
   // Its end was seen: another version of the conversation may not hold it.
   if (awaitedSinceId !== null && !awaitsReply(entries, awaitedSinceId)) setAwaitedSinceId(null);
   // Running while a send is out, while the reply to an accepted one has not ended, while the

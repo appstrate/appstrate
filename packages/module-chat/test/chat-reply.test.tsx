@@ -78,6 +78,8 @@ const count = (html: string, needle: string) => html.split(needle).length - 1;
 const statusRegions = (html: string) => count(html, 'data-testid="turn-status"');
 /** A reply's row, by the class that gives it its height. */
 const ROW = /<div class="(mt-1 flex h-11 [^"]*)">/;
+/** The pattern's own group comes with each. */
+const rows = (html: string) => (html.split(ROW).length - 1) / 2;
 /** The reply `html` draws: its lines, then its one row, which the thread's own content follows. */
 function parts(html: string) {
   const reply = html.slice(html.indexOf("group flex flex-col py-2"));
@@ -656,77 +658,26 @@ describe("a run the reply continued", () => {
   });
 });
 
-describe("the footer of replies in a row", () => {
+describe("replies in a row", () => {
   const OPUS = { model_label: "Opus", connection_label: "Team key" };
-  const reply = (id: string, model?: Record<string, unknown>) => [
+  const reply = (id: string) => [
     assistantEntry(`e_${id}`, `Réponse ${id}.`),
-    turnEndEntry(`e_end_${id}`, model),
+    turnEndEntry(`e_end_${id}`, OPUS),
   ];
-  const wake = (id: string) => stepEntry(`e_wake_${id}`, "reprompt", { reason: "runs_ended" });
-  const named = (html: string) => count(html, 'class="sr-only">model.answeredBy');
+  const wake = stepEntry("e_wake", "reprompt", { reason: "runs_ended" });
 
-  it("is the last one's only while the model stays the same", () => {
-    const html = render([...reply("a", OPUS), wake("b"), ...reply("b", OPUS)]);
-    expect(named(html)).toBe(1);
-    expect(html.lastIndexOf("model.answeredBy")).toBeGreaterThan(html.indexOf("Réponse b."));
-    // The user's own message and the last reply.
-    expect(count(html, 'aria-label="common:btn.copy"')).toBe(2);
-    expect(count(html, "py-2 pb-0")).toBe(1);
-  });
-
-  it("stays where the model or its connection changes", () => {
-    for (const other of [
-      { ...OPUS, model_label: "Sonnet" },
-      { ...OPUS, connection_label: "Other key" },
-    ]) {
-      const html = render([...reply("a", OPUS), wake("b"), ...reply("b", other)]);
-      expect(named(html)).toBe(2);
-      expect(html).not.toContain("pb-0");
-    }
-  });
-
-  it("stays above a user's message", () => {
-    const html = render([...reply("a", OPUS), userEntry("e_u2", "Et ?"), ...reply("b", OPUS)]);
-    expect(named(html)).toBe(2);
-    expect(html).not.toContain("pb-0");
-  });
-
-  it("goes to the next turn as it starts, one row from its first frame to its end", () => {
-    const frames = [
-      render(reply("a", OPUS)),
-      render([...reply("a", OPUS), wake("b")], { running: true }),
-      render([...reply("a", OPUS), wake("b"), ...reply("b", OPUS)]),
+  it("keep their row each, from the first frame of the next one", () => {
+    const [one, started, two] = [
+      render(reply("a")),
+      render([...reply("a"), wake], { running: true }),
+      render([...reply("a"), wake, ...reply("b")]),
     ];
-    for (const html of frames) expect(html.split(ROW)).toHaveLength(3);
-    const started = frames[1]!;
-    expect(started).not.toContain("model.answeredBy");
-    expect(count(started, "py-2 pb-0")).toBe(1);
-    expect(started.search(ROW)).toBeGreaterThan(started.lastIndexOf("group flex flex-col py-2"));
+    const named = (html: string) => count(html, 'class="sr-only">model.answeredBy');
+    expect([one, started, two].map(rows)).toEqual([1, 2, 2]);
+    expect([one, started, two].map(named)).toEqual([1, 1, 2]);
     expect(statusRegions(started)).toBe(1);
-  });
-
-  it("stays above a notice naming no model, and a failed turn keeps its alert without it", () => {
-    const notice = render([
-      ...reply("a", OPUS),
-      turnEndEntry("e_n", {
-        run_notice: {
-          runId: "run_late",
-          spaceId: "spc_1",
-          packageId: null,
-          status: "success",
-          files: [],
-        },
-      }),
-    ]);
-    expect(named(notice)).toBe(1);
-    const failed = render([
-      ...reply("a", { ...OPUS, finish_reason: "error", error_category: "rate_limited" }),
-      wake("b"),
-      ...reply("b", OPUS),
-    ]);
-    expect(failed).toContain("turn.error.rateLimited");
-    expect(failed).not.toContain("model.failedWith");
-    expect(named(failed)).toBe(1);
+    // The user's own message and both replies.
+    expect(count(two, 'aria-label="common:btn.copy"')).toBe(3);
   });
 });
 
@@ -768,6 +719,8 @@ describe("a conversation whose agents go", () => {
     const idle = render(reply, { thread });
     expect(idle).toContain(LINE);
     expect(idle).toContain("data-band");
+    // The row of the reply to come, at its height.
+    expect(rows(idle)).toBe(rows(render(reply)) + 1);
     const answering = render(reply, { thread, running: true });
     expect(answering).not.toContain(LINE);
     expect(answering).toContain("data-band");
