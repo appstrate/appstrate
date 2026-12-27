@@ -973,9 +973,11 @@ picks a model uses this component.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab, is all that one run recorded, for who
   looks into it: the same lines in the same card, one per entry and never grouped, what the platform
-  wrote to the agent and the system's steps included. It has the toolbar: search, « Type », « Tout
-  déplier », copy, export. The message received opens unfolded, the rest at a click; a search reads what
-  is folded too, and unfolds what it finds there. A count of the overview opens it on its filter, and
+  wrote to the agent and the system's steps included. The run's input comes before them, values as the
+  overview draws them (`InputFold`, `RunInput`), whether or not the agent names a message field; a search
+  or a filter leaves it out, and finds it in the message received. The toolbar: search, « Type », « Tout
+  déplier », copy, export. The input and the message received open unfolded, the rest at a click; a
+  search reads what is folded too, and unfolds what it finds there. A count of the overview opens it on its filter, and
   the address of a line (`entryLink`) on that line, marked and unfolded. « Détails », at the end of a
   line, exists there alone.
 

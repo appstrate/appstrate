@@ -34,7 +34,7 @@ const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
 const { DetailSheet } = await import("../../components/detail-sheet.tsx");
 const { RunActionDetail } = await import("../../components/run-detail/run-action-detail.tsx");
-const { RunInputFacts } = await import("../../components/run-detail/run-input-facts.tsx");
+const { RunInput } = await import("../../components/run-detail/run-input.tsx");
 const { ACTION_ROW_CLASS } = await import("@appstrate/ui/transcript/turn-footer");
 
 await i18nReady;
@@ -125,7 +125,7 @@ describe("the parts of a thread", () => {
     expect(panelOf(page)).toBeNull();
     await page.press("Entrée · 1 champ");
     const panel = panelOf(page)!;
-    expect([panel.title, panel.of, panel.trace]).toEqual(["Entrées", RunInputFacts, undefined]);
+    expect([panel.title, panel.of, panel.trace]).toEqual(["Entrées", RunInput, undefined]);
     expect(panel.props.run).toMatchObject({ input: { sujet: "Les baleines" } });
     await panel.close();
     expect(panelOf(page)).toBeNull();

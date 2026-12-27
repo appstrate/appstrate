@@ -44,7 +44,6 @@ import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
 import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
-import { usePermissions } from "../../hooks/use-permissions";
 import { useRunThreadLink, useTraceLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
@@ -56,7 +55,7 @@ import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-s
 import { DetailSheet } from "../detail-sheet";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { RunActionDetail } from "../run-detail/run-action-detail";
-import { RunInputFacts } from "../run-detail/run-input-facts";
+import { RunInput } from "../run-detail/run-input";
 import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
@@ -363,7 +362,6 @@ function PartPanel({
 }) {
   const { t } = useTranslation("agents");
   const words = useTranscriptText();
-  const { can } = usePermissions();
   const trace = useTraceLink();
   const href = action && trace(run, action);
   return (
@@ -381,19 +379,7 @@ function PartPanel({
       }
     >
       {action && <RunActionDetail run={run} action={action} />}
-      {input && (
-        <RunInputFacts
-          run={input}
-          files={files.data?.data ?? []}
-          hasMore={files.data?.hasMore ?? false}
-          isLoading={files.isLoading}
-          error={files.error}
-          filesDenied={!can("files:read")}
-          canReadAgent={can("agents:read")}
-          results={[]}
-          resultsLoading={false}
-        />
-      )}
+      {input && <RunInput run={input} files={files} />}
     </DetailSheet>
   );
 }

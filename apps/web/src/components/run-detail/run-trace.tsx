@@ -12,6 +12,7 @@ import {
   PanelRightOpen,
   SearchX,
 } from "lucide-react";
+import { asRecord } from "@appstrate/core/safe-json";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
@@ -29,8 +30,10 @@ import {
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
+import { InputFold } from "@appstrate/ui/transcript/turn";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
+import { useFiles } from "../../hooks/use-files";
 import { openingAnswer, useGivenAnswerFacts } from "../../hooks/use-given-answer";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { triggerBlobDownload } from "../../lib/blob-download";
@@ -56,13 +59,18 @@ import { ThreadCard } from "../run-thread/thread-card";
 import { ThreadScroller } from "../run-thread/thread-scroller";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunActionDetail } from "./run-action-detail";
+import { RunInput } from "./run-input";
 import { RunTranscriptScope } from "./run-transcript-scope";
 import { useExternalToolFacts } from "./use-external-tool-facts";
 
+/** What `chosen` holds the line of the run's input by, which is no entry. */
+const INPUT = "input";
+
 /**
- * All that run `run` recorded, each entry on its own line, under what searches, filters, copies and
- * exports it. Its address opens it on a filter (`?traceFilter=`) or on a line (`?entry=`, with
- * `?action=` for one of the entry's actions), marked and unfolded: mounted anew for another address.
+ * The input run `run` was launched with, then all it recorded, each entry on its own line, under what
+ * searches, filters, copies and exports them. Its address opens it on a filter (`?traceFilter=`) or on
+ * a line (`?entry=`, with `?action=` for one of the entry's actions), marked and unfolded: mounted anew
+ * for another address.
  */
 export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: TranscriptReading }) {
   const { t, i18n } = useTranslation(["agents", "common", "chat"]);
@@ -166,6 +174,14 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
   const externalToolFacts = useExternalToolFacts(run, { turns: [], total: undefined });
   const answerFacts = useGivenAnswerFacts(run, !!openingAnswer(items));
   const whole = transcriptIsWhole(status);
+  // The message received holds it too, for a search or a filter to find.
+  const inputCount =
+    normalizedQuery === "" && filters.length === 0 ? Object.keys(asRecord(run.input)).length : 0;
+  const files = useFiles({
+    runId: run.id,
+    limit: 100,
+    enabled: inputCount > 0 && run.file_counts.input > 0,
+  });
   const FoldIcon = all ? ChevronsDownUp : ChevronsUpDown;
 
   let body: ReactNode = null;
@@ -255,7 +271,18 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
                 partial={entries.length > 0}
               />
             )}
-            {body}
+            <div>
+              {inputCount > 0 && (
+                <InputFold
+                  label={t("run.thread.input", { count: inputCount })}
+                  open={chosen[INPUT] ?? all ?? true}
+                  onOpenChange={(next) => setChosen((prev) => ({ ...prev, [INPUT]: next }))}
+                >
+                  <RunInput run={run} files={files} />
+                </InputFold>
+              )}
+              {body}
+            </div>
           </ThreadScroller>
         </RunTranscriptScope>
       </ThreadCard>

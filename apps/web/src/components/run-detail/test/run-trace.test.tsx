@@ -63,7 +63,7 @@ const TRANSCRIPT = [
 
 /** The Trace of `run_1`, at `search`. */
 const trace = (search = "", over: Partial<EnrichedRun> = {}, transcript: unknown[] = TRANSCRIPT) =>
-  view([message(1, null, over)], {
+  view([message(1, null, { input: null, ...over })], {
     rest: `${search}#trace`,
     transcripts: { run_1: transcript, run_c: [said("Fiche faite.")] },
   });
@@ -133,6 +133,29 @@ describe("a run's Trace", () => {
     await page.press("Tout replier");
     await page.press("Tout déplier");
     expect(unfolded(page)).toHaveLength(4);
+  });
+
+  it("starts with the input it was launched with, whatever field the agent names", async () => {
+    const INPUT = "Entrée · 2 champs";
+    const input = { message: "Le bilan", period: "octobre" };
+    for (const message_field of [null, "message"]) {
+      const page = await trace("", { input, message_field });
+      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
+      expect(unfolded(page)).toEqual([INPUT, RECEIVED]);
+      await page.press("Tout déplier");
+      await page.press("Tout replier");
+      expect(unfolded(page)).toEqual([]);
+      await page.press(INPUT);
+      expect(unfolded(page)).toEqual([INPUT]);
+      // Its message received is what a search finds.
+      await page.type("quarante");
+      expect(page.names()).not.toContain(INPUT);
+      await page.type("");
+      expect(page.names()).toContain(INPUT);
+    }
+    // With no transcript kept, it is still known.
+    expect((await trace("", { input }, [])).said()).toMatch(/octobre.*Aucun transcript/);
+    expect((await trace()).said()).not.toContain("Entrée ·");
   });
 
   it("says that a run kept no transcript, or has written nothing yet", async () => {

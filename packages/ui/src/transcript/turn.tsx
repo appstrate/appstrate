@@ -10,6 +10,7 @@ import * as React from "react";
 import { TextCursorInputIcon } from "lucide-react";
 import { cn } from "../cn.ts";
 import { ActivityChevron, ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
+import { FoldedLine } from "./folded-line.tsx";
 
 /** The column a thread is read in. */
 export const THREAD_WIDTH_CLASS = "w-full max-w-2xl";
@@ -47,6 +48,11 @@ export function InputLine({ label, onOpen }: { label: string; onOpen: () => void
       </ActivityTrigger>
     </ActivityLine>
   );
+}
+
+/** {@link InputLine} where its values unfold under it. */
+export function InputFold(props: Omit<React.ComponentProps<typeof FoldedLine>, "lead">) {
+  return <FoldedLine {...props} lead={<TextCursorInputIcon aria-hidden />} />;
 }
 
 /** The agent's side: what it did and answered ({@link AgentTurnBody}), then its row (`turn-footer.tsx`). */

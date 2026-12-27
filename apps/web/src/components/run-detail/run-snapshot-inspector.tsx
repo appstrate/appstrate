@@ -24,7 +24,6 @@ import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
 import type { RunsBelow } from "../../hooks/use-run-tree";
 import { useFiles } from "../../hooks/use-files";
-import { usePermissions } from "../../hooks/use-permissions";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
@@ -33,7 +32,8 @@ import { OverviewCardAction } from "../overview-card-action";
 import type { ClientResultItem, TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
-import { RunInputFacts, SnapshotValue } from "./run-input-facts";
+import { RunInput } from "./run-input";
+import { SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
@@ -97,8 +97,6 @@ export function RunSnapshotInspector({
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
-  const { can } = usePermissions();
-  const filesDenied = !can("files:read");
   const metadata = (run.metadata as Record<string, unknown> | null) ?? null;
   const usage = run.token_usage;
   // One fact per integration, listing every connection it bound, and one per
@@ -357,14 +355,9 @@ export function RunSnapshotInspector({
             </DetailSectionCard>
 
             <DetailSectionCard title={t("run.infoInput")} icon={FileInput}>
-              <RunInputFacts
+              <RunInput
                 run={run}
-                files={filesQuery.data?.data ?? []}
-                hasMore={filesQuery.data?.hasMore ?? false}
-                isLoading={filesQuery.isLoading}
-                error={filesQuery.error}
-                filesDenied={filesDenied}
-                canReadAgent={can("agents:read")}
+                files={filesQuery}
                 results={externalResults}
                 resultsLoading={transcriptLoading}
               />

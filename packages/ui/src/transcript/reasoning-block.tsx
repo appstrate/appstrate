@@ -3,15 +3,8 @@
 import { useContext, type ReactNode } from "react";
 import { BrainIcon } from "lucide-react";
 import { cn } from "../cn.ts";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
-import {
-  ACTIVITY_CONTENT_CLASS,
-  ACTIVITY_DETAIL_CLASS,
-  ActivityChevron,
-  ActivityLabel,
-  ActivityLine,
-  ActivityTrigger,
-} from "./activity-line.tsx";
+import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
+import { FoldedLine } from "./folded-line.tsx";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
 import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import type { ReasoningItem } from "./transcript-rows.ts";
@@ -59,16 +52,14 @@ export function ReasoningBlock({
     );
   }
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
-      <ActivityLine lead={lead}>
-        <CollapsibleTrigger render={<ActivityTrigger />}>
-          <ActivityLabel active={item.live}>{label}</ActivityLabel>
-          <ActivityChevron />
-        </CollapsibleTrigger>
-      </ActivityLine>
-      <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
-        <ReasoningText item={item} className={ACTIVITY_DETAIL_CLASS} />
-      </CollapsibleContent>
-    </Collapsible>
+    <FoldedLine
+      lead={lead}
+      label={label}
+      active={item.live}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <ReasoningText item={item} />
+    </FoldedLine>
   );
 }
