@@ -13,6 +13,7 @@ import {
   NAME,
   withAskingModel,
 } from "../../helpers/asking-agent.ts";
+import { expectOutOfUse, heightOf } from "../../helpers/question-form.ts";
 import { joinSpace, registerUser } from "../../helpers/seed.ts";
 
 const journal = (agent: string, run: string) => `${runRest(agent, run)}#journal`;
@@ -54,13 +55,14 @@ test("from the notification to the answer, then to the next run and the next mes
 
     // What is on screen as the answer leaves is still the same once it stands on the next run.
     const card = await form(page).elementHandle();
+    const height = await heightOf(form(page));
     await form(page).getByText("Clients", { exact: true }).click();
     await expect(page).not.toHaveURL(new RegExp(`${asking}#`));
     await expect(page).toHaveURL(/#journal$/);
     await expect(parts(page)).toHaveCount(2);
     expect(await card!.evaluate((el) => el.isConnected)).toBe(true);
-    await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
-    await expect(form(page)).toContainText(FOLDER.question);
+    await expectOutOfUse(form(page), height);
+    await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
     // The answer opens the run it launched: the card says nothing of it.
     await expect(form(page)).not.toContainText(`Par ${auth.name}`);
     const next = parts(page).nth(1);
@@ -95,10 +97,13 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(page.getByText("Je continue.", { exact: true })).toBeInViewport();
     await expect(box).toHaveValue("");
 
-    // The page of the run that asked keeps the question, and shows its answer under it.
+    // The page of the run that asked keeps the card, filled in, and shows its answer under it.
     await page.goto(at.studio(journal(agent, asking)));
     await expect(parts(page)).toHaveCount(1);
-    await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
+    await expectOutOfUse(form(page), height);
+    await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
+    // Under the card, the button may be out of view: the click would scroll to it.
+    await following(page).scrollIntoViewIfNeeded();
     const stood = (await form(page).boundingBox())!.y;
     await following(page).click();
     await expect(parts(page)).toHaveCount(3);
@@ -163,11 +168,12 @@ test("answered elsewhere while it is being filled in, its page shows that answer
     const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
     await page.goto(at.studio(journal(agent, asking)));
     await form(page).getByRole("textbox").fill("factures-2026.pdf");
+    const height = await heightOf(form(page));
 
     const elsewhere = await apiClient.post(`/runs/${asking}/answer`, { skipped: true });
     expect(elsewhere.status(), await elsewhere.text()).toBe(201);
-    await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
-    await expect(form(page).getByRole("textbox")).toHaveCount(0);
+    await expectOutOfUse(form(page), height);
+    await expect(form(page).getByRole("textbox")).toHaveValue("");
     await following(page).click();
     await expect(parts(page).nth(1)).toContainText("Passé, sans réponse.");
   });
@@ -199,6 +205,8 @@ test("answered elsewhere as this page answers, the click says so and that answer
     await answer(page).click();
     await expect(page.getByText("Cette question a déjà reçu une réponse.")).toBeVisible();
     expect(refused).toBe(409);
+    await expectOutOfUse(form(page));
+    await expect(form(page).getByRole("textbox")).toHaveValue("octobre.pdf");
     await following(page).click();
     await expect(parts(page).nth(1)).toContainText("octobre.pdf");
   });
@@ -222,7 +230,8 @@ test("an answer the server took is shown, though nothing came back of it", async
     });
 
     await answer(page).click();
-    await expect(form(page)).toHaveAccessibleName("L’agent a posé une question");
+    await expectOutOfUse(form(page));
+    await expect(form(page).getByRole("textbox")).toHaveValue("factures-2026.pdf");
     await following(page).click();
     await expect(parts(page).nth(1)).toContainText("factures-2026.pdf");
   });
@@ -245,7 +254,7 @@ test("a question is abandoned after a confirmation, and its reader keeps the exc
     await expect(form(page)).toBeVisible();
     await form(page).getByRole("button", { name: "Abandonner" }).click();
     await confirm.getByRole("button", { name: "Abandonner" }).click();
-    await expect(form(page).getByRole("button")).toHaveCount(0);
+    await expectOutOfUse(form(page));
     await expect(parts(page)).toContainText("Sa question a été abandonnée");
     await expect(page.getByRole("textbox", { name: "Message à Rangement" })).toBeVisible();
   });
@@ -330,8 +339,7 @@ test("a reader who is not expected reads the question, and whom it waits for", a
       await page.goto(addressesOf(org).studio(journal(agent, asking)));
       await expect(form(page)).toContainText(FOLDER.question);
       await expect(form(page)).toContainText(`C’est à ${auth.name} d’y répondre.`);
-      await expect(form(page).getByRole("button")).toHaveCount(0);
-      await expect(form(page).getByRole("radio")).toHaveCount(0);
+      await expectOutOfUse(form(page));
       await expect(page.getByRole("textbox", { name: "Message à Rangement" })).toHaveCount(0);
     } finally {
       await context.close();

@@ -97,6 +97,7 @@ describe("a conversation's read", () => {
       awaiting: "user",
       can_answer: true,
       can_abandon: true,
+      answer: null,
     } as const;
     const run = (id: string, over: Partial<EnrichedRun>) =>
       makeRun({ id, conversation_id: "run_1", ...over });

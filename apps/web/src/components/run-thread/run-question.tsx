@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import type { AskedQuestion } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
-import { QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
+import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import { useAnswerRun, useCancelRun } from "../../hooks/use-mutations";
@@ -25,11 +25,12 @@ import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useAnswerDraft } from "./thread-drafts";
 
 /**
- * The question run `run` asks, in its agent's turn: the form for who answers it, or whom it waits
- * for. The answer is what the next run was given: it is drawn there.
+ * The question run `run` asks, in its agent's turn: the form its reader answers it with, or whom it
+ * waits for. Settled, the form stays as it was, out of use and filled with the answer, for the thread
+ * not to move; the next run was given that answer, and draws it on the person's side.
  */
 export function RunQuestion({
-  run: { id: runId, answered: isAnswered },
+  run: row,
   read: run,
   questions,
 }: {
@@ -39,117 +40,108 @@ export function RunQuestion({
   /** As its call asks them, or as the run keeps them. */
   questions: readonly AskedQuestion[];
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "chat"]);
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  const answered = isAnswered || !!run?.answered;
-  const pending = run && !answered ? pendingQuestion(run, viewerId) : null;
-
-  // The control that held the focus goes away with the question.
-  const card = useRef<HTMLElement>(null);
+  const pending = run && !row.answered ? pendingQuestion(run, viewerId) : null;
   const waits = pending !== null;
+  const settled = !!run && (run.answered || run.status !== "input_required");
+  const [drafts, setDrafts] = useAnswerDraft(row.id);
+  const answer = useAnswerRun(row);
+  const inline = row.package_ephemeral;
+  const agentId = pending === "answer" && !inline ? row.packageId : null;
+  const agent = usePackageDetail("agent", agentId ?? undefined);
+  const chat = useChatPath();
+  const conversationId = run && (run.message_session_id ?? run.origin_chat_session_id);
+
+  // The control that held the focus is out of use once the question is settled.
+  const card = useRef<HTMLElement>(null);
   const waited = useRef(waits);
   useEffect(() => {
-    if (waited.current && !waits && document.activeElement === document.body) {
-      card.current?.focus({ preventScroll: true });
-    }
+    const focused = document.activeElement;
+    const held = focused === document.body || card.current?.contains(focused);
+    if (waited.current && !waits && held) card.current?.focus({ preventScroll: true });
     waited.current = waits;
   }, [waits]);
 
-  const count = questions.length || 1;
+  const said = run && saidOf(run, pending, t);
   return (
     <QuestionFrame
       ref={card}
-      id={threadQuestionId(runId)}
+      id={threadQuestionId(row.id)}
       tabIndex={-1}
-      title={t(waits ? "run.question.title" : "run.question.titleAsked", { count })}
+      title={t("run.question.title", { count: questions.length || 1 })}
       heading="h2"
       data-testid="run-question"
       className="my-2 outline-none"
     >
-      {run && pending === "answer" ? (
-        <AnswerForm run={run} questions={questions} />
-      ) : (
-        <>
-          {questions.length > 0 && <QuestionAnswers questions={questions} />}
-          {run && pending && <Awaited run={run} pending={pending} />}
-          {/* By a run its reader is not told of, nothing else on the page would say it. */}
-          {run?.answered && !run.answered_by_run_id && (
-            <p className="text-muted-foreground">
-              {/* Only the chat answers the assistant. */}
-              {t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable")}
-            </p>
-          )}
-        </>
+      <QuestionForm
+        questions={questions}
+        drafts={settled ? draftsOf(run.question?.answer) : drafts}
+        onDrafts={setDrafts}
+        disabled={pending !== "answer"}
+        pending={answer.isPending}
+        onReply={(reply) => answer.launch(reply, row.spaceId)}
+        note={
+          <div className="text-muted-foreground flex flex-col gap-1">
+            <p className="text-xs">{t("chat:question.agentNote")}</p>
+            {run?.version_ref === VERSION_DRAFT && (
+              <p className="text-xs">{t("run.question.draft")}</p>
+            )}
+            {said && <p>{said}</p>}
+          </div>
+        }
+        // An inline run has no agent to choose a connection for: the refusal is said, not asked about.
+        error={inline && answer.refusal ? errorMessage(answer.error) : null}
+        actions={
+          <>
+            <AbandonButton
+              run={row}
+              disabled={!waits || !run?.question?.can_abandon || answer.isPending}
+            />
+            {pending === "conversation" && conversationId && (
+              <Button
+                size="sm"
+                className="max-sm:h-10"
+                render={<Link to={chat(conversationId, "all")} />}
+              >
+                {t("run.openConversation")}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {agentId && (
+        <RunLaunchRecovery
+          launcher={answer}
+          packageId={agentId}
+          integrationEntries={agent.data?.dependencies.integrations}
+        />
       )}
     </QuestionFrame>
   );
 }
 
-function AnswerForm({ run, questions }: { run: EnrichedRun; questions: readonly AskedQuestion[] }) {
-  const { t } = useTranslation(["agents", "chat"]);
-  const [drafts, setDrafts] = useAnswerDraft(run.id);
-  const answer = useAnswerRun(run);
-  const inline = run.package_ephemeral;
-  const agent = usePackageDetail("agent", inline ? undefined : (run.packageId ?? undefined));
-  return (
-    <>
-      <QuestionForm
-        questions={questions}
-        drafts={drafts}
-        onDrafts={setDrafts}
-        pending={answer.isPending}
-        onReply={(reply) => answer.launch(reply, run.spaceId)}
-        note={
-          <div className="text-muted-foreground flex flex-col gap-1 text-xs">
-            <p>{t("chat:question.agentNote")}</p>
-            {run.version_ref === VERSION_DRAFT && <p>{t("run.question.draft")}</p>}
-          </div>
-        }
-        // An inline run has no agent to choose a connection for: the refusal is said, not asked about.
-        error={inline && answer.refusal ? errorMessage(answer.error) : null}
-        actions={<AbandonButton run={run} variant="ghost" disabled={answer.isPending} />}
-      />
-      {!inline && run.packageId && (
-        <RunLaunchRecovery
-          launcher={answer}
-          packageId={run.packageId}
-          integrationEntries={agent.data?.dependencies.integrations}
-        />
-      )}
-    </>
-  );
-}
-
-/** Whom the question waits for, and what its reader may do but answer it here. */
-function Awaited({ run, pending }: { run: EnrichedRun; pending: PendingQuestion }) {
-  const { t } = useTranslation("agents");
-  const chat = useChatPath();
-  const conversationId = run.message_session_id ?? run.origin_chat_session_id;
-  const said = {
-    answer: null,
-    reply: t("run.question.inChat"),
-    conversation: t("run.question.inConversation"),
-    purged: t("run.question.purged"),
-    nobody: t("run.question.nobody"),
-    others: expectedSentence(run, t),
-  }[pending];
-  return (
-    <>
-      <p className="text-muted-foreground">{said}</p>
-      <div className="flex flex-wrap items-center gap-2 empty:hidden">
-        {pending === "conversation" && conversationId && (
-          <Button
-            size="sm"
-            className="max-sm:h-10"
-            render={<Link to={chat(conversationId, "all")} />}
-          >
-            {t("run.openConversation")}
-          </Button>
-        )}
-        {run.question?.can_abandon && <AbandonButton run={run} variant="outline" />}
-      </div>
-    </>
-  );
+/** Whom the question of `run` waits for, or who answered it, when the form does not tell. */
+function saidOf(run: EnrichedRun, pending: PendingQuestion | null, t: TFunction): string | null {
+  switch (pending) {
+    case "answer":
+      return null;
+    case "reply":
+      return t("run.question.inChat");
+    case "conversation":
+      return t("run.question.inConversation");
+    case "purged":
+      return t("run.question.purged");
+    case "nobody":
+      return t("run.question.nobody");
+    case "others":
+      return expectedSentence(run, t);
+    case null:
+      // By a run its reader is not told of, nothing else on the page would say it.
+      if (!run.answered || run.answered_by_run_id) return null;
+      // Only the chat answers the assistant.
+      return t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable");
+  }
 }
 
 /** Whom `run` waits for, told to someone else. */
@@ -169,12 +161,10 @@ function expectedSentence(run: EnrichedRun, t: TFunction): string {
 
 function AbandonButton({
   run,
-  variant,
   disabled,
 }: {
-  run: EnrichedRun;
-  variant: "ghost" | "outline";
-  disabled?: boolean;
+  run: Pick<EnrichedRun, "id" | "spaceId">;
+  disabled: boolean;
 }) {
   const { t } = useTranslation("agents");
   const [asking, setAsking] = useState(false);
@@ -183,7 +173,7 @@ function AbandonButton({
     <>
       <Button
         type="button"
-        variant={variant}
+        variant="ghost"
         size="sm"
         className="max-sm:h-10"
         disabled={disabled}

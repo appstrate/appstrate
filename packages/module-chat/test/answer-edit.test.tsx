@@ -75,11 +75,17 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
     ),
   });
   const all = (match: (node: Drawn) => boolean) => elementsOf(at!).filter(match);
-  const fields = () => all((node) => node.tagName === "TEXTAREA");
+  const fields = (inUse = true) =>
+    all((node) => node.tagName === "TEXTAREA" && node.attributes.has("disabled") !== inUse);
+  const held = (inUse: boolean) =>
+    fields(inUse).map((node) => String((propsOf(node) as { value?: string }).value));
   return {
     ...c,
     sent,
-    fields: () => fields().map((node) => String((propsOf(node) as { value?: string }).value)),
+    /** What the fields to write in hold. */
+    fields: () => held(true),
+    /** What those of a card out of use do. */
+    card: () => held(false),
     type: (index: number, value: string) =>
       c.act(() => propsOf(fields()[index]!).onChange({ target: { value } })),
     press: (name: string) =>
@@ -95,7 +101,7 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
     submit: () =>
       c.act(() =>
         (
-          propsOf(all((node) => node.tagName === "FORM")[0]!) as unknown as {
+          propsOf(all((node) => node.tagName === "FORM").at(-1)!) as unknown as {
             onSubmit: (event: object) => void;
           }
         ).onSubmit({ preventDefault() {} }),
@@ -109,12 +115,13 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
 }
 
 describe("an answer given on its card", () => {
-  it("is sent, and its card closes on the question", async () => {
+  it("is sent, and its card stays filled with it, out of use", async () => {
     const c = await open(asking);
     await c.type(0, "Bilan");
     await c.submit();
     expect(c.sent).toMatchObject([{ answer: { runId: "run_1", ...reply } }]);
     expect(c.fields()).toEqual([]);
+    expect(c.card()).toEqual(["Bilan", ""]);
     expect(c.kept()).toBe("");
   });
 
@@ -131,6 +138,7 @@ describe("an answer given on its card", () => {
     await c.type(1, "Mai");
     await c.receive(...replied);
     expect(c.fields()).toEqual([]);
+    expect(c.card()).toEqual(["Bilan", ""]);
     expect(c.kept()).toBe("Mai");
   });
 });
@@ -147,6 +155,7 @@ describe("an answer changed in its place", () => {
       { replaces_turn_id: "trn_a", answer: { runId: "run_1", ...changed } },
     ]);
     expect(c.fields()).toEqual([]);
+    expect(c.card()).toEqual(["Bilan", "Mai"]);
   });
 
   it("refused, opens again on what was sent; cancelled, is the answer it was", async () => {

@@ -936,11 +936,14 @@ picks a model uses this component.
   - What the platform wrote to the agent (its instructions, the launch message) is one folded line each
     (`InstructionsBlock`), on the page's own run alone.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its turn:
-    `pendingQuestion` says which of its cases the reader is in, the form (`QuestionForm` of
-    `packages/ui`) or a sentence and at most one way on. « Abandonner » is confirmed. Once settled
-    the same card holds the questions and their choices, never the answer, which the next run opens on;
-    it only says that one was given when the run that gave it is not the reader's to know. What the card
-    says is what the server holds: a reply or an « Abandonner » that fails reads the run again.
+    the form (`QuestionForm` of `packages/ui`), whoever reads it and whatever became of the question.
+    `pendingQuestion` says which case the reader is in: the form in use, or out of use with a sentence
+    and at most one way on. « Abandonner » is confirmed. Settled, the form keeps its size, its title
+    and its buttons, `disabled` and filled with the answer (`question.answer`, empty when it was
+    skipped or given in a message), so that nothing under it moves; the next run opens on that answer
+    all the same. The card says that one was given only when the run that gave it is not the reader's
+    to know. What it says is what the server holds: a reply or an « Abandonner » that fails reads the
+    run again.
     « Répondre » in the header opens the Journal from another tab, « Aller au plus récent » leads back
     to the card from higher in the thread; the questions of the reader's assistant are answered in the
     chat, by that same « Répondre ».
@@ -1538,23 +1541,22 @@ question », one bordered list per question (real radios or checkboxes, the pers
 last row), « Répondre » and « Passer ». A card taller than the thread shows from its head. One question
 with one choice to make is answered by the click on it; from the keyboard a choice is only taken,
 since the arrows go through all of them. The composer stays usable, its placeholder says it answers
-the card. Answered, the card reads as questions and answers, with « Changer la réponse »; answered in
-another tab or by a plain message, what was being typed in it goes to the composer. The run that opens on the answer shows the
-same answers in its journal (`AnswerLines`), never the text its model reads. What asks and what is
-answered are drawn by `packages/ui`, for any page: `QuestionForm` (`question-form.tsx`)
-gives a reply and never sends it, `QuestionAnswers` (`answer-lines.tsx`) reads the
-questions with their answers.
+the card. Answered, the card stays the form it was, `disabled` and filled with the answer: the thread
+does not move when the person answers. The answer is also a message of theirs, with « Changer la
+réponse ». Answered in another tab or by a plain message, what was being typed in it goes to the
+composer. What asks and what is answered are drawn by `packages/ui`, for any page: `QuestionForm`
+(`question-form.tsx`) gives a reply and never sends it, `GivenAnswer` (`answer-lines.tsx`) reads the
+questions with their answers, never the text the model reads.
 
 The question of an agent the assistant launched is the same card, under the agent's line: its title
 names the agent, and a note above the buttons says that the agent wrote it, never to be answered with
 a password, a key or a code. It stays open past the messages that follow, and the composer does not
-answer it. The reply sent has no bubble: it is read on the card. Once the agent went on from it, the
-card offers only the versions of the reply. Answered in the conversation or no longer waiting, the
-card says so and offers nothing. The agent's line reads « en attente de
-réponse », then « question posée ».
+answer it. The reply is a message of the person as well; once the agent went on from it, that message
+offers only its versions. Answered in the conversation or no longer waiting, the card says so under
+its form, out of use. The agent's line reads « en attente de réponse », then « question posée ».
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
-versions, the switch « 1 / 2 » (`MessageVersions`), the same on an answered card
+versions, the switch « 1 / 2 » (`MessageVersions`), the same under an answer
 (`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
 place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
 reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A question to the person, in the reply that asks it: the form that answers it while it waits, then
- * the question alone. What was answered is a message of the person (`UserMessage`), changed as any
- * other is. The assistant's own is answered by what is typed in the composer too. That of an agent it
- * launched stands under the agent's line, as the agent wrote it, for as long as its run waits.
+ * A question to the person, in the reply that asks it: the form that answers it, which stays once it
+ * was, out of use and filled with the answer, for the thread not to move. What was answered is also a
+ * message of the person (`UserMessage`), changed as any other is. The assistant's own is answered by
+ * what is typed in the composer too. That of an agent it launched stands under the agent's line, as
+ * the agent wrote it, and waits for as long as its run does.
  */
 
 import * as React from "react";
 import { useAuiState, useThreadViewportStore } from "@assistant-ui/react";
 import { cn } from "@appstrate/ui/cn";
-import { QuestionAnswers } from "@appstrate/ui/transcript/answer-lines";
+import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
@@ -71,7 +72,7 @@ export function QuestionCard({
   if (phase === "open" && isSettled(facts)) phase = facts?.answered ? "elsewhere" : "closed";
   const asks = phase === "open" || phase === "waiting";
 
-  // An answer given elsewhere takes the form away: what was typed in it goes to the composer. This
+  // An answer given elsewhere empties the form: what was typed in it goes to the composer. This
   // card's own, unless the server refuses it, is the message that follows.
   const asked = React.useRef(asks);
   const sent = React.useRef(false);
@@ -84,7 +85,8 @@ export function QuestionCard({
     if (asks || given) return;
     const words = getWords();
     if (words) keepDraft(words);
-    if (document.activeElement !== document.body) return;
+    const focused = document.activeElement;
+    if (focused !== document.body && !card.current?.contains(focused)) return;
     card.current?.focus({ preventScroll: true });
   }, [asks, getWords, keepDraft]);
   const getAsks = useLatest(asks);
@@ -107,8 +109,8 @@ export function QuestionCard({
   const count = questions.length;
   const title =
     agent === undefined
-      ? t(asks ? "question.title" : "question.titleAsked", { count })
-      : t(asks ? "question.agentTitle" : "question.agentTitleAsked", { count, agent });
+      ? t("question.title", { count })
+      : t("question.agentTitle", { count, agent });
 
   return (
     <QuestionFrame
@@ -120,25 +122,21 @@ export function QuestionCard({
       data-phase={phase}
       className="my-2 outline-none"
     >
-      {asks && canWrite ? (
-        <QuestionForm
-          questions={questions}
-          drafts={drafts}
-          onDrafts={setDrafts}
-          // The message that asks still runs: nothing to press yet.
-          disabled={locked || phase === "waiting"}
-          onReply={(reply) => {
-            if (runId === null) return;
-            sent.current = true;
-            answer({ type: "agent_answer", runId, agent: agent ?? "", questions, reply });
-            // The control that held the focus goes away with the form.
-            card.current?.focus({ preventScroll: true });
-          }}
-          note={agent !== undefined && <AgentNote />}
-        />
-      ) : (
-        <QuestionAnswers questions={questions} />
-      )}
+      <QuestionForm
+        questions={questions}
+        drafts={asks ? drafts : draftsOf(question?.reply)}
+        onDrafts={setDrafts}
+        // While the message that asks still runs, there is nothing to press yet.
+        disabled={locked || phase !== "open" || !canWrite}
+        onReply={(reply) => {
+          if (runId === null) return;
+          sent.current = true;
+          answer({ type: "agent_answer", runId, agent: agent ?? "", questions, reply });
+          // The control that held the focus is out of use from now on.
+          card.current?.focus({ preventScroll: true });
+        }}
+        note={agent !== undefined && <AgentNote />}
+      />
       <p role="status" className="text-muted-foreground empty:hidden">
         {phase === "closed" &&
           t(agent === undefined ? "common:apiError.chat_question_closed" : "question.agentClosed")}

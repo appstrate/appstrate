@@ -5,6 +5,7 @@
 import { expect, test } from "../../fixtures/browser.fixture.ts";
 import { agentQuestionEntries } from "../../helpers/chat-path.ts";
 import { assistantText, turnEnd, userEntry } from "../../helpers/chat-transcript.ts";
+import { expectOutOfUse, heightOf } from "../../helpers/question-form.ts";
 
 const PERIOD = {
   question: "Sur quelle période faire le bilan ?",
@@ -35,23 +36,23 @@ test("one click replies to it, and the reply can be changed until the agent goes
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAccessibleName("@acme/facturier vous pose une question");
   await expect(card).toContainText("C’est l’agent qui a écrit cette question.");
+  const height = await heightOf(card);
 
   await card.getByText("Par mois", { exact: true }).click();
   await expect(card).toHaveAttribute("data-phase", "answered");
-  await expect(card).toHaveAccessibleName("@acme/facturier vous a posé une question");
   expect(chat.sends).toHaveLength(1);
   expect(chat.sends[0]).toMatchObject({
     head_turn_id: "trn_1",
     answer: { runId: "run_asks", answers: [{ choices: ["Par mois"] }] },
   });
   await expect(page.getByText("C'est noté.")).toBeVisible();
-  // Asked on the card, answered in the message.
-  await expect(page.getByText("Par mois", { exact: true })).toHaveCount(2);
   await expect(page.locator('[data-turn="trn_2"]')).toContainText("Par mois");
-  await expect(card.getByRole("button")).toHaveCount(0);
+  await expectOutOfUse(card, height);
 
   await page.reload();
   await expect(card).toHaveAttribute("data-phase", "answered");
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("radio", { name: /^Par mois/ })).toBeChecked();
   await page.getByRole("button", { name: "Changer la réponse" }).click();
   const form = page.getByRole("group", { name: "Changer la réponse" });
   await expect(form.getByRole("radio", { name: /^Par mois/ })).toBeChecked();
@@ -89,7 +90,7 @@ test("a refused reply stays filled in; one the agent no longer takes closes the 
   await reply.click();
   await expect(card).toHaveAttribute("data-phase", "closed");
   await expect(card).toContainText("L’agent n’attend plus de réponse.");
-  await expect(card.getByRole("button")).toHaveCount(0);
+  await expectOutOfUse(card);
 });
 
 test("another tab's reply is a message like one's own", async ({ authedPage: page, openChat }) => {

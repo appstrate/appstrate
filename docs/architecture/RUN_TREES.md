@@ -168,7 +168,8 @@ conversation (`RunThread`).
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
 - **The answer to a question is drawn by the run it opens**, as what the person gave it: off that run's
   own transcript, under the questions, which the run that asked holds and the thread reads once. The
-  run that asked reads nothing of its answer.
+  card of the question holds it too, for its form to stay filled: off the detail of the run that asked
+  (`question.answer`), which only names to a reader the run they may read.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.

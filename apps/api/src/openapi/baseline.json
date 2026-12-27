@@ -53127,7 +53127,7 @@
           "question": {
             "type": ["object", "null"],
             "description": "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
-            "required": ["asked", "awaiting", "can_answer", "can_abandon"],
+            "required": ["asked", "answer", "awaiting", "can_answer", "can_abandon"],
             "properties": {
               "asked": {
                 "type": ["object", "null"],
@@ -53145,6 +53145,49 @@
                     }
                   }
                 }
+              },
+              "answer": {
+                "description": "How the run `answered_by_run_id` names answers it: one item per question in their order, `skipped`, or `in_message`, by the message that run was given. Null when there is no such run, or once its transcript was deleted.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["answers"],
+                    "properties": {
+                      "answers": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/QuestionAnswer"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["skipped"],
+                    "properties": {
+                      "skipped": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["in_message"],
+                    "properties": {
+                      "in_message": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "awaiting": {
                 "type": ["string", "null"],

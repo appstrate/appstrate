@@ -60,6 +60,7 @@ interface RunBody {
   answered_by_run_id: string | null;
   question: {
     asked: { call_id: string; questions: unknown[] } | null;
+    answer: object | null;
     awaiting: string | null;
     can_answer: boolean;
     can_abandon: boolean;
@@ -141,7 +142,7 @@ describe("a question a run asked", () => {
       status: "input_required",
       answered: false,
       answered_by_run_id: null,
-      question: { awaiting: "user", can_answer: true, can_abandon: true },
+      question: { answer: null, awaiting: "user", can_answer: true, can_abandon: true },
     });
   }
 
@@ -171,7 +172,7 @@ describe("a question a run asked", () => {
         status: "input_required",
         answered: true,
         answered_by_run_id: run.id,
-        question: { awaiting: null, can_answer: false, can_abandon: false },
+        question: { answer: ANSWER, awaiting: null, can_answer: false, can_abandon: false },
       });
       const again = await refusal(await answer(asked.id));
       expect(again).toMatchObject({
@@ -190,6 +191,7 @@ describe("a question a run asked", () => {
       const run = await created(await answer(asked.id, { skipped: true }));
       await runEnded(run.id);
       expect(await openingOf(run.id)).toMatchObject({ parts: [{ response: { skipped: true } }] });
+      expect((await read(asked.id)).question!.answer).toEqual({ skipped: true });
       expect(bodies[0]).toContain("go on without asking it again");
     });
 
@@ -375,6 +377,7 @@ describe("a question a run asked", () => {
       expect(await compactInlineRuns(2)).toMatchObject({ compactedPackages: 1 });
       expect((await read(purged.id)).question).toEqual({
         asked: null,
+        answer: null,
         awaiting: "user",
         can_answer: false,
         can_abandon: true,
@@ -507,7 +510,7 @@ describe("a question a run asked", () => {
     expect(await read(theirs.id, authHeaders(member))).toMatchObject({
       answered: true,
       answered_by_run_id: null,
-      question: { awaiting: null, can_answer: false, can_abandon: false },
+      question: { answer: null, awaiting: null, can_answer: false, can_abandon: false },
     });
     expect((await read(theirs.id)).answered_by_run_id).toBe(id);
   });

@@ -35,6 +35,7 @@ it("draws a question that arrives without taking the page back to its skeleton",
       status: "input_required",
       question: {
         asked: { call_id: "c1", questions },
+        answer: null,
         awaiting: "user",
         can_answer: true,
         can_abandon: true,

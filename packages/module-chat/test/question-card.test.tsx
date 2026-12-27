@@ -122,6 +122,19 @@ const buttonNamed = (html: string, name: string) =>
     html,
   )?.[0];
 
+/** The form is there, whole, with nothing to press nor to fill in. */
+function expectOutOfUse(card: string) {
+  const controls = card.match(/<(?:button|textarea)[^>]*>/g)!;
+  expect(controls.length).toBeGreaterThanOrEqual(3);
+  for (const control of controls) expect(control).toContain('disabled=""');
+}
+
+/** How many choices are taken on `card`, and what each of its fields holds. */
+const filledIn = (card: string) => ({
+  checked: card.match(/aria-checked="true"/g)?.length ?? 0,
+  words: [...card.matchAll(/<textarea[^>]*>([^<]*)<\/textarea>/g)].map(([, words]) => words),
+});
+
 const answerSent = (over: Partial<PendingTurn> = {}): PendingTurn => ({
   localId: "l1",
   parts: [
@@ -193,16 +206,14 @@ describe("a question that waits", () => {
   it("is drawn with nothing to press while its message runs", () => {
     const { card, phase } = render(asked(FORMAT), { running: true });
     expect(phase).toBe("waiting");
-    for (const button of card.match(/<button[^>]*>/g)!) expect(button).toContain('disabled=""');
-    expect(card).toMatch(/<textarea[^>]*disabled/);
+    expectOutOfUse(card);
   });
 
   it("is read, not answered, by someone who cannot write", () => {
     const { card } = render(asks, { reader: true });
     expect(card).toContain("Quel format ?");
     expect(card).toContain("PDF");
-    expect(card).not.toContain("<button");
-    expect(card).not.toContain("<textarea");
+    expectOutOfUse(card);
   });
 
   it("is said by the composer, which answers it too", () => {
@@ -216,8 +227,8 @@ describe("a question answered", () => {
   it("shows at once what is being sent, as the person's message", () => {
     const { card, said, phase } = render(asks, { pending: [answerSent()], running: true });
     expect(phase).toBe("answered");
-    expect(card).toContain("question.titleAsked");
-    expect(card).not.toContain("<form");
+    expectOutOfUse(card);
+    expect(filledIn(card)).toEqual({ checked: 1, words: [""] });
     expect(said).toContain("Quel format ?");
     expect(said).toContain("Word");
     expect(said).not.toContain("question.change");
@@ -234,9 +245,10 @@ describe("a question answered", () => {
     ];
     const { card, said, phase, html } = render(entries);
     expect(phase).toBe("answered");
-    // The card keeps the question and its choices, never the answer, nor what is done with it.
-    expect(card).toContain("Juin");
-    for (const absent of ["Mai, Juin", "et août", "question.noAnswer", "<button", "data-turn"])
+    // The card stays the form, filled with the answer: what is done with it is on the message.
+    expectOutOfUse(card);
+    expect(filledIn(card)).toEqual({ checked: 3, words: ["", "et août", ""] });
+    for (const absent of ["Mai, Juin", "question.noAnswer", "data-turn"])
       expect(card).not.toContain(absent);
     for (const present of ["Quels mois ?", "Mai, Juin", "et août", "question.noAnswer"])
       expect(said).toContain(present);
@@ -254,6 +266,7 @@ describe("a question answered", () => {
     const { card, said, phase } = render([...asks, ...answered({ skipped: true })]);
     expect(phase).toBe("answered");
     expect(card).not.toContain("transcript.question.skipped");
+    expect(filledIn(card)).toEqual({ checked: 0, words: [""] });
     expect(said).toContain("transcript.question.skipped");
     expect(buttonNamed(said, "question.change")).toBeDefined();
     expect(buttonNamed(said, "common:btn.copy")).toBeUndefined();
@@ -266,7 +279,8 @@ describe("a question answered", () => {
     ];
     const { card, said, html } = render(entries);
     expect(html).not.toContain("transcript.question.inMessage");
-    expect(card).not.toContain("<button");
+    expectOutOfUse(card);
+    expect(filledIn(card)).toEqual({ checked: 0, words: [""] });
     expect(said).toContain("en PDF");
     expect(buttonNamed(said, "version.edit")).toBeDefined();
     expect(html.match(/data-turn="trn_a"/g)).toHaveLength(1);
@@ -302,7 +316,7 @@ describe("a question nobody can answer any more", () => {
     const { card, phase } = render([...asked(FORMAT), ...end]);
     expect(phase).toBe("closed");
     expect(card).toContain("common:apiError.chat_question_closed");
-    expect(card).not.toContain("<form");
+    expectOutOfUse(card);
   });
 
   it.each(["chat_question_closed", "run_not_awaiting_answer"])(
@@ -319,7 +333,7 @@ describe("a question nobody can answer any more", () => {
     expect(phase).toBe("elsewhere");
     expect(card).toContain("common:apiError.run_already_answered");
     expect(card).not.toContain("question.inConversation");
-    expect(card).not.toContain("<form");
+    expectOutOfUse(card);
   });
 
   it("is not drawn when its call was refused in the same message", () => {
@@ -390,13 +404,13 @@ describe("a question of an agent the assistant launched", () => {
     expect(render([...shown(), ...later]).phase).toBe("open");
   });
 
-  it("answered, keeps the question, the reply being a message of the person", () => {
+  it("answered, stays filled with the reply, which is a message of the person", () => {
     const { html, card, said, phase } = render([...shown(), ...replied]);
     expect(phase).toBe("answered");
-    expect(card).toContain("question.agentTitleAsked:1/@acme/digest");
-    expect(card).toContain("Quel format ?");
-    expect(card).not.toContain("<button");
-    expect(html.match(/en couleur/g)).toHaveLength(1);
+    expect(card).toContain("question.agentTitle:1/@acme/digest");
+    expect(card).toContain("question.agentNote");
+    expectOutOfUse(card);
+    expect(filledIn(card)).toEqual({ checked: 1, words: ["en couleur"] });
     expect(said).toContain("en couleur");
     expect(buttonNamed(said, "question.change")).toBeDefined();
     expect(html).toContain("C’est envoyé.");
@@ -437,14 +451,14 @@ describe("a question of an agent the assistant launched", () => {
     const { card, phase } = render(shown(), { rows: [wentOn] });
     expect(phase).toBe("elsewhere");
     expect(card).toContain("question.inConversation");
-    expect(card).not.toContain("<button");
+    expectOutOfUse(card);
   });
 
   it("abandoned, says so and takes no reply", () => {
     const { card, phase } = render(shown(), { rows: [abandoned] });
     expect(phase).toBe("closed");
     expect(card).toContain("question.agentClosed");
-    expect(card).not.toContain("<button");
+    expectOutOfUse(card);
   });
 
   it("of two agents asking at once, is answered under the one replied to and open under the other", () => {

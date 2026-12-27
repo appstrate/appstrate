@@ -9,7 +9,10 @@ import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
-import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import {
+  elementsOf,
+  installPlainDocument,
+} from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
@@ -407,6 +410,7 @@ describe("where a thread opens", () => {
 const ASKED = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
 const question = (over: object = {}) => ({
   asked: { call_id: "c1", questions: ASKED },
+  answer: null,
   awaiting: "user",
   can_answer: false,
   can_abandon: false,
@@ -444,13 +448,31 @@ const ANSWERS = [answered({ answers: [{ choices: ["PDF"] }] }), said("Réponse 2
 const settled = {
   answered: true,
   answered_by_run_id: "run_2",
-  question: question({ awaiting: null }),
+  question: question({ awaiting: null, answer: { answers: [{ choices: ["PDF"] }] } }),
 };
 
 describe("a question", () => {
-  /** What the cards of the questions say. */
-  const cards = (page: Page) => page.byTestId("run-question").map((at) => at.textContent);
-  const CARD = "L’agent a posé une questionQuel format ?PDFWord";
+  /** What the cards of the questions say, and what they are filled with once out of use. */
+  const cards = (page: Page) =>
+    page.byTestId("run-question").map((at) => {
+      const within = elementsOf(at);
+      const controls = within.filter(({ tagName }) => ["BUTTON", "TEXTAREA"].includes(tagName));
+      return {
+        says: at.textContent,
+        taken: within
+          .filter(({ tagName }) => tagName === "LABEL")
+          .filter((label) =>
+            elementsOf(label).some((node) => node.attributes.get("aria-checked") === "true"),
+          )
+          .map(({ textContent }) => textContent),
+        inUse: controls.filter((node) => !node.attributes.has("disabled")).length,
+      };
+    });
+  const NOTE =
+    "C’est l’agent qui a écrit cette question. N’y répondez jamais par un mot de passe, une clé ou un code.";
+  const FORM = `L’agent pose une questionQuel format ?PDFWord${NOTE}`;
+  const BUTTONS = "RépondrePasserAbandonner";
+  const CARD = { says: FORM + BUTTONS, taken: ["PDF"], inUse: 0 };
   const transcripts = { run_1: ASKS, run_2: ANSWERS };
 
   it.each(["spc_a", "all"] as const)(
@@ -484,16 +506,17 @@ describe("a question", () => {
       transcripts,
     });
     expect(cards(page)).toEqual([CARD]);
-    expect(page.said()).toMatch(/Quel format \?PDFWordAfficher le run suivant$/);
+    expect(page.said()).toMatch(/AbandonnerAfficher le run suivant$/);
     expect(page.reads.filter((read) => read.endsWith("run_2"))).toEqual([]);
   });
 
   it("answered by a message, has it open the next run, and nothing more said", async () => {
-    const page = await view([asking(settled), message(2, 1)], {
+    const inMessage = question({ awaiting: null, answer: { in_message: true } });
+    const page = await view([asking({ ...settled, question: inMessage }), message(2, 1)], {
       whole: true,
       transcripts: { run_1: ASKS, run_2: [answered({ in_message: true }), said("Bien.", "2")] },
     });
-    expect(cards(page)).toEqual([CARD]);
+    expect(cards(page)).toEqual([{ ...CARD, taken: [] }]);
     expect(page.said()).toMatch(/Run #2[^Q]*Question 2Message de l’agentBien\.$/);
   });
 
@@ -518,7 +541,7 @@ describe("a question", () => {
       whole: true,
       transcripts: { ...transcripts, run_2: () => new Promise(() => {}) },
     });
-    expect(waits.said()).toMatch(/Range tout.*PDFWord[^P]*$/);
+    expect(waits.said()).toMatch(/Range tout.*PDFWord.*Abandonner[^P]*$/);
     expect(waits.said().match(/Range tout/g)).toHaveLength(1);
     expect(waits.skeletons()).toBeGreaterThan(0);
     const page = await view(runs, { transcripts, whole: true });
@@ -536,17 +559,18 @@ describe("a question", () => {
   });
 
   it("answered by a run its reader is not told of, says so", async () => {
-    const unknown = { ...settled, answered_by_run_id: null };
+    const unknown = {
+      answered: true,
+      answered_by_run_id: null,
+      question: question({ awaiting: null }),
+    };
     const transcripts = { run_1: ASKS };
     const elsewhere = await view([asking(unknown)], { transcripts });
-    expect(elsewhere.said()).toMatch(
-      /Quel format \?.*Répondu dans un run que vous ne pouvez pas lire$/,
-    );
+    const says = (who: string) => [{ says: FORM + who + BUTTONS, taken: [], inUse: 0 }];
+    expect(cards(elsewhere)).toEqual(says("Répondu dans un run que vous ne pouvez pas lire"));
     // Only the chat answers the assistant.
     const assistant = await view([asking({ ...unknown, of_assistant: true })], { transcripts });
-    expect(assistant.said()).toMatch(
-      /Quel format \?.*Répondu dans une conversation avec l’assistant$/,
-    );
+    expect(cards(assistant)).toEqual(says("Répondu dans une conversation avec l’assistant"));
   });
 
   it("gives who is expected the form, and tells anyone else who that is", async () => {
@@ -558,9 +582,9 @@ describe("a question", () => {
     expect(expected.names()).toContain("Passer");
     expect(expected.said()).toContain("N’y répondez jamais par un mot de passe");
     const other = await view([asking({ userId: "usr_other" })], { transcripts });
-    expect(other.said()).toContain("C’est à Alice d’y répondre.");
-    expect(other.names()).not.toContain("Répondre");
-    expect(other.names()).not.toContain("Abandonner");
+    expect(cards(other)).toEqual([
+      { says: `${FORM}C’est à Alice d’y répondre.${BUTTONS}`, taken: [], inUse: 0 },
+    ]);
   });
 
   it("keeps what is being written with its version", async () => {
@@ -931,7 +955,8 @@ describe("a question settled from here", () => {
     return { ...page, posted };
   };
   const over = { answered: false, status: "cancelled", question: null, error: QUESTION_ABANDONED };
-  const kept = { ...settled, question: question({ ...free, awaiting: null }) };
+  const answer = { answers: [{ text: "octobre.pdf" }] };
+  const kept = { ...settled, question: question({ ...free, awaiting: null, answer }) };
   const LOST = new TypeError("network");
 
   it("reads as the server says it was settled, whether it refused or nothing came back", async () => {
@@ -939,14 +964,16 @@ describe("a question settled from here", () => {
       const page = await written((run) => void Object.assign(run, kept), failure);
       await page.submit();
       await page.settle();
-      expect(page.area()).toBeUndefined();
-      expect(page.said()).toMatch(/L’agent a posé une questionQuel nom \?Afficher le run suivant$/);
+      // What was answered, whoever did: never what was typed here.
+      expect(page.written()).toEqual(["octobre.pdf"]);
+      expect(page.area()!.attributes.has("disabled")).toBe(true);
     }
     const page = await written((run) => void Object.assign(run, over), LOST);
     await abandon(page);
     await page.settle();
     expect(page.posted).toEqual(["/api/runs/{id}/cancel"]);
-    expect(page.area()).toBeUndefined();
+    expect(page.written()).toEqual([""]);
+    expect(page.area()!.attributes.has("disabled")).toBe(true);
     expect(page.said()).toContain("Quel nom ?");
   });
 

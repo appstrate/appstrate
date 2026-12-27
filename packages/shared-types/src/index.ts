@@ -10,7 +10,7 @@ import type { z } from "zod";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
-import type { AskedQuestion } from "@appstrate/core/question";
+import type { AskedQuestion, QuestionOutcome } from "@appstrate/core/question";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
   CredentialDeathCause,
@@ -373,6 +373,8 @@ export type EnrichedRun = RunWireDto & {
 export interface RunQuestion {
   /** Null once the run's transcript was deleted. */
   asked: { call_id: string; questions: AskedQuestion[] } | null;
+  /** How the run `answered_by_run_id` names answers it; null without one. */
+  answer: QuestionOutcome | null;
   /**
    * Whom the run waits for: the person or the end-user it acts for, the run or the conversation that
    * launched it. Null once it was answered or abandoned, or when nobody is left who may answer.

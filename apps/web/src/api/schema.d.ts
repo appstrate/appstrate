@@ -11638,6 +11638,16 @@ export interface components {
                     call_id: string;
                     questions: components["schemas"]["AskedQuestion"][];
                 } | null;
+                /** @description How the run `answered_by_run_id` names answers it: one item per question in their order, `skipped`, or `in_message`, by the message that run was given. Null when there is no such run, or once its transcript was deleted. */
+                answer: {
+                    answers: components["schemas"]["QuestionAnswer"][];
+                } | {
+                    /** @constant */
+                    skipped: true;
+                } | {
+                    /** @constant */
+                    in_message: true;
+                } | null;
                 /**
                  * @description Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it, and its person or end-user once that launcher was deleted. Null once it was answered or abandoned, and when nobody is left who may answer.
                  * @enum {string|null}

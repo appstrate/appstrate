@@ -397,7 +397,7 @@ describe("a question asked by a run that is no message", () => {
       ]),
     ];
     for (const messages of steps) {
-      expect(questions(messages)).toEqual([{ runId: "run_1", phase: "answered" }]);
+      expect(questions(messages)).toMatchObject([{ phase: "answered", reply: outcome }]);
       expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
       expect(messages[2]).toMatchObject({ parts: sent.parts });
       expect(reply(messages, 1).running).toBe(false);
@@ -408,12 +408,13 @@ describe("a question asked by a run that is no message", () => {
     expect(new Set(steps.slice(1).map((messages) => reply(messages, 3).id)).size).toBe(1);
   });
 
-  it("answered, keeps the same message while the reply is written", () => {
+  it("answered, keeps the same messages while the reply is written", () => {
     const build = createChatThread();
     const input = { entries: [...asking, ...opened], live: [], pending: [], running: true };
-    const [, , before] = build(input);
+    const [, asks, answers] = build(input);
     const more = inTurn("trn_a", assistantEntry("5", "noté"));
-    expect(build({ ...input, entries: [...input.entries, ...more] })[2]).toBe(before!);
+    const after = build({ ...input, entries: [...input.entries, ...more] });
+    expect([after[1] === asks, after[2] === answers]).toEqual([true, true]);
   });
 
   it("is answered by a plain message, or closed by one that went on without", () => {
@@ -491,7 +492,7 @@ describe("a question of an agent the assistant launched", () => {
     for (const shown of [sending, messages]) {
       expect(shown.map(({ role }) => role)).toEqual(["user", "assistant", "user", "assistant"]);
       expect(shown[2]).toMatchObject({ parts });
-      expect(asksOf(shown)).toEqual([{ runId: "run_1", phase: "answered" }]);
+      expect(asksOf(shown)).toEqual([{ runId: "run_1", phase: "answered", reply: part.reply }]);
     }
     expect(convertChatMessage(messages[2]!).content).toEqual([{ type: "text", text: "Mois" }]);
   });

@@ -2328,7 +2328,7 @@ export const schemas = {
         type: ["object", "null"],
         description:
           "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
-        required: ["asked", "awaiting", "can_answer", "can_abandon"],
+        required: ["asked", "answer", "awaiting", "can_answer", "can_abandon"],
         properties: {
           asked: {
             type: ["object", "null"],
@@ -2338,6 +2338,30 @@ export const schemas = {
               call_id: { type: "string", description: "The `id` of its call in the transcript." },
               questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
             },
+          },
+          answer: {
+            description:
+              "How the run `answered_by_run_id` names answers it: one item per question in their order, `skipped`, or `in_message`, by the message that run was given. Null when there is no such run, or once its transcript was deleted.",
+            oneOf: [
+              {
+                type: "object",
+                required: ["answers"],
+                properties: {
+                  answers: {
+                    type: "array",
+                    items: { $ref: "#/components/schemas/QuestionAnswer" },
+                  },
+                },
+                additionalProperties: false,
+              },
+              ...["skipped", "in_message"].map((way) => ({
+                type: "object",
+                required: [way],
+                properties: { [way]: { type: "boolean", const: true } },
+                additionalProperties: false,
+              })),
+              { type: "null" },
+            ],
           },
           awaiting: {
             type: ["string", "null"],

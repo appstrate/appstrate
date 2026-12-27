@@ -93,7 +93,7 @@ Anyone else gets `403 run_answer_not_yours`, here and on every launch that names
 
 **Abandon.** [Cancelling the run](/features/runs#cancelling) (`POST /api/runs/{id}/cancel`) ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, with `runs:cancel`, for an inline run whose details were deleted too, which can no longer be answered.
 
-A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), and whether you `can_answer` or `can_abandon`. Every run, in the lists too, says whether its question was `answered`, by a run, by a message of the chat or by a run you may not read; `answered_by_run_id` names the run that answered, when you may read it.
+A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), whether you `can_answer` or `can_abandon`, and the `answer` that the run named by `answered_by_run_id` gives. Every run, in the lists too, says whether its question was `answered`, by a run, by a message of the chat or by a run you may not read; `answered_by_run_id` names the run that answered, when you may read it.
 
 **From a tool.** An agent with its own `start_run`, or an MCP client, reads the questions in the result of the run it launched, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the body above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
 
@@ -101,7 +101,7 @@ A run read by its id says all this in `question`: what was `asked`, whom the run
 
 **In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it, and **Answer** at the top of the page leads to it from the other tabs; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question.
 
-Once it is settled, the question keeps its choices, and the answer opens the next run; on the page of the run that asked, **Show the next run** draws it under the question. When someone answers first, the page says so, and the same button shows the answer that was kept.
+Once it is settled, the card stays as it was, filled with the answer and out of use. The answer also opens the next run; on the page of the run that asked, **Show the next run** draws it under the question. When someone answers first, the page says so, and the same button shows the answer that was kept.
 
 ## Continue an inline run
 

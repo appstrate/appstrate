@@ -26,7 +26,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
 import { listReachableConnections } from "./integration-connections.ts";
 import { askingColumns, assertAwaits, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
-import { questionOf } from "./run-question.ts";
+import { openingAnswer, questionOf } from "./run-question.ts";
 import type { RunTreeScope } from "./run-tree.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
@@ -156,16 +156,21 @@ export async function answeringLaunch(
 
 /** What `run` asked before it ended, for a reader of that run who holds `permissions` in its space. */
 export async function readRunQuestion(
-  run: Pick<EnrichedRun, "id" | "orgId" | "spaceId" | "status" | "error" | "answered">,
+  run: Pick<
+    EnrichedRun,
+    "id" | "orgId" | "spaceId" | "status" | "error" | "answered" | "answered_by_run_id"
+  >,
   by: { actor: Actor; runId: string | null },
   permissions: ReadonlySet<string>,
 ): Promise<RunQuestion | null> {
   const abandoned = run.status === "cancelled" && run.error === QUESTION_ABANDONED;
   if (run.status !== "input_required" && !abandoned) return null;
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
-  const [question, stored] = await Promise.all([
+  const [question, stored, answer] = await Promise.all([
     questionOf(scope, run.id),
     abandoned ? null : readAskedRun(scope, run.id),
+    // Named only to who may read that run.
+    run.answered_by_run_id ? openingAnswer(scope, run.answered_by_run_id) : null,
   ]);
   const awaiting = stored && (await awaitedAnswerer(scope, { ...stored, answered: run.answered }));
   const settles =
@@ -175,6 +180,7 @@ export async function readRunQuestion(
   const launches = stored?.inline ? permissions.has("agents:write") : !!stored?.packageId;
   return {
     asked: question ? { call_id: question.callId, questions: question.questions } : null,
+    answer: answer ?? null,
     awaiting: awaiting === "message" ? "chat" : awaiting,
     can_answer: settles && permissions.has("agents:run") && launches && question !== undefined,
     can_abandon: settles && permissions.has("runs:cancel"),

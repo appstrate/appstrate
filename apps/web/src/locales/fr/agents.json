@@ -578,8 +578,6 @@
   "run.memoryEmpty": "Aucune mémoire écrite ou modifiée pendant ce run",
   "run.question.title_one": "L’agent pose une question",
   "run.question.title_other": "L’agent pose {{count}} questions",
-  "run.question.titleAsked_one": "L’agent a posé une question",
-  "run.question.titleAsked_other": "L’agent a posé {{count}} questions",
   "run.question.draft": "L’agent continue sur son brouillon actuel.",
   "run.question.abandon": "Abandonner",
   "run.question.abandonTitle": "Abandonner cette question ?",

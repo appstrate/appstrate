@@ -320,7 +320,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   StartRunTerminal: "StartRunResult branch for `done: true`; no shared-type",
   // Canonical TS shape: `AskedQuestion` in @appstrate/core/question.
   AskedQuestion: "a question of a StartRunTerminal or a Run `question`; no shared-type",
-  QuestionAnswer: "an item of the body of `answerRun`; request only",
+  // Canonical TS shape: `QuestionAnswer` in @appstrate/core/question.
+  QuestionAnswer: "an answer in the body of `answerRun` or a Run `question`; no shared-type",
   // Canonical TS shape: `HandoffStep` in services/connect/provisioning.ts.
   HandoffCommandStep: "handoff command step; derived from a credential bundle, no shared-type",
   HandoffValueStep: "handoff value step; derived from a credential bundle, no shared-type",

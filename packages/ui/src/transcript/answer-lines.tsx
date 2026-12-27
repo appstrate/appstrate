@@ -18,14 +18,13 @@ function AnswerLines({ answer: { choices, text } }: { answer: QuestionAnswer }) 
 }
 
 /** The questions with what was answered to each, or the choices nobody took. */
-export function QuestionAnswers({
+function QuestionAnswers({
   questions,
-  outcome,
+  answers,
 }: {
   questions: readonly AskedQuestion[];
-  outcome?: QuestionOutcome;
+  answers: readonly QuestionAnswer[] | null;
 }) {
-  const answers = outcome && "answers" in outcome ? outcome.answers : null;
   return (
     <dl className="flex flex-col gap-4">
       {questions.map(({ question, choices }, index) => {
@@ -65,7 +64,7 @@ export function GivenAnswer({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {questions?.length ? (
-        <QuestionAnswers questions={questions} outcome={outcome} />
+        <QuestionAnswers questions={questions} answers={answers} />
       ) : (
         answers?.map((answer, index) => <AnswerLines key={index} answer={answer} />)
       )}

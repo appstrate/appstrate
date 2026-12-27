@@ -46,6 +46,7 @@ import {
   questionOutcome,
   type AskedQuestion,
   type QuestionOutcome,
+  type QuestionReply,
 } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
 import { shownRunOf } from "./run-events.ts";
@@ -63,6 +64,8 @@ export interface QuestionState {
    * the rest.
    */
   phase: "waiting" | "open" | "answered" | "elsewhere" | "closed";
+  /** The answer given on its card. */
+  reply?: QuestionReply | undefined;
   /** The answer the server refused. */
   refused?: PendingTurn;
 }
@@ -236,7 +239,9 @@ const partsOfAnswer = new WeakMap<PublicTranscriptEntry, readonly UserPart[]>();
 
 function sameQuestion(a: QuestionState | undefined, b: QuestionState | undefined): boolean {
   if (!a || !b) return a === b;
-  return a.runId === b.runId && a.phase === b.phase && a.refused === b.refused;
+  return (
+    a.runId === b.runId && a.phase === b.phase && a.reply === b.reply && a.refused === b.refused
+  );
 }
 
 function sameMessage(a: ChatThreadMessage, b: ChatThreadMessage): boolean {
@@ -297,7 +302,7 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
   };
   const say = (entry: PublicTranscriptEntry, parts: readonly UserPart[]) => {
     const given = answerIn(parts);
-    if (given) setOpen(messages, given.runId, { phase: "answered" });
+    if (given) setOpen(messages, given.runId, { phase: "answered", reply: given.reply });
     messages.push({ id: entry.id, role: "user", turnId: entry.turn_id, parts });
     previous = entry.id;
   };
@@ -306,12 +311,8 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
     if (asking && entry.turn_id !== asking.runId && !isNotice(entry)) {
       const { runId, callId, questions } = asking;
       const outcome = outcomeIn(entry, callId);
-      // Anything else than an answer followed it: nobody can answer it any more.
-      setOpen(messages, runId, { phase: outcome ? "answered" : "closed" });
       asking = undefined;
-      // Answered by a plain message: its own entry follows.
-      if (outcome && "in_message" in outcome) continue;
-      if (outcome) {
+      if (outcome && !("in_message" in outcome)) {
         const parts = partsOfAnswer.get(entry) ?? [
           { type: "agent_answer", runId, agent: "", questions, reply: outcome },
         ];
@@ -319,6 +320,10 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
         say(entry, parts);
         continue;
       }
+      // Anything else than an answer followed it: nobody can answer it any more.
+      setOpen(messages, runId, { phase: outcome ? "answered" : "closed" });
+      // Answered by a plain message: its own entry follows.
+      if (outcome) continue;
     }
     if (entry.kind === "message" && entry.role === "user") {
       closeReply();
@@ -379,7 +384,7 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
     // What is sent answers: a card's question, or a plain message the one the assistant waits on.
     const given = answerIn(turn.parts);
     const answers = given?.runId ?? (refused ? undefined : openQuestion(messages)?.turnId);
-    const open = answers && setOpen(messages, answers, { phase: "answered" });
+    const open = answers && setOpen(messages, answers, { phase: "answered", reply: given?.reply });
     // The transcript brought the answer first: this one, or that of another tab.
     if (given && !open) continue;
     messages.push({ id: turn.localId, role: "user", turnId: null, parts: turn.parts });

@@ -7,6 +7,7 @@ import { expect, test } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import { questionEntry, stubConversation } from "../../helpers/chat-path.ts";
 import { assistantText, turnEnd, userEntry } from "../../helpers/chat-transcript.ts";
+import { expectOutOfUse, heightOf } from "../../helpers/question-form.ts";
 
 const FOLDER = {
   question: "Dans quel dossier ranger les factures ?",
@@ -34,10 +35,10 @@ test("one click answers one question, and the answer can be changed", async ({
   await expect(card).toHaveAccessibleName("L’assistant vous pose une question");
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   await expect(composer).toHaveAttribute("aria-placeholder", "Répondre à la question…");
+  const height = await heightOf(card);
 
   await card.getByText("Clients", { exact: true }).click();
   await expect(card).toHaveAttribute("data-phase", "answered");
-  await expect(card).toHaveAccessibleName("L’assistant vous a posé une question");
   // As after any message sent.
   await expect(composer).toBeFocused();
   expect(chat.sends).toHaveLength(1);
@@ -46,8 +47,8 @@ test("one click answers one question, and the answer can be changed", async ({
     answer: { runId: "trn_1", answers: [{ choices: ["Clients"] }] },
   });
   await expect(page.getByText("C'est noté.")).toBeVisible();
-  await expect(card.getByRole("radio")).toHaveCount(0);
-  await expect(card.getByRole("button")).toHaveCount(0);
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("radio", { name: /^Clients/ })).toBeChecked();
   await expect(answer).toContainText("Clients");
   await expect(answer).not.toContainText("Comptabilité");
   await expect(composer).not.toHaveAttribute("aria-placeholder", "Répondre à la question…");
@@ -77,10 +78,15 @@ test("one click answers one question, and the answer can be changed", async ({
     answer: { answers: [{ choices: ["Clients"], text: "et une copie à Léa" }] },
   });
   await expect(page.getByText("2 / 2")).toBeVisible();
-  await expect(page.getByText("et une copie à Léa")).toBeVisible();
+  const copy = page.getByRole("definition").filter({ hasText: "et une copie à Léa" });
+  await expect(copy).toBeVisible();
+  // The card holds the version shown.
+  const own = card.getByRole("textbox", { name: "Votre propre réponse" });
+  await expect(own).toHaveValue("et une copie à Léa");
   await page.getByRole("button", { name: "Version précédente" }).click();
   await expect(page.getByText("1 / 2")).toBeVisible();
-  await expect(page.getByText("et une copie à Léa")).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+  await expect(own).toHaveValue("");
   // The button that was pressed stops there: the other one has the focus.
   await expect(page.getByRole("button", { name: "Version suivante" })).toBeFocused();
   await page.reload();
@@ -115,8 +121,12 @@ test("the keyboard fills several questions and answers once", async ({
   await page.keyboard.press("Tab");
   await expect(card.getByRole("button", { name: "Répondre", exact: true })).toBeFocused();
   expect(chat.sends).toHaveLength(0);
+  const height = await heightOf(card);
   await page.keyboard.press("Enter");
   await expect(card).toHaveAttribute("data-phase", "answered");
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(card.getByRole("textbox", { name: NAME.question })).toHaveValue("factures.pdf");
   expect(chat.sends).toMatchObject([
     {
       answer: {
@@ -143,8 +153,11 @@ test("the arrows go through one question's choices without answering it", async 
   await expect(card.getByRole("radio", { name: /^Clients/ })).toBeChecked();
   await expect(card).toHaveAttribute("data-phase", "open");
   expect(chat.sends).toHaveLength(0);
+  const height = await heightOf(card);
   await card.getByRole("button", { name: "Passer" }).press("Enter");
   await expect(page.getByText("Passé, sans réponse.")).toBeVisible();
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
   expect(chat.sends).toMatchObject([{ answer: { runId: "trn_1", skipped: true } }]);
 });
 
@@ -366,8 +379,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     const answer = card.getByRole("button", { name: "Répondre", exact: true });
     expect((await answer.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     await card.getByText(long.label).click();
+    const height = await heightOf(card);
     await answer.click();
     await expect(card).toHaveAttribute("data-phase", "answered");
+    await expectOutOfUse(card, height);
     const said = page.locator('[data-turn="trn_2"]');
     await expect(said).toContainText("Sans réponse");
     expect(await fits()).toBe(true);

@@ -2,7 +2,8 @@
 
 /**
  * The form an agent's questions are answered with: their choices, the person's own words, and a way
- * to skip them. Its host holds the drafts, and says what becomes of the reply.
+ * to skip them. Its host holds the drafts, and says what becomes of the reply. Settled, it stays as it
+ * was, `disabled` and filled with what was answered: nothing under it moves.
  */
 
 import * as React from "react";
@@ -52,7 +53,7 @@ export function QuestionForm({
   onReply: (reply: QuestionReply) => void;
   /** In place of « Passer »: keeps the answer that is being changed. */
   onCancel?: () => void;
-  /** Nothing can be answered yet. */
+  /** Nothing can be answered: not yet, no more, or not by its reader. */
   disabled?: boolean;
   /** The reply is on its way. */
   pending?: boolean;
@@ -126,9 +127,9 @@ export function QuestionForm({
         </Button>
         {actions}
         {pending && (
-          <p role="status" className="text-muted-foreground flex items-center gap-2">
+          <p role="status" className="text-muted-foreground">
             <Spinner />
-            {t("question.sending")}
+            <span className="sr-only">{t("question.sending")}</span>
           </p>
         )}
       </div>

@@ -8,8 +8,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, useState, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { AskedQuestion, QuestionAnswer, QuestionReply } from "@appstrate/core/question";
-import { GivenAnswer, QuestionAnswers } from "../src/transcript/answer-lines.tsx";
+import type {
+  AskedQuestion,
+  QuestionAnswer,
+  QuestionOutcome,
+  QuestionReply,
+} from "@appstrate/core/question";
+import { GivenAnswer } from "../src/transcript/answer-lines.tsx";
+import { draftsOf } from "../src/transcript/question-drafts.ts";
 import { QuestionForm } from "../src/transcript/question-form.tsx";
 import { elementsOf, installPlainDocument, propsOf, type Drawn } from "./plain-document.ts";
 
@@ -66,6 +72,11 @@ function open(questions: readonly AskedQuestion[], props: FormProps = {}) {
     button,
     text: () => at.textContent ?? "",
     fields: () => all((node) => node.tagName === "TEXTAREA"),
+    /** Whether each checkbox is taken. */
+    checked: () =>
+      all((node) => node.attributes.get("role") === "checkbox").map((node) =>
+        node.attributes.get("aria-checked"),
+      ),
     alerts: () => all((node) => node.attributes.get("role") === "alert"),
     /** Presses the choice `label`; `detail` is 0 from the keyboard. */
     choose: (label: string, detail = 1) =>
@@ -141,6 +152,16 @@ describe("QuestionForm", () => {
       expect(isDisabled(form.button(name))).toBe(true);
   });
 
+  it("settled, holds what was answered in the fields it was asked with", () => {
+    const outcome = { answers: [{ choices: ["May"], text: "and July" }, { text: "x.pdf" }] };
+    const form = open([MONTHS, NAME], { disabled: true, drafts: draftsOf(outcome) });
+    const held = (node: Drawn) => (propsOf(node) as { value?: string }).value;
+    expect(form.fields().map(held)).toEqual(["and July", "x.pdf"]);
+    expect(form.checked()).toEqual(["true", "false"]);
+    expect(form.fields().every(isDisabled)).toBe(true);
+    expect([draftsOf({ skipped: true }), draftsOf(null)]).toEqual([[], []]);
+  });
+
   it("draws what its owner adds after its own buttons, and never sends for it", () => {
     let abandoned = 0;
     const actions = (
@@ -189,27 +210,21 @@ function draw(node: ReactNode) {
   return at;
 }
 
-describe("QuestionAnswers", () => {
-  const read = (props: Pick<ComponentProps<typeof QuestionAnswers>, "outcome"> = {}) => {
-    return elementsOf(draw(<QuestionAnswers questions={[FORMAT, NAME]} {...props} />))
-      .filter(({ tagName }) => tagName === "DT" || tagName === "DD")
-      .map(({ textContent }) => textContent);
-  };
-
+describe("GivenAnswer", () => {
   it("reads each question with its answer, or with the choices nobody took", () => {
-    expect(read({ outcome: { answers: [{ choices: ["PDF"] }, {}] } })).toEqual([
+    const read = (outcome: QuestionOutcome) =>
+      elementsOf(draw(<GivenAnswer questions={[FORMAT, NAME]} outcome={outcome} />))
+        .filter(({ tagName }) => tagName === "DT" || tagName === "DD")
+        .map(({ textContent }) => textContent);
+    expect(read({ answers: [{ choices: ["PDF"] }, {}] })).toEqual([
       "Which format?",
       "PDF",
       "Which name?",
       "question.noAnswer",
     ]);
-    const unanswered = ["Which format?", "PDF", "Word", "Which name?"];
-    expect(read()).toEqual(unanswered);
-    expect(read({ outcome: { skipped: true } })).toEqual(unanswered);
+    expect(read({ skipped: true })).toEqual(["Which format?", "PDF", "Word", "Which name?"]);
   });
-});
 
-describe("GivenAnswer", () => {
   const text = (props: ComponentProps<typeof GivenAnswer>) =>
     draw(<GivenAnswer {...props} />).textContent;
 

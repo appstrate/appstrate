@@ -13,6 +13,7 @@ const QUESTION: Question = {
   awaiting: "user",
   can_answer: false,
   can_abandon: false,
+  answer: null,
 };
 const waiting = (question: Partial<Question>, run: Partial<EnrichedRun> = {}) =>
   makeRun({

@@ -8,8 +8,8 @@
 
 import * as React from "react";
 import { useAui } from "@assistant-ui/react";
+import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
-import type { QuestionAnswer } from "@appstrate/core/question";
 import type { AgentAnswerPart } from "@appstrate/core/transcript";
 import { answerIn, type PendingTurn } from "./chat-thread.ts";
 import { ownWords, useConversationPath } from "./conversation-path.ts";
@@ -18,9 +18,6 @@ import { DoneStaysNote } from "./own-message-actions.tsx";
 import { AgentNote } from "./question-card.tsx";
 import { useChatHost } from "./runtime-context.ts";
 import { useEditPlace } from "./use-message-edit.ts";
-
-const answersIn = ({ reply }: AgentAnswerPart): readonly QuestionAnswer[] =>
-  "answers" in reply ? reply.answers : [];
 
 export function AnswerEdit({
   turnId,
@@ -40,9 +37,9 @@ export function AnswerEdit({
   const { t } = useChatHost();
   const aui = useAui();
   const { locked, answer, keepDraft } = useConversationPath();
-  const [opened] = React.useState(() => answersIn(given));
+  const [opened] = React.useState(() => draftsOf(given.reply));
   const [drafts, setDrafts] = React.useState(() =>
-    refused ? answersIn(answerIn(refused.parts) ?? given) : opened,
+    refused ? draftsOf((answerIn(refused.parts) ?? given).reply) : opened,
   );
   const words = drafts === opened ? null : ownWords(drafts);
   const { root, cancel, leave, onKeyDown } = useEditPlace<HTMLDivElement>(words, refused, onClosed);

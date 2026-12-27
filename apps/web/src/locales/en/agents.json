@@ -578,8 +578,6 @@
   "run.memoryEmpty": "No memory was written or updated during this run",
   "run.question.title_one": "The agent asks a question",
   "run.question.title_other": "The agent asks {{count}} questions",
-  "run.question.titleAsked_one": "The agent asked a question",
-  "run.question.titleAsked_other": "The agent asked {{count}} questions",
   "run.question.draft": "The agent goes on with its current draft.",
   "run.question.abandon": "Abandon",
   "run.question.abandonTitle": "Abandon this question?",
