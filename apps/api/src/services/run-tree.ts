@@ -48,8 +48,9 @@ interface AllToolsBut {
   withheld: ReadonlySet<string>;
 }
 
-/** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
-type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*" | AllToolsBut>;
+/** A run's tools of one integration: the names it may call, or `"*"` for every tool served. */
+type HeldTools = ReadonlySet<string> | "*" | AllToolsBut;
+type ToolHoldings = ReadonlyMap<string, HeldTools>;
 
 /** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
 type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
@@ -90,10 +91,14 @@ export interface HostedRunTreeScope extends LoopHoldings {
   sandbox?: SharedSandbox;
 }
 
+function holds(tools: HeldTools, tool: string): boolean {
+  if (tools === "*") return true;
+  return "withheld" in tools ? !tools.withheld.has(tool) : tools.has(tool);
+}
+
 export function holdsTool(held: ToolHoldings, integrationId: string, tool: string): boolean {
   const tools = held.get(integrationId);
-  if (tools === undefined || tools === "*") return tools === "*";
-  return "withheld" in tools ? !tools.withheld.has(tool) : tools.has(tool);
+  return tools !== undefined && holds(tools, tool);
 }
 
 const hostedScopes = new Map<string, HostedRunTreeScope | LoopHoldings>();
@@ -142,6 +147,12 @@ export function loopHoldsPlatformTool(runId: string, tool: string): boolean {
   return held !== undefined && holdsTool(held.tools, PLATFORM_INTEGRATION_ID, tool);
 }
 
+/** Whether the loop of `runId` holds a tool of `integrationId`; not one this process does not host. */
+export function loopHoldsIntegration(runId: string, integrationId: string): boolean {
+  const tools = hostedScopes.get(runId)?.tools.get(integrationId);
+  return tools instanceof Set ? tools.size > 0 : tools !== undefined;
+}
+
 /**
  * Calls `listener` once the loop of `runId` runs in this process, now if it does: a child waits for
  * its slot first. One listener per run, its parent's watch.
@@ -180,15 +191,26 @@ export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
   return skills;
 }
 
+const allToolsBut = (names: readonly string[]): HeldTools =>
+  names.length > 0 ? { withheld: new Set(names) } : "*";
+
+/** The tools held through `a` or `b`: only what both withhold is withheld. */
+function eitherTools(a: HeldTools, b: HeldTools): HeldTools {
+  if (a === "*" || b === "*") return "*";
+  if ("withheld" in a) return allToolsBut([...a.withheld].filter((name) => !holds(b, name)));
+  if ("withheld" in b) return eitherTools(b, a);
+  return new Set([...a, ...b]);
+}
+
 /**
  * The tools a run's specs expose: those listed, less those the space blocks or the manifest hides,
  * those with no approved definition, and the platform's own (`api_call`). No allowlist exposes
- * every tool but those.
+ * every tool but those. An integration has one spec per connection, each serving the `api_call` of
+ * its own auth alone: the run holds what any of them exposes.
  */
 export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings {
-  const tools = new Map<string, Set<string> | "*" | AllToolsBut>();
+  const tools = new Map<string, HeldTools>();
   for (const spec of specs) {
-    const held = tools.get(spec.integrationId);
     const served = apiToolNames(spec);
     const withheld = new Set([
       ...(spec.blockedTools ?? []),
@@ -197,16 +219,11 @@ export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings 
         approved.length === 0 ? [name] : [],
       ),
     ]);
-    if (spec.toolAllowlist === undefined) {
-      for (const name of served) withheld.delete(name);
-      tools.set(spec.integrationId, withheld.size > 0 ? { withheld } : "*");
-      continue;
-    }
-    if (held !== undefined && !(held instanceof Set)) continue;
-    const names = held ?? new Set<string>();
-    for (const name of spec.toolAllowlist) if (!withheld.has(name)) names.add(name);
-    for (const name of served) names.add(name);
-    tools.set(spec.integrationId, names);
+    const exposed: HeldTools = spec.toolAllowlist
+      ? new Set([...spec.toolAllowlist.filter((name) => !withheld.has(name)), ...served])
+      : allToolsBut([...withheld].filter((name) => !served.includes(name)));
+    const held = tools.get(spec.integrationId);
+    tools.set(spec.integrationId, held ? eitherTools(held, exposed) : exposed);
   }
   return tools;
 }

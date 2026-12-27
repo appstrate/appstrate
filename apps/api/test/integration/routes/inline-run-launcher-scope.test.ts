@@ -38,6 +38,7 @@ import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 import {
   apiIntegrationManifest,
   remoteIntegrationManifest,
+  twoAuthApiIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
@@ -50,6 +51,7 @@ const app = getTestApp();
 
 const CRM = "@acme/crm";
 const DOCS = "@acme/docs";
+const BOTH = "@acme/both";
 const SANDBOX = "@appstrate/sandbox";
 const READ: ApiAccess = { methods: ["GET", "HEAD"] };
 
@@ -129,8 +131,13 @@ describe("an inline run launched by a request", () => {
   }
 
   /** An account of the person's, usable in all their spaces, or in `only`. */
-  async function account(integrationId: string, label = "own", only: string | null = null) {
-    const id = await seedProxyConnection(ctx, integrationId, "primary", { token: "t" }, label);
+  async function account(
+    integrationId: string,
+    label = "own",
+    only: string | null = null,
+    authKey = "primary",
+  ) {
+    const id = await seedProxyConnection(ctx, integrationId, authKey, { token: "t" }, label);
     await db
       .update(integrationConnections)
       .set({ spaceId: only })
@@ -452,6 +459,48 @@ describe("an inline run launched by a request", () => {
     expect(
       (await launch(byMessage, team, manifestOf({ [DOCS]: { tools: ["search"] } }))).status,
     ).toBe(201);
+  });
+
+  it("takes the `api_call` of any of its launcher's accounts, whatever their order", async () => {
+    await place({ ...twoAuthApiIntegrationManifest(BOTH), allow_undeclared_tools: true });
+    const primary = await account(BOTH);
+    const backup = await account(BOTH, "spare", null, "backup");
+    const names = ["api_call__primary", "api_call__backup"];
+    const on = (authKey: string) =>
+      spec(BOTH, undefined, {
+        sourceKind: "none",
+        hiddenTools: names,
+        apiCalls: [{ authKey, toolName: `api_call__${authKey}`, authorizedUris: [] }],
+      });
+    const bound = { [BOTH]: [...boundTo(primary), ...boundTo(backup)] };
+    const only = (id: string) => ({ connection_overrides: { [BOTH]: [id] } });
+    for (const specs of [
+      [on("primary"), on("backup")],
+      [on("backup"), on("primary")],
+    ]) {
+      await holds(specs, bound);
+      for (const [tools, extra] of [
+        [["api_call__primary"], only(primary)],
+        [["api_call__backup"], only(backup)],
+        ["*", only(primary)],
+        ["*", only(backup)],
+        ["*", {}],
+        [undefined, {}],
+      ] as const) {
+        const manifest = manifestOf({ [BOTH]: tools ? { tools } : {} });
+        const { status, detail } = await launch(byMessage, team, manifest, extra);
+        expect({ tools, status, detail }).toEqual({ tools, status: 201, detail: "" });
+      }
+    }
+    // One of its accounts gives nothing of the other's.
+    await holds([on("primary")], { [BOTH]: boundTo(primary) });
+    for (const tools of [["api_call__backup"], "*"]) {
+      const manifest = manifestOf({ [BOTH]: { tools } });
+      expect(await launch(byMessage, team, manifest, only(backup))).toMatchObject({
+        status: 403,
+        code: "run_tree_tool_not_held",
+      });
+    }
   });
 
   it("tells an assistant to propose what is missing", async () => {

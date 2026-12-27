@@ -547,6 +547,53 @@ describe("specTools", () => {
     const tools = specTools([spec({ toolAllowlist: ["search"] }), spec({})]);
     expect(tools.get(GMAIL)).toBe("*");
   });
+
+  describe("of an integration bound on several connections", () => {
+    const reserved = ["api_call__a", "api_call__b", "api_call__c"];
+    /** The spec of a connection on `auth`, which serves that auth's `api_call` alone. */
+    const on = (auth: string, overrides: Partial<IntegrationSpawnSpec> = {}) =>
+      spec({
+        hiddenTools: reserved,
+        apiCalls: [
+          { authKey: auth, toolName: `api_call__${auth}` },
+        ] as unknown as IntegrationSpawnSpec["apiCalls"],
+        ...overrides,
+      });
+    const blocked = { blockedTools: ["delete"] };
+    const list = { toolAllowlist: ["search", "api_call__a", "api_call__b"] };
+
+    for (const [what, specs, held] of [
+      ["two auths", [on("a"), on("b")], { withheld: new Set(["api_call__c"]) }],
+      ["every auth", [on("a"), on("b"), on("c")], "*"],
+      [
+        "two accounts of one auth",
+        [on("a"), on("a")],
+        { withheld: new Set(["api_call__b", "api_call__c"]) },
+      ],
+      [
+        "two auths, a tool blocked in the space",
+        [on("a", blocked), on("b", blocked)],
+        { withheld: new Set(["delete", "api_call__c"]) },
+      ],
+      [
+        "two auths, one spec with a list",
+        [on("a", { ...blocked, toolAllowlist: ["search"] }), on("b", blocked)],
+        { withheld: new Set(["delete", "api_call__c"]) },
+      ],
+      [
+        "two auths, both with a list",
+        [on("a", list), on("b", list)],
+        new Set(["search", "api_call__a", "api_call__b"]),
+      ],
+      ["one auth, with a list naming two", [on("a", list)], new Set(["search", "api_call__a"])],
+    ] as const) {
+      it(`withholds what every spec withholds, whatever their order: ${what}`, () => {
+        for (const ordered of [specs, specs.toReversed()]) {
+          expect(specTools(ordered).get(GMAIL)).toEqual(held);
+        }
+      });
+    }
+  });
 });
 
 describe("loopHoldings", () => {
