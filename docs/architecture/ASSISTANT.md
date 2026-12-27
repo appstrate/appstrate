@@ -18,8 +18,11 @@ memory it keeps. The code is `apps/api/src/services/assistant/`.
 - It is the assistant until it is deleted, which clears the pointer (`ON DELETE SET NULL`). The next
   message, or **My assistant**, creates a new one, empty. Once its owner left, it goes with its space:
   [When its owner leaves](#when-its-owner-leaves).
-- A new one selects every tool of `@appstrate/platform`. The selection decides its runs alone, where
-  `notify` is how it reaches its owner: a message's tools are the chat's (`chat-messages/answer.ts`).
+- A new one selects every tool of `@appstrate/platform` and no other integration.
+- **It has one list of integrations**, the draft's, for its messages, its launches and its schedules,
+  with the same accounts. A message opens it as [CHAT.md](CHAT.md#the-tools-a-message-holds) says. A
+  schedule is given none of the tools that act in Appstrate
+  ([RUN_TREES.md](RUN_TREES.md#a-run-that-acts-in-appstrate)): `notify` is how it reaches its owner.
 - It has no published version: every run takes its draft, for its owner, whatever the door and
   whatever their right to write agents. Naming a version is `409 assistant_has_no_version`.
 - `runs.of_assistant` is stamped when the run is created and never recomputed: the assistant can be
@@ -141,6 +144,16 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
 
 - The kinds are a closed list (`change-requests.ts`): instructions, skill, model, memory switch,
   integration, schedule. The strict schema refuses a field the card cannot show.
+- **A card asks for the rights of what it changes** (`requiredPermissions`), beside the one to write in
+  the chat: `agents:run` for an integration, with `integrations:connect` when the card names its
+  account, and `schedules:write` or `schedules:delete` for a schedule. The assistant's own page writes
+  the agent's draft, so it asks for `agents:write`.
+- **An integration need not be on yet.** The card may name any integration the person could switch on
+  in their personal space (`services/addable-integrations.ts`). It pins the published version, says it
+  will switch the integration on (`switches_on`), and never makes it `required`. One with no account
+  to serve it, or whose tools wait for approval or are not declared, is refused with the next step; a
+  remote server never listed is listed for the proposal, through that account. `@appstrate/platform`
+  itself is changed on the page alone.
 - `planChanges` (`changes.ts`) turns the request into what the ordinary services would write **and**
   into the card, from the same stored facts. The model's own words appear once, as its `reason`.
 - A schedule's card also describes the run it makes: its model, which the organization must serve, its
@@ -148,8 +161,9 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   unless the change says `access: "write"`; a writing tool is refused otherwise.
 - **Accept** (`acceptProposal`) plans the stored request again as the person stands at the click, asking
   each right again, and compares the card with the one stored. The same card is written by the ordinary
-  services in one transaction, behind a lock on the proposal's row; any difference makes the whole card
-  `out_of_date` and writes nothing. A missing right answers 403 and leaves the card open.
+  services in one transaction, behind a lock on the proposal's row, what it switches on included; any
+  difference makes the whole card `out_of_date` and writes nothing, except an integration switched on
+  meanwhile. A missing right answers 403 and leaves the card open.
 - A proposal names the message that made it and nothing else: whose it is, its conversation and its
   assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the
   conversation is on another path is refused (`chat_head_moved`), and it is open again on return
@@ -219,19 +233,19 @@ reference. A writer skips the steps it does not need and takes none out of order
 6. `runs` rows a conversation launched, in id order.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row.
 
-| Writer                                                              | Takes                                                                                                                    |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message, and the one another version goes on from) and 5 |
-| Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                   |
-| Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                          |
-| Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                  |
-| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                        |
-| Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                  |
-| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), files                                                            |
-| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                       |
-| Storing or deleting a file                                          | 3, files                                                                                                                 |
-| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share", by its insert                                                 |
-| Accepting a proposal                                                | 2 "for key share", the proposal, then what the ordinary services take                                                    |
+| Writer                                                              | Takes                                                                                                                                                        |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message, and the one another version goes on from) and 5                                     |
+| Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                                                       |
+| Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                                                              |
+| Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                                                      |
+| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                                                            |
+| Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                                                      |
+| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), files                                                                                                |
+| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                                                           |
+| Storing or deleting a file                                          | 3, files                                                                                                                                                     |
+| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share", by its insert                                                                                     |
+| Accepting a proposal                                                | 2 "for key share" (the assistant and the integrations it switches on, in id order), the proposal, then what the ordinary services take, the activations last |
 
 - **Locks may be sent together** (`sendTogether`), to wait for the network once: the transaction's
   connection takes them in the order they are sent, and a read sent after a lock sees what it waited
@@ -239,7 +253,8 @@ reference. A writer skips the steps it does not need and takes none out of order
 - **A key share of the organization's row waits for its deletion alone**, which goes on to the
   packages: this is why a claim takes 3 before 2.
 - **A claim holds the assistant's package before it writes**: a deletion that came first leaves no row to
-  hold, so a message never runs on an assistant that is gone.
+  hold, so a message never runs on an assistant that is gone. Settings changed since they were read
+  refuse it too (`409 chat_turn_scope_changed`).
 - **What changed between 4 and 5 is read again** once 5 is held. A message found then came first: the
   deletion of a conversation starts again, an erasure answers `409 space_has_active_runs`. A claim
   that finds another last message starts again too, since it does not hold that one.

@@ -26,12 +26,12 @@ To read a conversation, you need chat read access in its origin space and in eve
 **One conversation, several spaces.** A conversation can work in every space where you can act. When an action needs a space, the assistant follows this order:
 
 1. The space you name.
-2. For a one-off agent, a new package or a direct integration call: your personal space.
+2. For a one-off agent or a new package: your personal space.
 3. For anything else: the origin space.
 
 Without an origin space, a new connection goes to your personal space. For other actions, the assistant asks you which space, by name, and waits for your answer.
 
-**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later message then stays in that space. You can lift the limit from the same menu.
+**Limit to a space.** A conversation is unrestricted until you limit it in the composer's **Tools and settings** menu. Every later message then stays in that space. The assistant keeps its integrations there, except one that reaches this same Appstrate instance (Preview). You can lift the limit from the same menu.
 
 **What the assistant knows from the start.** It knows the date, the time and your time zone, the spaces where you can act and what your role allows in each. It also knows the integrations and agents of the origin space, your personal space and the spaces already used. **Context of every space**, on by default, adds those of every other space. The conversation still depends only on the spaces it uses.
 
@@ -45,13 +45,14 @@ Without an origin space, a new connection goes to your personal space. For other
 
 The assistant that answers you is yours alone. Open **Assistant settings** in the settings menu of the message box (the **+** on a phone), or **My assistant** under **Settings** in the Studio. Only you can read or change it, whatever the role of others.
 
-| Setting                  | What it does                                                                                                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Instructions**         | What it follows in every conversation                                                                                                                                            |
-| **Model**                | The model it uses when a conversation has none of its own                                                                                                                        |
-| **Skills always loaded** | The [skills](/features/skills) it reads in full each time, with the space of each                                                                                                |
-| **Memory**               | What it keeps from one conversation to the next. The list says who wrote each memory. Correct or delete one, or clear them all                                                   |
-| **Without you**          | The integrations it has when a [schedule](/features/scheduling) starts it, and its schedules. Such a run can send you a notification. In the chat, it can use everything you can |
+| Setting                  | What it does                                                                                                                                                                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instructions**         | What it follows in every conversation                                                                                                                                                                                             |
+| **Model**                | The model it uses when a conversation has none of its own                                                                                                                                                                         |
+| **Skills always loaded** | The [skills](/features/skills) it reads in full each time, with the space of each                                                                                                                                                 |
+| **Memory**               | What it keeps from one conversation to the next. The list says who wrote each memory. Correct or delete one, or clear them all                                                                                                    |
+| **Integrations**         | What it can use in the chat, in its schedules and when you launch it, with the number of tools, the limit on API calls and what stands in the way. See [Your assistant's integrations](#your-assistants-integrations)             |
+| **Without you**          | Its [schedules](/features/scheduling). Started by one, it has the same instructions, skills, memory and integrations as in the chat, and no access to Appstrate: neither your runs nor your files. It can send you a notification |
 
 Turned off, the memory is neither read nor written, and what it holds is kept. It holds 100 notes at most.
 
@@ -65,11 +66,25 @@ On its page in the Studio, **Deactivate** stops its launches and schedules. The 
 
 **In a conversation.** When the assistant writes, changes or deletes a memory, the conversation says so on one line. **Delete** stands beside a memory it just wrote.
 
-The assistant never changes its own settings: it proposes a change on a card. The card shows its reason and every setting it touches, before and after. Nothing changes until you select **Apply**. If one of these settings changed in the meantime, the card says it is out of date and applies nothing.
+The assistant never changes its own settings: it proposes a change on a card. The card shows its reason and every setting it touches, before and after. For an integration, it shows the account, the tools and the allowed calls. Nothing changes until you select **Apply**. If one of these settings changed in the meantime, the card says it is out of date and applies nothing.
 
 **After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, and the assistant goes on from there.
 
-While you preview a role, your assistant's settings and the cards are hidden.
+While you preview a role, your assistant's settings and the cards are hidden, and the assistant has none of your integrations.
+
+### Your assistant's integrations
+
+**Why does my assistant not have an integration?** It uses only the ones on its list, even when you have connected others. Open **My assistant**: if the integration is not under **Integrations**, add it. If it is there, its row says what is wrong, for example no account connected, a connection that expired, several accounts and none chosen, or an integration that is not activated in your personal space.
+
+**How do I add one?** Ask for it in the chat. The assistant finds it, has you connect an account if you have none, then proposes it on a card. **Apply** adds it and, if needed, activates it in your personal space. You can also select **Edit the integrations** on **My assistant**. For the card, your role in your personal space must let you run agents. For the page, it must let you edit them.
+
+**Do its schedules have it too?** Yes. The list is the same in the chat, in a schedule and when you launch the assistant yourself.
+
+**And in a conversation limited to a space?** It keeps the whole list, except an integration that reaches this same Appstrate instance.
+
+**Can it use an account my team shares?** Not directly: an account is shared with a team's space, never with a personal one. Ask it to launch an agent of that team that uses the account.
+
+**What if an integration does not start?** The assistant answers without it and knows why. The first time, it waits up to 10 seconds for the integration's tools, then has them at your next message. An integration marked as required on the assistant's page stops the message instead: the error names it.
 
 ## What the assistant can do
 
@@ -128,7 +143,7 @@ The conversation shows each run on one line with its status, then the files it p
 
 When a file is not sent, its chip says so. The assistant still gets a reference it can open with a run. If a model provider refuses a request that carries a file, the chat retries without the file, at most twice.
 
-**Reading a file from a connected service.** Ask, for example, "What is the renewal date in the contract in my connected drive?". The assistant fetches the file with your access to that service and sends its content to your model provider. It reads one file of up to 700 KiB this way, and saves no copy. The conversation keeps the text it read (for an image or a PDF, a receipt) and the answer, with anything it quotes.
+**Reading a file from a connected service.** Ask, for example, "What is the renewal date in the contract in my connected drive?". The service must be one of [your assistant's integrations](#your-assistants-integrations), with its API tool. The assistant fetches the file with your access and sends its content to your model provider. It reads one file of up to 700 KiB this way, and saves no copy. The conversation keeps the text it read (for an image or a PDF, a receipt) and the answer, with anything it quotes.
 
 **Keeping a copy.** Ask "Keep this version of the contract": a one-off run fetches it and publishes a file. You need permission to launch the run. The file appears on the run page and in the conversation, and follows the run's access rules. If that exact version cannot be fetched, the assistant asks before keeping another. A run also handles Office documents and larger files.
 
@@ -163,17 +178,17 @@ See [Agents in the chat](/using-appstrate/chat-agents) for when the assistant ta
 A tool result too large for the model's context is not lost. The turn keeps it, and the model gets a notice with an `appstrate://tool-output/…` link. The assistant reads only the parts it needs, by range or by searching a text. The conversation shows the call's outcome, then the assistant's **Resource read** calls.
 
 - A kept result lives only during the turn that produced it. On a later turn, the assistant calls the tool again.
-- When the platform already cut an `api_call` answer, the notice says what was left out. A cut remote MCP server result says so at the end of the kept text.
 - A binary file inside a result is not shown: the assistant gets its media type and size.
 
-The chat has its own limits, separate from those of [MCP clients](/using-appstrate/mcp-clients) and of runs:
+The chat has its own limits, separate from those of [MCP clients](/using-appstrate/mcp-clients):
 
-| Limit                                               | Value                                                                                    |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| One integration tool call                           | At most 2 MiB to the chat. In an `api_call` batch, each body gets its share              |
-| Calls of one conversation that can return that much | Four at a time. The others wait before sending anything                                  |
-| Results kept by one turn                            | 16 MiB. Past that, the oldest are dropped                                                |
-| Results kept by all turns of one API process        | 16 MiB per concurrent turn, 256 MiB at most. Past that, a new result is cut, with a note |
+| Limit                                        | Value                                                                                    |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| One answer of a remote MCP server (Preview)  | At most 2 MiB. Past that, the call fails                                                 |
+| One API response (Preview)                   | The instance's limit, 50 MiB by default. Past that, a text is cut and says so            |
+| API calls of one message at a time (Preview) | Three. The others wait before sending anything                                           |
+| Results kept by one turn                     | 16 MiB. Past that, the oldest are dropped                                                |
+| Results kept by all turns of one API process | 16 MiB per concurrent turn, 256 MiB at most. Past that, a new result is cut, with a note |
 
 ## Control what it can do
 
@@ -210,7 +225,7 @@ A skill the assistant loads by itself serves that message and shows as a **read 
 Type `/` in the composer to list the skills the conversation can read and the agents you can launch. The list covers the spaces the conversation acts in, and shows skills even when automatic discovery is off.
 
 - **A skill** is added to your message as a chip. It is loaded in full with that message, and stays loaded while the message is in the history. It is not pinned.
-- **An agent** asks the assistant to run it. Type what you want after the command. The assistant builds the input, asks for what is missing, then launches the run. One message takes one agent.
+- **An agent** asks the assistant to run it. Type what you want after the command. The assistant builds the input, asks for what is missing, then launches the run. One message takes one agent. This needs the `start_run` tool of Appstrate on your assistant, which a new assistant has (Preview).
 
 If the list of launch instructions cannot be fetched, the launch fails with a gateway error (502) and nothing is sent. Later turns replay recent launch instructions within 64,000 characters. Older ones become a short note: launch the agent again.
 
@@ -218,5 +233,6 @@ If the list of launch instructions cannot be fetched, the launch fails with a ga
 
 - Every message is answered inside the API process. `CHAT_PI_MAX_CONCURRENCY` (default 6) caps the messages a process answers at once, and a full process answers new ones with `429`. Size it from measured capacity before opening the chat to many users. See [Environment Variables](/self-hosting/environment-variables).
 - Model calls go through the platform's LLM proxy: the model key is added on the server, and usage is metered like a run. With the billing module, a chat can stop when the organization is out of credits. The quota of a model connection is another matter: see [When a quota is exhausted](/integrations/llm-models#when-a-quota-is-exhausted) (Preview).
-- The assistant drives the platform through the same [MCP tools](/using-appstrate/mcp-tools) as an external client. Every call is checked against your permissions.
+- The assistant acts in Appstrate through the [MCP tools](/using-appstrate/mcp-tools) an external client has, and every call is checked against the person's permissions. It has no direct call of any connected integration: it uses those on its own list, as an agent does.
+- A message that calls a local integration, the terminal and files included, starts a [sandbox](/features/tools#sandbox-tools), stopped when the message ends (Preview).
 - The chat answers a person at their dashboard: its routes (`/api/orgs/{orgId}/chat` and below) take the dashboard's session only, never an API key, a token or an MCP client. From a program, launch an agent or use the [Responses API](/api/responses-api).

@@ -81,16 +81,17 @@ On a run the platform hosts, an agent that declares no `output` answers with its
   An agent acting in Appstrate through the platform integration is not yet in the latest release.
 </Callout>
 
-An agent of your own [personal space](/features/spaces#personal-spaces) can use Appstrate as you do: find an agent, create a schedule, read a file, call one of your integrations. It selects, by name, tools of the [MCP server](/using-appstrate/mcp-tools):
+An agent of your own [personal space](/features/spaces#personal-spaces) can use Appstrate as you do: find an agent, create a schedule, read a file. It selects, by name, tools of the [MCP server](/using-appstrate/mcp-tools):
 
-| Tool                                           | Purpose                                                                        |
-| ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| `get_me`                                       | Says whom the agent acts for: role, spaces and connections.                    |
-| `search`, `describe`                           | Find an operation, an agent, a skill or an integration tool, and read its use. |
-| `invoke_operation`                             | Calls an operation of the API.                                                 |
-| `call_integration_tool`                        | Calls a tool of an integration, which the agent need not declare.              |
-| `list_files`, `read`                           | List the files you can see, and read them or the files of a skill.             |
-| `validate_package_file`, `import_package_file` | Check a package's archive, and import it.                                      |
+| Tool                                           | Purpose                                                                                              |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `get_me`                                       | Says whom the agent acts for: role, spaces and connections.                                          |
+| `search`, `describe`                           | Find an operation, an agent, a skill or an integration you could add to the agent, and read its use. |
+| `invoke_operation`                             | Calls an operation of the API.                                                                       |
+| `list_files`, `read`                           | List the files you can see, and read them or the files of a skill.                                   |
+| `validate_package_file`, `import_package_file` | Check a package's archive, and import it.                                                            |
+
+None of them calls a service: an agent uses an integration only when it declares it, with the tools selected there.
 
 The images and PDFs it reads reach its model as such, under the same limits as [the ones given as input](/features/files#what-the-model-sees).
 

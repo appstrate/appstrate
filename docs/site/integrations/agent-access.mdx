@@ -130,5 +130,5 @@ A redirect outside the limit is not followed, and the call returns the `3xx`. A 
 - Some APIs choose the route from a query parameter (WordPress `rest_route`). `uris` ignores the query.
 - `*` can cover a deeper path on a server that decodes `%2F` before routing.
 - It does not cover the MCP tools of an integration. Select or block those one by one.
-- It covers the calls made for a run. Calls outside a run (chat, REST, MCP clients) keep the caller's rights. So do `appstrate run --report=false` and `appstrate run --integrations local`, which calls the API with your local credentials.
+- It covers the calls made for a run, and those your assistant makes in the chat (Preview). Calls outside a run (REST, MCP clients) keep the caller's rights. So do `appstrate run --report=false` and `appstrate run --integrations local`, which calls the API with your local credentials.
 - A platform run keeps the limit it was launched with. A [remote run](/features/runs) of a draft reads the draft's limit at each call.

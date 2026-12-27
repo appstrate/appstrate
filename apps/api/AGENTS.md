@@ -136,7 +136,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
   reachable through `invoke_operation`, dispatched in-process, with every kind of credential:
   session, CLI and MCP instance tokens, the bearer of a run or a chat message, API keys, third-party OAuth clients,
   end-user tokens. A few paths are left out (`isExcludedOperation`, `modules/mcp/catalog.ts`); the
-  credential proxy is one, and `call_integration_tool` re-enters it. So:
+  credential proxy is one: `call_integration_tool` re-enters it for an external client, and it refuses
+  the bearer of a run or a chat message. So:
   - A dedicated tool or route is never a boundary on its own.
   - Before designing access, read RBAC spec §7 (`principalKind`, `scopeCeiling`, org binding per
     credential; an MCP instance token is the `user` principal, not a delegate).
