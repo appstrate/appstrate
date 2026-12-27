@@ -252,7 +252,7 @@ export function buildServerInstructions(
       operationIdGranted("runAgent", space.permissions, ceiling),
   );
   const ownIntegrationsBullet = surface.ownIntegrations
-    ? `- Integrations you use yourself — only those of your own list, each as tools of your own. When a task needs one you hold no tool of, call \`search\` with \`kinds: ["integration_tool"]\`: it lists the integrations your person could give you, and the \`next_step\` of each says how it is added to your list. An account a team shares is used through an agent of that team${launchesTeamAgent ? ": launch one in its space" : ", which your person launches"}.\n`
+    ? `- Integrations you use yourself — only those of your own list, each as tools of your own. When a task needs one you hold no tool of, call \`search\` with \`kinds: ["integration_tool"]\`: it lists the integrations your person could give you, and its description says how to get one. An account a team shares is used through an agent of that team${launchesTeamAgent ? ": launch one in its space" : ", which your person launches"}.\n`
     : "";
   // Discovery-only (`mcp:read` alone): the operationId goes no further than describe.
   const verbs = invokes ? "discover and call" : "discover and inspect";

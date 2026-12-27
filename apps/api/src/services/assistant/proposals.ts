@@ -182,8 +182,6 @@ async function loadProposal(
   return row;
 }
 
-type LoadedProposal = Awaited<ReturnType<typeof loadProposal>>;
-
 export async function getProposal(owner: ProposalOwner, id: string): Promise<ProposalWire> {
   return proposalWire(await loadProposal(owner, id));
 }
@@ -210,7 +208,7 @@ export function refuseProposal(owner: ProposalOwner, id: string): Promise<Propos
   return settle(owner, id, "refused");
 }
 
-/** The refusals that mean a thing the plan read moved before its write. */
+/** The refusals that mean a thing of the card moved between its last check and the write. */
 const MOVED: ReadonlySet<string> = new Set([
   "conflict",
   "schedule_modified_concurrently",
@@ -219,19 +217,11 @@ const MOVED: ReadonlySet<string> = new Set([
 
 const isRefusal = (err: unknown): err is ApiError => err instanceof ApiError && err.status < 500;
 
-async function refuseOffPath(
-  { orgId }: ProposalOwner,
-  { chatSessionId, runId }: LoadedProposal,
-  executor?: DbOrTx,
-): Promise<void> {
-  if (!(await onCurrentPath(orgId, chatSessionId, runId, executor))) throw headMoved();
-}
-
 /**
  * Apply proposal `id` for its owner, at their dashboard, in their personal space (the request's).
  * A right they do not hold now, or a choice the ordinary services refuse, is thrown and leaves the
- * card open, as does a conversation that went back above the message proposing it; a thing of the
- * card that changed since makes it out of date. Asked twice, the first answer stands.
+ * card open, as does a conversation that went back above the message proposing it; a thing that
+ * changed since makes it out of date. Asked twice, the first answer stands.
  */
 export async function acceptProposal(
   c: Context<AppEnv>,
@@ -240,44 +230,33 @@ export async function acceptProposal(
 ): Promise<ProposalWire> {
   const proposal = await loadProposal(owner, id);
   if (proposal.status !== "open") return proposalWire(proposal);
-  await refuseOffPath(owner, proposal);
+  const refuseOffPath = async (executor?: DbOrTx) => {
+    const { chatSessionId, runId } = proposal;
+    if (!(await onCurrentPath(owner.orgId, chatSessionId, runId, executor))) throw headMoved();
+  };
+  await refuseOffPath();
   const assistant = await findAssistant(owner.orgId, owner.userId);
   if (assistant?.packageId !== proposal.packageId) return settle(owner, id, "out_of_date");
-  for (const permission of requiredPermissions(requestsOf(proposal))) {
+  const requests = requestsOf(proposal);
+  for (const permission of requiredPermissions(requests)) {
     if (!c.get("permissions")?.has(permission)) throw permissionDenied(c, permission);
   }
+
   const sight: AddableSight = {
     permissions: c.get("permissions") ?? new Set(),
     spaces: await placementAccessSpaces(c),
   };
-  let outcome = await applyCard(c, owner, proposal, assistant, sight);
-  // Another card applied at the same moment, say: planned again, this one may still say the truth.
-  if (outcome === "moved") outcome = await applyCard(c, owner, proposal, assistant, sight);
-  return outcome === "done" ? getProposal(owner, id) : settle(owner, id, "out_of_date");
-}
-
-/**
- * One pass over the settings as they stand: `out_of_date` once they no longer make the card stored,
- * `moved` when any of them changed between the plan and its write, of the card or not.
- */
-async function applyCard(
-  c: Context<AppEnv>,
-  owner: ProposalOwner,
-  proposal: LoadedProposal,
-  assistant: Assistant,
-  sight: AddableSight,
-): Promise<"done" | "out_of_date" | "moved"> {
-  const { id } = proposal;
-  const requests = requestsOf(proposal);
   const pins = await readPins(assistant);
   let plan: ChangePlan;
   try {
     plan = await planChanges(assistant, requests, { sight });
   } catch (err) {
-    if (isRefusal(err)) return "out_of_date";
+    if (isRefusal(err)) return settle(owner, id, "out_of_date");
     throw err;
   }
-  if (!Bun.deepEquals(plan.shown, cardNow(proposal, plan))) return "out_of_date";
+  if (!Bun.deepEquals(plan.shown, cardNow(proposal, plan))) {
+    return settle(owner, id, "out_of_date");
+  }
 
   const judged = await judgePlan(c, plan);
   let applied: Awaited<ReturnType<typeof applyPlan>> | null;
@@ -293,7 +272,7 @@ async function applyCard(
         .for("key share");
       const locked = await loadProposal(owner, id, tx, { lock: true });
       if (locked.status !== "open") return null;
-      await refuseOffPath(owner, proposal, tx);
+      await refuseOffPath(tx);
       if (!Bun.deepEquals(await readPins(assistant, tx), pins)) {
         throw conflict("conflict", "An account of the assistant was changed meanwhile");
       }
@@ -305,7 +284,7 @@ async function applyCard(
       return done;
     });
   } catch (err) {
-    if (isRefusal(err) && MOVED.has(err.code)) return "moved";
+    if (isRefusal(err) && MOVED.has(err.code)) return settle(owner, id, "out_of_date");
     throw err;
   }
   if (applied) {
@@ -320,7 +299,7 @@ async function applyCard(
       after: { packageId: assistant.packageId, changes: requests.map(touchedThing) },
     });
   }
-  return "done";
+  return getProposal(owner, id);
 }
 
 /** The lines of `row`'s card, one saying it switches on an integration already on since left out. */

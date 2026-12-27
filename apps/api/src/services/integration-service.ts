@@ -572,62 +572,52 @@ export async function resolveRunIntegrationVersions(params: {
   executor?: DbOrTx;
 }): Promise<RunIntegrationVersionsResult> {
   const entries = parseManifestIntegrations(params.agentManifest);
-  const resolved = await Promise.all(
-    entries.map(
-      async (
-        entry,
-      ): Promise<{
-        version?: ResolvedIntegrationVersion;
-        unresolved?: { name: string; versionSpec: string };
-      }> => {
-        const override = params.dependencyOverrides?.[entry.id];
-        let descriptor: SpawnVersionDescriptor;
-
-        if (override === VERSION_SELECTOR_DRAFT) {
-          descriptor = { kind: "draft" };
-        } else {
-          // A non-draft override replaces the manifest pin; otherwise the pin wins.
-          const spec = override ?? entry.version;
-          const res = await resolvePublishedManifest(entry.id, params.orgId, spec, params.executor);
-          if (res.ok) {
-            descriptor =
-              res.source === "system"
-                ? { kind: "system" }
-                : { kind: "version", version: res.version! };
-          } else if (res.reason === "unsatisfiable_pin" || res.reason === "no_published_version") {
-            // A real pin that cannot be met — fail loud, never fall back to draft.
-            return { unresolved: { name: entry.id, versionSpec: spec || "*" } };
-          } else {
-            // not_found / wrong_type: the spawn resolver drops an integration with no frozen version.
-            logger.info("integration version left unresolved", {
-              integrationId: entry.id,
-              reason: res.reason,
-            });
-            return {};
-          }
-        }
-
-        // Seed the shared per-run manifest cache so every kickoff reader gets the
-        // pinned manifest transparently (one entry per integration, overwriting any
-        // draft entry an earlier readiness pass may have memoized). Awaited: the freeze is
-        // complete when this function returns, so a draft saved afterwards cannot reach this
-        // run through a read still in flight.
-        if (params.manifestCache) {
-          const read = readIntegrationManifestAt(entry.id, descriptor, params.executor);
-          params.manifestCache.set(entry.id, read);
-          await read;
-        }
-        return { version: descriptorToResolved(descriptor) };
-      },
-    ),
-  );
-  // In the manifest's order, whichever read ended first.
   const versions: ResolvedIntegrationVersionMap = {};
   const unresolved: Array<{ name: string; versionSpec: string }> = [];
-  resolved.forEach((outcome, index) => {
-    if (outcome.version) versions[entries[index]!.id] = outcome.version;
-    if (outcome.unresolved) unresolved.push(outcome.unresolved);
-  });
+  const seeded: Array<Promise<IntegrationManifestLoadResult>> = [];
+
+  for (const entry of entries) {
+    const override = params.dependencyOverrides?.[entry.id];
+    let descriptor: SpawnVersionDescriptor;
+
+    if (override === VERSION_SELECTOR_DRAFT) {
+      descriptor = { kind: "draft" };
+    } else {
+      // A non-draft override replaces the manifest pin; otherwise the pin wins.
+      const spec = override ?? entry.version;
+      const res = await resolvePublishedManifest(entry.id, params.orgId, spec, params.executor);
+      if (res.ok) {
+        descriptor =
+          res.source === "system" ? { kind: "system" } : { kind: "version", version: res.version! };
+      } else if (res.reason === "unsatisfiable_pin" || res.reason === "no_published_version") {
+        // A real pin that cannot be met — fail loud, never fall back to draft.
+        unresolved.push({ name: entry.id, versionSpec: spec || "*" });
+        continue;
+      } else {
+        // not_found / wrong_type: the spawn resolver drops an integration with no frozen version.
+        logger.info("integration version left unresolved", {
+          integrationId: entry.id,
+          reason: res.reason,
+        });
+        continue;
+      }
+    }
+
+    // Seed the shared per-run manifest cache so every kickoff reader gets the
+    // pinned manifest transparently (one entry per integration, overwriting any
+    // draft entry an earlier readiness pass may have memoized).
+    if (params.manifestCache) {
+      const read = readIntegrationManifestAt(entry.id, descriptor, params.executor);
+      params.manifestCache.set(entry.id, read);
+      seeded.push(read);
+    }
+    versions[entry.id] = descriptorToResolved(descriptor);
+  }
+
+  // The freeze is complete when this function returns: every seeded read has
+  // settled, so a draft saved afterwards cannot reach this run through a read
+  // still in flight.
+  await Promise.all(seeded);
 
   if (unresolved.length > 0) return { ok: false, unresolved, versions };
   return { ok: true, versions };

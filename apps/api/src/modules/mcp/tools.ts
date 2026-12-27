@@ -2623,14 +2623,12 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +
       "its owner must reconnect it); `source_kind`, how its tools are reached (`source` says whose " +
-      "the connections are): `remote`, an MCP server over HTTP" +
-      (surface.ownIntegrations ? "" : ", whose tools are callable from a run and outside one") +
-      "; `local`, an MCP server run in a sandbox" +
-      (surface.ownIntegrations ? "" : ", its tools callable from a run only") +
-      "; `none`, its `api_call` tools on the service's HTTP API. " +
+      "the connections are): `remote`, an MCP server over HTTP whose tools are callable from a run " +
+      "and outside one; `local`, an MCP server run in a sandbox, its tools callable from a run " +
+      "only; `none`, its `api_call` tools on the service's HTTP API. " +
       (surface.ownIntegrations
         ? "None of this is yours to call: you use the integrations of your own list, and `search` " +
-          "(`integration_tool` kind) says how one is added to it. "
+          "(`integration_tool` kind) says how to get one. "
         : "") +
       (surface.proxies
         ? "The tools of these integrations are listed by `search` (`integration_tool` kind), with " +
@@ -2648,12 +2646,9 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "`unauthenticated_integrations` names the integrations active in THIS space used without a " +
       "connection: those that declare no authentication, which bind none, so neither list above " +
       "names them, and those whose connection is optional while `connections` names none of " +
-      "theirs, called without a credential (" +
-      (surface.ownIntegrations
-        ? ""
-        : "outside a run, a tool the server reserves to an account answers " +
-          "`upstream_connection_required`; ") +
-      "`connectable_integrations` names one a connect flow can start for). An integration with an optional connection is listed while nothing of the " +
+      "theirs, called without a credential (outside a run, a tool the server reserves to an account answers " +
+      "`upstream_connection_required`; `connectable_integrations` names one a connect flow can " +
+      "start for). An integration with an optional connection is listed while nothing of the " +
       "caller's is connected; a run whose layer chose no connection (`[]`) or registered via " +
       "`POST /api/runs/remote` does not call it without a credential. An agent uses one as it is (`integration_package_id`, `name`, `source_kind` (as on `connections`), `version`, `default_tools`; " +
       "`published` false: it has no published version, so only a run of a draft reaches it). " +

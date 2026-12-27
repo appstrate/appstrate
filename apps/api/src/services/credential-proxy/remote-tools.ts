@@ -553,10 +553,6 @@ export async function listRemoteTools(
     serverRead?: boolean;
     /** `ProxyCallPath.beforeActivation` */
     beforeActivation?: boolean;
-    /** The version `manifest` is of, when it is not the latest published (`ProxyCallPath.version`). */
-    version?: ResolvedIntegrationVersion;
-    /** The `tools/list`'s own timeout, for a listing nobody waits for. */
-    timeoutMs?: number;
   },
 ): Promise<RemoteToolCatalog> {
   const manifest = streamableRemote(input.integrationId, input.manifest);
@@ -572,7 +568,7 @@ export async function listRemoteTools(
     const load = async () => {
       let listed: Awaited<ReturnType<typeof listToolPages>> | undefined;
       const catalog = await withMcpSession(
-        { ...input, connectionId, timeoutMs: input.timeoutMs ?? timeouts.listMs, signal: null },
+        { ...input, connectionId, timeoutMs: timeouts.listMs, signal: null },
         url,
         async (client, signal) => {
           listed = await listToolPages(client, signal, input.integrationId);

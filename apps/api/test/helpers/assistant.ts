@@ -3,6 +3,11 @@
 /** A person's assistant, created as their first message creates it, and the doors acting for them. */
 
 import { eq } from "drizzle-orm";
+import {
+  parseManifestIntegrations,
+  writeManifestIntegrations,
+  type ManifestIntegrationEntry,
+} from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   integrationPins,
@@ -141,23 +146,17 @@ export async function changePlatformTools(
 export async function giveIntegration(
   ctx: TestContext,
   id: string,
-  {
-    version = "^1.0.0",
-    ...configuration
-  }: { tools?: string[] | "*"; required?: boolean; version?: string } = {},
+  { version = "^1.0.0", ...entry }: Partial<Omit<ManifestIntegrationEntry, "id">> = {},
 ): Promise<void> {
   const { packageId } = await assistantOf(ctx);
   const ofAssistant = eq(packages.id, packageId);
   const [row] = await db.select().from(packages).where(ofAssistant);
-  const manifest = structuredClone(row!.draftManifest) as {
-    dependencies: { integrations: Record<string, string> };
-    integrations_configuration: Record<string, unknown>;
-  };
-  manifest.dependencies.integrations[id] = version;
-  manifest.integrations_configuration[id] = configuration;
+  const draftManifest = structuredClone(row!.draftManifest) as Record<string, unknown>;
+  const others = parseManifestIntegrations(draftManifest).filter((other) => other.id !== id);
+  writeManifestIntegrations(draftManifest, [...others, { id, version, ...entry }]);
   await db
     .update(packages)
-    .set({ draftManifest: manifest, lockVersion: row!.lockVersion! + 1 })
+    .set({ draftManifest, lockVersion: row!.lockVersion! + 1 })
     .where(ofAssistant);
 }
 

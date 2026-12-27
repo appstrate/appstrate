@@ -363,7 +363,7 @@ export async function blockTools(
   const wanted = [...new Set(names)];
   const blocked = await db.transaction(async (tx) => {
     await lockToolPolicy(tx, level, packageId);
-    const holding = await toolPolicyQueries(tx, level, packageId).blocks({
+    const holding = await toolPolicyQueries(tx, level, [packageId]).blocks({
       toolName: integrationToolBlocks.toolName,
       spaceId: integrationToolBlocks.spaceId,
     });

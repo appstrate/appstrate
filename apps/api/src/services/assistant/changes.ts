@@ -22,17 +22,11 @@ import type { ScheduleWireDto } from "@appstrate/shared-types";
 import type { AgentManifest, LoadedPackage } from "../../types/index.ts";
 import { invalidRequest } from "../../lib/errors.ts";
 import {
-  accountFacts,
-  assistantMeans,
-  beyondProposal,
-  howToGetTools,
-  lacksAccount,
   readAddableFacts,
-  type AccountFacts,
+  whyNoTool,
   type AddableFacts,
   type AddableSight,
 } from "../addable-integrations.ts";
-import { listReachableConnections } from "../integration-connections.ts";
 import {
   readPackageSettingLayers,
   resolvePackageSettings,
@@ -218,21 +212,12 @@ export async function planChanges(
     ]);
     let after = planned;
     for (const change of integrationChanges) {
-      if (change.action === "set") assertAccountChosen(change, planned, integrations.reachable);
-    }
-    for (const { code, integrationId: id, connectionId } of planned.errors) {
-      const facts = integrations.facts.get(id);
-      if (!facts || code !== "needs_reconnection") continue;
-      // The one it would use, chosen or alone, whatever others still sign in.
-      const accounts = facts.accounts.filter((row) => row.id === connectionId);
-      integrations.facts.set(id, { ...facts, account: "needs_reconnection", accounts });
+      if (change.action === "set") {
+        assertAccountChosen(change, planned, integrations.facts.get(change.id)!);
+      }
     }
     const unread = [...integrations.facts].filter(
-      ([id, facts]) =>
-        facts.source === "remote" &&
-        !lacksAccount(facts) &&
-        facts.pendingTools === 0 &&
-        !after.usable.get(id)?.size,
+      ([id, facts]) => !after.usable.get(id)?.size && whyNoTool(facts) === null,
     );
     if (runId && unread.length > 0) {
       await Promise.all(
@@ -250,10 +235,7 @@ export async function planChanges(
       if (change.action === "set") {
         const facts = integrations.facts.get(change.id)!;
         const entry = integrations.current.get(change.id);
-        assertToolsUsable(change, facts, after, {
-          onList: entry !== undefined,
-          means: assistantMeans(runId),
-        });
+        assertToolsUsable(change, facts, after);
         assertWritingAsked(change, entry, before, after);
       }
       shown.set(change, {
@@ -356,18 +338,11 @@ async function planIntegrations(
   const current: ReadonlyMap<string, ManifestIntegrationEntry> = new Map(
     parseManifestIntegrations(manifest).map((entry) => [entry.id, entry]),
   );
-  if (changes.length === 0)
-    return { manifest, accounts, activating, facts, current, reachable: [] };
+  if (changes.length === 0) return { manifest, accounts, activating, facts, current };
   const ids = changes.flatMap(({ action, id }) => (action === "set" ? [id] : []));
-  const [addable, reachable] = await Promise.all([
-    readAddableFacts(assistant.scope, assistant.userId, sight, ids),
-    listReachableConnections(
-      { spaceId: assistant.scope.spaceId, actor: { type: "user", id: assistant.userId } },
-      "usable",
-      ids,
-    ),
-  ]);
-  for (const integration of addable) facts.set(integration.integration_package_id, integration);
+  for (const addable of await readAddableFacts(assistant.scope, assistant.userId, sight, ids)) {
+    facts.set(addable.integration_package_id, addable);
+  }
   const entries = new Map(current);
   for (const change of changes) {
     const { id } = change;
@@ -401,10 +376,7 @@ async function planIntegrations(
       api_access,
     });
     if (change.connection_id) {
-      const mine = reachable.some(
-        (row) => row.id === change.connection_id && row.integrationId === id,
-      );
-      if (!mine) {
+      if (!addable.accounts.some((account) => account.id === change.connection_id)) {
         throw invalidRequest(
           `'${change.connection_id}' is not an account of '${id}' the person can use here`,
           "connection_id",
@@ -415,65 +387,33 @@ async function planIntegrations(
   }
   const next = structuredClone(manifest);
   writeManifestIntegrations(next, [...entries.values()]);
-  return { manifest: next, accounts, activating, facts, current, reachable };
+  return { manifest: next, accounts, activating, facts, current };
 }
 
-/**
- * Refuses what would leave the integration without a tool for want of a choice of account that
- * another `connection_id` makes. An account to connect or to renew is left to the person, once the
- * integration is on the list.
- */
+/** The verdicts on an integration that naming another account, or none, clears. */
+const CHOICE_OF_ACCOUNT: ReadonlySet<string> = new Set([
+  "must_choose_connection",
+  "auth_serves_no_selected_tool",
+  "override_connection_unavailable",
+  "override_outranked",
+]);
+
+/** Refuses what would leave the integration without a tool for want of the right account. */
 function assertAccountChosen(
-  { id, connection_id }: RequestOf<"integration">,
+  { id }: RequestOf<"integration">,
   { errors, warnings }: AssistantAccess,
-  reachable: Awaited<ReturnType<typeof listReachableConnections>>,
+  { accounts }: AddableFacts,
 ): void {
-  const verdict = [...errors, ...warnings].find((item) => item.integrationId === id);
-  const refuse = (why: string, accounts: readonly AccountFacts[]) =>
-    invalidRequest(
-      `${why}. ` +
-        (accounts.length > 0
-          ? "Pass as `connection_id` the one account to use, asking the person when their request " +
-            `does not tell which: ${accounts.map((row) => `'${row.id}' (${row.label}${row.needsReconnection ? ", to reconnect first" : ""})`).join(", ")}`
-          : "Leave `connection_id` out, or name other tools"),
-      "connection_id",
-    );
-  /** Those that sign in, or will once reconnected. */
-  const able = (rows: readonly Parameters<typeof accountFacts>[0][]) =>
-    rows.map(accountFacts).filter((row) => !row.needsReconnection || row.renewable);
-  const own = able(reachable.filter((row) => row.integrationId === id));
-  switch (verdict?.code) {
-    case "must_choose_connection": {
-      const accounts = verdict.candidateConnections ? able(verdict.candidateConnections) : own;
-      if (accounts.length === 0) return;
-      throw refuse(`Several accounts could serve '${id}' and none is chosen`, accounts);
-    }
-    case "needs_reconnection":
-      // Without a remedy it is reconnected; imposed on the space, naming another changes nothing.
-      if (!verdict.remedy || verdict.remedy === "rebind_by_admin" || own.length === 0) return;
-      throw refuse(
-        `The account chosen for '${id}' no longer signs in and cannot be reconnected`,
-        own,
-      );
-    case "auth_serves_no_selected_tool":
-    case "override_connection_unavailable": {
-      const chosen = verdict.connectionId ?? connection_id;
-      throw refuse(
-        `The account chosen for '${id}' gives none of these tools`,
-        own.filter((row) => row.id !== chosen),
-      );
-    }
-    case "override_outranked":
-      throw invalidRequest(
-        `The person's space imposes the accounts of '${id}', and adds none to them. Leave ` +
-          "`connection_id` out",
-        "connection_id",
-      );
-    case "integration_unbound":
-      // Imposed on the space, it is no choice of an account.
-      if (verdict.source !== "member_pin" && verdict.source !== "org_default") return;
-      if (own.length > 0) throw refuse(`'${id}' is set to use no account`, own);
-  }
+  const verdict = [...errors, ...warnings].find(
+    ({ code, integrationId }) => integrationId === id && CHOICE_OF_ACCOUNT.has(code),
+  );
+  if (!verdict) return;
+  throw invalidRequest(
+    `${verdict.message} \`connection_id\` takes one of the person's accounts of it, or is left ` +
+      "out when the space imposes its own: " +
+      accounts.map((row) => `'${row.id}' (${row.label}, ${row.state})`).join(", "),
+    "connection_id",
+  );
 }
 
 const nameList = (names: readonly string[]) => names.slice(0, 40).join(", ") || "none";
@@ -483,17 +423,14 @@ function assertToolsUsable(
   change: RequestOf<"integration">,
   facts: AddableFacts,
   after: AssistantAccess,
-  asked: Parameters<typeof howToGetTools>[1],
 ): void {
   const usable = after.usable.get(change.id) ?? new Map<string, boolean>();
   const named = after.integrations.get(change.id)?.tools ?? [];
   const unknown = named.filter(({ name }) => !usable.has(name)).map(({ name }) => name);
-  if (
-    usable.size === 0 &&
-    (lacksAccount(facts) || beyondProposal({ ...facts, tools: [] }) !== null)
-  ) {
+  const why = usable.size === 0 ? whyNoTool(facts) : null;
+  if (why) {
     throw invalidRequest(
-      `No tool of '${change.id}' can be used yet. ${howToGetTools(facts, asked)}`,
+      `No tool of '${change.id}' can be used yet: ${why}. \`search\` says how to get it`,
       "id",
     );
   }

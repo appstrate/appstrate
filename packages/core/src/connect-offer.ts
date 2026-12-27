@@ -296,14 +296,6 @@ const OFFER_SOURCES: Readonly<Record<string, OfferScope>> = {
     unoffered: [["agents"], ["skills"]],
   }),
   describe: describeScope,
-  // No agent is offered it: a stored conversation holds calls of it, replayed under this scope.
-  call_integration_tool: scopeOf({
-    verbatim: [
-      ["results", "*", "body"],
-      ["results", "*", "headers"],
-    ],
-    unoffered: [],
-  }),
 };
 
 /**

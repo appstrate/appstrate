@@ -217,17 +217,6 @@ describe("the connect links of a stored result", () => {
   };
   const LINK = "https://app.example.com/connect?t=1";
 
-  it("reads the same whichever of its two names the call was stored under", () => {
-    // An upstream's answer is passed on as it is, whatever its keys are called.
-    const answer = { results: [{ status: 200, body: { connect_url: LINK } }] };
-    const args = { tool: "acme_crm__find" };
-    const bare = replayed("call_integration_tool", args, answer);
-    expect(bare).toContain(LINK);
-    expect(replayed(platformToolName("call_integration_tool"), args, answer)).toBe(bare);
-    // Under another integration's name, it is no answer of the platform's.
-    expect(replayed("acme_crm__call_integration_tool", args, answer)).not.toContain(LINK);
-  });
-
   it("never gives the platform's own link again", () => {
     const args = { operation_id: "initiateIntegrationConnect" };
     for (const name of ["invoke_operation", platformToolName("invoke_operation")]) {

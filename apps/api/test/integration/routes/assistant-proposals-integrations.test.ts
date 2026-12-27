@@ -10,16 +10,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
-import {
-  parseManifestIntegrations,
-  writeManifestIntegrations,
-  type ManifestIntegrationEntry,
-} from "@appstrate/core/dependencies";
-import {
-  PLACEHOLDER_ACCOUNT_ID,
-  PLATFORM_INTEGRATION_ID,
-  type IntegrationManifest,
-} from "@appstrate/core/integration";
+import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import { PLACEHOLDER_ACCOUNT_ID, type IntegrationManifest } from "@appstrate/core/integration";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
 import {
   assistantProposals,
@@ -39,34 +31,31 @@ import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 import type { ProposalWire } from "../../../src/services/assistant/proposals.ts";
 import { _setRemoteToolTimeoutsForTesting } from "../../../src/services/credential-proxy/remote-tools.ts";
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
-import { holdRunTreeScope } from "../../../src/services/run-tree.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { assistantOf } from "../../helpers/assistant.ts";
+import { assistantOf, giveIntegration } from "../../helpers/assistant.ts";
 import {
   createTestContext,
   memberContext,
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { bearerApiKeyAuth, seedProxyConnection } from "../../helpers/credential-proxy-fixtures.ts";
+import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { startFakeMcpServer, type FakeMcpServer } from "../../helpers/fake-mcp-server.ts";
 import { holdDeadline } from "../../helpers/held-deadline.ts";
 import {
   apiIntegrationManifest,
-  localIntegrationManifest,
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { seedDefaultOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import {
-  seedPackage,
-  seedPublishedVersion,
-  seedSpace,
-  seedSpacePackage,
-} from "../../helpers/seed.ts";
+import { seedPackage, seedPublishedVersion, seedSpace } from "../../helpers/seed.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 import {
   insertToolBlocks,
@@ -89,7 +78,6 @@ let assistant: Assistant;
 let personal: string;
 let run: Parameters<typeof buildRunTools>[0];
 let uninstall: () => void;
-let release: () => void;
 let restoreEgress: () => void;
 let server: FakeMcpServer;
 
@@ -120,20 +108,11 @@ beforeEach(async () => {
     ofAssistant: true,
     messageSessionId: chatSessionId,
   };
-  release = hold(["propose_settings", "invoke_operation"]);
   await seedDefaultOrgModel(owner);
 });
 afterEach(() => {
-  release();
   uninstall();
 });
-
-/** What the message holds of the platform's tools, until released. */
-const hold = (tools: string[]) =>
-  holdRunTreeScope(run.id, {
-    tools: new Map([[PLATFORM_INTEGRATION_ID, new Set(tools)]]),
-    apiAccess: new Map(),
-  });
 
 const auths = { primary: bearerApiKeyAuth(["https://crm.example.com/**"]) };
 const crm = () =>
@@ -153,21 +132,11 @@ const docs = ({ url = server.url, withAuth = true, open = true } = {}) =>
     ...(withAuth ? { auths: { primary: bearerApiKeyAuth([`${new URL(url).origin}/**`]) } } : {}),
   });
 
-/** A published integration at home in `homeSpaceId`, its row there on or off; none when `null`. */
-async function seedIntegration(
+/** A published integration, at home in the personal space and off there unless told. */
+const seedIntegration = (
   manifest: IntegrationManifest,
-  { homeSpaceId = personal, enabled = false as boolean | null } = {},
-) {
-  await seedPackage({
-    id: manifest.name,
-    orgId: member.orgId,
-    homeSpaceId,
-    type: "integration",
-    draftManifest: manifest,
-  });
-  await seedPublishedVersion(manifest.name, "1.0.0");
-  if (enabled !== null) await seedSpacePackage(homeSpaceId, manifest.name, { enabled });
-}
+  { homeSpaceId = personal, enabled = false } = {},
+) => seedProxyIntegration(member, manifest, { homeSpaceId, enabled });
 
 const connect = (id: string, accountId?: string, authKey = "primary") =>
   seedProxyConnection(
@@ -265,12 +234,6 @@ const manifestOf = async () => {
 };
 const list = async () => parseManifestIntegrations(await manifestOf());
 const listed = async () => (await list()).map(({ id }) => id);
-/** The person puts an integration on the list themselves, on the assistant's page. */
-async function putOnList(entry: Pick<ManifestIntegrationEntry, "id" | "tools" | "api_access">) {
-  const draftManifest = await manifestOf();
-  writeManifestIntegrations(draftManifest, [...(await list()), { version: "^1.0.0", ...entry }]);
-  await db.update(packages).set({ draftManifest }).where(eq(packages.id, assistant.packageId));
-}
 const activations = () =>
   db.select().from(auditEvents).where(eq(auditEvents.action, "package.activated"));
 
@@ -397,31 +360,6 @@ describe("an integration that is on", () => {
     expect(await activations()).toEqual([]);
   });
 
-  it("applies a card stored with the bare lines of a change", async () => {
-    await seedIntegration(crm(), { enabled: true });
-    const connectionId = await connect(CRM);
-    const { id } = await cardOf(add(CRM, ["api_call"]));
-    const changes = [
-      {
-        request: add(CRM, ["api_call"], { access: "read" }),
-        shown: {
-          kind: "integration",
-          id: CRM,
-          before: null,
-          after: {
-            id: CRM,
-            display_name: "CRM",
-            tools: [{ name: "api_call", writes: false }],
-            api_access: { methods: ["GET", "HEAD"] },
-            accounts: [{ id: connectionId, label: "acct-1", account_id: "acct-1" }],
-          },
-        },
-      },
-    ];
-    await db.update(assistantProposals).set({ changes }).where(eq(assistantProposals.id, id));
-    expect((await wire(await answer(id))).status).toBe("applied");
-  });
-
   it("makes the card out of date when it is switched off meanwhile: the card did not say so", async () => {
     await seedIntegration(crm(), { enabled: true });
     await connect(CRM);
@@ -481,7 +419,7 @@ describe("what the organization blocks", () => {
     await db
       .insert(orgPackageSettings)
       .values({ orgId: member.orgId, packageId: DOCS, blockUserConnections: true });
-    expect(await refusalOf(add(DOCS, ["find_page"]))).toContain("No account serves it");
+    expect(await refusalOf(add(DOCS, ["find_page"]))).toContain("once an account signs in");
     expect(await refusalOf(add(DOCS, ["find_page"], { connection_id: connectionId }))).toContain(
       "not an account",
     );
@@ -491,24 +429,6 @@ describe("what the organization blocks", () => {
 
 describe("an integration whose tools are not known", () => {
   const snapshots = () => db.select().from(integrationToolSnapshots);
-
-  it("sends the model to the connect card first when no account serves it", async () => {
-    await seedIntegration(docs());
-    const told = await refusalOf(add(DOCS, ["find_page"]));
-    expect(told.indexOf("`initiateIntegrationConnect`")).toBeGreaterThan(0);
-    expect(told.indexOf("`propose_settings`")).toBeGreaterThan(
-      told.indexOf("`initiateIntegrationConnect`"),
-    );
-    expect(server.requests).toEqual([]);
-  });
-
-  it("offers no connect card without `invoke_operation`: the person connects first", async () => {
-    release = hold(["propose_settings"]);
-    await seedIntegration(docs());
-    const told = await refusalOf(add(DOCS, ["find_page"]));
-    expect(told).toContain("on the integration's page in their personal space, then propose");
-    expect(told).not.toContain("initiateIntegrationConnect");
-  });
 
   it("is proposed from a conversation limited to another space, once connected outside it", async () => {
     await seedIntegration(docs());
@@ -522,9 +442,7 @@ describe("an integration whose tools are not known", () => {
         },
       })
       .where(eq(runs.id, run.id));
-    const told = await refusalOf(add(DOCS, ["find_page"]));
-    expect(told).toContain("limited to other spaces");
-    expect(told).not.toContain("initiateIntegrationConnect");
+    expect(await refusalOf(add(DOCS, ["find_page"]))).toContain("once an account signs in");
     expect(server.requests).toEqual([]);
 
     await connect(DOCS);
@@ -623,16 +541,6 @@ describe("an integration whose tools are not known", () => {
     }
     expect(await snapshots()).toHaveLength(1);
   });
-
-  it("sends the person to the page for a local server that declares none", async () => {
-    await seedIntegration({
-      ...localIntegrationManifest({ name: "@acme/box", auths }),
-      tools_policy: undefined,
-    });
-    const told = await refusalOf(add("@acme/box", ["run"]));
-    expect(told).toContain("the page of their assistant");
-    expect(told).not.toContain("initiateIntegrationConnect");
-  });
 });
 
 it("takes an integration whose tools are known though no account serves it yet", async () => {
@@ -649,18 +557,11 @@ describe("an integration several accounts could serve", () => {
     await seedIntegration(crm());
     const sales = await connect(CRM, "sales@acme.test");
     const support = await connect(CRM, "support@acme.test");
+    await expire(sales);
     const told = await refusalOf(add(CRM, ["api_call"]));
-    expect(told).toContain("Several accounts could serve");
-    expect(told).toContain("`connection_id`");
-    expect(told).toContain(`'${sales}' (sales@acme.test)`);
-    expect(told).toContain(`'${support}' (support@acme.test)`);
-    await db
-      .update(integrationConnections)
-      .set({ needsReconnection: true })
-      .where(eq(integrationConnections.id, sales));
-    expect(await refusalOf(add(CRM, ["api_call"]))).toContain(
-      "(sales@acme.test, to reconnect first)",
-    );
+    expect(told).toContain("connection_id");
+    expect(told).toContain(`'${sales}' (sales@acme.test, needs_reconnection)`);
+    expect(told).toContain(`'${support}' (support@acme.test, connected)`);
 
     const card = await cardOf(add(CRM, ["api_call"], { connection_id: support }));
     expect(card.changes[0]).toMatchObject({ after: { accounts: [{ id: support }] } });
@@ -669,9 +570,9 @@ describe("an integration several accounts could serve", () => {
 
   it("is refused alike before its server is listed: no account says which to list it by", async () => {
     await seedIntegration(docs());
-    await connect(DOCS, "sales@acme.test");
+    const sales = await connect(DOCS, "sales@acme.test");
     await connect(DOCS, "support@acme.test");
-    expect(await refusalOf(add(DOCS, ["find_page"]))).toContain("Several accounts could serve");
+    expect(await refusalOf(add(DOCS, ["find_page"]))).toContain(sales);
     expect(server.requests).toEqual([]);
   });
 
@@ -699,7 +600,7 @@ describe("an integration on the list already, changed with no `access`", () => {
   it("keeps its writing when the card only switches it on", async () => {
     await seedIntegration(crm());
     await connect(CRM);
-    await putOnList({ id: CRM, tools: ["api_call"] });
+    await giveIntegration(member, CRM, { tools: ["api_call"] });
     const { tools: _named, ...switchedOn } = add(CRM, []);
     const card = await cardOf(switchedOn);
     const held = { tools: [{ name: "api_call", writes: true }], api_access: null };
@@ -717,7 +618,7 @@ describe("an integration on the list already, changed with no `access`", () => {
       methods: ["GET" as const, "POST" as const],
       uris: ["https://crm.example.com/leads/**"],
     };
-    await putOnList({ id: CRM, tools: ["api_call"], api_access });
+    await giveIntegration(member, CRM, { tools: ["api_call"], api_access });
     const card = await cardOf(add(CRM, ["api_call"], { connection_id: support }));
     expect(card.changes[0]).toMatchObject({ after: { api_access, accounts: [{ id: support }] } });
     expect(await accepted(card)).toBe("applied");
@@ -735,7 +636,7 @@ describe("an integration on the list already, changed with no `access`", () => {
   it("is told to ask for reading alone when direct calls are what it gains", async () => {
     await seedIntegration(crm(), { enabled: true });
     await connect(CRM);
-    await putOnList({ id: CRM, tools: [] });
+    await giveIntegration(member, CRM, { tools: [] });
     const asked = add(CRM, ["api_call"]);
     expect(await refusalOf(asked)).toContain("`api_call` is added for GET and HEAD alone");
     const [read] = (await cardOf({ ...asked, access: "read" })).changes;
@@ -746,7 +647,7 @@ describe("an integration on the list already, changed with no `access`", () => {
     await seedIntegration(docs(), { enabled: true });
     await connect(DOCS, "sales@acme.test");
     const support = await connect(DOCS, "support@acme.test");
-    await putOnList({ id: DOCS, tools: "*" });
+    await giveIntegration(member, DOCS, { tools: "*" });
     const { tools: _named, ...chosen } = add(DOCS, [], { connection_id: support });
     const card = await cardOf(chosen);
     expect(card.changes[0]).toMatchObject({
@@ -759,67 +660,24 @@ describe("an integration on the list already, changed with no `access`", () => {
 });
 
 describe("an account that no longer signs in", () => {
-  it("is to be reconnected, not replaced, and no server is listed by it", async () => {
+  it("lists no server, and leaves the choice to another that does", async () => {
     await seedIntegration(docs());
     const dead = await connect(DOCS, "sales@acme.test");
+    const lost = await connect(DOCS, PLACEHOLDER_ACCOUNT_ID);
     await expire(dead);
+    await expire(lost);
     const asked = add(DOCS, ["find_page"], { access: "write" });
-    const told = await refusalOf(asked);
-    expect(told).toContain("reconnect it (`initiateIntegrationConnect`");
-    expect(told).toContain(dead);
-    expect(told).not.toContain("connect one");
+    expect((await call(asked)).failed).toBe(true);
+    expect((await call({ ...asked, connection_id: dead })).failed).toBe(true);
 
-    // Another one signs in: the one named is told of alike.
     const live = await connect(DOCS, "support@acme.test");
     const several = await refusalOf(asked);
-    expect(several).toContain(`'${dead}' (sales@acme.test, to reconnect first)`);
-    expect(several).toContain(`'${live}' (support@acme.test)`);
-    expect(await refusalOf({ ...asked, connection_id: dead })).toBe(told);
-    expect(server.requests).toEqual([]);
-    expect((await cardOf({ ...asked, connection_id: live })).changes[0]).toMatchObject({
-      after: { accounts: [{ id: live }] },
-    });
-  });
-});
-
-describe("an account that no longer signs in and that nothing identifies", () => {
-  /** Accounts of one person bear distinct labels. */
-  async function unidentified(label: string) {
-    const id = await connect(DOCS, label);
-    await db
-      .update(integrationConnections)
-      .set({ accountId: PLACEHOLDER_ACCOUNT_ID })
-      .where(eq(integrationConnections.id, id));
-    return id;
-  }
-
-  it("is to be replaced, and is no choice beside another", async () => {
-    await seedIntegration(docs());
-    const dead = await unidentified("first key");
-    await expire(dead);
-    const asked = add(DOCS, ["find_page"], { access: "write" });
-    const told = await refusalOf(asked);
-    expect(told).toContain("connect another");
-    expect(told).toContain("the `connection_id` of the new account");
-    expect(told).not.toContain(dead);
-
-    const other = await unidentified("second key");
-    await expire(other);
-    expect(await refusalOf(asked)).toContain("None of its accounts signs in any more: offer");
-
-    const live = await unidentified("third key");
-    for (const [change, why] of [
-      [asked, "none is chosen"],
-      [{ ...asked, connection_id: dead }, "cannot be reconnected"],
-    ] as const) {
-      const several = await refusalOf(change);
-      expect(several).toContain(why);
-      expect(several).toContain(live);
-      expect(several).not.toContain(dead);
+    expect(several).toContain(`'${dead}' (sales@acme.test, needs_reconnection)`);
+    expect(several).toContain(`(${PLACEHOLDER_ACCOUNT_ID}, to_replace)`);
+    expect(several).toContain(`'${live}' (support@acme.test, connected)`);
+    for (const connection_id of [dead, lost]) {
+      expect(await refusalOf({ ...asked, connection_id })).toContain("reconnect");
     }
-    // Set by the person themselves, it is told alike.
-    await choose(DOCS, [dead]);
-    expect(await refusalOf(asked)).toContain("cannot be reconnected");
     expect(server.requests).toEqual([]);
     expect((await cardOf({ ...asked, connection_id: live })).changes[0]).toMatchObject({
       after: { accounts: [{ id: live }] },
@@ -832,26 +690,9 @@ it("is not proposed with an account where the space imposes its own", async () =
   const sales = await connect(CRM);
   await choose(CRM, [], null);
   const told = await refusalOf(add(CRM, ["api_call"], { connection_id: sales }));
-  expect(told).toContain("imposes");
-  expect(told).toContain("Leave `connection_id` out");
+  expect(told).toContain("connection_id");
   const card = await cardOf(add(CRM, ["api_call"]));
   expect(card.changes[0]).toMatchObject({ after: { accounts: [] } });
-  expect(await accepted(card)).toBe("applied");
-});
-
-it("is not proposed as set to use no account, while the person has one", async () => {
-  await seedIntegration(crm());
-  await choose(CRM, []);
-  // Nothing to name: the card is made, and the person connects one.
-  const none = await cardOf(add(CRM, ["api_call"]));
-  expect(none.changes[0]).toMatchObject({ after: { accounts: [] } });
-  await db.delete(assistantProposals);
-
-  const sales = await connect(CRM);
-  const told = await refusalOf(add(CRM, ["api_call"]));
-  expect(told).toContain("set to use no account");
-  expect(told).toContain(sales);
-  const card = await cardOf(add(CRM, ["api_call"], { connection_id: sales }));
   expect(await accepted(card)).toBe("applied");
 });
 
@@ -865,13 +706,10 @@ it("is not proposed on an account that gives none of the tools named", async () 
   );
   const wrong = await connect(CRM, "other@acme.test", "other");
   const onIt = add(CRM, ["api_call"], { connection_id: wrong });
-  const alone = await refusalOf(onIt);
-  expect(alone).toContain("gives none of these tools");
-  expect(alone).toContain("Leave `connection_id` out");
   const right = await connect(CRM, "sales@acme.test");
   const told = await refusalOf(onIt);
+  expect(told).toContain("exposes none of the agent's selected tools");
   expect(told).toContain(right);
-  expect(told).not.toContain(wrong);
 });
 
 describe("who may change the integrations of their assistant", () => {

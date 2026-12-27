@@ -29,12 +29,12 @@ import {
   apiCallSchema,
   executeApiCall,
   jsonTextHead,
+  MAX_RESULT_BYTES,
   type ApiCallArguments,
   type DispatchContext,
   type ToolCallOutcome,
 } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH, REMOTE_TOOLS_CALL_PATH } from "./catalog.ts";
-import { MAX_RESULT_BYTES } from "./result-bounds.ts";
 import {
   asRecord,
   dispatchHeaders,

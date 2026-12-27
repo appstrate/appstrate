@@ -36,7 +36,6 @@ import {
   type Refusal,
 } from "./tool-results.ts";
 import type { Dispatch } from "./tools.ts";
-import { DEFAULT_MAX_RESPONSE_BYTES, MAX_RESULT_BYTES } from "./result-bounds.ts";
 
 /** Where and as whom a request is dispatched. */
 export interface DispatchContext {
@@ -53,6 +52,16 @@ export interface ToolCallOutcome {
   /** The entries the result holds, for the call's event. */
   shownCount: number;
 }
+
+/**
+ * Body bytes one result carries, across all its entries, counted as the bodies weigh JSON-escaped,
+ * and so the most `max_response_bytes` may ask for one. A result travels twice (text and
+ * `structuredContent`): 256 KiB of bodies keeps it under the ~1 MB practical MCP response limit.
+ */
+export const MAX_RESULT_BYTES = 256 * 1024;
+
+/** The cap on one text body: the sidecar's inline budget (~8 000 tokens). */
+const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024;
 
 /**
  * Requests per call: what one tool call may hold before it answers. Every response is kept, up to

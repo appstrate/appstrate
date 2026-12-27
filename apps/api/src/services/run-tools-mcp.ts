@@ -660,8 +660,8 @@ const RUN_TOOLS: RunTool[] = [
       "will do once they accept, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
       "the schedule. A tool you add that can change something needs " +
-      '`access: "write"`: ask for it only when the work needs it. An account comes first: when ' +
-      "none serves an integration, follow the `next_step` that `search` gives of it, then propose. " +
+      '`access: "write"`: ask for it only when the work needs it. For an integration you hold ' +
+      "no tool of, `search` first: it says whether an account comes before the proposal. " +
       "Accepting also switches the integration on in the person's space when it is off.\n\n" +
       "A scheduled run has your instructions, your skills, your memory and the integrations of your " +
       "list with the tools named there, and nothing else you have in this conversation: it cannot " +
