@@ -39,6 +39,7 @@ export const message = (
     message_session_id: null,
     agent_name: "reporter",
     message_field: "message",
+    can_message: true,
     input: { message: `Question ${n}` },
     file_counts: { input: 0, output: 0 },
     tool_call_count: 0,
@@ -78,8 +79,6 @@ interface Shown {
   exchange?: "failed";
   /** The runs that cannot be read by themselves, and why; read at each read. */
   unread?: Record<string, Error>;
-  /** The type of the message its agent takes. */
-  message?: "number";
   /** What else its agent's detail says. */
   agent?: object;
   /** The agents of the organization's library. */
@@ -197,7 +196,10 @@ export function runPage(container: () => HTMLElement) {
           if (shown.unread?.[id]) throw shown.unread[id];
           const found = messages.find((run) => run.id === id);
           if (!found) throw new ApiError("not_found", "gone", 404);
-          return structuredClone(found);
+          return structuredClone({
+            ...found,
+            can_message: found.can_message && permissions.includes("agents:run"),
+          });
         }
         if (path === "/api/runs/{id}/transcript") {
           reads.push(`transcript ${id}`);
@@ -220,7 +222,7 @@ export function runPage(container: () => HTMLElement) {
             input: {
               schema: {
                 type: "object",
-                properties: { message: { type: shown.message ?? "string" } },
+                properties: { message: { type: "string" } },
               },
               locked_fields: [],
               in_force: { values: {}, sources: {} },

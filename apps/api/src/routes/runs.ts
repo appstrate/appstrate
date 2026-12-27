@@ -89,6 +89,7 @@ import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/cor
 import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 import { isChatMessage } from "../services/chat-messages/is-chat-message.ts";
 import { canReply } from "../services/chat-messages/reply.ts";
+import { canMessage } from "../services/run-message.ts";
 import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
 
 /**
@@ -319,7 +320,7 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   return c.json(await runDetail(c, fresh, grants));
 }
 
-/** A run as its page reads it: with what its reader may do of it once it has ended. */
+/** A run as its page reads it: with what its reader may do of it. */
 async function runDetail(
   c: Context<AppEnv>,
   run: EnrichedRun,
@@ -330,7 +331,8 @@ async function runDetail(
     canReply(c, run),
     readRunQuestion(run, continuesAs(c), permissions),
   ]);
-  return { ...run, can_reply, question };
+  const can_message = await canMessage(c, run, question, permissions);
+  return { ...run, can_reply, can_message, question };
 }
 
 /** The run `runId`, for a caller who may cancel it: the route asks for `runs:cancel`. */

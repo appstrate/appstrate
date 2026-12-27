@@ -14,8 +14,7 @@ import { useSendMessage } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
-import { launchInput } from "../../lib/agent-input";
-import { isAtRest, isOwnExchange, takesMessage } from "../../lib/exchange-message";
+import { isAtRest } from "../../lib/exchange-message";
 import { errorMessage } from "../../lib/mutation-error";
 import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
@@ -26,10 +25,10 @@ import { useMessageDraft } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 /**
- * Where the reader goes on with an exchange of theirs (`isOwnExchange`) by a message, whichever of its
- * runs the page is of: after the last run of `thread`, at the version that run executed, when that
- * version takes a message as a text and asks for nothing else. It stays, out of use, while that run
- * goes or is read; a question that waits for the reader takes the message as its answer.
+ * Where the reader goes on with an exchange by a message, whichever of its runs the page is of: after
+ * the last run of `thread`, at the version that run executed, when the API says they may
+ * (`can_message`). It stays, out of use, while that run goes or is read; a question that waits for the
+ * reader takes the message as its answer.
  */
 export function MessageBox({
   run,
@@ -52,28 +51,24 @@ export function MessageBox({
   const [held, setHeld] = useState(run);
   if (read && read !== held) setHeld(read);
   const last = read ?? held;
+  // What a launch answers does not say it: a run just launched is as the one it continues, until read.
+  const [told, setTold] = useState(last.can_message);
+  const mayMessage = last.can_message ?? told;
+  if (mayMessage !== told) setTold(mayMessage);
 
-  const field = last.message_field;
   const pending = pendingQuestion(last, viewerId);
-  const mayWrite =
-    mayLaunch &&
-    field !== null &&
-    isOwnExchange(last, viewerId) &&
-    (pending === null || pending === "answer") &&
-    // Answered by a run its reader is not told of, it is not theirs to go on with.
-    !(last.answered && last.answered_by_run_id === null);
-  const { data: agent, isError } = usePackageDetail("agent", last.packageId ?? undefined, {
-    enabled: mayWrite,
-    version: last.version_ref,
-  });
   const [message, setMessage] = useMessageDraft();
-  const { send, error, ...launcher } = useSendMessage(last, field ?? "", {
+  const { send, error, ...launcher } = useSendMessage(last, last.message_field ?? "", {
     onSent: () => setMessage(""),
   });
+  const { data: agent } = usePackageDetail("agent", last.packageId ?? undefined, {
+    enabled: launcher.refusal !== null,
+    version: last.version_ref,
+  });
 
-  if (!mayWrite || (agent ? !takesMessage(launchInput(agent.input), field) : isError)) return null;
+  if (!mayMessage) return null;
   const takes = isAtRest(last) || pending === "answer";
-  const ready = !!read && thread.known && !!agent && takes;
+  const ready = !!read && thread.known && takes;
   const empty = !message.trim();
   const hidden = thread.end < thread.turns.length;
   const submit = () => {

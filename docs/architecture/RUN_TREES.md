@@ -177,7 +177,10 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
   (`question.answer`), which only names to a reader the run they may read.
 - **The message box follows the last run of the branch**, drawn or not, so that it neither moves nor goes
   when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
-  its answer: the launch carries it as `previous_response_id` alone.
+  its answer: the launch carries it as `previous_response_id` alone. Whether there is a box is the API's
+  answer, `can_message` of that run's own read (`canMessage`, `apps/api/src/services/run-message.ts`): who
+  may go on and with what, never when, which the box judges by the state of the run. What a launch answers
+  does not carry it: until the new run is read, the box keeps the last answer it had.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.

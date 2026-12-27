@@ -53124,6 +53124,10 @@
             "type": "boolean",
             "description": "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module."
           },
+          "can_message": {
+            "type": "boolean",
+            "description": "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a text alone: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and a value for `message_field` only. The run must be the caller's own: launched by them, by an API key they created, or for the end-user the request acts as. It says who may and with what, never when: it holds while the run is in progress, and after another run continues it. The launch is still judged when it is made. False for an inline, remote, child or chat run, a run of a personal assistant, and an agent that cannot run here or needs other input."
+          },
           "question": {
             "type": ["object", "null"],
             "description": "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
