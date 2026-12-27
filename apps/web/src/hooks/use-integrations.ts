@@ -68,7 +68,7 @@ export type IntegrationClient = NonNullable<
 >[number];
 import { useOrgOnlyScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
 import { useSpacesReset } from "./use-spaces-reset";
-import { usePermissions, useRowSpaceGrants } from "./use-permissions";
+import { useRowSpaceGrants } from "./use-permissions";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { invalidateSchedules, warnSchedulesDisabled } from "./use-schedules";
 
@@ -550,14 +550,17 @@ export function useToolSnapshotRefresh(packageId: string) {
   };
 }
 
-/** Query options of an agent's connection readiness: readers of the same version share one key, so they cannot disagree. */
+/**
+ * Query options of an agent's connection readiness, in the working space (or `spaceId`): readers of
+ * the same version share one key, so they cannot disagree.
+ */
 export function useAgentConnectionReadinessOptions(
   agentPackageId: string | undefined,
   version?: string,
   scheduleId?: string,
+  spaceId?: string,
 ) {
-  const orgScope = useOrgScope();
-  const { can } = usePermissions();
+  const readScope = useSpaceReadScope("integrations:read", spaceId);
   const { scope, name } = agentPackageId
     ? splitPackageRef(agentPackageId)
     : { scope: "", name: "" };
@@ -569,10 +572,10 @@ export function useAgentConnectionReadinessOptions(
       params: {
         path: { scope, name },
         ...(version || scheduleId ? { query: { version, scheduleId } } : {}),
-        header: orgScope.header,
+        header: readScope.header,
       },
     },
-    { enabled: Boolean(can("integrations:read") && orgScope.enabled && agentPackageId) },
+    { enabled: readScope.enabled && !!agentPackageId },
   );
 }
 
@@ -585,8 +588,9 @@ export function useAgentConnectionReadiness(
   agentPackageId: string | undefined,
   version?: string,
   scheduleId?: string,
+  spaceId?: string,
 ) {
-  return useQuery(useAgentConnectionReadinessOptions(agentPackageId, version, scheduleId));
+  return useQuery(useAgentConnectionReadinessOptions(agentPackageId, version, scheduleId, spaceId));
 }
 
 type AgentConnectionReadiness =

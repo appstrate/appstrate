@@ -1445,9 +1445,11 @@ its heading, the others hidden (as Slack does); folded groups are remembered per
 Studio, first of its Réglages (§3), and the chat leads there from its composer's settings panel: a last
 row, « Réglages de l'assistant », under a rule, as the rows above act on the conversation alone. The
 row is a link the host gives (`ChatHost.assistantSettings`). Text and model wait for one save bar;
-skills and the memory switch apply at once; what only the agent editor can change is a read-only card
-whose heading links there. Which lists show the assistant:
-`docs/architecture/ASSISTANT.md`.
+skills and the memory switch apply at once; what the agent's own pages change is read-only here, with
+the way there. Its integrations are one section, the same list for the chat, the schedules and the
+launches (`assistant-integrations.tsx`): what each gives, then what stops it as the agent's Connexions
+judge it (`connectionStatus`), beside the link that settles it, under the name on a phone. « Sans
+vous » holds the schedules alone. Which lists show the assistant: `docs/architecture/ASSISTANT.md`.
 
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.

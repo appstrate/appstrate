@@ -1329,7 +1329,7 @@
   "integrationWizard.connect.blocker.notPermittedImposed": "Une connexion imposée gouverne cette intégration, et votre rôle {{role}} ne permet pas de l’atteindre",
   "integrationWizard.connect.blocker.notPermittedGeneric": "Lire les outils du serveur avec votre compte n’est pas possible dans cet espace.",
   "integrationWizard.connect.blocker.notPermittedImposedGeneric": "Une connexion imposée gouverne cette intégration dans cet espace, et vous ne pouvez pas l’atteindre.",
-  "integrationWizard.connect.blocker.proxyClosed": "Cet espace ferme l’accès direct à ses connexions : seule une exécution d’agent les atteint, les outils du serveur ne peuvent donc pas être lus avec votre compte ici. Un administrateur de l’espace peut rouvrir « Accès direct aux connexions » dans les réglages de l’espace.",
+  "integrationWizard.connect.blocker.proxyClosed": "Cet espace ferme l’accès direct à ses connexions : seuls les agents et le chat les atteignent, les outils du serveur ne peuvent donc pas être lus avec votre compte ici. Un administrateur de l’espace peut rouvrir « Accès direct aux connexions » dans les réglages de l’espace.",
   "integrationWizard.connect.blocker.reconnect": "Le propriétaire peut renouveler une connexion identifiée. Sinon, choisissez une autre connexion disponible ou demandez-en une à un administrateur.",
   "integrationWizard.connect.blocker.reconnectImposed": "Demandez à un administrateur de l’espace de renouveler la connexion imposée ou de la remplacer dans cet espace.",
   "integrationWizard.connect.blocker.unusable": "La connexion retenue ne peut pas servir cet appel (droits insuffisants, ou méthode d’authentification sans outil). Reconnectez-la ou connectez un autre compte.",

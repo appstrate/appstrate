@@ -25,6 +25,7 @@ import { onMutationError } from "../lib/mutation-error";
 import { grantedInSomeActingSpace } from "../lib/space-lists";
 import { useViewAs } from "../stores/view-as-store";
 import { useAppConfig } from "./use-app-config";
+import { invalidateIntegrationQueries } from "./use-integrations";
 import { deletePackage, invalidateAfterDelete } from "./use-packages";
 import { invalidateSchedules } from "./use-schedules";
 import { useChatPath, useCurrentOrgId } from "./use-scope";
@@ -285,6 +286,8 @@ export function useAnswerProposal(id: string) {
       if (proposal.status !== "applied") return;
       void invalidatePaths(qc, [ASSISTANT]);
       staleAgentPages(qc);
+      // Its list, its accounts, and what accepting switched on.
+      void invalidateIntegrationQueries(qc);
       invalidateSchedules(qc);
     },
   });

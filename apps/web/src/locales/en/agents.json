@@ -1329,7 +1329,7 @@
   "integrationWizard.connect.blocker.notPermittedImposed": "An imposed connection governs this integration, and your role {{role}} does not allow reaching it",
   "integrationWizard.connect.blocker.notPermittedGeneric": "Reading the server's tools with your account is not possible in this space.",
   "integrationWizard.connect.blocker.notPermittedImposedGeneric": "A connection imposed in this space governs this integration, and you cannot reach it.",
-  "integrationWizard.connect.blocker.proxyClosed": "This space closes direct access to its connections: only an agent run reaches them, so the server's tools cannot be read with your account here. A space administrator can reopen “Direct connection access” in the space settings.",
+  "integrationWizard.connect.blocker.proxyClosed": "This space closes direct access to its connections: only agents and the chat reach them, so the server's tools cannot be read with your account here. A space administrator can reopen “Direct connection access” in the space settings.",
   "integrationWizard.connect.blocker.reconnect": "The owner can renew an identified account. Otherwise choose another available connection or ask an administrator to provide one.",
   "integrationWizard.connect.blocker.reconnectImposed": "Ask a space administrator to renew the enforced connection or replace it in this space.",
   "integrationWizard.connect.blocker.unusable": "The selected connection cannot serve this call (insufficient permissions, or an authentication method with no tool). Reconnect it or connect another account.",

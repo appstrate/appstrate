@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * My assistant: what the reader's own assistant is told, loads, remembers and may use while they
- * are away. A page of the Studio, the same from every space.
+ * My assistant: what the reader's own assistant is told, loads, may use and remembers, and what
+ * starts it while they are away. A page of the Studio, the same from every space.
  */
 
 import { useEffect, useState } from "react";
@@ -53,6 +53,7 @@ import { errorMessage } from "../../lib/mutation-error";
 import { isModelPinUnavailable } from "../../lib/model-selectability";
 import { inheritOptionLabel } from "../../lib/setting-level";
 import { AssistantAway } from "./assistant-away";
+import { AssistantIntegrations } from "./assistant-integrations";
 import { AssistantMemories } from "./assistant-memories";
 
 export function AssistantPage() {
@@ -211,6 +212,7 @@ function AssistantSettings({ assistant, gone }: { assistant: Assistant; gone: Go
       {!gone && (
         <>
           <AssistantSkills assistant={assistant} />
+          <AssistantIntegrations assistant={assistant} />
           <MemorySection assistant={assistant} />
           <AssistantAway assistant={assistant} />
         </>
