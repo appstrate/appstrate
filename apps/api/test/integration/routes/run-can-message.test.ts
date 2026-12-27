@@ -198,6 +198,14 @@ const MAY: Case[] = [
     201,
   ],
   [
+    "whose message field takes a text that is a boolean",
+    async () => ({
+      ...(await taking({ message: { type: ["boolean", "null"] } })()),
+      message: "true",
+    }),
+    201,
+  ],
+  [
     "launched by the API key that reads it",
     async () => {
       await publish();
@@ -427,6 +435,13 @@ const REFUSED: Case[] = [
     "validation_failed",
   ],
   ["whose message field is a list", taking({ message: { type: "array" } }), "validation_failed"],
+  ...["null", ["object", "null"], ["array", "null"], ["object", "array", "null"]].map(
+    (type): Case => [
+      `whose message field is typed ${JSON.stringify(type)}`,
+      taking({ message: { type } }),
+      "validation_failed",
+    ],
+  ),
   ["whose message field is a file", taking({ message: FILE }), "invalid_request"],
   [
     "whose message field the space locks",

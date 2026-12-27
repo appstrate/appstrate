@@ -77,9 +77,12 @@ export async function canMessage(
   }
 }
 
-/** The chat reads the JSON a text holds for such a field; a message box sends the text as it is. */
+/**
+ * The chat reads the JSON a text holds for an object or a list; a message box sends the text as it
+ * is, which the launch makes neither of these nor `null`.
+ */
 function takesRawText(input: AgentInput, field: string): boolean {
   if (textField(input) === undefined) return false;
   const types = [input.schema.properties[field]?.type].flat();
-  return !types.every((type) => type === "object" || type === "array");
+  return !types.every((type) => type === "object" || type === "array" || type === "null");
 }
