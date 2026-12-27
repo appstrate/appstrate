@@ -24,6 +24,7 @@ import {
 } from "@appstrate/runner-pi/platform-result";
 import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import type { AppstrateConnection } from "../run-loop/tool-sources/appstrate-source.ts";
+import { isShuttingDown } from "../../middleware/shutdown-gate.ts";
 import { signRunToken } from "../../lib/run-token.ts";
 import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
 import {
@@ -43,6 +44,7 @@ import {
   type RunToolHost,
 } from "../run-loop/tool-sources/index.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
+import { listForNextMessage } from "./late-listing.ts";
 import { finishServerResult, messageResultOptions, type SentResult } from "./message-results.ts";
 import { openMessageConnection, type PlatformMcpAccess } from "./platform-connection.ts";
 import { notStartedText } from "./left-out.ts";
@@ -241,7 +243,14 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
         messageReadResource({ ...input, client: connection.client }),
       ],
       ...(sources.appstrateManual ? { manual: sources.appstrateManual } : {}),
-      ...(sources.absent.length > 0 ? { notStarted: notStartedText(sources.absent) } : {}),
+      ...(sources.absent.length > 0
+        ? {
+            notStarted: notStartedText(
+              sources.absent,
+              new Set(sources.announced.map(({ integrationId }) => integrationId)),
+            ),
+          }
+        : {}),
       // `read_resource` is the chat's own, and only reads.
       lookupTools: new Set([
         ...announced.filter(isLookupTool).map(({ name }) => name),
@@ -250,6 +259,10 @@ export async function openMessageTools(input: OpenMessageToolsInput): Promise<Op
       callPresentations,
       surfaceCached: connection.surfaceCached,
       close: async () => {
+        // Cut with the message, a slow server's first listing would start over at each one.
+        if (!input.signal.aborted && !isShuttingDown()) {
+          for (const spec of sources.unlisted) void listForNextMessage(host, spec);
+        }
         closing.abort(new Error("The message ended"));
         await Promise.all([sources.close(), connection.close(), releaseSandboxOf?.()]);
       },

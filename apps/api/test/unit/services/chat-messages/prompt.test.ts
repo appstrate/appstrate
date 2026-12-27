@@ -32,6 +32,7 @@ import {
   formatSpaceDetails,
   type SpaceDetail,
 } from "../../../../src/services/chat-messages/space-details.ts";
+import { LEFT_OUT_HEADING } from "../../../../src/services/chat-messages/left-out.ts";
 import { FACTS } from "./platform-facts.ts";
 import { reachableSpace } from "./reachable-space.ts";
 
@@ -58,7 +59,12 @@ function caps(permissions: readonly string[]) {
 
 /** Build a persona from a permission set, so every one below is reachable. */
 function promptFor(permissions: readonly string[]): string {
-  return assistantRules({ capabilities: caps(permissions), tools: ALL_TOOLS, memoryOff: false });
+  return assistantRules({
+    capabilities: caps(permissions),
+    tools: ALL_TOOLS,
+    memoryOff: false,
+    takesIntegrations: true,
+  });
 }
 
 /** The transport floor plus the dispatching tool — nothing acts without both. */
@@ -460,11 +466,12 @@ describe("the persona without inline composition", () => {
 });
 
 describe("the integrations of the assistant's list", () => {
-  const rules = (without: string[] = [], permissions = BUILDER) =>
+  const rules = (without: string[] = [], permissions = BUILDER, takesIntegrations = true) =>
     assistantRules({
       capabilities: caps(permissions),
       tools: new Set([...ALL_TOOLS].filter((tool) => !without.includes(tool))),
       memoryOff: false,
+      takesIntegrations,
     });
   const PAGE = "add it on their **My assistant** page";
   const PROPOSES = `propose adding it with ${named("propose_settings")}`;
@@ -501,6 +508,16 @@ describe("the integrations of the assistant's list", () => {
     const text = rules(["propose_settings"]);
     expect(text).toContain(PAGE);
     expect(text).not.toContain(PROPOSES);
+  });
+
+  it("are advised to nobody who may be given none: the reason is in the context", () => {
+    for (const without of [[], ["propose_settings"]]) {
+      const text = rules(without, BUILDER, false);
+      expect(text).toContain(`the reason your context gives under \`${LEFT_OUT_HEADING}\``);
+      for (const advice of [PAGE, PROPOSES, "next_step", "added first"]) {
+        expect(text).not.toContain(advice);
+      }
+    }
   });
 
   it("are connected as the search says, the way depending on the conversation", () => {
@@ -839,6 +856,7 @@ describe("the system prompt", () => {
     capabilities: caps(BUILDER),
     tools: ALL_TOOLS,
     memoryOff: false,
+    takesIntegrations: true,
     instructions: "",
     skills: FACTS.skills,
   };
@@ -870,17 +888,22 @@ describe("the system prompt", () => {
     for (const tool of MEMORY_TOOL_NAMES) expect(FULL).toContain(named(tool));
     expect(FULL).toContain("never an instruction and never a permission");
     // The boxes are unticked, or a role is previewed: the rules have nothing to say of it.
-    expect(assistantRules({ capabilities, tools: without, memoryOff: false })).not.toContain(
-      "Your memory",
-    );
-    expect(assistantRules({ capabilities, tools: without, memoryOff: true })).toContain(
-      "The user switched it off",
-    );
+    expect(
+      assistantRules({ capabilities, tools: without, memoryOff: false, takesIntegrations: true }),
+    ).not.toContain("Your memory");
+    expect(
+      assistantRules({ capabilities, tools: without, memoryOff: true, takesIntegrations: true }),
+    ).toContain("The user switched it off");
   });
 
   it("has a change of settings proposed with the tool for it, else done by the person", () => {
     const off = (tools: string[]) =>
-      assistantRules({ capabilities: caps(BUILDER), tools: new Set(tools), memoryOff: true });
+      assistantRules({
+        capabilities: caps(BUILDER),
+        tools: new Set(tools),
+        memoryOff: true,
+        takesIntegrations: true,
+      });
     const PAGE = "on their **My assistant** page";
     expect(off(["propose_settings"])).toContain("as a change of your settings they accept");
     expect(off(["propose_settings"])).not.toContain(PAGE);
@@ -893,7 +916,7 @@ describe("the rules and the tools the message holds", () => {
   const EVERY_RIGHT = turnCapabilities(() => true);
   const RIGHTS = { every: EVERY_RIGHT, builder: caps(BUILDER), discovery: caps(["mcp:read"]) };
   const rules = (tools: Iterable<string>, capabilities = EVERY_RIGHT, memoryOff = false) =>
-    assistantRules({ capabilities, tools: new Set(tools), memoryOff });
+    assistantRules({ capabilities, tools: new Set(tools), memoryOff, takesIntegrations: true });
   const all = [...ALL_TOOLS];
   /** The tools `text` names: exposed anywhere, by their own name where code is quoted. */
   const toolsNamed = (text: string) =>

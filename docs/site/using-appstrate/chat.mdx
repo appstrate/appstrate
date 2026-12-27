@@ -58,7 +58,7 @@ Turned off, the memory is neither read nor written, and what it holds is kept. I
 
 Each agent has its own memory. A schedule of the assistant starts the assistant itself, so its runs use this one. An agent the assistant creates for you has another, whoever starts it.
 
-**View the agent page** shows the assistant in the ordinary agent editor. The Studio's list of agents and the dashboard leave it out. **Delete** erases its instructions, skills, memory and schedules. Your conversations stay. Your next message, or the next time you open **My assistant**, creates an empty one. It cannot be deleted while it is answering.
+**View the agent page** shows the assistant in the ordinary agent editor. The Studio's list of agents and the dashboard leave it out. **Delete** erases its instructions, skills, memory, list of integrations and schedules. Your conversations and connections stay. Your next message, or the next time you open **My assistant**, creates an empty one. It cannot be deleted while it is answering.
 
 **Fork** copies the instructions, skills and integrations it holds now into an ordinary agent, under the name you give. The copy is yours to share, publish or move to a team. It has neither the memory, the schedules nor the model you chose, and its access to Appstrate is off until you select it in the editor. The assistant itself has no version, cannot be shared or given to another owner, and is not in the [catalog](/using-appstrate/webapp#spaces-and-the-catalog).
 
@@ -84,7 +84,7 @@ While you preview a role, your assistant's settings and the cards are hidden, an
 
 **Can it use an account my team shares?** Not directly: an account is shared with a team's space, never with a personal one. Ask it to launch an agent of that team that uses the account.
 
-**What if an integration does not start?** The assistant answers without it and knows why. The first time, it waits up to 10 seconds for the integration's tools, then has them at your next message. An integration marked as required on the assistant's page stops the message instead: the error names it.
+**What if an integration does not start?** The assistant answers without it and knows why. The first time, it waits up to 10 seconds for the integration's tools, then answers without them. It has them at your next message if the integration has started by then. An integration marked as required on the assistant's page stops the message instead: the error names it.
 
 ## What the assistant can do
 

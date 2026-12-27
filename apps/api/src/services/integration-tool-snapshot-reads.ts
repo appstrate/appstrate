@@ -5,10 +5,14 @@
  * (`integration-tool-snapshots.ts`) so a reader does not depend on the review fan-out it triggers.
  */
 
-import { and, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { integrationToolSnapshots, type ToolSnapshotEntry } from "@appstrate/db/schema";
+import {
+  integrationToolSnapshots,
+  packageVersions,
+  type ToolSnapshotEntry,
+} from "@appstrate/db/schema";
 
 export interface ToolSnapshot {
   connectionId: string | null;
@@ -30,6 +34,8 @@ export async function readToolSnapshots(
      * target stands in for them only when none of them has a snapshot.
      */
     connectionIds?: readonly (string | null)[];
+    /** Leaves out a listing older than the publication of this version, or of none when unknown. */
+    sinceVersion?: string;
   },
   executor: DbOrTx = db,
 ): Promise<ToolSnapshot[]> {
@@ -58,6 +64,20 @@ export async function readToolSnapshots(
         eq(integrationToolSnapshots.orgId, input.orgId),
         eq(integrationToolSnapshots.packageId, input.packageId),
         targets,
+        input.sinceVersion === undefined
+          ? undefined
+          : gte(
+              integrationToolSnapshots.listedAt,
+              executor
+                .select({ publishedAt: packageVersions.createdAt })
+                .from(packageVersions)
+                .where(
+                  and(
+                    eq(packageVersions.packageId, input.packageId),
+                    eq(packageVersions.version, input.sinceVersion),
+                  ),
+                ),
+            ),
       ),
     );
   if (connectionIds === undefined) return snapshots;

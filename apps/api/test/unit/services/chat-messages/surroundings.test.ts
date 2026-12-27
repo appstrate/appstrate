@@ -49,6 +49,7 @@ function shownText(
     capabilities,
     tools: new Set(),
     memoryOff: false,
+    takesIntegrations: true,
     instructions: "",
     skills,
   });

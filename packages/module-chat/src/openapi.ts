@@ -1127,7 +1127,7 @@ export const chatPaths = {
         },
         "422": {
           description:
-            "`dependency_unresolved` — an integration the assistant requires is pinned to a version that is not published. `errors[]` names it. Nothing was written. RFC 9457 problem+json.",
+            "`dependency_unresolved` — an integration the assistant requires is pinned to a version that is not published, or its server cannot be used (its address, its package). `errors[]` names it. Nothing was written. RFC 9457 problem+json.",
           content: problem,
         },
         "429": {

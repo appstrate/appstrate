@@ -9,6 +9,7 @@
 
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
+import { UNAVAILABLE_INTEGRATION_REASONS } from "@appstrate/afps-runtime/bundle";
 import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -36,6 +37,7 @@ import {
 } from "../integration-service.ts";
 import {
   resolveIntegrationSpawns,
+  type DroppedIntegration,
   type UnavailableSelectedTool,
 } from "../integration-spawn-resolver.ts";
 import { assertSandboxBackend } from "../orchestrator/sandbox-backends.ts";
@@ -44,11 +46,12 @@ import { appstrateToolsOf } from "../run-loop/tool-sources/appstrate-source.ts";
 import { runGoesWithout } from "../run-tools-mcp.ts";
 import {
   leftOutOnConnection,
-  leftOutOnPackage,
   leftOutOnSpawn,
+  leftOutOnTools,
   leftOutOnVersion,
   OWN_SERVER,
   WITHOUT_SANDBOX,
+  type LeftOut,
   type LeftOutIntegrations,
 } from "./left-out.ts";
 import { CONTINUE_RUN_TOOL, START_RUN_TOOL } from "./run-tools.ts";
@@ -60,10 +63,9 @@ export interface MessageTools extends ConnectionSnapshot {
   requiredIntegrationIds: ReadonlySet<string>;
   /** Its sandbox holds a workspace: one of its local integrations works in it. */
   sandboxWorkspace: boolean;
-  /** Selected tools the space blocks, which its run records. */
+  /** Selected tools it cannot be given, which its run records. */
   unavailable: readonly UnavailableSelectedTool[];
-  /** `"no_agents_run"`: the person may run no agent in their own space, so none is held. */
-  leftOut: LeftOutIntegrations | "no_agents_run";
+  leftOut: LeftOut;
   /** The platform's tools held, by the name their server gives each, whoever serves them. */
   names: ReadonlySet<string>;
 }
@@ -128,17 +130,11 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
       leftOut.set(name, leftOutOnVersion(versionSpec));
     }
   }
-  const connections =
+  const cascade: CascadeInput | null =
     assistant && others.length > 0
-      ? await connect({
-          ...input,
-          packageId: assistant.packageId,
-          holding,
-          required,
-          leftOut,
-          manifestCache,
-        })
-      : NOTHING_CONNECTED;
+      ? { ...input, packageId: assistant.packageId, holding, required, leftOut, manifestCache }
+      : null;
+  const connections = cascade ? await connect(cascade) : NOTHING_CONNECTED;
 
   const spawned = await resolveIntegrationSpawns({
     ...scope,
@@ -150,13 +146,27 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
     ...(connections.resolved ? { resolvedConnections: connections.resolved } : {}),
     servedWithoutConnection: connections.servedWithoutConnection.map((item) => item.integrationId),
   });
+  const needed = spawned.dropped.find(
+    ({ integrationId, reason }) => required.has(integrationId) && !BESIDE_ANOTHER_CAUSE.has(reason),
+  );
+  if (cascade && needed) throw await refuseSpawn(cascade, needed);
   for (const dropped of spawned.dropped) {
     const { integrationId: id } = dropped;
     if (id !== PLATFORM_INTEGRATION_ID && !leftOut.has(id))
       leftOut.set(id, leftOutOnSpawn(dropped));
   }
   for (const spec of input.restricted ? spawned.specs : []) {
-    if (servedByThisInstance(spec)) leftOut.set(spec.integrationId, OWN_SERVER);
+    if (servedByThisInstance(spec, spawned.apiAddresses.get(spec.integrationId)))
+      leftOut.set(spec.integrationId, OWN_SERVER);
+  }
+  // `required` or not, as for any run: a tool that is blocked degrades it.
+  const unavailable = [...spawned.unavailable, ...spawned.specs.flatMap(allBlocked)];
+  for (const { integrationId: id, reason } of unavailable) {
+    const served = spawned.specs.some(
+      (spec) => spec.integrationId === id && allBlocked(spec).length === 0,
+    );
+    if (id !== PLATFORM_INTEGRATION_ID && !served && !leftOut.has(id))
+      leftOut.set(id, leftOutOnTools(reason));
   }
 
   const held = spawned.specs.filter((spec) => !leftOut.has(spec.integrationId));
@@ -168,6 +178,7 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
           toolAllowlist: spec.toolAllowlist?.filter((name) => !NOT_IN_A_PREVIEW.has(name)),
         },
   );
+  const names = platformNames(specs, input.chatSessionId);
   return {
     ...connections,
     resolved: withoutLeftOut(connections.resolved, leftOut),
@@ -175,41 +186,38 @@ export async function resolveMessageTools(input: MessageToolsInput): Promise<Mes
     integrationVersions: frozen.versions,
     requiredIntegrationIds: required,
     sandboxWorkspace: await holdsWorkspace(specs, manifestCache),
-    unavailable: spawned.unavailable,
+    unavailable,
     // In the list's order, whatever left each out: the text moves only with what it says.
-    leftOut:
-      assistant && !mayRun && entries.length > 0
+    leftOut: !assistant
+      ? "role_preview"
+      : !mayRun
         ? "no_agents_run"
         : new Map(
             others.flatMap(({ id }): [string, string][] => {
               const why = leftOut.get(id);
-              return why === undefined ? [] : [[id, why]];
+              if (why === undefined) return [];
+              const proposes = names.has("propose_settings");
+              return [[id, typeof why === "string" ? why : leftOutOnConnection(why, proposes)]];
             }),
           ),
-    names: platformNames(specs, input.chatSessionId),
+    names,
   };
+}
+
+interface CascadeInput extends MessageToolsInput {
+  packageId: string;
+  holding: () => Record<string, unknown>;
+  required: ReadonlySet<string>;
+  leftOut: LeftOutIntegrations;
+  manifestCache: IntegrationManifestCache;
 }
 
 /**
  * The accounts of the integrations still held, on the cascade of a launch by hand. A gap or an error
  * leaves its integration out, and refuses the message when that one is required.
  */
-async function connect({
-  scope,
-  userId,
-  packageId,
-  connectOffers,
-  holding,
-  required,
-  leftOut,
-  manifestCache,
-}: MessageToolsInput & {
-  packageId: string;
-  holding: () => Record<string, unknown>;
-  required: ReadonlySet<string>;
-  leftOut: LeftOutIntegrations;
-  manifestCache: IntegrationManifestCache;
-}): Promise<ConnectionSnapshot> {
+async function connect(cascade: CascadeInput): Promise<ConnectionSnapshot> {
+  const { scope, userId, packageId, holding, required, leftOut, manifestCache } = cascade;
   const actor = { type: "user", id: userId } as const;
   const { unloadable, resolution } = await resolveIntegrationReadiness({
     agentManifest: holding(),
@@ -224,15 +232,12 @@ async function connect({
   ];
   const refused = errors.filter((item) => required.has(integrationOf(item)));
   if (refused.length > 0) {
-    throw await refuseMissingConnections(
-      { ...scope, packageId, actor, versionRef: "draft", connectOffers, manifestCache },
-      refused,
-    );
+    throw await refuseConnections(cascade, refused);
   }
-  for (const item of unloadable) leftOut.set(integrationOf(item), leftOutOnPackage(item.message));
+  for (const item of unloadable) leftOut.set(integrationOf(item), item);
   for (const item of [...resolution.errors, ...resolution.warnings]) {
     if (item.code === "integration_served_without_connection") continue;
-    leftOut.set(item.integrationId, leftOutOnConnection(translateResolutionError(item)));
+    leftOut.set(item.integrationId, translateResolutionError(item));
   }
   for (const { id } of parseManifestIntegrations(holding())) {
     const alone = onlyIntegrations(holding(), new Set([id]));
@@ -241,6 +246,57 @@ async function connect({
     leftOut.set(id, WITHOUT_SANDBOX);
   }
   return connectionSnapshot(resolution, manifestCache);
+}
+
+/** The `409` of a launch by hand, naming `items` and what connects them. */
+const refuseConnections = (
+  { scope, userId, packageId, connectOffers, manifestCache }: CascadeInput,
+  items: ResolutionFieldError[],
+) =>
+  refuseMissingConnections(
+    {
+      ...scope,
+      packageId,
+      actor: { type: "user", id: userId },
+      versionRef: "draft",
+      connectOffers,
+      manifestCache,
+    },
+    items,
+  );
+
+/** Not what a required integration is refused on: a choice of its list, and another account's drop. */
+const BESIDE_ANOTHER_CAUSE: ReadonlySet<DroppedIntegration["reason"]> = new Set([
+  "no_tools_selected",
+  "bound_set_incomplete",
+]);
+
+/** What another account, or this one connected again, repairs. */
+const OF_THE_ACCOUNT: ReadonlySet<DroppedIntegration["reason"]> = new Set([
+  "no_delivery",
+  "remote_url_unrenderable",
+]);
+
+/** The refusal of a message whose required integration was dropped past the cascade. */
+async function refuseSpawn(
+  cascade: CascadeInput,
+  { integrationId, reason }: DroppedIntegration,
+): Promise<ApiError> {
+  // An account found dead on the way is an error of the cascade by then, with what reconnects it.
+  await connect(cascade);
+  const message = `Integration '${integrationId}' cannot start: ${UNAVAILABLE_INTEGRATION_REASONS[reason]}.`;
+  const account = OF_THE_ACCOUNT.has(reason);
+  const code = account ? "needs_reconnection" : "dependency_unresolved";
+  const errors = [{ field: `${INTEGRATION_FIELD}${integrationId}`, code, message }];
+  return account
+    ? refuseConnections(cascade, errors)
+    : new ApiError({
+        status: 422,
+        code,
+        title: "Dependency Unresolved",
+        detail: message,
+        errors,
+      });
 }
 
 /** The field prefix of an error naming an integration, as the connection cascade writes it. */
@@ -267,18 +323,30 @@ export function refusedIntegration(err: ApiError): string | undefined {
 }
 
 /**
- * Whether this instance serves the integration: its MCP server is at `APP_URL`'s origin, or an
- * address its `api_call` may reach is. Read off the spec, where the server's address is whole.
+ * Whether this instance serves the integration: its MCP server is at `APP_URL`'s origin, or one of
+ * the `apiAddresses` its `api_call` may reach is.
  */
-function servedByThisInstance({ manifest, apiCalls = [] }: IntegrationSpawnSpec): boolean {
+function servedByThisInstance(
+  { manifest }: IntegrationSpawnSpec,
+  apiAddresses: readonly string[] = [],
+): boolean {
   const own = new URL(getEnv().APP_URL).origin;
-  return [manifest.server?.url, ...apiCalls.flatMap(({ authorizedUris }) => authorizedUris)].some(
-    (address) => {
-      const origin = address && URL.parse(address)?.origin;
-      // The host of an allowed address may hold a wildcard.
-      return !!origin && (origin === own || matchesAuthorizedUriSpec(`${origin}/`, `${own}/`));
-    },
-  );
+  return [manifest.server?.url, ...apiAddresses].some((address) => {
+    const origin = address && URL.parse(address)?.origin;
+    // The host of an allowed address may hold a wildcard.
+    return !!origin && (origin === own || matchesAuthorizedUriSpec(`${origin}/`, `${own}/`));
+  });
+}
+
+/** The tools `spec` selects by name when the space blocks every one of them, else none. */
+function allBlocked({
+  integrationId,
+  toolAllowlist = [],
+  blockedTools = [],
+}: IntegrationSpawnSpec): UnavailableSelectedTool[] {
+  return toolAllowlist.every((name) => blockedTools.includes(name))
+    ? toolAllowlist.map((name) => ({ integrationId, name, reason: "blocked_in_space" }))
+    : [];
 }
 
 /** The accounts of what is held; one bound to nothing keeps its verdict. */

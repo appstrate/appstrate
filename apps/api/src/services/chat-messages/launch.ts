@@ -56,7 +56,7 @@ import { readAssistantState, type AssistantState } from "../assistant/settings.t
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
-import { runAgentIdentity } from "../state/runs.ts";
+import { recordRunUnavailableTools, runAgentIdentity } from "../state/runs.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
 import { resolveAgentLaunch } from "./agent-launch.ts";
 import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
@@ -392,6 +392,7 @@ async function prepareAndStart(
         : message
           ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
           : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },
+      recordRunUnavailableTools(orgId, runId, tools.unavailable),
     ]);
     const history = [...before, ...tail];
     // Asked by a message that was still ending when the conversation was read.
@@ -485,6 +486,7 @@ async function prepareAndStart(
         capabilities: reach.capabilities,
         tools: tools.names,
         memoryOff: state?.memoryEnabled === false,
+        takesIntegrations: typeof tools.leftOut !== "string",
         instructions: state?.instructions ?? "",
         skills: surroundings.skills,
       }),

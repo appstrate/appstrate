@@ -3,8 +3,8 @@
 /**
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
- * platform allocated. The tools announced come from the integration's stored listing when there is
- * one, else from the definitions its manifest declares; its real definitions are the sidecar's
+ * platform allocated. The tools announced come from the definitions its manifest declares, else, in a
+ * chat message, from the version's stored listing; its real definitions are the sidecar's
  * report (`GET /integrations`), which names every tool of the runner: the run's selection is
  * applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
  *
@@ -45,9 +45,15 @@ const READY_POLL_MIN_MS = 250;
 /** Most refused names one log line carries. */
 const REFUSED_NAMES_LOGGED = 20;
 
+/**
+ * A local server that did not start, in the words its sandbox reports: whatever the server wrote
+ * on its way down is in them.
+ */
+export class LocalServerError extends Error {}
+
 export interface LocalToolSource extends ToolSource {
   /**
-   * The definitions announced before the sandbox starts: the stored listing's, else those the
+   * The definitions announced before the sandbox starts: the stored listing's, or those the
    * manifest declares. `null`: neither exists; the session waits for {@link ToolSource.ready}.
    */
   readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
@@ -61,9 +67,9 @@ export function localToolSource(input: {
   refuseStart: StartRefusal;
   /** The run's sandbox, starting: nothing here waits for it but `ready` and a call. */
   session: Promise<SandboxSession>;
-  /** The connection's stored listing, the integration's for a run binding none. */
+  /** The listing a message stored of this version, on its connection if it binds one. */
   snapshot: ToolSnapshot | null;
-  /** Its report becomes the stored listing, unless the manifest declares its tools. */
+  /** Its report becomes the stored listing. */
   keepsListing?: boolean;
   signal: AbortSignal;
   /**
@@ -136,7 +142,9 @@ export function localToolSource(input: {
         throw new Error(`The sandbox does not run integration '${integrationId}'`);
       }
       if (entry.state === "failed") {
-        throw new Error(entry.error ?? `Integration '${integrationId}' failed to start`);
+        throw entry.error
+          ? new LocalServerError(entry.error)
+          : new Error(`Integration '${integrationId}' failed to start`);
       }
       // The sidecar serves its tools once every integration of the sandbox has settled: an
       // entry reported `ready` beside one still `starting` is not callable yet.
@@ -155,7 +163,7 @@ export function localToolSource(input: {
       integrationId,
       connectionId: spec.connection?.id ?? null,
       unavailable: exposure.unavailable,
-      ...(input.keepsListing && !spec.declaredTools
+      ...(input.keepsListing
         ? {
             listing: {
               tools: exposure.listed.map(({ tool }) => withoutSelector(tool, label)),

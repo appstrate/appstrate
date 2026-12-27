@@ -15,6 +15,7 @@ import { platformToolName } from "@appstrate/core/integration";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { CHILD_RUN_CALL } from "@appstrate/core/start-run-client";
 import { reaches, type TurnCapabilities } from "@appstrate/shared-types/chat/capabilities";
+import { LEFT_OUT_HEADING } from "./left-out.ts";
 import { SPACE_DETAILS_HEADING } from "./space-details.ts";
 
 /** The headings the rules name and the prompt writes. */
@@ -84,13 +85,20 @@ export interface RulesInput {
   tools: ReadonlySet<string>;
   /** The person switched their assistant's memory off, which the tools held do not say. */
   memoryOff: boolean;
+  /** An integration may be on the assistant's list; else the message is told why none is. */
+  takesIntegrations: boolean;
 }
 
 /**
  * Instructions for a tool the message does not hold, or an act it cannot perform, are ABSENT rather
  * than contradicted; the platform, not this text, refuses the act.
  */
-export function assistantRules({ capabilities, tools: held, memoryOff }: RulesInput): string {
+export function assistantRules({
+  capabilities,
+  tools: held,
+  memoryOff,
+  takesIntegrations,
+}: RulesInput): string {
   const { authors, authorsPackages, readsSkills, readsConnections } = capabilities;
   const holds = (tool: string) => held.has(tool);
   const when =
@@ -151,7 +159,11 @@ ${invoke(
 - You use an integration only with the tools you hold of it. When you hold those the request needs, call them and answer from their result${runs(": do not launch a run for one or a few calls")}. To read a file an integration serves, use the \`read_as_file\` option of its API tool.${inline(
     " To keep a copy, launch an inline run that declares `@appstrate/sandbox`, fetches the source with that integration and writes it to outputs/. For an exact copy, give the run a revision-specific source or require the same strong ETag using If-Match. If the source lacks a version guarantee, changed, or no longer allows access, ask before saving another version. Use a run for Office formats and other files requiring conversion.",
   )}
-- When you hold none for what it needs, the integration is not on your list, or it could not start.${search(` Find it with ${named("search")} and \`kinds: ["integration_tool"]\`, and follow the item's \`next_step\`: with no account, connecting one comes first, so stop there until it is done.`)} ${when(proposes)(`When it is not on your list, propose adding it with ${named("propose_settings")}, and say no more than what you will do once they accept: the conversation then goes on by itself, with the new tools.`, "When it is not on your list, tell the user to add it on their **My assistant** page, and what you will do with it.")}
+- ${
+    takesIntegrations
+      ? `When you hold none for what it needs, the integration is not on your list, or it could not start.${search(` Find it with ${named("search")} and \`kinds: ["integration_tool"]\`, and follow the item's \`next_step\`: with no account, connecting one comes first, so stop there until it is done.`)} ${when(proposes)(`When it is not on your list, propose adding it with ${named("propose_settings")}, and say no more than what you will do once they accept: the conversation then goes on by itself, with the new tools.`, "When it is not on your list, tell the user to add it on their **My assistant** page, and what you will do with it.")}`
+      : `When you hold none for what it needs, say so, with the reason your context gives under \`${LEFT_OUT_HEADING}\`.`
+  }
 ${runs(
   `${continues(`- When the user's message answers an agent, or follows up on what it did, call ${named("continue_run")}. ${named("start_run")} is for an agent not used yet in this conversation, or for a new task.
 `)}- If the request needs external information or context and names no source, use an available integration rather than answering from memory.
@@ -162,7 +174,7 @@ ${inline(
   - with \`answer_to: "user"\`, it has no \`output\` tool and its last message is what the user reads: ask for the whole answer there, in the user's language and the form they asked for, with nothing about how it worked;
   - with \`answer_to: "you"\`, it returns the result with \`output\` as its mandatory last action.
 
-When a request chains several external actions (e.g. scrape a page THEN email the result), do NOT chain one run per action: compose ONE sub-agent that declares ALL the needed integrations under \`dependencies.integrations\` and describes the whole chain in its \`prompt\` — a single ${named("start_run")} call. It declares only integrations on your list, with no tool of them you do not hold: the platform refuses the rest, so have what is missing added first. \`@appstrate/sandbox\` needs no adding. Split into separate runs only when you must decide something between the steps (the user has to confirm, or the next step depends on a result you need to inspect first).
+When a request chains several external actions (e.g. scrape a page THEN email the result), do NOT chain one run per action: compose ONE sub-agent that declares ALL the needed integrations under \`dependencies.integrations\` and describes the whole chain in its \`prompt\` — a single ${named("start_run")} call. It declares only integrations on your list, with no tool of them you do not hold: the platform refuses the rest${when(takesIntegrations)(", so have what is missing added first")}. \`@appstrate/sandbox\` needs no adding. Split into separate runs only when you must decide something between the steps (the user has to confirm, or the next step depends on a result you need to inspect first).
 
 When the work splits between several sub-agents, what they work on decides the shape:
 - Independent pieces with small results (several sources, several subjects): one run each, launched together with \`wait: 0\` and \`answer_to: "you"\`. Tell each to publish its findings with \`publish_file\` (its \`content\`, a \`name\` like \`<topic>.md\`; every run has this tool, no manifest declares it) AND to return through \`output\` a short summary naming that file: a sub-agent that never calls \`output\` fails its run. A launched run receives nothing more: launch one that needs the others' results only once they have ended. Fan in by reference, never by copy: give it their \`appfile://\` URIs (each result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.

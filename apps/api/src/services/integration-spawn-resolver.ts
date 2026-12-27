@@ -191,6 +191,8 @@ interface ResolveIntegrationSpawnsResult {
   readonly dropped: DroppedIntegration[];
   /** Selected `api_call`/`api_upload` tools the space blocks: removed here, so no run serves them. */
   readonly unavailable: UnavailableSelectedTool[];
+  /** What the `api_call`s of each integration may reach, as its accounts complete the addresses. */
+  readonly apiAddresses: ReadonlyMap<string, readonly string[]>;
   /** The ceiling a spawned runner's requested network went under; absent when none requested one. */
   readonly sandboxEgress?: SandboxEgress;
 }
@@ -201,6 +203,7 @@ interface ResolveOneResult {
   readonly specs: readonly IntegrationSpawnSpec[];
   readonly drops: readonly IntegrationDrop[];
   readonly unavailable: readonly { name: string; reason: UnavailableToolReason }[];
+  readonly apiAddresses?: readonly string[];
   readonly requestsNetwork?: true;
 }
 
@@ -285,10 +288,11 @@ export async function resolveIntegrationSpawns(
   // records a VISIBLE failed run); request-triggered runs always carry an
   // actor (`getActor` is non-null), so this stays an empty return rather than
   // a throw.
-  if (!actor) return { specs: [], dropped: [], unavailable: [] };
+  const nothing = { specs: [], dropped: [], unavailable: [], apiAddresses: new Map() };
+  if (!actor) return nothing;
 
   const entries = parseManifestIntegrations(agentManifest);
-  if (entries.length === 0) return { specs: [], dropped: [], unavailable: [] };
+  if (entries.length === 0) return nothing;
   // Resolve every declared integration concurrently — each resolution is an
   // independent chain of DB reads + storage fetch + credential decrypt, and
   // the sequential version paid their latencies back-to-back on the run
@@ -334,18 +338,21 @@ export async function resolveIntegrationSpawns(
   const specs: IntegrationSpawnSpec[] = [];
   const dropped: DroppedIntegration[] = [];
   const unavailable: UnavailableSelectedTool[] = [];
+  const apiAddresses = new Map<string, readonly string[]>();
   // Declaration order is preserved on every list (map-then-partition).
   outcomes.forEach((outcome, i) => {
     const integrationId = entries[i]!.id;
     specs.push(...outcome.specs);
     for (const entry of outcome.drops) dropped.push({ integrationId, ...entry });
     for (const tool of outcome.unavailable) unavailable.push({ integrationId, ...tool });
+    if (outcome.apiAddresses) apiAddresses.set(integrationId, outcome.apiAddresses);
   });
   const requestsNetwork = outcomes.some((outcome) => outcome.requestsNetwork);
   return {
     specs,
     dropped,
     unavailable,
+    apiAddresses,
     ...(requestsNetwork ? { sandboxEgress: input.sandboxEgress } : {}),
   };
 }
@@ -680,6 +687,7 @@ async function resolveOne(
       `integration '${integrationId}' exposes tools but the run's connection snapshot binds no connection to it`,
     );
   }
+  const apiAddresses: string[] = [];
   const outcomes = await Promise.all(
     boundConnections.map(async (pick): Promise<IntegrationSpawnSpec | IntegrationDrop> => {
       const deliveries = await resolveDeliveries(
@@ -703,6 +711,7 @@ async function resolveOne(
         server = { ...serverSpec, url: rendered.url };
       }
       const apiCalls = selectedApiCalls.filter((cfg) => cfg.authKey === deliveries.authKey);
+      if (apiCalls.length > 0) apiAddresses.push(...deliveries.authorizedUris);
       return {
         ...specBase(server),
         connection: {
@@ -747,6 +756,7 @@ async function resolveOne(
     ),
     drops,
     unavailable: specs.length > 0 ? unavailableTools : [],
+    apiAddresses,
     ...(networked && specs.length > 0 ? { requestsNetwork: true as const } : {}),
   };
 }
@@ -797,6 +807,8 @@ interface ResolvedDeliveries {
   authKey: string;
   /** The connection's variables (AFPS §7.12): `resolveOne` renders its remote URL from them. */
   variables: ConnectionVariables;
+  /** The auth's `authorized_uris`, rendered for the connection. */
+  authorizedUris: readonly string[];
   spawnEnv: Record<string, string>;
   /** The credential is injected over http; `resolveOne` copies it onto the spawn spec. */
   httpDelivery?: true;
@@ -961,6 +973,7 @@ async function resolveDeliveries(
     return {
       authKey: row.authKey,
       variables,
+      authorizedUris: login.connectLogin.authorizedUris,
       spawnEnv: {},
       // No live session exists yet: `runConnectLogin` installs it at boot
       // (`source.setSessionOutputs`) on the source this flag has the sidecar create.
@@ -1126,6 +1139,7 @@ async function resolveDeliveries(
   return {
     authKey: row.authKey,
     variables,
+    authorizedUris: renderedUris,
     spawnEnv,
     ...(httpDelivery ? { httpDelivery: true as const } : {}),
     ...(Object.keys(fileMounts).length > 0 ? { fileMounts } : {}),
