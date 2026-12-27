@@ -301,6 +301,8 @@ export interface ChatHost {
   modelSends: FileDelivery;
   /** The selected model's window and threshold, `null` when the browser cannot know them (an alias). */
   modelSizing?: ModelSizing | null;
+  /** The instance summarizes a history that nears its model's window (`MODEL_COMPACTION_ENABLED`). */
+  modelCompaction: boolean;
   /** The signed-in user's first name, greeted on a new conversation; the host derives it as its dashboard does. */
   firstName?: string | null;
   /** Names spaces. */

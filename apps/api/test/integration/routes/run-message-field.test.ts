@@ -8,7 +8,7 @@
  * `responses.test.ts`.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { packageDistTags, packages, packageVersions } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -22,13 +22,15 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
-import { created, postJson, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import {
+  created,
+  postJson,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 
 const app = getTestApp();
 
@@ -43,14 +45,14 @@ describe("a run's message_field", () => {
   let agentId: string;
   let manifest: Record<string, unknown>;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
+
+  scriptedRuns(() => restoreSystemPackages());
 
   beforeEach(async () => {
     await truncateAll();
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "messagefield" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    transport = inProcessRunTransport();
     scriptModel(async () => "Done.");
 
     agentId = `@${ctx.org.slug}/assistant`;
@@ -68,12 +70,6 @@ describe("a run's message_field", () => {
       userId: ctx.user.id,
       manifest,
     });
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   /** Saves the agent with its field renamed, without publishing it, as the editor does. */

@@ -6,7 +6,7 @@
  * receives it. The test mounts a door that passes the application's side as it is given.
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import type { ClientTool } from "@appstrate/core/client-tools";
@@ -19,18 +19,18 @@ import { SCOPED_PACKAGE_ROUTE } from "../../../src/routes/scoped-package-route.t
 import { launchAgentRun } from "../../../src/services/request-run-launch.ts";
 import type { ClientToolResult } from "../../../src/services/client-tool-results.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { runEnded, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import {
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
 import { seedAgent, seedPublishedVersion } from "../../helpers/seed.ts";
 import { runTranscriptRows } from "../../helpers/transcript.ts";
 import {
@@ -81,18 +81,17 @@ const applicationDoor: AppstrateModule = {
     ),
 };
 
-const previousTransport = inProcessRunTransport();
 const app = getTestApp({ modules: [applicationDoor] });
-afterAll(() => setInProcessRunTransport(previousTransport));
 
 describe("client tools", () => {
   let ctx: TestContext;
   let agentId: string;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
   /** The requests of the application's runs, and of the runs those launched. */
   let bodies: string[];
   let childBodies: string[];
+
+  scriptedRuns(() => restoreSystemPackages());
 
   beforeEach(async () => {
     await truncateAll();
@@ -100,15 +99,8 @@ describe("client tools", () => {
     ctx = await createTestContext({ orgSlug: "handed" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     agentId = await seedAssistant("assistant");
-    transport = inProcessRunTransport();
     bodies = [];
     childBodies = [];
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   async function seedAssistant(name: string, manifest: Record<string, unknown> = {}) {

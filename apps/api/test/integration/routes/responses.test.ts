@@ -14,8 +14,9 @@ import type {
 } from "openai/resources/responses/responses";
 import { eq } from "drizzle-orm";
 import { createNotifyTriggers } from "@appstrate/db/notify";
-import { llmUsage, runs, session } from "@appstrate/db/schema";
+import { runs, session } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
+import { completionFrame } from "../../../../../e2e/helpers/completion-stream.ts";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { dropNotifyTriggers, notificationsDelivered } from "../../helpers/notify-triggers.ts";
@@ -56,20 +57,6 @@ describe("the Responses API", () => {
     return events;
   }
 
-  /** Records a model call of `run` in the usage ledger, as the proxy in front of the model does. */
-  async function meter(runId: string) {
-    await db.insert(llmUsage).values({
-      source: "proxy",
-      orgId: api.ctx.orgId,
-      runId,
-      requestId: crypto.randomUUID(),
-      inputTokens: 100,
-      cacheReadTokens: 30,
-      cacheWriteTokens: 5,
-      outputTokens: 12,
-    });
-  }
-
   const onlyRun = async () => (await db.select().from(runs))[0]!;
 
   const texts = (response: ApiResponse) =>
@@ -82,8 +69,18 @@ describe("the Responses API", () => {
       const requests: string[] = [];
       scriptModel(async (body) => {
         requests.push(body);
-        await meter((await onlyRun()).id);
-        return "Hello there.";
+        const end = {
+          ...completionFrame({}, "stop"),
+          usage: {
+            prompt_tokens: 135,
+            prompt_tokens_details: { cached_tokens: 30, cache_write_tokens: 5 },
+            completion_tokens: 12,
+          },
+        };
+        const frames = [completionFrame({ role: "assistant", content: "Hello there." }), end];
+        return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
       });
 
       const response = await api.client.responses.create({ model: api.agent, input: "Say hello" });

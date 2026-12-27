@@ -9,7 +9,7 @@
  * to consume.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { files, packages, runs, storageDeletionJobs, uploads } from "@appstrate/db/schema";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
@@ -36,17 +36,13 @@ import {
   inlineAgentManifest,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
-import { scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 
 const app = getTestApp();
 
@@ -67,7 +63,8 @@ describe("previous_response_id", () => {
   let agentId: string;
   let otherAgentId: string;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
+
+  scriptedRuns(() => restoreSystemPackages());
 
   beforeEach(async () => {
     await truncateAll();
@@ -100,14 +97,7 @@ describe("previous_response_id", () => {
       await seedPublishedVersion(id, "1.0.0");
       await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, id);
     }
-    transport = inProcessRunTransport();
     scriptModel(async () => "Done.");
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   /** The headers of an API key of the owner's, holding `scopes`. */

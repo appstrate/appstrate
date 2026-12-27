@@ -14,7 +14,7 @@ import { createTestContext, orgOnlyHeaders, type TestContext } from "./auth.ts";
 import { db, truncateAll } from "./db.ts";
 import { registerTestPlatformApp } from "./platform-app.ts";
 import type { CompletionAnswer } from "../../../../e2e/helpers/completion-stream.ts";
-import { hang, runEnded, scriptProvider, seedScriptedModel } from "./scripted-model.ts";
+import { hang, runEnded, scriptModel, seedScriptedModel } from "./scripted-model.ts";
 import { seedUpload } from "./seed.ts";
 
 await registerTestPlatformApp();
@@ -93,7 +93,7 @@ export function useChatScript() {
     putBack();
     const requests: ModelRequest[] = [];
     const titles: ModelRequest[] = [];
-    restore = scriptProvider(async (body, signal) => {
+    restore = scriptModel(async (body, signal) => {
       const request = JSON.parse(body) as ModelRequest;
       const asksTitle = !request.tools;
       (asksTitle ? titles : requests).push(request);

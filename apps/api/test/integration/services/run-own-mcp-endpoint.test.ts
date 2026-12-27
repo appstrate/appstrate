@@ -23,10 +23,6 @@ import {
   openRunToolSources,
   type RunToolHost,
 } from "../../../src/services/run-loop/tool-sources/index.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { readRunContext } from "../../../src/services/run-context.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -283,9 +279,8 @@ describe("a run calling the platform's own MCP endpoint", () => {
   }, 60_000);
 
   it("is told that a run it launched there waits for the person, and may not answer it", async () => {
-    const transport = inProcessRunTransport();
     const modelId = await seedScriptedModel(ctx.orgId);
-    scriptModel(async () => ({
+    const restoreNetwork = scriptModel(async () => ({
       name: "ask_user",
       arguments: { questions: [{ question: "Which period?" }] },
     }));
@@ -307,7 +302,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       const refused = await startRun(answer).catch(String);
       expect(refused).toContain("run_answer_not_yours");
     } finally {
-      setInProcessRunTransport(transport);
+      restoreNetwork();
       await sources.close();
     }
   }, 60_000);

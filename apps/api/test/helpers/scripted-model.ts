@@ -11,10 +11,6 @@ import { runs } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { setDefaultModel } from "../../src/services/org-models.ts";
 import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../src/services/run-launcher/run-transport.ts";
-import {
   completionResponse,
   type CompletionAnswer,
 } from "../../../../e2e/helpers/completion-stream.ts";
@@ -25,7 +21,6 @@ import { db } from "./db.ts";
 import { waitForRunPipelineSettled, waitUntil } from "./run-connection-fixtures.ts";
 import { seedOrgModel, seedOrgModelProviderKey } from "./seed.ts";
 
-// Built before any script: building the app hands the runs its own transport.
 const app = getTestApp();
 
 /** A host the tests' egress rules allow. */
@@ -80,16 +75,17 @@ export async function setNativeModel(
 
 /**
  * Registers the hooks of a suite that scripts the model of its runs: once those of a test have
- * ended, their transport is put back, then `restore` is called.
+ * ended, the network is put back, then `restore` is called. Before the suite's own `beforeEach`,
+ * when that one scripts a model.
  */
 export function scriptedRuns(restore: () => void = () => {}): void {
-  let transport: ReturnType<typeof inProcessRunTransport>;
+  let real: typeof fetch;
   beforeEach(() => {
-    transport = inProcessRunTransport();
+    real = globalThis.fetch;
   });
   afterEach(async () => {
     await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
+    globalThis.fetch = real;
     restore();
   });
 }
@@ -122,30 +118,21 @@ async function scriptedReply(request: Request, script: Script): Promise<Response
 }
 
 /**
- * Answers every model request of the runs of this process with `script`. What it throws,
- * {@link runEnded} throws. {@link scriptedRuns} restores the transport.
+ * Answers with `script` every request this process sends a provider, for its runs and the messages
+ * of its conversations alike: the llm-proxy in front is the real one, metering included. What it
+ * throws, {@link runEnded} throws. {@link scriptedRuns} puts the network back, as does the function
+ * it returns.
  */
-export function scriptModel(script: Script): void {
-  scriptFailure = undefined;
-  setInProcessRunTransport({
-    provider: inProcessRunTransport().provider,
-    platform: (request) => scriptedReply(request, script),
-  });
-}
-
-/**
- * As {@link scriptModel}, one step further: the llm-proxy is the real one, metering included, and
- * the provider behind it is scripted, for the runs and the messages of conversations alike.
- * Returns what puts the provider back.
- */
-export function scriptProvider(script: Script): () => void {
+export function scriptModel(script: Script): () => void {
   scriptFailure = undefined;
   const real = globalThis.fetch;
   const scripted = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const request = new Request(input as Request, init);
-    return request.url.startsWith(PROVIDER_URL)
-      ? scriptedReply(request, script)
-      : real(input, init);
+    const { hostname } = new URL(request.url);
+    // Every provider is scripted: nothing but a server of this machine is ever called.
+    return ["localhost", "127.0.0.1", "[::1]"].includes(hostname)
+      ? real(input, init)
+      : scriptedReply(request, script);
   };
   globalThis.fetch = Object.assign(scripted, { preconnect: real.preconnect });
   return () => {

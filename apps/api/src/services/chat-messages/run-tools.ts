@@ -30,7 +30,7 @@ import {
 } from "@appstrate/core/mcp-spaces";
 import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
-import { unsafeSchema, type ExtensionFactory } from "@appstrate/runner-pi";
+import { unsafeSchema, untilAborted, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
 import { continuedManifest } from "../asked-run.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
@@ -583,6 +583,7 @@ function runToolExtension(
       parameters: unsafeSchema<Record<string, unknown>>(tool.parameters),
       async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
         const signal = execSignal ?? ctx.signal;
+        await untilAborted(organization.requireInFlight(turnBudget.runId), signal);
         const planned = await plan((params as Payload | null) ?? {}, signal);
         if ("refusal" in planned) return refused(planned.refusal);
         const { space, eligible } = planned.at;

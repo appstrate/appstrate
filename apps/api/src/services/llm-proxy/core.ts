@@ -35,7 +35,7 @@ import {
   LLM_NON_STREAMING_TIMEOUT_MS,
   parseProxyRequest,
 } from "./helpers.ts";
-import { DEFAULT_MAX_REQUEST_BYTES, forwardMeteredResponse, usageFrameBound } from "./metering.ts";
+import { forwardMeteredResponse, usageFrameBound } from "./metering.ts";
 import {
   observeRefusal,
   observeReplyEnd,
@@ -89,8 +89,8 @@ interface ProxyCallInputs {
    * contract). The production default (no injection) is the pinned path.
    */
   fetchImpl?: typeof fetch;
-  /** Override the request-body cap. Defaults to 10 MiB. */
-  maxRequestBytes?: number;
+  /** `LLM_PROXY_LIMITS.max_request_bytes`. */
+  maxRequestBytes: number;
   /**
    * Admission seam invoked after the preset is resolved, before any upstream
    * request. The route wires this to the module `beforeUsage` hook with its
@@ -157,7 +157,7 @@ export class LlmProxyUnsupportedSubscriptionError extends Error {
 }
 
 export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
-  const maxBytes = inputs.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
+  const { maxRequestBytes: maxBytes } = inputs;
   if (inputs.rawBody.byteLength > maxBytes) {
     throw invalidRequest(`Request body exceeds LLM_PROXY_LIMITS.max_request_bytes (${maxBytes})`);
   }

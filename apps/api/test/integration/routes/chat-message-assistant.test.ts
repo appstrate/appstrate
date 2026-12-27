@@ -5,14 +5,22 @@
  * memory, and nothing at all under a role preview.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { orgModels, packagePersistence, runs, spaces } from "@appstrate/db/schema";
+import {
+  modelProviderCredentials,
+  orgModels,
+  packagePersistence,
+  runs,
+  spaces,
+} from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import { getPubSub } from "../../../src/infra/index.ts";
 import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
+import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, changeAssistant } from "../../helpers/assistant.ts";
@@ -39,6 +47,7 @@ import {
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
+import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const app = getTestApp();
 
@@ -175,6 +184,32 @@ describe("a conversation and its author's assistant", () => {
       await chat.request(`/sessions/${id}`, "DELETE");
       const [left] = await db.select().from(runs).where(eq(runs.id, run.id));
       expect(left).toMatchObject({ status: "success", messageSessionId: null });
+    });
+
+    it("gives the reasoning of the run back to the model that wrote it", async () => {
+      const [model] = await db.select().from(orgModels).where(eq(orgModels.id, modelId));
+      const [key] = await db
+        .select()
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.configId, model!.configId!));
+      const answer = {
+        kind: "message",
+        role: "assistant",
+        model: model!.modelId,
+        finish_reason: "stop",
+        parts: [
+          { type: "reasoning", content: "Trois, donc.", signature: "reasoning_content" },
+          { type: "text", content: "Trois factures." },
+        ],
+      } as TranscriptEntryBody;
+      const run = await assistantRun(ctx, [said("user", TASK), answer, END], {
+        modelId,
+        modelSource: "org",
+        modelCredentialId: key!.id,
+      });
+      const { requests } = script(() => "Entendu.");
+      await chat.say(String((await reply(run.id)).body.id), "relance-les");
+      expect(JSON.stringify(requests[0]!.messages[2])).toContain("Trois, donc.");
     });
 
     it("reads the runs the run itself went on from, none of another conversation", async () => {
@@ -338,6 +373,21 @@ describe("a conversation and its author's assistant", () => {
       expect((await chat.say(id, "cinq")).modelId).toBe(other);
     });
 
+    it("is sent the nearest level it takes, its message keeping the level asked", async () => {
+      // An alias offers every reader the same levels, whatever its backing takes.
+      await db
+        .update(orgModels)
+        .set({ aliased: true, reasoning: true })
+        .where(eq(orgModels.id, other));
+      const { requests } = script(() => "Oui.");
+      const generation = { reasoning_level: "minimal" };
+      expect(await chat.say(chat.newId(), "un", { modelId: other, generation })).toMatchObject({
+        modelId: other,
+        generationConfig: generation,
+      });
+      expect(requests).toMatchObject([{ reasoning_effort: "low" }]);
+    });
+
     it("is changed between two messages, or while one is answered", async () => {
       const { entered, open } = script.held("Oui.");
       const id = chat.newId();
@@ -390,6 +440,24 @@ describe("a conversation and its author's assistant", () => {
       const third = await chat.say(id, "trois");
       const last = (await chat.transcript(id)).filter((entry) => entry.turn_id === third.id);
       expect(last).toHaveLength(3);
+    });
+
+    it("leaves no live channel behind when that cannot be stored", async () => {
+      const { requests } = script(() => "Oui.");
+      const id = chat.newId();
+      const first = await chat.say(id, "un", { modelId: other });
+      await hostedRunReleased(first.id);
+      await db.delete(orgModels).where(eq(orgModels.id, other));
+      const left = spyOn(await getPubSub(), "unsubscribe");
+      await failTranscriptInsert("model_fallback", "40001");
+      try {
+        await hostedRunReleased(await chat.accepted(id, "deux"));
+        expect(left.mock.calls).toEqual([[`transcript:snapshot:chat:${id}`]]);
+        expect(requests).toHaveLength(1);
+      } finally {
+        await clearTranscriptFault();
+        left.mockRestore();
+      }
     });
   });
 

@@ -8,16 +8,16 @@
  *
  * The seam dispatches `beforeUsage` for EVERY call with a usage context, BYOK
  * included — the platform reports `credentialSource` as a fact and the metering
- * module decides. Two invariants are pinned here against regression:
- *   - `usage_context_required` (400) still applies ONLY to platform-supplied
- *     calls; a contextless BYOK call stays allowed (headless BYOK API keys).
- *   - a chat message is still admitted once, at its launch, never twice.
+ * module decides. Pinned here against regression: `usage_context_required` (400)
+ * still applies ONLY to platform-supplied calls; a contextless BYOK call stays
+ * allowed (headless BYOK API keys). The calls of a loop this platform hosts,
+ * admitted at their launch, never come here: `services/loop-model.test.ts`.
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { llmUsage, organizations, runs } from "@appstrate/db/schema";
+import { llmUsage } from "@appstrate/db/schema";
 import type {
   AppstrateModule,
   BeforeUsageParams,
@@ -36,7 +36,6 @@ import {
   seedRun,
 } from "../../helpers/seed.ts";
 import { updateRun } from "../../../src/services/state/runs.ts";
-import { reserveOrgDeletion } from "../../../src/services/organizations.ts";
 import {
   getSystemModels,
   initSystemModelProviderKeys,
@@ -44,8 +43,6 @@ import {
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
-import { inProcessLlmProxy } from "../../../src/services/llm-proxy/call.ts";
-import { enforceSystemProxyAdmission } from "../../../src/services/system-proxy-admission.ts";
 
 const app = getTestApp();
 const SYSTEM_PRESET = "system-proxy-test";
@@ -154,29 +151,6 @@ function headers(h: Harness, withRun = true): Record<string, string> {
     "content-type": "application/json",
     ...(withRun ? { "x-run-id": h.runId } : {}),
   };
-}
-
-/** A model call of a chat message, as its loop makes it: in the process, naming no credential. */
-function messageCall({ ctx, runId }: Harness): Promise<Response> {
-  const proxy = inProcessLlmProxy({
-    principal: { kind: "run", orgId: ctx.orgId },
-    runId,
-    chatSessionId: null,
-    payerUserId: null,
-    runCredentialId: null,
-    presetId: SYSTEM_PRESET,
-    beforeUpstream: (resolved) =>
-      enforceSystemProxyAdmission({
-        orgId: ctx.orgId,
-        resolved,
-        usageContext: { context: "chat" },
-      }),
-  });
-  return proxy("http://platform/api/llm-proxy/openai-completions/v1/chat/completions", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: SYSTEM_PRESET, messages: [{ role: "user", content: "hi" }] }),
-  });
 }
 
 let originalFetch: typeof fetch;
@@ -303,8 +277,8 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     // platform-paid spend until the borrowed run expired.
     //
     // The run LAUNCH the preflight gate admitted and a raw proxy call are two
-    // different billable units (the launch's inference goes through the
-    // run's own mount and never reaches this route), so the call gets gated here. The
+    // different billable units (the launch's inference is called by its
+    // loop, in process, and never reaches this route), so the call gets gated here. The
     // preflight quote is also issued exactly once while the number of proxy
     // calls attachable to that run id is unbounded, and the org's balance moves
     // during the run — a launch-time verdict would be stale by now.
@@ -434,17 +408,6 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     expect(calls).toEqual([expectedCall, expectedCall]);
   });
 
-  it("does not dispatch beforeUsage for the calls of a chat message (admitted at its launch)", async () => {
-    const h = await buildHarness();
-    const calls: BeforeUsageParams[] = [];
-    const refusal = { code: "quota_exceeded", message: "Credit quota exceeded", status: 402 };
-    await loadModulesFromInstances([gateModule(refusal, calls)], fakeInitCtx());
-    globalThis.fetch = (async () => completionResponse()) as unknown as typeof fetch;
-
-    expect((await messageCall(h)).status).toBe(200);
-    expect(calls).toHaveLength(0);
-  });
-
   it("dispatches beforeUsage for a BYOK call with a run context, reporting credentialSource 'org'", async () => {
     // The escape this closes: the seam used to return early for any preset that
     // was not system-provided, so a BYOK call never reached the hook at all. The
@@ -554,38 +517,6 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     expect(res.status).toBe(200);
     expect(upstreamHits).toBe(1);
     expect(calls).toHaveLength(0);
-  });
-
-  it("refuses a chat message's call once the org's deletion is reserved", async () => {
-    // Every `llm_usage` row written from here on is cascade-deleted with the org,
-    // including rows an admission hook has already read past.
-    const h = await buildHarness();
-    const calls: BeforeUsageParams[] = [];
-    await loadModulesFromInstances([gateModule(null, calls)], fakeInitCtx());
-
-    // The reservation refuses while runs are in progress.
-    await db.update(runs).set({ status: "success" }).where(eq(runs.id, h.runId));
-    await reserveOrgDeletion(h.ctx.orgId);
-
-    let upstreamHit = false;
-    globalThis.fetch = (async () => {
-      upstreamHit = true;
-      return completionResponse();
-    }) as unknown as typeof fetch;
-
-    const refused = await messageCall(h);
-    expect(refused.status).toBe(409);
-    expect(((await refused.json()) as { code?: string }).code).toBe("org_deleting");
-    expect(upstreamHit).toBe(false);
-    expect(calls).toHaveLength(0);
-
-    // Control: the same call, an org that is not reserved.
-    await db
-      .update(organizations)
-      .set({ deletingAt: null })
-      .where(eq(organizations.id, h.ctx.orgId));
-    expect((await messageCall(h)).status).toBe(200);
-    expect(upstreamHit).toBe(true);
   });
 
   it("refuses an unattributed raw system call while leaving BYOK semantics untouched", async () => {

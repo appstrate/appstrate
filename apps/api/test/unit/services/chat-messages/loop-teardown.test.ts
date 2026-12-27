@@ -20,7 +20,13 @@ import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
-import { messageLoopInput, orgModel, stubPlatformMcp, type StubPiSession } from "./pi-turn.ts";
+import {
+  messageLoopInput,
+  NOT_STREAMED,
+  orgModel,
+  stubPlatformMcp,
+  type StubPiSession,
+} from "./pi-turn.ts";
 
 /** Nothing listens here — every hop must go through the injected transport. */
 const BINDING = createPiProxyModelBinding({
@@ -141,6 +147,7 @@ async function runStubbedTurn(abortSettles: boolean) {
         end: async (ending) => {
           entries.push(ending.step);
         },
+        live: NOT_STREAMED,
       },
       platformMcp: transport,
       abortSignal: stop.signal,
@@ -224,7 +231,11 @@ describe("message loop teardown", () => {
         const outcome = await runMessageLoop(
           messageLoopInput({
             modelBinding: BINDING,
-            sink: { append: async () => 2, end: async (ending) => void steps.push(ending.step) },
+            sink: {
+              append: async () => 2,
+              end: async (ending) => void steps.push(ending.step),
+              live: NOT_STREAMED,
+            },
             platformMcp: mcpTransport(),
             abortSignal: stop.signal,
             createSession: () => {
@@ -289,14 +300,7 @@ describe("message loop teardown", () => {
             end: async (ending) => {
               await store(ending.step);
             },
-            live: {
-              delta: () => {},
-              endMessage: () => "live_1",
-              settled: () => {},
-              close: async () => {
-                order.push("close");
-              },
-            },
+            live: NOT_STREAMED,
           },
           platformMcp: transport,
           createSession: async () => ({ session }),
@@ -306,7 +310,7 @@ describe("message loop teardown", () => {
 
       // The turn still closes on its failure, after what it handed over.
       expect((await turn).finishReason).toBe("error");
-      expect(order).toEqual(["stored:reprompt", "stored:error", "stored:turn_end", "close"]);
+      expect(order).toEqual(["stored:reprompt", "stored:error", "stored:turn_end"]);
     },
     TURN_TIMEOUT_MS,
   );

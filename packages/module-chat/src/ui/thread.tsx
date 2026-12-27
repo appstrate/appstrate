@@ -417,7 +417,8 @@ function useDraftCrossesThreshold(): boolean {
   const reading = useConversationContext();
   const textLength = useAuiState((s) => s.composer.text.length);
   const attachments = useAuiState((s) => s.composer.attachments);
-  const { image: readsImages, pdf: readsPdf } = useChatHost().modelSends;
+  const { modelSends, modelCompaction } = useChatHost();
+  const { image: readsImages, pdf: readsPdf } = modelSends;
   const draftTokens = React.useMemo(
     () =>
       estimateDraftTokens(
@@ -433,7 +434,9 @@ function useDraftCrossesThreshold(): boolean {
       ),
     [textLength, attachments, readsImages, readsPdf],
   );
-  return reading !== null && draftCrossesThreshold(reading.context, draftTokens);
+  // Without a threshold the window is what is crossed, which an assumed one is never said to be.
+  if (!reading || (!modelCompaction && reading.context.windowAssumed)) return false;
+  return draftCrossesThreshold(reading.context, draftTokens);
 }
 
 /**
@@ -442,12 +445,14 @@ function useDraftCrossesThreshold(): boolean {
  * one. The live region stays mounted: one inserted already filled is often not announced.
  */
 function DraftContextNotice({ crosses }: { crosses: boolean }) {
-  const { t } = useChatHost();
+  const { t, modelCompaction } = useChatHost();
   return (
     <div role="status" className="empty:hidden">
       {crosses ? (
         <Alert role={undefined} variant="warning" size="sm">
-          <AlertDescription>{t("composer.draftPastThreshold")}</AlertDescription>
+          <AlertDescription>
+            {t(modelCompaction ? "composer.draftPastThreshold" : "composer.draftPastWindow")}
+          </AlertDescription>
         </Alert>
       ) : null}
     </div>

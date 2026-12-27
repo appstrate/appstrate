@@ -224,11 +224,11 @@ both derive from the one histogram.
 ## Limitations / follow-ups
 
 - **Subscription-run LLM latency.** The LLM-latency histogram is recorded at the
-  in-process platform proxy seam (`/api/llm-proxy`, and `/internal/llm-proxy`
-  for every API-key run). An OAuth-subscription run's loop calls the provider
-  directly from the platform process (`transport.provider`,
-  `apps/api/src/services/run-launcher/run-transport.ts`), outside that seam, so
-  its calls are not in the histogram — tracked as a follow-up.
+  platform proxy seam (`serveLlmProxyCall`, which `/api/llm-proxy` and the loops
+  of API-key runs share). An OAuth-subscription run's loop calls the provider
+  directly from the platform process
+  (`apps/api/src/services/model-providers/subscription-requests.ts`), outside
+  that seam, so its calls are not in the histogram — tracked as a follow-up.
 - **No auto-instrumentation.** Under Bun the Node auto-instrumentation
   module-patching is unreliable, so instrumentation is explicit at the
   orchestration seams (thin `runWithSpan` wrappers + metric recorders). This is

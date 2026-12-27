@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How a loop this process hosts sends the model requests of a subscription: a run's
- * (`run-launcher/in-process.ts`) and a chat message's (`chat-messages/model.ts`).
+ * How a loop this process hosts sends the model requests of a subscription
+ * (`run-loop/loop-model.ts`).
  */
 
 import { parseBearer } from "@appstrate/core/bearer";
@@ -10,7 +10,6 @@ import { isDeadOAuthCredentialStatus } from "@appstrate/core/sidecar-types";
 import { tokenRequestAuth, type SubscriptionModelRequests } from "@appstrate/runner-pi";
 import { ApiError } from "../../lib/errors.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
-import { inProcessRunTransport } from "../run-launcher/run-transport.ts";
 import { isStoredModelSecret, type OAuthToken } from "./credentials.ts";
 import { liftQuotaSetAside, observeRefusal, type ModelConnectionRef } from "./quota-set-aside.ts";
 
@@ -40,10 +39,9 @@ export function subscriptionModelRequests(
     onDead?(error: unknown): void;
   },
 ): SubscriptionModelRequests {
-  const { provider } = inProcessRunTransport();
   return {
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
-      const response = await provider(input, init);
+      const response = await fetch(input, init);
       if (response.ok) {
         // An exhausted subscription is refused by its status, before any stream: none is read.
         void liftQuotaSetAside(connection, modelId);

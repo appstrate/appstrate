@@ -5,7 +5,7 @@
  * lists its items as a later read does.
  */
 
-import { toPublicTranscriptEntry } from "@appstrate/core/transcript";
+import { toPublicTranscriptEntry, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
@@ -27,6 +27,19 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 
+const CALL = {
+  kind: "message" as const,
+  role: "assistant" as const,
+  parts: [{ type: "tool_call" as const, id: "c1", name: "note", arguments: {} }],
+  finish_reason: "tool_call" as const,
+};
+const answer = (content: string) => ({
+  kind: "message" as const,
+  role: "assistant" as const,
+  parts: [{ type: "text" as const, content }],
+  finish_reason: "stop" as const,
+});
+
 describe("a streamed response", () => {
   let ctx: TestContext;
   let runId: string;
@@ -47,18 +60,9 @@ describe("a streamed response", () => {
     runId = run.id;
   });
 
-  const say = (message: string, content: string) =>
-    appendTranscriptEntry(
-      { orgId: ctx.orgId },
-      { runId },
-      {
-        kind: "message",
-        role: "assistant",
-        message,
-        parts: [{ type: "text", content }],
-        finish_reason: "stop",
-      },
-    );
+  const append = (entry: TranscriptEntryBody) =>
+    appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, entry);
+  const say = (message: string, content: string) => append({ ...answer(content), message });
 
   const readRun = () =>
     getRunFull(
@@ -137,17 +141,22 @@ describe("a streamed response", () => {
 
   it("lists a call before the text that follows it when its client joins while the call is being stored", async () => {
     const host = await openTranscriptLive({ runId }, runId);
+    // Streams nothing: each message it settles says that the frames before it were handled.
+    const witness = await openTranscriptLive({ runId }, "witness");
     const probes = new Map<string, () => void>();
     /** Resolves once the subscriber has handled every frame published so far. */
-    const handled = () =>
-      new Promise<void>((resolve) => {
-        const probe = crypto.randomUUID();
-        probes.set(probe, resolve);
-        host.settled(probe);
-      });
+    const handled = async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      await witness.storeMessage(CALL, async ({ message }) => void probes.set(message!, resolve));
+      await promise;
+    };
 
     host.delta({ type: "tool_call", index: 0, delta: "{}", id: "c1", name: "note" });
-    const call = host.endMessage();
+    const store = Promise.withResolvers<void>();
+    const stored = host.storeMessage(CALL, async (entry) => {
+      await store.promise;
+      await append(entry);
+    });
     const events = await stream(async (params) => {
       const stop = await startTranscriptStream({
         ...params,
@@ -159,27 +168,16 @@ describe("a streamed response", () => {
       // The model's next answer begins before the store has the call.
       host.delta({ type: "text", index: 0, delta: "Not" });
       await handled();
-      await appendTranscriptEntry(
-        { orgId: ctx.orgId },
-        { runId },
-        {
-          kind: "message",
-          role: "assistant",
-          message: call,
-          parts: [{ type: "tool_call", id: "c1", name: "note", arguments: {} }],
-          finish_reason: "tool_call",
-        },
-      );
-      host.settled(call);
+      store.resolve();
+      await stored;
       host.delta({ type: "text", index: 0, delta: "ed." });
       await handled();
-      const text = host.endMessage();
-      await say(text, "Noted.");
-      host.settled(text);
+      await host.storeMessage(answer("Noted."), append);
       await end();
       return stop;
     });
     await host.close();
+    await witness.close();
 
     const last = events.at(-1)!;
     if (last.type !== "response.completed") throw new Error(last.type);
