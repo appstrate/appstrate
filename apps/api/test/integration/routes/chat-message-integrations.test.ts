@@ -208,7 +208,25 @@ describe("the integrations of an assistant's list in a message", () => {
           outcome: "200",
         }),
       ]);
-      expect(warningsOf(await chat.transcript(id))).toEqual([]);
+      const entries = await chat.transcript(id);
+      expect(warningsOf(entries)).toEqual([]);
+      // Known as the call is made: it reads under its integration while it runs.
+      expect(
+        entries.flatMap((entry) =>
+          entry.kind === "message" && entry.role === "assistant"
+            ? entry.parts.filter((part) => part.type === "tool_call")
+            : [],
+        ),
+      ).toMatchObject([
+        {
+          name: "acme_docs__search",
+          presentation: {
+            call: "remote_tool",
+            title: "search",
+            subject: { kind: "integration", id: DOCS },
+          },
+        },
+      ]);
     });
 
     it("logs no failure when the message ends while it opens again, and one when its server fails", async () => {

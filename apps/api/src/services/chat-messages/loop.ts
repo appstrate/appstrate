@@ -27,6 +27,7 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   platformPartOf,
   platformPartText,
@@ -595,7 +596,13 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         timings.firstDeltaMs ??= Date.now() - startedAt;
         sink.live?.delta(delta);
       },
-      toolCallStamp: (toolName) => (tools.lookupTools.has(toolName) ? { lookup: true } : undefined),
+      toolCallStamp: (toolName, _args, presented) => ({
+        ...(tools.lookupTools.has(toolName) ? { lookup: true as const } : {}),
+        // The platform announces how its own calls are shown (`presentedCalls`).
+        ...(presented && "subject" in presented && presented.subject?.id !== PLATFORM_INTEGRATION_ID
+          ? { presentation: presented }
+          : {}),
+      }),
       toolResponse: (_toolName, result, isError, toolCallId) => {
         tools.callPresentations.ended(toolCallId);
         const { endedRunId, shownAnswer, ...record } = chatToolResponse(result, isError);
