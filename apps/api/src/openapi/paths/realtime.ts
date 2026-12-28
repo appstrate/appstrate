@@ -70,6 +70,20 @@ const TOO_MANY_STREAMS = {
   content: problemContent,
 };
 
+/**
+ * A stream's `400`: what every stream refuses, before `also` (a stream's own refusals). The role
+ * preview's codes are those of `ViewAsRefused`.
+ */
+function sseBadRequest(also = "") {
+  return {
+    description:
+      "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, " +
+      "with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was " +
+      `refused, as the \`ViewAsRefused\` response describes.${also}`,
+    content: problemContent,
+  };
+}
+
 /** The `200` of a stream sending `events` (schemas: `x-sse-events`, Realtime tag). */
 function sseStream(events: readonly SseEventName[]) {
   return {
@@ -104,7 +118,7 @@ export const realtimePaths = {
       ],
       responses: {
         "200": sseStream(SPACE_STREAM_EVENTS),
-        "400": { $ref: "#/components/responses/ViewAsRefused" },
+        "400": sseBadRequest(),
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -137,7 +151,7 @@ export const realtimePaths = {
       ],
       responses: {
         "200": sseStream(SPACE_STREAM_EVENTS),
-        "400": { $ref: "#/components/responses/ViewAsRefused" },
+        "400": sseBadRequest(),
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -175,7 +189,7 @@ export const realtimePaths = {
       ],
       responses: {
         "200": sseStream(SPACE_STREAM_EVENTS),
-        "400": { $ref: "#/components/responses/ViewAsRefused" },
+        "400": sseBadRequest(),
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -211,7 +225,7 @@ export const realtimePaths = {
       ],
       responses: {
         "200": sseStream(["run_update", "chat_session_update"]),
-        "400": { $ref: "#/components/responses/ViewAsRefused" },
+        "400": sseBadRequest(),
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "429": TOO_MANY_STREAMS,
@@ -284,7 +298,9 @@ export const realtimePaths = {
           description: "SSE stream",
           content: { "text/event-stream": { schema: transcriptStreamSchema() } },
         },
-        "400": { $ref: "#/components/responses/ValidationError" },
+        "400": sseBadRequest(
+          " `invalid_request`: the query names neither or both of `runId` and `chat_session_id`, or a malformed resume position (`after` or `Last-Event-ID`).",
+        ),
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -308,7 +324,7 @@ export const realtimePaths = {
         SSE_ID_FIELD_DESCRIPTION,
       responses: {
         "200": sseStream(["resource_change", "request_done"]),
-        "400": { $ref: "#/components/responses/ViewAsRefused" },
+        "400": sseBadRequest(),
         "401": { $ref: "#/components/responses/Unauthorized" },
         "429": TOO_MANY_STREAMS,
       },

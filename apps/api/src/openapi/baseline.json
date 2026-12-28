@@ -8101,7 +8101,14 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/ViewAsRefused"
+            "description": "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -8195,7 +8202,14 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/ViewAsRefused"
+            "description": "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -8290,7 +8304,14 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/ViewAsRefused"
+            "description": "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -8369,7 +8390,14 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/ViewAsRefused"
+            "description": "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -8487,7 +8515,14 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/ValidationError"
+            "description": "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. `invalid_request`: the query names neither or both of `runId` and `chat_session_id`, or a malformed resume position (`after` or `Last-Event-ID`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -8548,7 +8583,14 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/ViewAsRefused"
+            "description": "`header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

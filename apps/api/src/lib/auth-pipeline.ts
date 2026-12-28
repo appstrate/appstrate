@@ -45,7 +45,7 @@ import { MCP_RESOURCE_PREFIX, mcpBindingOfPath } from "./audiences.ts";
 import { dispatchPin } from "./internal-dispatch.ts";
 import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./view-as.ts";
 import { principalGrants } from "./principal-permissions.ts";
-import { getApiKeyAllowedScopes, toScopeCeiling } from "./permissions.ts";
+import { endUserKeyCeiling, getApiKeyAllowedScopes, toScopeCeiling } from "./permissions.ts";
 import { getClientIp, propagateRequestClientIp } from "./client-ip.ts";
 import { skipAuth } from "./auth-paths.ts";
 import { runBearerStrategy } from "./run-bearer.ts";
@@ -74,6 +74,9 @@ interface AuthPipelineOptions {
   authStrategies: () => readonly AuthStrategy[];
 }
 
+/** The header naming the end-user an API key acts for, resolved in the API-key branch alone. */
+export const END_USER_HEADER = "Appstrate-User";
+
 /**
  * Headers honored only under specific auth methods. Enforced once, centrally,
  * by the guard mounted in `applyAuthPipeline` — NOT per auth branch (the
@@ -89,13 +92,28 @@ interface AuthPipelineOptions {
 const AUTH_CONDITIONAL_HEADERS: ReadonlyArray<{
   header: string;
   allowed: ReadonlySet<string>;
-  code: string;
 }> = [
   // `Appstrate-User` end-user impersonation is resolved only in the API-key
   // branch. Under any other auth method it has no effect, so reject it loudly
   // instead of silently ignoring it.
-  { header: "Appstrate-User", allowed: new Set(["api_key"]), code: "header_not_allowed" },
+  { header: END_USER_HEADER, allowed: new Set(["api_key"]) },
 ];
+
+/**
+ * The answer to a known header sent where it is not taken, present even empty: the guard of
+ * {@link AUTH_CONDITIONAL_HEADERS} below, and the realtime streams, which take no
+ * {@link END_USER_HEADER} with any credential they accept.
+ */
+export function refuseHeader(c: Context<AppEnv>, header: string, detail: string): void {
+  if (c.req.header(header) === undefined) return;
+  throw new ApiError({
+    status: 400,
+    code: "header_not_allowed",
+    title: "Header Not Allowed",
+    detail,
+    param: header,
+  });
+}
 
 /**
  * Better Auth's limiter answers `{ message }` under `X-Retry-After`, untyped; on the OAuth
@@ -269,12 +287,6 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       c.set("orgSlug", keyInfo.orgSlug);
       c.set("orgName", keyInfo.orgName);
       c.set("orgRole", keyInfo.creatorRole);
-      // The key's scopes are the ceiling; the grant is the creator's live
-      // authority narrowed by them. The space half arrives in
-      // `requireSpaceContext` from the CREATOR's membership (RBAC spec §7.1).
-      const keyCeiling = toScopeCeiling(keyInfo.scopes);
-      c.set("scopeCeiling", keyCeiling);
-      c.set("permissions", applyOrgPermissions(c, keyInfo.creatorRole));
       c.set("authMethod", "api_key");
       c.set("principalKind", "delegate");
       c.set("apiKeyId", keyInfo.keyId);
@@ -282,16 +294,17 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       c.set("spaceId", keyInfo.spaceId);
       c.set("credentialSpaceId", keyInfo.spaceId);
 
-      // Appstrate-User header: resolve end-user context (API key only)
-      const targetEndUserId = c.req.header("Appstrate-User");
-      if (targetEndUserId) {
+      // Appstrate-User header: resolve end-user context (API key only). Present, even empty,
+      // it names an end-user: a value that is not an id is refused, never read as absent.
+      const targetEndUserId = c.req.header(END_USER_HEADER);
+      if (targetEndUserId !== undefined) {
         if (!targetEndUserId.startsWith("eu_")) {
           throw new ApiError({
             status: 400,
             code: "invalid_end_user_id",
             title: "Invalid End-User ID",
             detail: `Appstrate-User header must be an end-user ID with 'eu_' prefix, got '${targetEndUserId}'`,
-            param: "Appstrate-User",
+            param: END_USER_HEADER,
           });
         }
         const endUser = await isEndUserInSpace(keyInfo.spaceId, targetEndUserId);
@@ -301,7 +314,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
             code: "invalid_end_user",
             title: "Invalid End-User",
             detail: `End-user '${targetEndUserId}' does not exist or does not belong to this space`,
-            param: "Appstrate-User",
+            param: END_USER_HEADER,
           });
         }
         logger.info("Appstrate-User end-user context", {
@@ -319,6 +332,14 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
         // An impersonated end-user is an outsider, not the key's delegation.
         c.set("principalKind", "end_user");
       }
+
+      // The key's scopes are the ceiling; the grant is the creator's live
+      // authority narrowed by them. The space half arrives in
+      // `requireSpaceContext` from the CREATOR's membership (RBAC spec §7.1).
+      // Set once the end-user is known: naming one narrows the ceiling.
+      const ceilingOf = c.get("endUser") ? endUserKeyCeiling : toScopeCeiling;
+      c.set("scopeCeiling", ceilingOf(keyInfo.scopes));
+      c.set("permissions", applyOrgPermissions(c, keyInfo.creatorRole));
 
       return next();
     }
@@ -377,16 +398,13 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     if (skipAuth(c.req.path, publicPaths(), c.req.raw.headers)) return next();
     if (!c.get("user")) return next();
     const authMethod = c.get("authMethod");
-    for (const { header, allowed, code } of AUTH_CONDITIONAL_HEADERS) {
-      if (c.req.header(header) && (!authMethod || !allowed.has(authMethod))) {
-        throw new ApiError({
-          status: 400,
-          code,
-          title: "Header Not Allowed",
-          detail: `${header} is only supported with ${[...allowed].join(", ")} auth, not ${authMethod ?? "this"} authentication.`,
-          param: header,
-        });
-      }
+    for (const { header, allowed } of AUTH_CONDITIONAL_HEADERS) {
+      if (authMethod && allowed.has(authMethod)) continue;
+      refuseHeader(
+        c,
+        header,
+        `${header} is only supported with ${[...allowed].join(", ")} auth, not ${authMethod ?? "this"} authentication.`,
+      );
     }
     return next();
   });

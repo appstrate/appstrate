@@ -8,7 +8,10 @@
  * import when a core Bearer JWT request only needs to filter scopes.
  */
 
-import { getModuleEndUserAllowedScopes } from "@appstrate/core/permissions";
+import {
+  END_USER_WITHHELD_PERMISSIONS,
+  getModuleEndUserAllowedScopes,
+} from "@appstrate/core/permissions";
 import type { Permission } from "../../../lib/permissions.ts";
 
 /**
@@ -83,10 +86,11 @@ export const OIDC_ALLOWED_SCOPES: ReadonlySet<Permission> = new Set<Permission>(
  *
  * Self-service (DCR / CIMD) registrants are unaffected: their ceiling is
  * {@link getSelfServiceScopes}, which lists no core action scope.
+ *
+ * The platform's list (`END_USER_WITHHELD_PERMISSIONS`): an API key acting for an
+ * end-user loses the same permissions.
  */
-export const OIDC_DASHBOARD_ONLY_SCOPES: ReadonlySet<Permission> = new Set<Permission>([
-  "runs:read-all",
-]);
+export const OIDC_DASHBOARD_ONLY_SCOPES: ReadonlySet<Permission> = END_USER_WITHHELD_PERMISSIONS;
 
 /**
  * Static core scope vocabulary: identity scopes first, then the core

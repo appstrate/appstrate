@@ -80,9 +80,13 @@ import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { DRAIN_LOW_WATER, MAX_WAITING_FRAMES, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
+import { END_USER_HEADER, refuseHeader } from "../lib/auth-pipeline.ts";
 import { authorizationOf, beginAuthorization } from "../middleware/stream-authorization.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
+
+/** Why a stream refuses {@link END_USER_HEADER}: it takes none, with any credential it accepts. */
+const END_USER_HEADER_ON_STREAMS = `${END_USER_HEADER} is not supported on Server-Sent-Events routes.`;
 
 /**
  * How long a single frame write may stay unsettled before the connection is
@@ -180,6 +184,7 @@ async function resolveSpaceGrants(
 async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null> {
   const viewAsRaw = c.req.query(VIEW_AS_QUERY);
   refuseViewAsHeader(c);
+  refuseHeader(c, END_USER_HEADER, END_USER_HEADER_ON_STREAMS);
 
   // 1. Try API key auth via ?token= query param
   const token = c.req.query("token");
@@ -307,6 +312,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
  */
 async function validateChangeFeedAuth(c: Context<AppEnv>): Promise<StreamIdentity> {
   refuseNonCookieCredential(c, "The change feed accepts the dashboard session cookie only");
+  refuseHeader(c, END_USER_HEADER, END_USER_HEADER_ON_STREAMS);
   const viewAsParam =
     c.req.header(VIEW_AS_HEADER) !== undefined
       ? VIEW_AS_HEADER
@@ -412,6 +418,7 @@ async function enterOrgBySessionCookie(
 ): Promise<{ user: SessionUser; orgId: string; credential: StreamCredential }> {
   refuseNonCookieCredential(c, refusal);
   refuseViewAsHeader(c);
+  refuseHeader(c, END_USER_HEADER, END_USER_HEADER_ON_STREAMS);
   const session = await sseSession(c);
   if (!session) throw unauthorized("Invalid or missing session");
   if (!orgId) throw invalidRequest("orgId is required with a session cookie", "orgId");
