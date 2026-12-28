@@ -307,7 +307,7 @@ describe("scope selection", () => {
   });
 
   describe("through the catalog's `implies`", () => {
-    // gmail-mcp's shape: `gmail.modify` implies `gmail.send`, the server covers a send with it.
+    // `gmail.modify` implies `gmail.send`: Google covers a send with it.
     const IMPLYING = {
       authKey: "google",
       manifest: {

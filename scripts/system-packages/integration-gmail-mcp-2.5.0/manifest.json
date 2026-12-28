@@ -1,18 +1,42 @@
 {
   "name": "@appstrate/gmail-mcp",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Gmail",
   "icon": "logos:google-gmail",
-  "description": "Gmail integration backed by Google's official remote MCP server (gmailmcp.googleapis.com/mcp/v1). The sidecar opens a Streamable HTTP MCP client and injects the actor's OAuth2 access token as `Authorization: Bearer …` on every request — the user authorises Appstrate once, Google handles tool execution. Niveau 2 enforcement: install-time scope validation (Phase 1), OAuth scope union (Phase 2), agent-author tool/scope allowlist (Phase 3/5b), refresh-time scope-shrink awareness (Phase 6). Phase 4 (per-tool URL envelope) is N/A — every tool transits the same /mcp/v1 endpoint, the upstream's RBAC is the only URL gate.",
+  "description": "Gmail through Google's hosted MCP server (gmailmcp.googleapis.com). It connects to `/mcp/v1self`, the endpoint Google provides for clients that cannot answer its approval prompts (MCP elicitation), as Appstrate cannot. This endpoint has no tool to send, reply to or forward a message: an agent creates a draft, or sends with `@appstrate/gmail`. Google refuses a call that needs the user's approval, such as moving a message to the trash. The default selection only reads; the tools that write drafts, labels and filters are selected per agent.",
   "license": "Apache-2.0",
   "source": {
     "kind": "remote",
     "remote": {
-      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1self",
       "transport": "streamable-http"
     }
+  },
+  "setup_guide": {
+    "steps": [
+      {
+        "label": "Créer ou sélectionner un projet Google Cloud",
+        "url": "https://console.cloud.google.com/projectcreate"
+      },
+      {
+        "label": "Activer l'API Gmail",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=gmail.googleapis.com"
+      },
+      {
+        "label": "Activer le service MCP de Gmail",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com"
+      },
+      {
+        "label": "Configurer l'écran de consentement OAuth",
+        "url": "https://console.cloud.google.com/auth/overview"
+      },
+      {
+        "label": "Créer un ID client OAuth de type « Application Web » en cochant « Use this client for an AI-powered agent » (exigé par Google pour ses serveurs MCP)",
+        "url": "https://console.cloud.google.com/auth/clients"
+      }
+    ]
   },
   "auths": {
     "primary": {
@@ -59,13 +83,7 @@
         {
           "value": "https://www.googleapis.com/auth/gmail.compose",
           "label": "Compose drafts",
-          "description": "Create, read, update, and send drafts.",
-          "implies": ["https://www.googleapis.com/auth/gmail.send"]
-        },
-        {
-          "value": "https://www.googleapis.com/auth/gmail.send",
-          "label": "Send email",
-          "description": "Send messages and replies on the user's behalf (no read access)."
+          "description": "Create, read, update, and send drafts."
         },
         {
           "value": "https://www.googleapis.com/auth/gmail.labels",
@@ -75,8 +93,7 @@
         {
           "value": "https://www.googleapis.com/auth/gmail.modify",
           "label": "Modify messages & threads",
-          "description": "Read, send, label, trash and mark spam on all mail; no permanent deletion.",
-          "implies": ["https://www.googleapis.com/auth/gmail.send"]
+          "description": "Read, send, label, trash and mark spam on all mail; no permanent deletion."
         },
         {
           "value": "https://www.googleapis.com/auth/gmail.settings.basic",
@@ -161,21 +178,6 @@
         "primary": ["https://www.googleapis.com/auth/gmail.compose"]
       }
     },
-    "send_message": {
-      "required_scopes": {
-        "primary": ["https://www.googleapis.com/auth/gmail.send"]
-      }
-    },
-    "reply": {
-      "required_scopes": {
-        "primary": ["https://www.googleapis.com/auth/gmail.send"]
-      }
-    },
-    "forward": {
-      "required_scopes": {
-        "primary": ["https://www.googleapis.com/auth/gmail.modify"]
-      }
-    },
     "create_label": {
       "required_scopes": {
         "primary": ["https://www.googleapis.com/auth/gmail.labels"]
@@ -189,16 +191,6 @@
     "create_filter": {
       "required_scopes": {
         "primary": ["https://www.googleapis.com/auth/gmail.settings.basic"]
-      }
-    },
-    "apply_sensitive_message_label": {
-      "required_scopes": {
-        "primary": ["https://www.googleapis.com/auth/gmail.modify"]
-      }
-    },
-    "apply_sensitive_thread_label": {
-      "required_scopes": {
-        "primary": ["https://www.googleapis.com/auth/gmail.modify"]
       }
     },
     "label_message": {

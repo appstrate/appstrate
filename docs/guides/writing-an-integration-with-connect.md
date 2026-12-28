@@ -74,7 +74,7 @@ reached. The authentication layer (`auths`) is applied on top, regardless of sou
 }
 
 // remote — hosted MCP endpoint
-"source": { "kind": "remote", "remote": { "url": "https://gmailmcp.googleapis.com/mcp/v1", "transport": "streamable-http" } }
+"source": { "kind": "remote", "remote": { "url": "https://gmailmcp.googleapis.com/mcp/v1self", "transport": "streamable-http" } }
 
 // remote — one endpoint per connection (self-hosted instance): see "Connection variables"
 "source": { "kind": "remote", "remote": { "url": "{$variable.base_url}/api/v4/mcp", "transport": "streamable-http" } }

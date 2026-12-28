@@ -20,6 +20,8 @@
 import { describe, it, expect } from "bun:test";
 import { join } from "node:path";
 import { loadSystemPackages } from "@appstrate/core/system-packages";
+import type { IntegrationManifest } from "@appstrate/core/integration";
+import { usesAutoProvisionedClient } from "../../../src/services/integration-manifest-helpers.ts";
 
 const ARCHIVE_DIR = join(import.meta.dir, "../../../../../system-packages");
 
@@ -32,14 +34,18 @@ interface Pkg {
   packageId: string;
   sourceKind: string | undefined;
   oauthAuthKeys: string[];
+  /** The platform registers the client of every OAuth auth itself, at connect time. */
+  autoProvisioned: boolean;
   steps: Step[] | undefined;
   hints: Array<{ authKey: string; hint: string }>;
 }
 
 /**
- * Remote MCP integrations provision their client through DCR/CIMD at connect
- * time, so there is no console to visit and no app to register — a setup guide
- * on those would be an instruction to do nothing.
+ * Most remote MCP integrations provision their client through DCR/CIMD at
+ * connect time, so there is no console to visit and no app to register — a
+ * setup guide on those would be an instruction to do nothing. A remote server
+ * whose authorization server registers no client (Google) needs an app like any
+ * other, and may have a guide.
  */
 async function loadPackages(): Promise<Pkg[]> {
   const { packages, warnings } = await loadSystemPackages(ARCHIVE_DIR);
@@ -52,6 +58,7 @@ async function loadPackages(): Promise<Pkg[]> {
   expect(packages.length).toBeGreaterThan(0);
   return packages.map((entry) => {
     const manifest = entry.manifest as Record<string, unknown>;
+    const integration = entry.manifest as unknown as IntegrationManifest;
     const auths = (manifest.auths ?? {}) as Record<string, Record<string, unknown>>;
     const oauthAuthKeys = Object.entries(auths)
       .filter(([, a]) => a.type === "oauth2")
@@ -62,6 +69,9 @@ async function loadPackages(): Promise<Pkg[]> {
       packageId: entry.packageId,
       sourceKind: source?.kind,
       oauthAuthKeys,
+      autoProvisioned:
+        oauthAuthKeys.length > 0 &&
+        oauthAuthKeys.every((k) => usesAutoProvisionedClient(integration, integration.auths![k]!)),
       steps: Array.isArray(guide?.steps) ? (guide.steps as Step[]) : undefined,
       hints: Object.entries(auths)
         .filter(([, a]) => typeof a.callback_url_hint === "string")
@@ -85,11 +95,11 @@ describe("system-package setup guides", () => {
     expect(missing).toEqual([]);
   });
 
-  it("leaves auto-provisioned remote MCP integrations without a guide", async () => {
+  it("leaves integrations whose client is auto-provisioned without a guide", async () => {
     // DCR/CIMD registers the client during connect, so there is nothing for an
     // admin to create. A guide here would be an instruction to do nothing.
     const spurious = (await loadPackages())
-      .filter((p) => p.sourceKind === "remote" && p.steps && p.steps.length > 0)
+      .filter((p) => p.autoProvisioned && p.steps && p.steps.length > 0)
       .map((p) => p.packageId)
       .sort();
     expect(spurious).toEqual([]);

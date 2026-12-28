@@ -81,3 +81,13 @@ export const AUTH_PROBES: Record<string, AuthProbe> = {
     expectStatus: [200],
   },
 };
+
+/**
+ * package id → a well-formed key that opens no account, for a remote MCP server that lists its
+ * whole catalog to any key of the right shape and only a few tools without one. Without it, every
+ * other declared tool would read as removed. A key in `CONFORMANCE_TOKENS` takes precedence. Checked
+ * by hand: Firecrawl lists 41 tools to this key, 3 without a key, and refuses every call made with it.
+ */
+export const LISTING_KEYS: Record<string, string> = {
+  "@appstrate/firecrawl-mcp": `fc-${"0".repeat(32)}`,
+};
