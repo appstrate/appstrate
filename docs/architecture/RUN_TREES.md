@@ -547,6 +547,11 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   selects the tool by name (`holdsAskUser`, on what the run holds once the space's blocks are taken
   off): neither `"*"` nor the default selection holds it, and an inline child does not inherit it. A
   run outside the platform goes without.
+- **The manual of the Appstrate tools follows it** (`modules/mcp/router.ts`). To a run or a message that
+  holds `ask_user`, it says to ask with that tool, in the very sentence that has the user choose a space
+  or an option: measured with a real model, a rule elsewhere does not outweigh a "reply and wait" there.
+  A run without it is told to put the question in its result (`RUN_QUESTIONS`), and a client to ask its
+  user. The bearer says which (`IssuingRun.asksQuestions`).
 - **The loop serves it**, not the run MCP server: `PiRunner` takes it as `question`, offers it last
   under its bare name, and ends the run on the call as on a client tool's. The other calls of the
   step answer first. The run is `input_required` and owes no `output`.

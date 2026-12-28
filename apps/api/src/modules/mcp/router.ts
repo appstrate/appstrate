@@ -116,6 +116,7 @@ import {
   type McpSurface,
 } from "./tools.ts";
 import { START_RUN_DEFAULT_WAIT_SECONDS } from "../../services/start-run-tool.ts";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import {
   START_RUN_CHAT_RESUME,
   START_RUN_NOT_YOURS_TO_ANSWER,
@@ -186,8 +187,18 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 // bounding cheap abuse of search/describe, which touch no rate-limited route.
 const MCP_RATE_LIMIT_PER_MIN = 120;
 
+/** Not one of the server: its caller's own, whose name takes no prefix. */
+const WITH_ASK_USER = `with your own \`${ASK_USER_TOOL_NAME}\` tool`;
+
+/** Where a run puts what the instructions have a client ask: nobody answers it before it ends. */
+const RUN_QUESTIONS = {
+  asked: `Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: ask ${WITH_ASK_USER}, the options as its \`choices\`.`,
+  told: "Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result.",
+};
+
 /** What the rest of the instructions assumes that a run does not have. */
-const RUN_PREAMBLE = `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result. A run you launched here can end \`input_required\`. ${START_RUN_NOT_YOURS_TO_ANSWER} The space your context designates is the one this run takes place in.
+const runPreamble = (questions: string) =>
+  `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. ${questions} A run you launched here can end \`input_required\`. ${START_RUN_NOT_YOURS_TO_ANSWER} The space your context designates is the one this run takes place in.
 
 `;
 
@@ -210,6 +221,7 @@ export function buildServerInstructions(
   audience: McpAudience = "client",
   orgSpaces?: OrgWideSpaces,
   readOnlyToken = false,
+  asksQuestions = false,
 ): string {
   const rendersCards = audience === "chat";
   // A missing act is taught by ABSENCE (see `McpSurface`).
@@ -360,13 +372,13 @@ export function buildServerInstructions(
 - Codes \`auth_key_serves_no_selected_tool\` and \`auth_key_on_unauthenticated_integration\` on \`integrations.<id>\` are not connection problems at all: the agent's own \`auth_key\` (its \`required_auth_key\`) names an auth that exposes none of the agent's selected tools, or one of an integration that declares no auth method, so no connection, pick or override can clear it. Do not start a connect flow. ${inline ? "For an inline run you wrote that configuration: fix `auth_key` or `tools` for that integration in your manifest and retry; for a stored agent, do not retry — tell" : "Do not retry — tell"} the user the agent's configuration must change (its \`auth_key\` for that integration, or its tool selection).
 - Code \`required_integration_unbound\` on \`integrations.<id>\` is not a connect problem: the agent requires that integration and a pin, or a stored schedule's \`connection_overrides\`, binds it to none (\`[]\`). It clears by naming a connection in that layer, or in \`connection_overrides\` (a run override outranks a member pin, not an admin pin); tell the user which. In \`connection_overrides\`, \`[]\` runs without the integration, and for a required one answers \`required_integration_unbound\` unless an admin imposes a set; connections an admin imposes on the integration (an admin pin or an enforced org default) stay bound whatever you pass, so the override only adds to them (\`[]\` adds nothing) and a connection outside a set that allows no additions answers \`override_outranked\`.`
     : "";
-  return `${audience === "run" ? RUN_PREAMBLE : ""}Appstrate runs autonomous AI agents, with a sandboxed workspace for the ones that execute code. The tools here let you ${verbs} any operation of the Appstrate REST API — their own descriptions tell you how. ${readOnlyToken ? `${READ_ONLY_TOKEN} ` : ""}${grounding} The operation index at the end of these instructions lists the operations available to your role by tag; it is your primary way to find an operation. Default to picking an operationId straight from that index, ${pickOperation}. The index covers operations only: use search to find ${surface.ownIntegrations ? "agents and the integrations you could be given" : "agents and integration tools"}, which it alone lists completely, and skills, and for an operation only when the index is genuinely ambiguous or a capability you expect isn't listed (pass \`kinds: ["operation"]\` then). Never guess an operationId or body shape: describe is the source of truth for the input schema. When a task needs several items of one kind (${surface.ownIntegrations ? "" : "the integration tools you are about to call, "}a few operations), describe them in ONE call with \`ids\`, never one describe per item: each call is a round trip.${runIntro}
+  return `${audience === "run" ? runPreamble(RUN_QUESTIONS[asksQuestions ? "asked" : "told"]) : ""}Appstrate runs autonomous AI agents, with a sandboxed workspace for the ones that execute code. The tools here let you ${verbs} any operation of the Appstrate REST API — their own descriptions tell you how. ${readOnlyToken ? `${READ_ONLY_TOKEN} ` : ""}${grounding} The operation index at the end of these instructions lists the operations available to your role by tag; it is your primary way to find an operation. Default to picking an operationId straight from that index, ${pickOperation}. The index covers operations only: use search to find ${surface.ownIntegrations ? "agents and the integrations you could be given" : "agents and integration tools"}, which it alone lists completely, and skills, and for an operation only when the index is genuinely ambiguous or a capability you expect isn't listed (pass \`kinds: ["operation"]\` then). Never guess an operationId or body shape: describe is the source of truth for the input schema. When a task needs several items of one kind (${surface.ownIntegrations ? "" : "the integration tools you are about to call, "}a few operations), describe them in ONE call with \`ids\`, never one describe per item: each call is a round trip.${runIntro}
 
 ## Core model
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
 
 ## Org & space context
-${orgSpaces ? orgWideSpaceContext(orgSpaces, !rendersCards, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect, readsIntegration) : pinnedSpaceContext}
+${orgSpaces ? orgWideSpaceContext(orgSpaces, !rendersCards, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect, readsIntegration, asksQuestions) : pinnedSpaceContext}
 
 ## Beyond the per-operation schemas
 ${runBullets}${
@@ -410,7 +422,21 @@ function orgWideSpaceContext(
   creates: boolean,
   connects: boolean,
   readsIntegration: boolean,
+  asksQuestions: boolean,
 ): string {
+  // Said where the question arises: a real model follows a "reply" here over a rule elsewhere.
+  const asks = asksQuestions
+    ? {
+        whichListed: `Then ask ${WITH_ASK_USER} which of those spaces to use, each a choice by its name.`,
+        whichOption: `Then ask ${WITH_ASK_USER}, never in a message that lists the options: the reason goes in the question, every option below that applies is a choice, and only the user's answer chooses one.`,
+        whichTeam: `ask ${WITH_ASK_USER} which of the team spaces where your role allows it to use.`,
+      }
+    : {
+        whichListed: "Then halt: ask the user which of those spaces to use, by name, and wait.",
+        whichOption:
+          "Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one.",
+        whichTeam: "offer the team spaces where your role allows it and let the user pick.",
+      };
   const personal = spaces.reachable.find((space) => space.personal);
   const ownList = spaces.reachable.some((space) => space.surface.ownIntegrations);
   const proxySpaces = spaces.reachable.filter((space) => space.surface.proxies);
@@ -440,19 +466,19 @@ function orgWideSpaceContext(
       ? "Not applicable to this connection: steps 4 and 5 apply to every act."
       : `For ${personalActs.join(", ")}: your personal space (the one marked \`your personal space\`); your reply names it. Send it there first, whatever your role there and even when another space looks better suited or is the only one where it would work: a refusal or a space that cannot serve is the next rule's case, never a reason to start in another space.`;
   return `This MCP server is scoped to ONE organization — the one this endpoint serves — and reaches every space of it where you hold a role. ${ORG_BOUNDARY}
-- Use \`describe\` on an operation without choosing a space: it reports where its route acts. An organization-level operation acts in no space: omit \`space_id\` and never ask which space, whatever the steps below say. A route with a space in its path, query or body uses that destination. For other space operations send the space the user named. When no space is named, call the tool: the server uses the connection or conversation's designated destination, or, when the destination is ambiguous, refuses with \`missing_argument\` on \`space_id\`, listing the eligible spaces in \`accepted\` and by name in \`error\` (above ${SPACE_LIST_INLINE_MAX} spaces \`error\` gives only their count: read the names from \`get_me\`). Then halt: ask the user which of those spaces to use, by name, and wait. Never pick one yourself; once the user answers, call again with that \`space_id\`. These rules choose the destination:
+- Use \`describe\` on an operation without choosing a space: it reports where its route acts. An organization-level operation acts in no space: omit \`space_id\` and never ask which space, whatever the steps below say. A route with a space in its path, query or body uses that destination. For other space operations send the space the user named. When no space is named, call the tool: the server uses the connection or conversation's designated destination, or, when the destination is ambiguous, refuses with \`missing_argument\` on \`space_id\`, listing the eligible spaces in \`accepted\` and by name in \`error\` (above ${SPACE_LIST_INLINE_MAX} spaces \`error\` gives only their count: read the names from \`get_me\`). ${asks.whichListed} Never pick one yourself; once the user answers, call again with that \`space_id\`. These rules choose the destination:
   1. Only one space is listed (a conversation limited to a space, a narrowed credential): that one.
   2. The user's request names a space: that one.
   3. ${personalStep}
   4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about${personalFallback}. A space is not designated because the request would work there.
   5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and ask the user which of the spaces the server lists.
-- When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (${names ? "the `space_id` schema gives your role in each" : "your context gives your role and what it allows in each"}; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are${names ? `: ${inlineSpaces.map((space) => space.id).join(", ")}` : " those whose `can` holds `inline_runs`"}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
+- When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). ${asks.whichOption} Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (${names ? "the `space_id` schema gives your role in each" : "your context gives your role and what it allows in each"}; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are${names ? `: ${inlineSpaces.map((space) => space.id).join(", ")}` : " those whose `can` holds `inline_runs`"}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
   (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; in your personal space you have what your teams use, so it is on there when a team where you may run agents and read it has it active, and a team space asks the role it asks); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`setPackageAccess\` with an unconfined credential), which activates it in every team space (\`all_team_spaces\`) that has no row of its own, and so, derived, in the personal space of whoever may run agents and read it in one: a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered as widely: offer those too.
   (b) The connection needed is missing or not reachable there (a colleague's connection shared with team spaces only never reaches a personal space). Options, both to state: ${ownList ? "launching an agent of a named team space that uses it there (verify the connection there with `get_me`)" : "using it in a named team space that allows the requested action (verify the connection there with `get_me` or `search`)"}; connecting one's own.${proxySpaces.length ? ` For a direct call, when the personal search returns the integration in \`not_ready\` with \`not_connected\`, even with a link, search for its tool before replying in these team spaces allowing \`call_integration_tool\`: ${proxyTeams.map((space) => space.id).join(", ") || "none"}. Name a team whose search returns the tool alongside connecting one's own; call the tool only after the user chooses.` : ""} Never suggest sharing a member's account for a need that is only the caller's own.
   (c) Your role there does not allow the act (\`not_granted\`, 403 \`inline_run_not_allowed_in_space\`): ${NO_FALLBACK_HINT}
   To launch an existing agent, use a space where it is active (\`agent_not_active_in_space\`, \`active_in_spaces\`). Activating an agent, or sharing it into a team space so that it lands ON, refuses nothing: the response's \`warnings[]\` names each declared integration inactive in that space, and a \`required: true\` one will refuse its launch there — offer to activate it, with the user's agreement.
 - When the request or its context designates a space, pass that \`space_id\` to \`search\` too. For “list available agents” in a conversation opened in a space, list only that space. An empty result is the answer: report it and wait for the user to request a wider search. Omit \`space_id\` to search every space only when the space is unknown or the user explicitly requests a cross-space search. \`searched_spaces\` lists only the spaces that supplied entries shown in the result; each item’s \`granted_in\` names the spaces where you reach it.
-- A personal space takes no API key, end-user or space-level OIDC client (409 \`personal_space_takes_no_keys\`, \`personal_space_takes_no_end_users\`, \`personal_space_takes_no_oauth_clients\`); an organization-level OIDC client (dashboard SSO) has no space to pick. For the other three, the team space the request names, else the one your context designates, where your role allows it; with none, offer the team spaces where your role allows it and let the user pick.
+- A personal space takes no API key, end-user or space-level OIDC client (409 \`personal_space_takes_no_keys\`, \`personal_space_takes_no_end_users\`, \`personal_space_takes_no_oauth_clients\`); an organization-level OIDC client (dashboard SSO) has no space to pick. For the other three, the team space the request names, else the one your context designates, where your role allows it; with none, ${asks.whichTeam}
 - Space names are not unique: every machine field — \`space_id\`, \`granted_in\`${names ? ", the index's `[…]`" : ""} — names a space by id.`;
 }
 
@@ -939,6 +965,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
             audience,
             orgSpaces,
             readOnlyToken,
+            run?.asksQuestions,
           ),
           resources,
           skills: skills.provider,

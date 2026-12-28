@@ -42,7 +42,9 @@ import {
 import type { ServedWithoutConnection } from "../../integration-connection-resolver.ts";
 import { latestVersionSince, readToolSnapshots } from "../../integration-tool-snapshot-reads.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
+import { holdsAskUser } from "../../run-question.ts";
 import { runGoesWithout } from "../../run-tools-mcp.ts";
+import { specTools } from "../../run-tree.ts";
 import {
   readIntegrationManifestForRun,
   type ResolvedIntegrationVersion,
@@ -251,6 +253,7 @@ async function openSources(
   /** Opens the Appstrate tools `spec` selects; says which of them this run goes without. */
   const openAppstrateTools = async (
     spec: IntegrationSpawnSpec,
+    asksQuestions: boolean,
   ): Promise<Pick<AppstrateToolSource, "unavailable">> => {
     const { platformCeiling: ceiling, userId } = host;
     if (ceiling && userId) {
@@ -259,6 +262,7 @@ async function openSources(
         if (!connection) {
           connection = await openRunConnection({
             run: { id: host.id, orgId: host.orgId, spaceId: host.spaceId, userId },
+            asksQuestions,
             ceiling,
             signal: input.signal,
             connectDeadlineMs: input.connectDeadlineMs,
@@ -394,7 +398,10 @@ async function openSources(
       });
       const own =
         selected.length > 0
-          ? await openAppstrateTools({ ...spec, toolAllowlist: selected })
+          ? await openAppstrateTools(
+              { ...spec, toolAllowlist: selected },
+              holdsAskUser(specTools([spec])),
+            )
           : { unavailable: [] };
       // The selected tools the run cannot be given.
       await recordRunObservedTools({
