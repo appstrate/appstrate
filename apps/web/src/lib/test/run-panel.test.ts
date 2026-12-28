@@ -65,6 +65,7 @@ describe("the panel as a page opens", () => {
 describe("the panel of a run's page", () => {
   const state = (over: Partial<RunPanelState> = {}): RunPanelState => ({
     ...{ open: true, enlarged: false, entry: "e1", runId: "r1", pages: [], pagesOf: "r1" },
+    line: null,
     ...over,
   });
   const after = (from: RunPanelState, ...actions: RunPanelAction[]) => {
@@ -145,5 +146,23 @@ describe("the panel of a run's page", () => {
     ],
   ])("%s", (_what, from, actions, expected) => {
     expect(after(from, ...actions)).toMatchObject(expected);
+  });
+
+  it("turns the page of a line into another's, among the same, and keeps the last one read", () => {
+    const among = ["l", "m"];
+    const opened = runPanelReducer(state(), { type: "open-page", page: { ...LINE, among } });
+    expect(opened.line).toEqual({ id: "l", turned: false });
+    const turned = runPanelReducer(opened, { type: "turn-page", id: "m" });
+    expect(turned.pages).toEqual([{ page: { kind: "line", id: "m", among } }]);
+    const back = runPanelReducer(turned, { type: "back" });
+    expect([shownPage(back.pages), back.line]).toEqual([null, { id: "m", turned: true }]);
+    // The Trace of another address starts afresh.
+    expect(runPanelReducer(back, arrive({ runId: "r1", named: true })).line).toBeNull();
+  });
+
+  it("turns no page but a line's", () => {
+    for (const from of [state(), state({ pages: [{ page: ACTION }] })]) {
+      expect(runPanelReducer(from, { type: "turn-page", id: "m" })).toBe(from);
+    }
   });
 });

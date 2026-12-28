@@ -25,10 +25,13 @@ export interface PanelNav {
 export function PanelPage({
   nav,
   actions,
+  subject,
   children,
 }: {
   nav: PanelNav;
   actions?: ReactNode;
+  /** What the page is of, when it turns: another one starts afresh, at its top. */
+  subject?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation("common");
@@ -47,7 +50,9 @@ export function PanelPage({
           <span className="truncate">{nav.label}</span>
         </Button>
       </PanelBand>
-      <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+      <div key={subject} className="min-h-0 flex-1 overflow-auto">
+        {children}
+      </div>
     </>
   );
 }

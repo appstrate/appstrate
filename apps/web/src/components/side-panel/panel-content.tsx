@@ -75,6 +75,7 @@ export function PanelContent<T extends string, P>({
   children: ReactNode;
   /** An entry stays the same object as long as it is the same opening. */
   pages: readonly StackedPage<P>[];
+  /** The same for two pages: one turns into the other, its band as it was. */
   pageKey: (page: P) => string;
   /** The name of a page others stand over without a `back` of their own. */
   pageName?: (page: P) => string | undefined;

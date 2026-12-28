@@ -18,9 +18,12 @@ export const ShownRunTabContext = createContext<RunPanelTab | null>(null);
 export interface RunPageState {
   /** The `conversationKey` of its exchange, before the run is read. */
   exchange?: string;
-  /** To its Trace: the id of the line whose page opens over it. */
-  line?: string;
+  /** To a call of its Trace: its line there, not its page. */
+  inPlace?: true;
 }
+
+/** From where the call is read already: what matters is what stands around it. */
+export const IN_PLACE: RunPageState = { inPlace: true };
 
 /**
  * A run's page, entering its space when it is not the working one: none when the run has no
@@ -44,7 +47,7 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
   return useRunPageLink()(run);
 }
 
-/** An action of a run, on its line of the run's Trace: none until it is stored. */
+/** An action of a run in the run's Trace: its page, or its line with {@link IN_PLACE}. None until it is stored. */
 export function useTraceLink(): (
   run: RunPageTarget,
   action: Pick<ToolCallItem, "entryId" | "callId">,

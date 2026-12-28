@@ -15,7 +15,7 @@ import { useFile, useFilesPaged, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { useTraceLink, type RunPageState } from "../../hooks/use-run-page-href";
+import { useTraceLink } from "../../hooks/use-run-page-href";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { classifyRunResults } from "../../lib/run-results";
@@ -329,12 +329,7 @@ function StructuredOutputBody({
     <div className="flex flex-col gap-4">
       <StructuredOutput value={output} schema={schema} />
       {href && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="self-start"
-          render={<Link to={href} state={{ line: call.id } satisfies RunPageState} />}
-        >
+        <Button variant="outline" size="sm" className="self-start" render={<Link to={href} />}>
           <Braces />
           {t("run.outputShowJson")}
         </Button>

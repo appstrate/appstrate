@@ -92,7 +92,7 @@ export function blockRenderer(
         data-item-id={item.id}
         aria-current={item.id === focusItemId || undefined}
         tabIndex={item.id === focusItemId ? -1 : undefined}
-        className="group/line aria-[current]:bg-accent/60 relative flex min-w-0 items-start gap-2 rounded-md outline-none"
+        className="group/line aria-[current]:bg-accent/60 relative flex min-w-0 items-start gap-2 rounded-md outline-none aria-[current]:-mx-1.5 aria-[current]:px-1.5"
       >
         <div className="min-w-0 flex-1">{body}</div>
         {actions ? (

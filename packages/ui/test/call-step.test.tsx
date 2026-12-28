@@ -9,7 +9,8 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CallLine, CallName, CallStep } from "../src/transcript/call-step.tsx";
-import { activityCounts } from "../src/transcript/transcript-rows.ts";
+import { ToolCallLine, type ToolCallLineProps } from "../src/transcript/tool-call-line.tsx";
+import { activityCounts, type ToolCallItem } from "../src/transcript/transcript-rows.ts";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${params.count}`;
@@ -83,6 +84,30 @@ describe("CallLine", () => {
     const html = renderToStaticMarkup(<CallLine lead={<svg />} control={<button />} />);
     expect(html).not.toMatch(/<p[\s>]/);
     expect(html).not.toContain("text-destructive");
+  });
+});
+
+describe("ToolCallLine", () => {
+  const item: ToolCallItem = {
+    ...{ kind: "tool", id: "tool:c1", entryId: "1", responseEntryId: null, callId: "c1" },
+    ...{ name: "crm__find", arguments: {}, state: "running", lookup: true },
+  };
+  const line = (props: Partial<ToolCallLineProps>) =>
+    renderToStaticMarkup(
+      <ToolCallLine item={item} open={false} onOpenChange={() => {}} {...props} />,
+    );
+
+  it("is a disclosure, or the button of what it opens elsewhere", () => {
+    expect(line({})).toContain('aria-expanded="false"');
+    expect(line({ onOpen: () => {} })).not.toContain("aria-expanded");
+  });
+
+  it("fills its list and says that it leads on", () => {
+    const chevron = "lucide-chevron-right";
+    expect(line({ onOpen: () => {} })).not.toContain(chevron);
+    const html = line({ onOpen: () => {}, inList: true });
+    expect(html).toContain(chevron);
+    expect(html).not.toContain("aria-expanded");
   });
 });
 

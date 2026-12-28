@@ -3,7 +3,7 @@
 import type * as React from "react";
 import { WrenchIcon } from "lucide-react";
 import { formatDuration } from "@appstrate/core/format";
-import { ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
+import { ActivityChevron, ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
 import { CallLine, CallName, CallStep } from "./call-step.tsx";
 import { SubjectGlyph, type AgentGlyph } from "./subject-glyph.tsx";
 import { presentationSubject } from "./tool-presentation.ts";
@@ -28,6 +28,8 @@ export interface ToolCallLineProps {
   onOpen?: (() => void) | undefined;
   /** With `onOpen`: what it opens is on screen. */
   current?: boolean | undefined;
+  /** With `onOpen`: the line fills its list, what follows the name one under the other at its end. */
+  inList?: boolean | undefined;
   /** Before the duration: what a host adds (a search's count, the space the call acted in). */
   trailing?: React.ReactNode;
   agentGlyph?: AgentGlyph | undefined;
@@ -45,6 +47,7 @@ export function ToolCallLine({
   onOpenChange,
   onOpen,
   current,
+  inList = false,
   trailing,
   agentGlyph,
 }: ToolCallLineProps) {
@@ -91,12 +94,17 @@ export function ToolCallLine({
         lead={lead}
         current={current}
         control={
-          <ActivityTrigger aria-current={current || undefined} onClick={onOpen}>
+          <ActivityTrigger
+            className={inList ? "mr-auto" : undefined}
+            aria-current={current || undefined}
+            onClick={onOpen}
+          >
             <CallName
               label={shown.label}
               idText={shown.idText}
               running={item.state === "running"}
             />
+            {inList ? <ActivityChevron /> : null}
           </ActivityTrigger>
         }
         trailing={after}

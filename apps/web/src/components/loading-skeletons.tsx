@@ -30,7 +30,7 @@ import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { RunPanelFrame, RunPanelToggle } from "./run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
 import { ThreadLine } from "./run-thread/thread-line";
-import { PANEL_TEXT_CLASS } from "./side-panel/panel-page";
+import { PANEL_TEXT_CLASS, PanelPage } from "./side-panel/panel-page";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -542,6 +542,12 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
       <RunPanelFrame
         panel={panel}
         subject={<SkeletonLine className="w-20" />}
+        pages={panel.state.pages}
+        renderPage={(_page, nav) => (
+          <PanelPage nav={nav}>
+            <TextSkeleton lines={3} className="p-4" />
+          </PanelPage>
+        )}
         renderTab={(tab) => <RunTabSkeleton tab={tab} />}
       />
     </div>

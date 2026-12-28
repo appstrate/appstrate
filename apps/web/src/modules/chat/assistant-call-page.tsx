@@ -12,7 +12,7 @@ import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { TextSkeleton } from "../../components/loading-skeletons";
-import { useTraceLink } from "../../hooks/use-run-page-href";
+import { IN_PLACE, useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
 import { AgentLineOf } from "./conversation-agents-tab";
@@ -63,7 +63,7 @@ function ViewInTraceAction({ runId, item }: { runId: string; item: ConversationT
     <ArtifactAction
       icon={ExternalLinkIcon}
       label={t("run.viewInTrace")}
-      render={<Link to={href} />}
+      render={<Link to={href} state={IN_PLACE} />}
     />
   );
 }

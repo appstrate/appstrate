@@ -161,13 +161,14 @@ function Page() {
 interface ContentOf {
   pages?: object[];
   onBack?: () => void;
+  onTurn?: () => void;
   children?: ReactNode;
 }
 
 const NO_PAGES: object[] = [];
 const noop = () => {};
 
-function Content({ pages = NO_PAGES, onBack = noop, children }: ContentOf) {
+function Content({ pages = NO_PAGES, onBack = noop, onTurn = noop, children }: ContentOf) {
   const frame = usePanelFrame();
   return (
     <>
@@ -182,7 +183,7 @@ function Content({ pages = NO_PAGES, onBack = noop, children }: ContentOf) {
         pages={pages as { page: string }[]}
         pageKey={String}
         renderPage={(_, { nav }) => (
-          <PanelPage nav={nav}>
+          <PanelPage nav={nav} actions={<button onClick={onTurn}>Page suivante</button>}>
             <button onClick={onBack}>Voir dans un onglet</button>
           </PanelPage>
         )}
@@ -259,7 +260,12 @@ function Journal() {
         subject="Run #36"
         width={width}
       >
-        <Content key={run} pages={pages} onBack={() => setPages(NO_PAGES)}>
+        <Content
+          key={run}
+          pages={pages}
+          onBack={() => setPages(NO_PAGES)}
+          onTurn={() => setPages([{ page: "page" }])}
+        >
           <button onClick={() => setRun(run + 1)}>Run suivant</button>
         </Content>
       </SidePanel>
@@ -471,6 +477,16 @@ describe("a page", () => {
     expect(nameOf(focused!)).toBe("Retour : Un");
     await page.press("Retour : Un");
     expect(nameOf(focused!)).toBe("Mémoire");
+  });
+
+  it("leaves the focus on the control that turns it, and gives it to the tab after that", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Mémoire");
+    await page.press("Page suivante");
+    expect(nameOf(focused!)).toBe("Page suivante");
+    // What opened the first page is not what the last one is about.
+    await page.press("Retour : Un");
+    expect(nameOf(focused!)).toBe("Un3");
   });
 
   it("leaves the focus to the tab one of its links leads to", async () => {

@@ -114,7 +114,8 @@ beforeAll(() => {
     document: {
       body: "body",
       get activeElement() {
-        return focused === "link" ? { tagName: "A" } : focused || "body";
+        if (focused === "link") return { tagName: "A" };
+        return focused === "tab" ? { role: "tab" } : focused || "body";
       },
       // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
       getElementById: (elementId: string) =>
@@ -437,6 +438,30 @@ describe("a thread opened on an entry", () => {
       resized();
       expect(focused).toBe(before);
     }
+  });
+
+  it("leaves it where it is when the reader has it in view already", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = {
+      "7": { part: "b", at: 1000, height: 100 },
+      "8": { part: "b", at: 1150, height: 20 },
+      "9": { part: "b", at: 1300, height: 20 },
+    };
+    scroll.open("b", "7", "end");
+    expect(scrollTop).toBe(1800);
+    scroll.open("b", "8", "end");
+    expect(scrollTop).toBe(1800);
+    // Past the end of what is seen.
+    scroll.open("b", "9", "end");
+    expect(scrollTop).toBe(2060);
+  });
+
+  it("gives it the focus the tab of its panel has for want of a line", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = { "7": { part: "b", at: 1000, height: 100 } };
+    focused = "tab";
+    scroll.open("b", "7", "end");
+    expect(focused).toBe("line 7");
   });
 
   it("holds the line whose detail is opened, whatever folds above it", () => {

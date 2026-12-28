@@ -13,7 +13,9 @@ let left = false;
 
 /**
  * The focus follows the pages: to a page's way back as it opens, and on the way back to the control
- * that opened it, scrolled to if the browser lost its place. A focus outside the panel stays there
+ * that opened it, scrolled to if the browser lost its place. A page turned into another by a control
+ * of its own leaves the focus on it, and what it was opened from is no longer where to go back: what
+ * is under it may take the focus, else its head does. A focus outside the panel stays there
  * when the pages close, and a panel that opens on a tab leaves it to its frame. A control that goes
  * with its tab, or with the whole content, leaves it to the tab shown next. `layers` holds one child
  * per layer, the shown one last: React may not have drawn yet a hidden one opened with it.
@@ -61,8 +63,10 @@ export function usePageFocus(
       const first = pages.findIndex((page, index) => page !== previous?.[index]);
       openers.current.length = first;
       // Pressed before this content was drawn, it still has the focus.
-      openers.current[first] = pressed.current?.control ?? focused;
-      focusHead(layers.current);
+      const control = pressed.current?.control ?? focused;
+      const turned = !!control && !!layers.current?.lastElementChild?.contains(control);
+      openers.current[first] = turned ? null : control;
+      if (!turned) focusHead(layers.current);
       return;
     }
     if (!previous || (focused && !layers.current?.contains(focused))) return;

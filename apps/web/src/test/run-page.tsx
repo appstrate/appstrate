@@ -10,6 +10,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
+import type { RunPageState } from "../hooks/use-run-page-href.ts";
 import { runRest, studioPath } from "../lib/addresses.ts";
 import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
@@ -349,7 +350,8 @@ export function runPage(container: () => HTMLElement) {
       comeNear,
       address: () => address,
       /** To an address, or `-1`: Back. */
-      go: (to: string | -1) => act(async () => void go(to as string)),
+      go: (to: string | -1, state?: RunPageState) =>
+        act(async () => void go(to as string, { state })),
       /** Follows the first link that says `words`. */
       follow: (words: string) =>
         act(async () => {

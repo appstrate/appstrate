@@ -1017,12 +1017,23 @@ picks a model uses this component.
   message field; a search or a filter leaves it out, and finds it in the message received. What the
   model was given, the system instructions and that message, is verbatim, in the box of a tool's
   values (`JsonView`), which scrolls past 320 px; what the agent wrote is in `TRACE_PROSE_CLASS`,
-  its titles at the text's size. The toolbar: search, « Type », « Tout déplier », copy, export. The
-  message received opens unfolded; the rest, the input it holds included, at a click; a search reads
-  what is folded too, and unfolds what it finds there. A count of the overview opens it on its
-  filter, and the address of a line (`entryLink`) on that line, marked and unfolded. « Détails », at
-  the end of a line, exists there alone: it opens that line as a page. Under a mouse it takes the
-  place of the call's duration, so that it takes no width from the text; on touch it is always there.
+  its titles at the text's size. The toolbar: search, « Type », « Tout déplier », copy, export.
+  - **A text unfolds under its line, a call opens as a page of the panel**, at every width, so that the
+    list stays a list. The message received opens unfolded, the other texts, the input included, at a
+    click; « Tout déplier » acts on the texts alone. A call that launched a run keeps the run's work
+    under its line, and an external tool's call its frame.
+  - The page of a call has arrows and its place among the calls, « 9 / 31 » (`CallSteps`): all those of
+    the run, or those a search or a filter kept. An arrow with nowhere to go is `aria-disabled`, so
+    that it keeps the focus. Back in the Trace, the line of the last call read is marked, and brought
+    into view when it is not. A page opened from the Journal has no arrows, as in the chat.
+  - A search reads what is folded and what the calls hold: it unfolds the text it finds, and says « dans
+    le contenu » on the line of a call.
+  - A count of the overview opens it on its filter. The address of a line (`entryLink`) marks it: a text
+    is unfolded, a call has its page over the Trace. From where that call is read already (« Voir dans la
+    Trace », « Voir dans le run »), the link leads to its line alone (`IN_PLACE`).
+  - « Détails », at the end of the lines that do not open as a page, opens the entry as it is stored.
+    Under a mouse it lies over the line's end, so that it takes no width from the text; on touch it is
+    always there.
 
 ### Model configurations
 
@@ -1276,8 +1287,7 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   page of their side panel: the call's facts, then the action's arguments and response; the calls of
   an action that made several are under it, a line each. In « Appels » a click on a row always opens
   it (`?call=`), whatever made the call, and « Voir dans le run » leads to the run's Trace, open on
-  the action (`?entry=&action=`). In the Journal and the chat the action's line opens it; in the
-  Trace, the button at the end of that line, any other line opening its raw entry.
+  the action (`?entry=&action=`). In the Journal, the chat and the Trace, the action's line opens it.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 
@@ -1746,8 +1756,9 @@ The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address
 (no hash), « Résultats » (`#results`), « Trace » (`#trace`, `?entry=`). It opens as the reader last
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
 without changing that choice, and once it has slid out the address names none. Its pages are an
-action, a line of the Trace, a file; a link to a line opens its page too when it says so
-(`RunPageState`). `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first
+action, a line of the Trace, a file; the address of a call opens its page, unless the link asks for its
+line alone (`RunPageState`). The page of a line turns into that of another (`turn-page`): the band stays,
+with the focus. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first
 frame when it will be open, with the blocks of the tab it opens on.
 
 The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has three tabs, each named by

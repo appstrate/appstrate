@@ -20,6 +20,10 @@ const RUN_PANEL_ID = "run-panel";
 
 const PANEL_WIDTH = createPanelWidth(LOCAL_STORAGE_KEYS.runPanelWidth, 440);
 
+/** The lines of a Trace turn from one to the next. */
+const pageKey = (page: RunPanelPage) =>
+  page.kind === "file" ? `file:${page.file.id}` : page.kind === "line" ? page.kind : page.id;
+
 /** The header's button for the closed panel. */
 export function RunPanelToggle({ panel }: { panel: RunPanel }) {
   const { t } = useTranslation("agents");
@@ -80,7 +84,7 @@ export function RunPanelFrame({
         tab={tab}
         onTabChange={panel.selectTab}
         pages={pages}
-        pageKey={(page) => (page.kind === "file" ? `file:${page.file.id}` : page.id)}
+        pageKey={pageKey}
         renderPage={(page, { nav }) => renderPage?.(page, nav)}
         onBack={() => dispatch({ type: "back" })}
       >

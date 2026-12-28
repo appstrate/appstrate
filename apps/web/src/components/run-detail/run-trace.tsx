@@ -30,6 +30,7 @@ import {
   TRACE_PROSE_CLASS,
   TranscriptMarkdownContext,
 } from "@appstrate/ui/transcript/transcript-markdown";
+import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import { InputFold } from "@appstrate/ui/transcript/turn";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
@@ -47,6 +48,7 @@ import {
   transcriptExport,
   transcriptIsWhole,
 } from "../../lib/run-trace";
+import type { RunPanelState } from "../../lib/run-panel";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 import { HeaderActionButton } from "../header-action-button";
@@ -68,23 +70,33 @@ const traceMarkdown = markdownIn(TRACE_PROSE_CLASS);
 /** What `chosen` holds the line of the run's input by, which is no entry. */
 const INPUT = "input";
 
+/** A line that opens as a page: a call, unless its line is a run or the frame of an external tool. */
+const opensAsPage = (item: TranscriptItem) =>
+  item.kind === "tool" && !item.client && !isRunCall(item);
+/** A line with a text to unfold. */
+const unfolds = (item: TranscriptItem) =>
+  item.kind === "reasoning" || (item.kind === "message" && item.role !== "assistant");
+
 /**
  * What run `run` was launched with, the run it continues then its input, and all it recorded, each entry
- * on its own line, under what searches, filters, copies and exports them. Its address opens it on a
- * filter (`?traceFilter=`) or on a line (`?entry=`, with `?action=` for one of the entry's actions),
- * marked and unfolded: mounted anew for another address. It fills its tab of the side panel and scrolls
- * inside.
+ * on its own line, under what searches, filters, copies and exports them. A text unfolds under its
+ * line, a call opens as a page. Its address opens it on a filter (`?traceFilter=`) or on a line
+ * (`?entry=`, with `?action=` for one of the entry's actions), marked, its text unfolded: mounted anew
+ * for another address. It fills its tab of the side panel and scrolls inside.
  */
 export function RunTrace({
   run,
   transcript,
+  left,
   onOpenLine,
   onOpenFile,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
-  /** Opens a line as it is stored, by its id. */
-  onOpenLine: (id: string) => void;
+  /** The line whose page the reader comes back from: marked, and in view if they turned to it. */
+  left: RunPanelState["line"];
+  /** Opens the page of a line, by its id; its calls are `among` those a search or a filter keeps. */
+  onOpenLine: (id: string, among: string[] | undefined) => void;
   onOpenFile: OpenFile;
 }) {
   const { t, i18n } = useTranslation(["agents", "common", "chat"]);
@@ -140,11 +152,13 @@ export function RunTrace({
   );
   const focus = lineOf(items, entryParam, params.get(ACTION_PARAM));
 
+  const marked = left?.id ?? focus?.id;
+
+  const found = (item: TranscriptItem) =>
+    normalizedQuery !== "" &&
+    foundInside(item, { query: normalizedQuery, locale: i18n.language, t: words.t });
   const opensItself = (item: TranscriptItem) =>
-    item === focus ||
-    (item.kind === "message" && item.role === "user") ||
-    (normalizedQuery !== "" &&
-      foundInside(item, { query: normalizedQuery, locale: i18n.language, t: words.t }));
+    item === focus || (item.kind === "message" && item.role === "user") || found(item);
   const open: Record<string, boolean> = {};
   for (const item of shown) {
     // A run it launched is read once open: only its reader, or the address, opens it.
@@ -167,13 +181,19 @@ export function RunTrace({
     const { filename, json } = transcriptExport(run.id, entries);
     triggerBlobDownload(json, filename);
   };
+  const everything = normalizedQuery === "" && filters.length === 0;
+  const openLine = (id: string) =>
+    onOpenLine(
+      id,
+      everything ? undefined : shown.flatMap((item) => (item.kind === "tool" ? [item.id] : [])),
+    );
   const itemActions = (item: TranscriptItem) =>
-    item.entryId ? (
+    item.entryId && !opensAsPage(item) ? (
       <Button
         variant="ghost"
         size="icon-sm"
         aria-label={t("log.details")}
-        onClick={() => onOpenLine(item.id)}
+        onClick={() => openLine(item.id)}
       >
         <PanelRightOpen />
       </Button>
@@ -183,7 +203,6 @@ export function RunTrace({
   const externalToolFacts = useExternalToolFacts(run, { turns: [], total: undefined });
   const answerFacts = useGivenAnswerFacts(run, !!openingAnswer(items));
   const whole = transcriptIsWhole(status);
-  const everything = normalizedQuery === "" && filters.length === 0;
   // The message received holds it too: it stays folded, and a search or a filter finds it there.
   const inputCount = everything ? Object.keys(asRecord(run.input)).length : 0;
   const files = useFiles({
@@ -201,11 +220,25 @@ export function RunTrace({
         open={{ ...open, ...chosen }}
         onOpenChange={(id, next) => setChosen((prev) => ({ ...prev, [id]: next }))}
         running={running}
-        focusItemId={focus?.id}
+        focusItemId={marked}
         itemActions={itemActions}
         externalTool={(item) =>
           item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item)
         }
+        slots={{
+          toolLine: (props) => (
+            <ToolCallLine
+              {...props}
+              inList
+              onOpen={() => openLine(props.item.id)}
+              trailing={
+                found(props.item) && (
+                  <span className="shrink-0 text-xs">{t("log.foundInside")}</span>
+                )
+              }
+            />
+          ),
+        }}
       />
     );
   } else if (status === "loading") body = <ThreadAnswerSkeleton />;
@@ -234,7 +267,11 @@ export function RunTrace({
           onReset={reset}
           actions={
             <div className="flex items-center gap-2">
-              <HeaderActionButton className={TOOLBAR_PHONE_ICON} onClick={toggleAll}>
+              <HeaderActionButton
+                className={TOOLBAR_PHONE_ICON}
+                disabled={inputCount === 0 && !shown.some(unfolds)}
+                onClick={toggleAll}
+              >
                 <FoldIcon />
                 <span className={TOOLBAR_PHONE_LABEL}>
                   {t(all ? "log.collapseAll" : "log.expandAll")}
@@ -269,7 +306,7 @@ export function RunTrace({
         <ThreadScroller
           runId={run.id}
           scroll={scroll}
-          itemId={focus?.id ?? null}
+          itemId={left ? (left.turned ? left.id : null) : (focus?.id ?? null)}
           inPanel
           start={running ? "end" : "top"}
           grows={running && shown.length > 0}

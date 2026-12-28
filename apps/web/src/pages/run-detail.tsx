@@ -352,7 +352,10 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             key={location.search}
             run={enrichedRun}
             transcript={transcript}
-            onOpenLine={(id) => dispatch({ type: "open-page", page: { kind: "line", id } })}
+            left={state.line}
+            onOpenLine={(id, among) =>
+              dispatch({ type: "open-page", page: { kind: "line", id, among } })
+            }
             onOpenFile={openFile}
           />
         );

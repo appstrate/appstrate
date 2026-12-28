@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import {
+  addressedCall,
   entryLink,
   lineOf,
   parseTraceFilter,
@@ -56,6 +57,14 @@ describe("lineOf", () => {
     expect(of("6", "gone")).toBe("6:0");
     expect(of("8", "c1")).toBeUndefined();
     expect(of(null, "c1")).toBeUndefined();
+  });
+});
+
+describe("addressedCall", () => {
+  it("is the line of the call an address names, none for another entry", () => {
+    const link = entryLink("/run", "42", "call_a|fc&b");
+    expect(addressedCall(new URL(link, "http://localhost").search)).toBe("tool:call_a|fc&b");
+    expect(addressedCall("?entry=42")).toBeUndefined();
   });
 });
 

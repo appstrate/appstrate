@@ -293,7 +293,7 @@ test("another run is selected from the Journal, which stands still, and Back ret
   );
   expect(await places()).toEqual(stood);
   await panel(page).getByRole("link", { name: "Voir dans la Trace" }).click();
-  await expect(panel(page).locator("[data-item-id][aria-current]")).toContainText("Budget");
+  await expect(panel(page).locator("[data-item-id][aria-current]")).toContainText("take_note");
   expect(await places()).toEqual(stood);
 
   // The other run's Trace, at the end of its line; the panel says the run the title says.

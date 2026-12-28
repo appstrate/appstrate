@@ -4,6 +4,7 @@
 
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
+  toolItemId,
   TRANSCRIPT_FILTERS,
   type TranscriptFilter,
   type TranscriptItem,
@@ -57,6 +58,12 @@ export function lineOf(
       item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId),
   );
   return held.find((item) => item.kind === "tool" && item.callId === callId) ?? held[0];
+}
+
+/** The line of the call an address names: its page opens. Any other entry is read on its line. */
+export function addressedCall(search: string): string | undefined {
+  const callId = new URLSearchParams(search).get(ACTION_PARAM);
+  return callId === null ? undefined : toolItemId(callId);
 }
 
 /** The Trace of the run page at `path`, open on entry `entryId`, or on its action `toolCallId`. */

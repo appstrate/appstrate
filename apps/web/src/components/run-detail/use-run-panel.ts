@@ -6,6 +6,7 @@ import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/l
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import type { RunPageState } from "../../hooks/use-run-page-href";
+import { addressedCall } from "../../lib/run-trace";
 import {
   initialRunPanel,
   namedTab,
@@ -35,8 +36,8 @@ export function useRunPanel(runId: string) {
   // A hash typed in the address bar changes the address alone: every such entry has the same key.
   const entry = key + search + hash;
   const tab = namedTab(location);
-  // Kept on the address of a closed panel, which names no tab.
-  const line = tab === "trace" ? (location.state as RunPageState | null)?.line : undefined;
+  const inPlace = (location.state as RunPageState | null)?.inPlace;
+  const line = tab === "trace" && !inPlace ? addressedCall(search) : undefined;
   const arrival = { entry, runId, named: tab !== null, line, docked };
   const [state, dispatch] = useReducer(runPanelReducer, null, () =>
     shown?.entry === entry
