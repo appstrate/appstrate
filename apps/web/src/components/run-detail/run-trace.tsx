@@ -26,6 +26,10 @@ import {
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
+import {
+  TRACE_PROSE_CLASS,
+  TranscriptMarkdownContext,
+} from "@appstrate/ui/transcript/transcript-markdown";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import { InputFold } from "@appstrate/ui/transcript/turn";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
@@ -51,20 +55,25 @@ import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState } from "../page-states";
 import { ThreadScroller } from "../run-thread/thread-scroller";
+import { markdownIn } from "../transcript-markdown";
 import { TranscriptReadError } from "../transcript-read-error";
 import type { OpenFile } from "../side-panel/file-page";
+import { PreviousRunLine } from "./previous-run-line";
 import { RunInput } from "./run-input";
 import { RunTranscriptScope } from "./run-transcript-scope";
 import { useExternalToolFacts } from "./use-external-tool-facts";
+
+const traceMarkdown = markdownIn(TRACE_PROSE_CLASS);
 
 /** What `chosen` holds the line of the run's input by, which is no entry. */
 const INPUT = "input";
 
 /**
- * The input run `run` was launched with, then all it recorded, each entry on its own line, under what
- * searches, filters, copies and exports them. Its address opens it on a filter (`?traceFilter=`) or on
- * a line (`?entry=`, with `?action=` for one of the entry's actions), marked and unfolded: mounted anew
- * for another address. A `wide` tab of the side panel: it fills it and scrolls inside.
+ * What run `run` was launched with, the run it continues then its input, and all it recorded, each entry
+ * on its own line, under what searches, filters, copies and exports them. Its address opens it on a
+ * filter (`?traceFilter=`) or on a line (`?entry=`, with `?action=` for one of the entry's actions),
+ * marked and unfolded: mounted anew for another address. It fills its tab of the side panel and scrolls
+ * inside.
  */
 export function RunTrace({
   run,
@@ -174,9 +183,9 @@ export function RunTrace({
   const externalToolFacts = useExternalToolFacts(run, { turns: [], total: undefined });
   const answerFacts = useGivenAnswerFacts(run, !!openingAnswer(items));
   const whole = transcriptIsWhole(status);
-  // The message received holds it too, for a search or a filter to find.
-  const inputCount =
-    normalizedQuery === "" && filters.length === 0 ? Object.keys(asRecord(run.input)).length : 0;
+  const everything = normalizedQuery === "" && filters.length === 0;
+  // The message received holds it too: it stays folded, and a search or a filter finds it there.
+  const inputCount = everything ? Object.keys(asRecord(run.input)).length : 0;
   const files = useFiles({
     runId: run.id,
     limit: 100,
@@ -274,16 +283,17 @@ export function RunTrace({
             />
           )}
           <div>
+            {everything && <PreviousRunLine run={run} />}
             {inputCount > 0 && (
               <InputFold
                 label={t("run.thread.input", { count: inputCount })}
-                open={chosen[INPUT] ?? all ?? true}
+                open={chosen[INPUT] ?? all ?? false}
                 onOpenChange={(next) => setChosen((prev) => ({ ...prev, [INPUT]: next }))}
               >
                 <RunInput run={run} files={files} onOpenFile={onOpenFile} />
               </InputFold>
             )}
-            {body}
+            <TranscriptMarkdownContext value={traceMarkdown}>{body}</TranscriptMarkdownContext>
           </div>
         </ThreadScroller>
       </RunTranscriptScope>

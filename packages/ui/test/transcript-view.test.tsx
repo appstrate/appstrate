@@ -277,7 +277,10 @@ describe("TranscriptBlocks", () => {
       turn_id: "trn_1",
       kind: "message",
       role: "system",
-      parts: [{ type: "text", content: "## System\nYou are an agent." }],
+      parts: [
+        { type: "text", content: "## System\nYou are an agent." },
+        { type: "text", content: "## Tools\nNone." },
+      ],
     };
     const blocks = transcriptBlocks(transcriptItems([system, ...entries], [], { running: false }));
     const view = (open: Record<string, boolean>, markdown?: (text: string) => React.ReactNode) => {
@@ -299,10 +302,10 @@ describe("TranscriptBlocks", () => {
     expect(folded).toContain("transcript.system.label");
     expect(folded).toContain('aria-expanded="false"');
     expect(folded).not.toContain("You are an agent.");
-    expect(view({ "0": true })).toContain("You are an agent.");
-    expect(view({ "0": true }, (text) => <div data-markdown="">{text}</div>)).toContain(
-      '<div data-markdown="">## System',
-    );
+    // As the model was sent it, its parts as one text, whatever the host draws an answer in.
+    const sent = view({ "0": true }, (text) => <div data-markdown="">{text}</div>);
+    expect(sent).toMatch(/<pre [^>]*>## System\nYou are an agent\.\n\n## Tools\nNone\.<\/pre>/);
+    expect(sent).not.toContain('<div data-markdown="">## ');
   });
 
   it("names an activity by its calls while the model thinks after them, by its first title", () => {

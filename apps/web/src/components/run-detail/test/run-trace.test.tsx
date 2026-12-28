@@ -21,6 +21,7 @@ installSpaStorage({
 const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { continuing } = await import("../../../test/run-fixture.ts");
 const { message, runPage, said } = await import("../../../test/run-page.tsx");
 const { nameOf } = await import("../../../test/mount-node.tsx");
 const { findElement } = await import("../../../test/testid-walker.tsx");
@@ -172,13 +173,14 @@ describe("a run's Trace", () => {
     const input = { message: "Le bilan", period: "octobre" };
     for (const message_field of [null, "message"]) {
       const page = await trace("", { input, message_field });
-      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
-      expect(unfolded(page)).toEqual([INPUT, RECEIVED]);
+      expect(page.said()).toStartWith(`${INPUT}Instructions système`);
+      expect(unfolded(page)).toEqual([RECEIVED]);
       await page.press("Tout déplier");
       await page.press("Tout replier");
       expect(unfolded(page)).toEqual([]);
       await page.press(INPUT);
       expect(unfolded(page)).toEqual([INPUT]);
+      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
       // Its message received is what a search finds.
       await page.type("quarante");
       expect(page.names()).not.toContain(INPUT);
@@ -186,8 +188,36 @@ describe("a run's Trace", () => {
       expect(page.names()).toContain(INPUT);
     }
     // With no transcript kept, it is still known.
-    expect((await trace("", { input }, [])).said()).toMatch(/octobre.*Aucun transcript/);
+    expect((await trace("", { input }, [])).said()).toMatch(/^Entrée · 2 champsAucun transcript/);
     expect((await trace()).said()).not.toContain("Entrée ·");
+  });
+
+  it("starts with the run it continues, and leads to that run's Trace", async () => {
+    const CONTINUES = "Poursuit le run #41";
+    const links = (page: Page) =>
+      page
+        .elements()
+        .flatMap(({ tagName, attributes }) =>
+          tagName === "A" ? (attributes.get("href") ?? []) : [],
+        );
+    const page = await trace("", { ...continuing(), input: { message: "Le bilan" } });
+    expect(page.said()).toMatch(/^Poursuit le run #41run_0Entrée · 1 champ/);
+    expect(links(page)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_0#trace"]);
+    // As the input, it is no entry a search or a filter could find.
+    await page.type("quarante");
+    expect(page.said()).not.toContain(CONTINUES);
+    await page.type("");
+    expect(page.said()).toContain(CONTINUES);
+
+    for (const [over, words] of [
+      [{ previous_run: null }, "Poursuit un autre runrun_0"],
+      [{ previous_run: null, previous_response_id: null }, "Poursuit un run supprimé"],
+    ] as const) {
+      const lost = await trace("", { ...continuing(), ...over });
+      expect(lost.said()).toStartWith(`${words}Instructions système`);
+      expect(links(lost)).toEqual([]);
+    }
+    expect((await trace()).said()).not.toContain("Poursuit");
   });
 
   it("says that a run kept no transcript, or has written nothing yet", async () => {
@@ -304,7 +334,9 @@ describe("the detail of a line", () => {
     const last = lines(page)[7]!;
     await detailOf(page, last);
     expect(page.text()).toContain("Détail de l’événement");
-    expect(page.propsOf(JsonView)[0]!.value).toMatchObject({ id: "10", role: "assistant" });
+    expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
+      expect.objectContaining({ id: "10", role: "assistant" }),
+    );
     expect(link()).toMatch(/\/runs\/run_1\?entry=10#trace$/);
   });
 });

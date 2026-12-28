@@ -220,8 +220,8 @@ The cost and the context gauge are explained in [A zero is not always free](/fea
 
 The **Trace** tab reads one run from end to end, for whoever wants to know exactly what happened (Preview):
 
-- It starts with the input the run was launched with, field by field.
-- Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. Long contents are folded; a click opens one, **Unfold all** opens them all, except the runs this run launched.
+- It starts with what the run was launched with: the run it [continues](/features/continuing-runs), with its id and a link to it, then its input, folded, field by field.
+- Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. The system instructions and the message received are the exact text sent to the model, ready to copy. Long contents are folded, except the message received; a click opens one, **Unfold all** opens them all, except the runs this run launched.
 - You can filter by kind and search. The search also reads the arguments and the responses of the tools, and opens the lines it finds there. A response too long to be stored whole is searched as far as it was kept.
 - You can copy the transcript or export it as JSON. **Details** at the end of a line opens the arguments and response of a tool call, or the raw entry, to copy.
 - `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line, unfolded.
