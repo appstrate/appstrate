@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { SPACE_LIST_INLINE_MAX } from "@appstrate/core/mcp-spaces";
+import type { McpAudience } from "../../../../src/modules/mcp/spaces.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { noExtra, orgSpace, parseResult, toolsFor } from "./helpers.ts";
 
@@ -15,12 +16,13 @@ await registerTestPlatformApp();
 
 const PERMISSIONS = ["mcp:invoke", "agents:read", "agents:run", "integrations:read"];
 
-function toolsOver(count: number) {
+function toolsOver(count: number, audience?: McpAudience) {
   const spaces = Array.from({ length: count }, (_, i) =>
     orgSpace(`spc_${i}`, `Space ${i}`, "admin", i === 0, PERMISSIONS),
   );
   const tools = toolsFor({
     origin: "https://test.local",
+    audience,
     orgSpaces: {
       reachable: spaces,
       current: spaces[0]!,
@@ -62,6 +64,19 @@ describe("space_id of org-wide tools", () => {
     const property = spaceIdOf(search);
     expect(property.enum).toHaveLength(SPACE_LIST_INLINE_MAX);
     expect(property.description).toContain("Space 3 (`spc_3`, role admin)");
+  });
+
+  it("never closes the list to a run, which lists once and may create a space since", () => {
+    const property = spaceIdOf(toolsOver(2, "run").get("invoke_operation")!);
+    expect(property.enum).toBeUndefined();
+    expect(property.description).toContain("`spc_1`");
+    expect(property.description).toContain("A space you create during the run is accepted too.");
+  });
+
+  it("names no space to the chat, which is told its spaces along the conversation", () => {
+    const { descriptor } = toolsOver(2, "chat").get("invoke_operation")!;
+    expect(JSON.stringify(descriptor)).not.toContain("spc_");
+    expect(toolsOver(3, "chat").get("invoke_operation")!.descriptor).toEqual(descriptor);
   });
 
   it("gives a count and points to get_me above the cap, without the enum", () => {

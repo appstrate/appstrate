@@ -37,7 +37,7 @@ import { overrideJwks } from "../../../oidc/services/enduser-token.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
 import mcpModule from "../../index.ts";
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -128,7 +128,7 @@ describe("lists spanning spaces through invoke_operation", () => {
   async function invoke(
     operation: Operation,
     endpoint: string,
-    token: string,
+    token: string | Record<string, string>,
     spaceId?: string,
   ): Promise<string[]> {
     return (await invokeRows(operation, endpoint, token, spaceId))
@@ -141,14 +141,14 @@ describe("lists spanning spaces through invoke_operation", () => {
   async function invokeRows(
     operation: Operation,
     endpoint: string,
-    token: string,
+    token: string | Record<string, string>,
     spaceId?: string,
     query?: Record<string, unknown>,
   ): Promise<Array<{ id: string; space_ids?: string[] } & Partial<HomeWire>>> {
     const res = await app.request(endpoint, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(typeof token === "string" ? { Authorization: `Bearer ${token}` } : token),
         "content-type": "application/json",
         Accept: MCP_ACCEPT,
       },
@@ -223,17 +223,17 @@ describe("lists spanning spaces through invoke_operation", () => {
     expect(await invoke("listOrgRuns", endpoint, token, deux)).toEqual(restIds);
   });
 
-  it("reads the conversation's origin when its signed bearer can reach two spaces", async () => {
-    const token = mintMcpLoopbackToken({
-      userId: member.user.id,
-      name: member.user.name,
-      email: member.user.email,
-      orgId: owner.orgId,
-      orgRole: "member",
-      permissions: ["mcp:read", "mcp:invoke", "runs:read", "runs:read-all"],
-      spaceIds: [un, deux],
+  it("reads the conversation's origin when it can reach two spaces", async () => {
+    const token = messageHeaders(member, owner.orgId, {
+      permissions: [
+        "chat:read",
+        "chat:write",
+        "mcp:read",
+        "mcp:invoke",
+        "runs:read",
+        "runs:read-all",
+      ],
       originSpaceId: deux,
-      restricted: false,
     });
     const endpoint = `/api/mcp/o/${owner.orgId}`;
     expect(await invoke("listOrgRuns", endpoint, token)).toEqual(runIds.deux);
@@ -286,7 +286,7 @@ describe("lists spanning spaces through invoke_operation", () => {
     const res = await app.request(endpoint, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(typeof token === "string" ? { Authorization: `Bearer ${token}` } : token),
         "content-type": "application/json",
         Accept: MCP_ACCEPT,
       },

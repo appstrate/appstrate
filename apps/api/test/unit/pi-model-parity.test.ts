@@ -24,12 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import claudeCodeModule from "@appstrate/module-claude-code";
 import codexModule from "@appstrate/module-codex";
-import {
-  RUN_LLM_PROXY_MOUNT,
-  llmProxyClientTarget,
-  type Api,
-  type Model,
-} from "@appstrate/runner-pi";
+import { llmProxyClientTarget, type Api, type Model } from "@appstrate/runner-pi";
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
@@ -48,6 +43,7 @@ import {
   registerModelProviders,
   resetModelProviders,
 } from "../../src/services/model-providers/registry.ts";
+import { subscriptionRequests } from "./services/chat-messages/subscription-requests.ts";
 import { seedTestModelProviders } from "../helpers/model-providers.ts";
 import { capturePayload } from "../../../../packages/runner-pi/src/pi-payload.ts";
 import { nativeModel } from "../../../../packages/runner-pi/test/pi-payload.ts";
@@ -85,43 +81,31 @@ function platformSpec(def: ModelProviderDefinition, modelId: string): PiModelSpe
 }
 
 /**
- * A hosted run's model: its proxy binding at the run llm-proxy for a model the proxy serves, its
+ * A hosted run's model: its proxy binding for a model the llm-proxy serves, its
  * subscription binding otherwise, both given the run plan's resolved values.
  */
 function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> {
   const defaults = resolveCatalogDefaults(def.providerId, modelId);
-  const listed = { pi_provider: piProviderOf(def), pi_dialect: lookupCatalogDialect(def, modelId) };
   const resolved = {
+    modelId,
+    apiShape: def.apiShape,
+    piProvider: piProviderOf(def),
+    dialect: lookupCatalogDialect(def, modelId),
+    reasoning: defaults.reasoning ?? null,
     input: defaults.input ?? null,
     contextWindow: defaults.contextWindow ?? null,
     maxTokens: defaults.maxTokens ?? null,
     cost: defaults.cost ?? null,
   };
   const proxied = createPiProxyModelBinding({
-    model: {
-      ...listed,
-      ...resolved,
-      id: PRESET_ID,
-      modelId,
-      apiShape: def.apiShape,
-      reasoning: defaults.reasoning ?? null,
-    },
+    model: { ...resolved, id: PRESET_ID },
     origin: IN_PROCESS_PLATFORM_ORIGIN,
-    mintBearer: () => "run-token",
-    mount: RUN_LLM_PROXY_MOUNT,
+    dispatch: fetch,
   });
   if (proxied) return proxied.model;
   return createPiOAuthModelBinding(
-    {
-      ...resolved,
-      modelId,
-      apiShape: def.apiShape,
-      baseUrl: "https://subscription.test",
-      reasoning: defaults.reasoning ?? false,
-      credentialId: "cred_parity",
-      accessToken: "subscription",
-    },
-    listed,
+    { ...resolved, baseUrl: "https://subscription.test" },
+    subscriptionRequests("unused"),
   ).model;
 }
 

@@ -22,6 +22,7 @@ import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
   paginatedRunsKeys,
+  runConversationKeys,
   runTreeKeys,
   packageKeys,
   agentsKeys,
@@ -173,6 +174,8 @@ function createKeyedThrottle<K>(
   };
 }
 
+const RUN_LIST_WINDOW_MS = 2000;
+
 /** Throttle (~2s) for the BROAD invalidations a `run_update` triggers: run caches are patched in place, a refetch fan-out per SSE message is not. */
 type BroadInvalidator = KeyedThrottle<readonly unknown[]>;
 
@@ -189,7 +192,7 @@ function refreshUnder(qc: QueryClient, keys: readonly (readonly unknown[])[]) {
 /** Exported for its test. At most one refresh per key per `delayMs` per tab. */
 export function createBroadInvalidator(
   getQueryClient: () => QueryClient,
-  delayMs = 2000,
+  delayMs = RUN_LIST_WINDOW_MS,
 ): BroadInvalidator {
   return createKeyedThrottle((key) => refreshUnder(getQueryClient(), [key]), {
     delayMs,
@@ -221,6 +224,22 @@ export function patchRunDetail(
   return true;
 }
 
+/**
+ * Re-reads what a run settles when it ends: its details, its files, its memory, what a
+ * conversation reached with it, and what it cost.
+ */
+export function refreshEndedRun(qc: QueryClient, orgId: string, spaceId: string): void {
+  qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
+  refreshUnder(qc, [
+    ["get", "/api/files"],
+    ["get", "/api/orgs/{orgId}/files"],
+  ]);
+  qc.invalidateQueries({ queryKey: persistenceKeys.all });
+  void invalidatePaths(qc, ["/api/billing"]);
+  // The integrations a conversation reached include its runs': no chat frame says a run ended.
+  void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
+}
+
 /** Typed reads no key can narrow by space: the space rides a header filled when the request leaves, or the read spans spaces. */
 const ORG_WIDE_RUN_READS = [
   ["get", "/api/runs"],
@@ -246,7 +265,7 @@ export function broadRunKeys(orgId: string, spaceId: string): readonly (readonly
   ];
 }
 
-/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space, and every tree. */
+/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space, every tree and every conversation. */
 export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
   return [
     paginatedRunsKeys.inOrg(orgId),
@@ -254,6 +273,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
     packageKeys.familyInOrg("agents", orgId),
     ...ORG_WIDE_RUN_READS,
     runTreeKeys.all,
+    runConversationKeys.all,
   ];
 }
 
@@ -345,6 +365,8 @@ export function handleSSEMessage(
   for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
   // Its own tree alone: a root (a run launched through MCP is one) names no root but itself.
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
+  // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
+  broad.schedule(runConversationKeys.inOrg(orgId));
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
@@ -354,17 +376,12 @@ export function handleSSEMessage(
     qc.invalidateQueries({ queryKey: scheduleKeys.list(orgId, ACROSS_SPACES) });
   }
 
-  if (TERMINAL_RUN_STATUSES.has(status)) {
-    qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
-    // A terminal run has finished writing its output files and memory (pinned slots, notes).
-    refreshUnder(qc, [
-      ["get", "/api/files"],
-      ["get", "/api/orgs/{orgId}/files"],
-    ]);
-    qc.invalidateQueries({ queryKey: persistenceKeys.all });
-    void invalidatePaths(qc, ["/api/billing"]);
-    // The integrations a conversation reached include its runs': no chat frame says a run ended.
-    void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
+  if (!TERMINAL_RUN_STATUSES.has(status)) return;
+  refreshEndedRun(qc, orgId, spaceId);
+  if (evt.conversationId) {
+    // It has read the messages before it, which any schedule of the space may have launched.
+    for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
+    broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
   }
 }
 
@@ -417,6 +434,8 @@ function useOrgStream(channels: string | null) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
           chatSessions.schedule(parseChatSessionId(data));
+          // The run lists that show the conversation's messages: no `run_update` carries one.
+          broad.schedule(paginatedRunsKeys.inOrg(orgId));
         }
       },
       // A refused persona also ends the preview the banner still claims.

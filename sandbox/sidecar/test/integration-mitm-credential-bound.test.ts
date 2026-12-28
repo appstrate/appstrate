@@ -22,7 +22,7 @@ function source(authorizedUris: string[]): MitmCredentialSource {
       auths: [{ authKey: "api", authType: "api_key", authorizedUris }],
     }),
     deliveryPlans: () => ({
-      api: { headerName: "X-Api-Key", headerPrefix: "", value: "k", allowServerOverride: false },
+      api: { in: "header", name: "X-Api-Key", prefix: "", value: "k", allowServerOverride: false },
     }),
   };
 }
@@ -100,8 +100,9 @@ describe("MITM listener — injected credential needs a host-bounded allowlist",
       }),
       deliveryPlans: () => ({
         s: {
-          headerName: "Cookie",
-          headerPrefix: "sid=",
+          in: "header",
+          name: "Cookie",
+          prefix: "sid=",
           value: session,
           allowServerOverride: false,
         },
@@ -257,7 +258,7 @@ describe("MITM listener — no value reaches a response or an event", () => {
         ],
       }),
       deliveryPlans: () => ({
-        api: { headerName: "X-Api-Key", headerPrefix: "", value, allowServerOverride: false },
+        api: { in: "header", name: "X-Api-Key", prefix: "", value, allowServerOverride: false },
       }),
     };
   }

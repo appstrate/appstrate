@@ -6,7 +6,7 @@
  * Documentation-like explanation goes in `details` (folded); what must be seen to act
  * (e.g. why the control is disabled) stays in `description`.
  */
-import { useId, type ReactNode } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
@@ -29,10 +29,12 @@ export function SettingValue({ label, children }: { label: ReactNode; children: 
 
 export function SettingsGroup({
   title,
+  as,
+  aside,
   description,
   children,
   className,
-}: {
+}: Pick<ComponentProps<typeof SettingsHeading>, "as" | "aside"> & {
   title?: ReactNode;
   /** A sentence under the title, read only with one. */
   description?: ReactNode;
@@ -41,7 +43,15 @@ export function SettingsGroup({
 }) {
   return (
     <section className={cn("mb-8", className)}>
-      {title && <SettingsHeading level="group" title={title} description={description} />}
+      {title && (
+        <SettingsHeading
+          level="group"
+          as={as}
+          title={title}
+          aside={aside}
+          description={description}
+        />
+      )}
       <div>{children}</div>
     </section>
   );

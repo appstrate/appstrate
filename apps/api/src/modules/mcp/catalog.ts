@@ -119,6 +119,12 @@ const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
 /** The run MCP server's mount: an MCP transport, driven by the host of a remote run. */
 const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/api/runs/{id}/mcp"]);
 
+/** A person's page on their own assistant: it proposes a change in a conversation, they apply it. */
+const ASSISTANT_PATH_PREFIX = "/api/orgs/{orgId}/assistant";
+
+/** The conversations with it: only their person opens one, or writes in it. */
+const CHAT_PATH_PREFIX = "/api/orgs/{orgId}/chat";
+
 /**
  * Kept out of the catalog: the MCP module's own routes and the transport's RFC
  * 9728 well-known (no recursive self-invocation), the run MCP server (a transport
@@ -127,7 +133,8 @@ const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/api/runs/{id}/mcp"])
  * operations), the spec document and its viewer, which `describe`
  * already serves piecewise, and the credential proxy and its tool routes, which
  * `call_integration_tool` and the `integration_tool` kind of `search` and `describe`
- * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy
+ * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy,
+ * the page of a person's own assistant and their conversations with it,
  * and the creation and cancellation of connection requests and the listing of an account's pending
  * invitations and their decline, which only the dashboard's own session makes
  * (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
@@ -148,6 +155,8 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     pathTemplate === INTEGRATION_TOOLS_PATH ||
     pathTemplate === REMOTE_TOOLS_CALL_PATH ||
     PENDING_INVITATIONS_PATHS.has(pathTemplate) ||
+    pathTemplate.startsWith(ASSISTANT_PATH_PREFIX) ||
+    pathTemplate.startsWith(CHAT_PATH_PREFIX) ||
     TOOL_POLICY_WRITE_PREFIXES.some((prefix) => pathTemplate.startsWith(prefix))
   );
 }
@@ -282,11 +291,13 @@ export function buildOperationIndex(
  * {@link buildOperationIndex}: one grouping, whatever the spaces. An operation
  * granted in only some reachable spaces carries their IDs after its id
  * (`createAgent [spc_a, spc_b]`); one granted everywhere carries nothing, so the
- * index is the pinned one when the roles agree.
+ * index is the pinned one when the roles agree. With `names` off,
+ * none carries any: `describe` and a refusal say where one is granted.
  */
 export function buildOrgWideOperationIndex(
   spaces: ReadonlyArray<{ id: string; permissions: ReadonlySet<string> }>,
   ceiling: ReadonlySet<string> | undefined,
+  names = true,
 ): string {
   const { operations } = getCatalog();
   const where = new Map<string, string[]>();
@@ -298,7 +309,7 @@ export function buildOrgWideOperationIndex(
     [...operations.values()].filter((op) => where.has(op.operationId)),
     (id) => {
       const ids = where.get(id)!;
-      return ids.length === spaces.length ? id : `${id} [${ids.join(", ")}]`;
+      return !names || ids.length === spaces.length ? id : `${id} [${ids.join(", ")}]`;
     },
   );
 }

@@ -19,11 +19,8 @@
  *
  * Exactly one billable unit per hook dispatch:
  *   - run context  → one dispatch per proxy call (the call IS the unit).
- *   - chat context → zero dispatches; first-party chat already gated the turn
- *     at admission, and the signed loopback identity validated here proves
- *     this call is that same turn.
- *   - run inference → zero dispatches, likewise: the preflight gate admitted
- *     the launch, and the run token proves this is that run's own inference.
+ *   - a loop of this process → never here: its launch was admitted once
+ *     (`bindLoopModel`).
  *   - no context   → a platform-supplied call is REFUSED (400
  *     `usage_context_required`); a BYOK call is allowed through undispatched
  *     (see the deliberate gap documented below).
@@ -35,21 +32,17 @@ import { callHook, hasHook } from "../lib/modules/module-loader.ts";
 import { ApiError } from "../lib/errors.ts";
 import { db } from "@appstrate/db/client";
 
-type SystemProxyUsageContext =
-  | {
-      context: "run";
-      packageId: string;
-      /**
-       * Where the referenced run's compute lives. ATTRIBUTION DATA ONLY: it is
-       * reported onward as the hook's `executionPlane` fact and is never read
-       * as a gating input. Using it to skip the hook is the bypass documented
-       * on the dispatch below.
-       */
-      runOrigin: "platform" | "remote";
-    }
-  | { context: "chat"; sessionId: string | null }
-  | { context: "run_inference" }
-  | null;
+type SystemProxyUsageContext = {
+  context: "run";
+  packageId: string;
+  /**
+   * Where the referenced run's compute lives. ATTRIBUTION DATA ONLY: it is
+   * reported onward as the hook's `executionPlane` fact and is never read
+   * as a gating input. Using it to skip the hook is the bypass documented
+   * on the dispatch below.
+   */
+  runOrigin: "platform" | "remote";
+} | null;
 
 export async function enforceSystemProxyAdmission(args: {
   orgId: string;
@@ -72,16 +65,14 @@ export async function enforceSystemProxyAdmission(args: {
 
   if (!args.usageContext) {
     // A platform-paid raw proxy call must belong to a validated product surface:
-    // X-Run-Id for an agent, or the signed first-party loopback identity for
-    // chat. Refusing an unattributed system call prevents a headless API key
-    // from bypassing the run/chat quota gates.
+    // X-Run-Id for an agent, or the platform's own loop for the chat. Refusing an unattributed
+    // system call prevents a headless API key from bypassing the run/chat quota gates.
     if (credentialSource === "system") {
       throw new ApiError({
         status: 400,
         code: "usage_context_required",
         title: "Usage Context Required",
-        detail:
-          "Platform-provided model calls must include a valid X-Run-Id or originate from the first-party chat loopback.",
+        detail: "Platform-provided model calls must include a valid X-Run-Id.",
       });
     }
     // KNOWN, DELIBERATE GAP — a contextless BYOK call dispatches nothing.
@@ -95,24 +86,13 @@ export async function enforceSystemProxyAdmission(args: {
     return;
   }
 
-  // `checkUsageAllowed` already called `beforeUsage` once for this exact turn
-  // before minting the inference loopback token (the preflight gate did, for a
-  // run's own inference). Calling it again here would duplicate hook side
-  // effects and quota reads. The signed loopback identity is still
-  // load-bearing: it is what distinguishes chat from an unattributed raw proxy
-  // call. An allowlist, so a new context is dispatched by default.
-  if (args.usageContext.context === "chat" || args.usageContext.context === "run_inference") {
-    return;
-  }
-
   // Every run-context call reaching THIS seam is gated, whatever the run's
   // origin. There is no "already admitted" short-circuit, because the unit the
   // preflight gate admitted is not the unit being admitted here:
   //
   //   - `run-preflight-gates.ts` admits a run LAUNCH once (every run, whatever
   //     its credential source or execution plane). A platform-origin run's
-  //     inference then flows through its own mount (`/internal/llm-proxy`) or
-  //     straight to its subscription, never `/api/llm-proxy`.
+  //     own loop never reaches this seam (`bindLoopModel`).
   //   - This seam admits ONE raw proxy call, a distinct billable unit that
   //     mints its own `llm_usage` row (`source='proxy'`). It is never the
   //     continuation of the launch the preflight gate admitted.
@@ -122,9 +102,8 @@ export async function enforceSystemProxyAdmission(args: {
   // against unbounded proxy calls stamping that run id, from any key in the space.
   //
   // The one-gate-per-unit invariant is preserved on the legitimate paths:
-  // chat returns above (its turn was gated by `checkUsageAllowed` before the
-  // loopback token was minted, and that turn IS this one call), and a run
-  // launch is gated exactly once by the preflight gate.
+  // a chat message is gated by `checkUsageAllowed`, and a run launch exactly
+  // once by the preflight gate.
   const params = {
     orgId: args.orgId,
     context: "run" as const,

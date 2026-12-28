@@ -2,8 +2,9 @@
 
 /**
  * A run's transcript, as every surface reads it (its page's Journal, a run nested in a chat
- * turn): `GET /api/runs/{id}/transcript` page by page, then the realtime transcript stream. The
- * host says how a page is read (its typed client, the chat's transport); this module owns where.
+ * turn): `GET /api/runs/{id}/transcript` page by page, then the realtime transcript stream unless the
+ * run is known to be over. The host says how a page is read (its typed client, the chat's
+ * transport); this module owns where.
  */
 
 import { useMemo } from "react";
@@ -32,42 +33,58 @@ export type RunTranscriptPageReader = (
   scope: RunTranscriptScope,
 ) => Promise<{ data: readonly unknown[]; hasMore: boolean } | null>;
 
+export interface RunTranscriptFollowing {
+  onStreamRejected?: TranscriptSource["onStreamRejected"];
+  /**
+   * The run is known to have ended: what is stored is all of it (a run's entries commit before its
+   * terminal status), so no stream is opened. Left out while its status is unknown.
+   */
+  over?: boolean;
+}
+
 export function runTranscriptSource(
   runId: string,
   scope: RunTranscriptScope,
   readPage: RunTranscriptPageReader,
-  onStreamRejected?: TranscriptSource["onStreamRejected"],
+  { onStreamRejected, over = false }: RunTranscriptFollowing = {},
 ): TranscriptSource {
   return {
     ...(onStreamRejected ? { onStreamRejected } : {}),
     key: `${scope.orgId}:${scope.spaceId}:${runId}:${scope.viewAs ?? ""}`,
     loadPage: (after) => readPage(runId, { after, limit: TRANSCRIPT_PAGE }, scope),
-    streamUrl: (after) =>
-      realtimeTranscriptUrl({
-        runId,
-        orgId: scope.orgId,
-        spaceId: scope.spaceId,
-        after,
-        viewAs: scope.viewAs ?? null,
-      }),
+    ...(over
+      ? {}
+      : {
+          streamUrl: (after) =>
+            realtimeTranscriptUrl({
+              runId,
+              orgId: scope.orgId,
+              spaceId: scope.spaceId,
+              after,
+              viewAs: scope.viewAs ?? null,
+            }),
+        }),
   };
 }
 
-/** Follows run `runId`'s transcript while mounted; `null` follows nothing. */
+/**
+ * Follows run `runId`'s transcript while mounted; `null` follows nothing. One that ends while it is
+ * followed keeps its stream until the server closes it.
+ */
 export function useRunTranscript(
   runId: string | null,
-  scope: RunTranscriptScope & {
-    readPage: RunTranscriptPageReader;
-    onStreamRejected?: TranscriptSource["onStreamRejected"];
-  },
+  scope: RunTranscriptScope & RunTranscriptFollowing & { readPage: RunTranscriptPageReader },
 ): TranscriptReading {
-  const { orgId, spaceId, viewAs, readPage, onStreamRejected } = scope;
+  const { orgId, spaceId, viewAs, readPage, onStreamRejected, over } = scope;
   const source = useMemo(
     () =>
       runId
-        ? runTranscriptSource(runId, { orgId, spaceId, viewAs }, readPage, onStreamRejected)
+        ? runTranscriptSource(runId, { orgId, spaceId, viewAs }, readPage, {
+            onStreamRejected,
+            over,
+          })
         : null,
-    [runId, orgId, spaceId, viewAs, readPage, onStreamRejected],
+    [runId, orgId, spaceId, viewAs, readPage, onStreamRejected, over],
   );
   return useTranscript(source);
 }

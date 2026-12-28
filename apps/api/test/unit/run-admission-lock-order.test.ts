@@ -101,14 +101,11 @@ describe("run-admission lock order", () => {
   });
 
   it("deletePackageRuns takes the per-org admission key before reaching files", () => {
-    const body = functionBody(
-      "services/state/runs.ts",
-      "export async function deletePackageRuns(scope: SpaceScope, packageId: string)",
-    );
+    const body = functionBody("services/state/runs.ts", "export async function deletePackageRuns(");
     assertOrder(
       body,
       "deletePackageRuns",
-      "orgRunConcurrencyLockKey(scope.orgId)",
+      "lockRunAdmission(tx, scope.orgId)",
       "detachOrDeleteContainedFiles(",
     );
   });
@@ -118,7 +115,7 @@ describe("run-admission lock order", () => {
       "services/organizations.ts",
       "export async function deleteOrganization(orgId: string)",
     );
-    assertOrder(body, "deleteOrganization", "orgRunConcurrencyLockKey(orgId)", ".from(files)");
+    assertOrder(body, "deleteOrganization", "lockRunAdmission(tx, orgId)", ".from(files)");
   });
 });
 
@@ -144,7 +141,7 @@ describe("run-admission lock keys", () => {
     // so the `not.toContain`s below cannot pass by the expressions having been
     // renamed or deleted out from under them.
     expect(source).toContain("`run_number:${scope.orgId}:${scope.spaceId}:${packageId}`");
-    expect(source).toContain("orgRunConcurrencyLockKey(scope.orgId)");
+    expect(source).toContain("lockRunAdmission(tx, scope.orgId)");
 
     expect(source).not.toContain('scope.orgId ?? ""');
     expect(source).not.toContain('scope.spaceId ?? ""');

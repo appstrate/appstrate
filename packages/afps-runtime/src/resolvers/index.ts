@@ -120,14 +120,15 @@ export {
   HOP_BY_HOP_HEADERS,
   mayHaveReachedUpstream,
   redactCredentialHost,
+  relayableStatus,
   RESPONSE_COOKIE_HEADERS,
+  scrubbedResponse,
   type ApiCallFailureClass,
 } from "./api-call-engine.ts";
 
 // The one `api_call` sequence of every path, the credential source and the attempt injected.
 export {
   runApiCall,
-  type ApiCallAttempt,
   type ApiCallCredentialSet,
   type ApiCallExchange,
   type ApiCallOutcome,

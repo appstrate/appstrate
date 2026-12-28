@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Pure tool-selection transforms for the integration picker, kept DOM-free for unit tests. */
+/** An integration's tool selection, as text and as the picker changes it, kept DOM-free for unit tests. */
 
 import { apiUploadToolNameFor } from "@appstrate/core/integration";
+import type { ResourceEntry } from "@appstrate/shared-types";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
+
+/** The tools an agent is allowed of an integration, on one line. */
+export function toolsSummary(tools: ResourceEntry["tools"], t: (key: string) => string): string {
+  if (tools === undefined) return t("agents:editor.toolsDefault");
+  if (tools === "*") return t("agents:editor.toolsAll");
+  return tools.length === 0 ? t("agents:editor.toolsNone") : tools.join(", ");
+}
 
 /**
  * What « Tout sélectionner » may add: the usable tools, plus the ones already selected, which stay
@@ -19,14 +27,18 @@ export function selectableNativeToolNames(
     .map((tool) => tool.name);
 }
 
-/** Stale names are dropped on purpose: a bulk action must not keep capabilities the catalog can no longer show. */
+/**
+ * `separateToolNames`: the tools the picker draws outside its table, which a bulk action leaves as
+ * they are. Stale names are dropped on purpose: it must not keep capabilities the catalog can no
+ * longer show.
+ */
 export function replaceNativeToolSelection(
   selection: readonly string[],
   nativeToolNames: readonly string[],
-  visibleSyntheticToolNames: ReadonlySet<string>,
+  separateToolNames: ReadonlySet<string>,
   selectAll: boolean,
 ): string[] {
-  const preserved = selection.filter((name) => visibleSyntheticToolNames.has(name));
+  const preserved = selection.filter((name) => separateToolNames.has(name));
   return selectAll ? [...preserved, ...nativeToolNames] : preserved;
 }
 

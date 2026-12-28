@@ -362,18 +362,20 @@ export const apiCallRequestSchema = z.object({
       error: "target must be an absolute http(s) URL or start with a {{field}} holding one",
     })
     .describe(
-      "Absolute URL of the upstream endpoint, or a {{field}} holding the base URL followed by a path or query. Any other {{field}} is percent-encoded as one URL component: write the URL's own `/`, `?` and `&` in the target",
+      "Absolute URL of the upstream endpoint. A {{field}} anywhere in it, a path segment or a query value included, takes that field of the connection's credential, which you never see: as is when it starts the target and holds the base URL, else percent-encoded as one URL component (write the URL's own `/`, `?` and `&` in the target)",
     ),
   headers: z
     .record(z.string(), z.string())
     .optional()
-    .describe("Headers forwarded to the upstream (credential headers are injected server-side)"),
+    .describe(
+      "Headers forwarded to the upstream, a {{field}} filled in there too (the credential is injected server-side)",
+    ),
   body: requestBodySchema.optional().describe(WORKSPACE_BODY_DESCRIPTION),
   substituteBody: z
     .boolean()
     .optional()
     .describe(
-      "When true, `{{credential}}` placeholders inside the request body are substituted before it is forwarded upstream, each value escaped for the body's Content-Type: JSON, form, XML, multipart or text/plain (as is). Under any other Content-Type, or none, a body holding a placeholder is refused. Off by default to avoid accidental token leaks into payloads. Requires a string or JSON body — incompatible with { fromBytes } / { fromFile } / { multipart }.",
+      "When true, a {{field}} in the request body is filled in too, for an API that takes its key there, each value escaped for the body's Content-Type: JSON, form, XML, multipart or text/plain (as is). Under any other Content-Type, or none, a body holding a placeholder is refused. Off by default to avoid accidental token leaks into payloads. Requires a string or JSON body — incompatible with { fromBytes } / { fromFile } / { multipart }.",
     ),
   responseMode: responseModeSchema,
 });

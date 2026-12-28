@@ -148,6 +148,8 @@ export function AudienceOwner({
   // A personal home that is not the reader's own gets no sentence: « yours » would be false.
   const whoEdits =
     kind && (kind !== "personal" || isOwnPersonalSpace(home)) ? WHO_EDITS[kind](t, type) : null;
+  const who = whoEdits ?? (!movable && t("audience.ownerLocked"));
+  const nowhere = movable && destinations.length === 0;
   const members = membersReachable && (
     <Link to={membersHref} className="underline">
       {t("packages.homeManageMembers", { context: type })}
@@ -159,16 +161,14 @@ export function AudienceOwner({
         id="audience-owner-select"
         label={t("audience.owner")}
         hint={
-          moving ? (
-            t("packages.moveHomePublisher")
-          ) : (
-            <>
-              {whoEdits ?? (!movable && t("audience.ownerLocked"))} {members}
-              {movable && destinations.length === 0 && (
-                <span className="block">{t("packages.moveHomeEmpty")}</span>
-              )}
-            </>
-          )
+          moving
+            ? t("packages.moveHomePublisher")
+            : (who || members || nowhere) && (
+                <>
+                  {who} {members}
+                  {nowhere && <span className="block">{t("packages.moveHomeEmpty")}</span>}
+                </>
+              )
         }
       >
         <OptionSelect

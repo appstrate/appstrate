@@ -22,7 +22,7 @@ import {
   seedSpace,
   seedSpaceMember,
 } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { orgPermissions } from "../../../src/lib/permissions.ts";
 import { assertDbHas, assertDbMissing, expectProblem } from "../../helpers/assertions.ts";
 import {
@@ -1540,8 +1540,7 @@ describe("Organizations API", () => {
       expect((await idsSeenBy({ Cookie: ctx.cookie })).sort()).toEqual(
         [inDefault.id, inOther.id].sort(),
       );
-      const confined = loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      const confined = messageHeaders(ctx, ctx.orgId, {
         permissions: [...orgPermissions("owner")],
         spaceIds: [ctx.defaultSpaceId],
       });

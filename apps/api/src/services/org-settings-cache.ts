@@ -3,7 +3,7 @@
 /**
  * The org `api_version` pin, cached for ten seconds — and ONLY the pin.
  *
- * Strategy-authenticated requests (the chat's `chatloop_` hops, API keys) skip
+ * Strategy-authenticated requests (a run's or a message's own `apprun_` calls, API keys) skip
  * `requireOrgContext`, so the api-version middleware had no `orgSettings` on
  * the context and re-read the organizations row on every hop: four times in
  * the chat preamble and twice per tool call. This is that read, memoised.

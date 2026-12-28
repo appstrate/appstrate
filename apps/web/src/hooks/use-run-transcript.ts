@@ -7,11 +7,13 @@ import {
   useRunTranscript,
   type RunTranscriptPageReader,
 } from "@appstrate/ui/transcript/run-transcript";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { TranscriptText } from "@appstrate/ui/transcript/transcript-text";
 import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
 import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { ApiError } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
@@ -53,19 +55,22 @@ export const readRunTranscriptPage: RunTranscriptPageReader = async (runId, quer
   }
 };
 
-/** Run `runId`'s transcript, read in `spaceId` (the run's own space), live while mounted. */
+/**
+ * The transcript of `run`, read in its own space, live while the run goes. Nothing is read until the
+ * run is known: only its status says whether a stream is needed.
+ */
 export function useRunTranscriptIn(
-  runId: string | null | undefined,
-  spaceId: string | null | undefined,
+  run: Pick<EnrichedRun, "id" | "spaceId" | "status"> | null | undefined,
 ): TranscriptReading {
   const orgId = useCurrentOrgId();
   const viewAs = useViewAsHeader();
-  return useRunTranscript(orgId && spaceId && runId ? runId : null, {
+  return useRunTranscript((orgId && run?.id) || null, {
     orgId: orgId ?? "",
-    spaceId: spaceId ?? "",
+    spaceId: run?.spaceId ?? "",
     viewAs,
     readPage: readRunTranscriptPage,
     onStreamRejected: endPreviewIfRefused,
+    over: isTerminalRunStatus(run?.status),
   });
 }
 
@@ -141,19 +146,30 @@ export function useNestedRunHost(
 }
 
 /**
- * Re-reads what a published file moves (the file lists, the run's file counts, the organization's
- * storage use) each time the transcript gains a `file_published` step after it was first read.
+ * Re-reads what a file run `runId` published moves: the file lists, the run's file counts, the
+ * organization's storage use.
+ */
+export function useRefreshPublishedFiles(
+  runId: string | undefined,
+  spaceId: string | null | undefined,
+) {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
+  return () => {
+    void invalidatePaths(qc, ["/api/files"]);
+    void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
+    void invalidateOrgDetail(qc);
+  };
+}
+
+/**
+ * {@link useRefreshPublishedFiles}, each time the transcript gains a `file_published` step after it
+ * was first read.
  */
 export function useRefreshOnPublishedFiles(
   transcript: TranscriptReading,
   runId: string | undefined,
   spaceId: string | null | undefined,
 ) {
-  const qc = useQueryClient();
-  const orgId = useCurrentOrgId();
-  usePublishedFiles(transcript, () => {
-    void invalidatePaths(qc, ["/api/files"]);
-    void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
-    void invalidateOrgDetail(qc);
-  });
+  usePublishedFiles(transcript, useRefreshPublishedFiles(runId, spaceId));
 }

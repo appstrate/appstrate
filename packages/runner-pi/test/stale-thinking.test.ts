@@ -6,9 +6,8 @@ import { describe, expect, it } from "bun:test";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { PiRunnerOptions } from "../src/pi-runner.ts";
-import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
 import { wireResponse, type WireAnswer } from "./wire-answers.ts";
-import { entriesOf, runAgainstStub, stubGatewayModel, type StubRequest } from "./helpers.ts";
+import { echo, entriesOf, runAgainstStub, stubGatewayModel, type StubRequest } from "./helpers.ts";
 
 interface Block {
   type: string;
@@ -59,21 +58,6 @@ function claude(...answers: WireAnswer[]) {
   };
 }
 
-const echo: ExtensionFactory = (pi) => {
-  pi.registerTool({
-    name: "echo",
-    label: "echo",
-    description: "Echoes.",
-    parameters: unsafeSchema<{ size: number }>({
-      type: "object",
-      properties: { size: { type: "number" } },
-    }),
-    execute: async (_id, { size }) => ({
-      content: [{ type: "text", text: "e".repeat(size) }],
-      details: undefined,
-    }),
-  });
-};
 const call = (id: string, size = 1) => [{ id, name: "echo", arguments: { size } }];
 
 const run = (

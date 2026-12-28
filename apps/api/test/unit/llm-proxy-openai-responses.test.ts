@@ -13,6 +13,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { parseSseDataFrame } from "../../src/services/llm-proxy/helpers.ts";
 import { openaiResponsesAdapter } from "../../src/services/llm-proxy/openai-responses.ts";
 import {
   forwardMeteredResponse,
@@ -200,7 +201,9 @@ describe("openaiResponsesAdapter — usage", () => {
   it("returns null when the body carries no usage", () => {
     expect(openaiResponsesAdapter.parseJsonUsage({ ...RESPONSE_SHELL, usage: null })).toBeNull();
     expect(
-      openaiResponsesAdapter.parseSseUsage(streamEvents("response.completed").slice(0, 5)),
+      openaiResponsesAdapter.parseSseUsage(
+        streamEvents("response.completed").slice(0, 5).map(parseSseDataFrame),
+      ),
     ).toBeNull();
   });
 

@@ -52,6 +52,7 @@
  * `afps` runtime can all share ONE implementation.
  */
 
+import { maskQueryCredential, withQueryParameter, type QueryCredential } from "./delivery-http.ts";
 import { resolveAndCheckHost, type HostResolver } from "./ssrf-dns.ts";
 
 /**
@@ -161,6 +162,11 @@ export interface GuardedFetchOptions {
    */
   sensitiveHeaders?: readonly string[];
   /**
+   * A credential written as a query parameter of each request, for as long as the credential
+   * headers are kept. Every URL a callback or the result carries is without it.
+   */
+  queryCredential?: QueryCredential;
+  /**
    * Per-hop cookie state (afps-runtime's `CookieScope` fits): `capture` gets each hop's
    * Set-Cookie; `header` composes each hop's Cookie over `base` (the caller's Cookie header,
    * null once a cross-origin hop stripped it). Both receive the logical URL, never the pinned one.
@@ -182,7 +188,7 @@ export interface GuardedFetchResult {
   response: Response;
   finalUrl: string;
   hops: number;
-  /** False once a hop stripped the credential headers: the response did not answer the caller's credential. */
+  /** False once a hop stripped the credential: the response did not answer the caller's credential. */
   credentialsForwarded: boolean;
 }
 
@@ -323,6 +329,8 @@ export async function guardedFetchChain(
   const cookies = opts?.cookies;
   let cookieBase = headers.get("cookie");
   let credentialsForwarded = true;
+  const queryCredential = opts?.queryCredential;
+  const maskEcho = queryCredential && maskQueryCredential(queryCredential);
 
   // The address pin requires owning the socket semantics: Bun's `fetch` `tls`
   // extension AND the global fetch (an injected transport seam cannot be
@@ -371,6 +379,11 @@ export async function guardedFetchChain(
         else headers.delete("cookie");
       }
 
+      if (queryCredential && credentialsForwarded) {
+        const { name, value } = queryCredential;
+        requestUrl = new URL(withQueryParameter(requestUrl.href, name, value));
+      }
+
       const doFetch = opts?.fetchImpl ?? fetch;
       const res = await doFetch(requestUrl.href, {
         ...init,
@@ -394,7 +407,9 @@ export async function guardedFetchChain(
       }
 
       const location = res.headers.get("location")!;
-      const next = stripUserInfoAndFragment(new URL(location, current));
+      let next = stripUserInfoAndFragment(new URL(location, current));
+      // An upstream may repeat its request URL, credential included, nested in a `return_to=` too.
+      if (maskEcho) next = new URL(maskEcho(next.href));
       assertHttp(next, hop + 1);
       // Standard redirect method/body rewriting, per WHATWG fetch
       // (HTTP-redirect fetch step 11) + RFC 9110 §15.4:

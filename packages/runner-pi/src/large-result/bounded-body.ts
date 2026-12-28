@@ -21,24 +21,16 @@ export const API_CALLS_IN_FLIGHT_PER_RUN = 3;
 /** Large response bodies (over {@link RESOURCE_TEXT_MAX_BYTES}) buffered at once in this process. */
 export const MAX_CONCURRENT_LARGE_BODIES = 4;
 
-/**
- * A gate on large bodies buffered at once. The process has one, every run's; a surface that must
- * not wait behind the runs (the chat) holds its own.
- */
-export function largeBodyGate(max = MAX_CONCURRENT_LARGE_BODIES) {
-  return createConcurrencyGate({ mode: "queue", max: () => max });
-}
-
-const largeBodies = largeBodyGate();
+const largeBodies = createConcurrencyGate({ max: () => MAX_CONCURRENT_LARGE_BODIES });
 
 /** A run's gate on its calls in flight: `acquire` queues past the ceiling, its signal unqueues. */
 export function runCallGate(max = API_CALLS_IN_FLIGHT_PER_RUN) {
-  return createConcurrencyGate({ mode: "queue", max: () => max });
+  return createConcurrencyGate({ max: () => max });
 }
 
 /**
  * Buffers `body` whole and hands the bytes to `use`. A body over the inline cap, from its declared
- * length or once that many bytes arrived, first takes a slot of `gate` (default: the process's),
+ * length or once that many bytes arrived, first takes one of the process's slots,
  * held until `use` returns. Rejects with the signal's reason when it aborts while waiting or
  * reading, the body cancelled: a source that ignores the signal cannot keep the slot.
  */
@@ -47,7 +39,6 @@ export async function withBufferedBody<T>(
   declaredLength: number | null,
   signal: AbortSignal | undefined,
   use: (bytes: Uint8Array) => T | Promise<T>,
-  { gate = largeBodies }: { gate?: ReturnType<typeof largeBodyGate> } = {},
 ): Promise<T> {
   let slot: ConcurrencySlot | null = null;
   const reader = body?.getReader();
@@ -62,7 +53,7 @@ export async function withBufferedBody<T>(
   aborted?.catch(() => {});
   try {
     if (declaredLength !== null && declaredLength > RESOURCE_TEXT_MAX_BYTES) {
-      slot = await gate.acquire(signal);
+      slot = await largeBodies.acquire(signal);
     }
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -73,7 +64,7 @@ export async function withBufferedBody<T>(
       if (done) break;
       chunks.push(value);
       size += value.byteLength;
-      if (!slot && size > RESOURCE_TEXT_MAX_BYTES) slot = await gate.acquire(signal);
+      if (!slot && size > RESOURCE_TEXT_MAX_BYTES) slot = await largeBodies.acquire(signal);
     }
     const bytes = new Uint8Array(size);
     let offset = 0;

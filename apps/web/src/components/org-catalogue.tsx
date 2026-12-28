@@ -26,7 +26,7 @@ import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
 import { useAgents } from "../hooks/use-packages";
 import { PackageIcon } from "./package-icon";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
-import { useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
+import { catalogueRows, useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
 import { catalogueAdd, catalogueRowOpens } from "../lib/catalogue-gates";
 import {
   cataloguePlacement,
@@ -126,7 +126,7 @@ export function OrgCatalogue({
   const navigate = useNavigate();
   const location = useLocation();
 
-  const ofKind: LibraryPackageItem[] = library?.packages[active] ?? [];
+  const ofKind: LibraryPackageItem[] = catalogueRows(library, active) ?? [];
   const placementById = new Map(
     ofKind.map((item) => [item.id, cataloguePlacement(item, null)] as const),
   );

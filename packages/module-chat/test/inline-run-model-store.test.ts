@@ -3,7 +3,7 @@
 /**
  * The composer's inline-run model switch, client side: a per-user preference,
  * OFF unless that user turned it on — the departure from the default is the
- * one value stored. The server half is `chat-stream-handler.test.ts`.
+ * one value stored. The server half is `chat-message.test.ts` of `apps/api`.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";

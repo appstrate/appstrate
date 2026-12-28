@@ -3,7 +3,7 @@
 /**
  * The invitations waiting for an account carry the tokens that join an organization, and
  * answering one is a person's click on the dashboard: the listing, the accept by id and the decline
- * answer that session alone. Every other credential of the same person is refused — the chat's loopback
+ * answer that session alone. Every other credential of the same person is refused — a message's
  * bearer, a third-party OAuth client's token, and the session or a minted MCP instance token
  * re-entering through `invoke_operation`'s in-process dispatch — and neither is in the MCP catalog.
  */
@@ -18,7 +18,7 @@ import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
 import { createTestContext, type TestContext } from "../../../../../test/helpers/auth.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import { seedInvitation } from "../../../../../test/helpers/seed.ts";
 import { internalDispatchHeader } from "../../../../lib/internal-dispatch.ts";
 import { getMcpOrgResourceUri } from "../../../../lib/audiences.ts";
@@ -80,8 +80,8 @@ async function mintThirdPartyToken(ctx: TestContext): Promise<string> {
 
 /** Each credential that is not the dashboard's session, as the headers it reaches the route with. */
 const CREDENTIALS = {
-  "the chat's loopback bearer": async (ctx: TestContext) =>
-    loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: [] }),
+  "a message's bearer": async (ctx: TestContext) =>
+    messageHeaders(ctx, ctx.orgId, { permissions: [] }),
   // `invoke_operation` re-enters in-process with the caller's credential and the dispatch marker.
   "the session re-entering through the MCP dispatch": async (ctx: TestContext) => {
     const [name, value] = internalDispatchHeader();

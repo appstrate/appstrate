@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The conversation's skill-discovery switch, platform half. The handler mints
- * the turn's MCP loopback bearer from `turnPermissions(...)`; here a real
+ * The conversation's skill-discovery switch, platform half. A message's
+ * bearer is capped at `turnPermissions(...)`; here a real
  * `builder` presents a bearer minted both ways, and the platform's own guards
  * must refuse the skill surfaces only on the narrowed one. Every refusal has
  * its control on the unnarrowed bearer, so none can pass by the request
@@ -14,11 +14,8 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext } from "../../helpers/auth.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
-// By path, as `view-as.test.ts` does: the minting secret is process-local to
-// that file, and this is the module instance the chat module registered its
-// auth strategy from.
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
-import { turnPermissions } from "../../../../../packages/module-chat/src/turn-permissions.ts";
+import { turnPermissions } from "@appstrate/shared-types/chat/turn-permissions";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -49,17 +46,10 @@ beforeEach(async () => {
   }
 
   bearer = (skillDiscovery) => {
-    const token = mintMcpLoopbackToken({
-      userId: builder.user.id,
-      email: builder.user.email,
-      name: builder.user.name,
-      orgId: builder.orgId,
-      orgRole: "member",
-      permissions: turnPermissions(resolved, { skillDiscovery }),
-    });
     return {
-      Authorization: `Bearer ${token}`,
-      "X-Org-Id": builder.orgId,
+      ...messageHeaders(builder, builder.orgId, {
+        permissions: turnPermissions(resolved, { skillDiscovery }),
+      }),
       "X-Space-Id": builder.defaultSpaceId,
     };
   };

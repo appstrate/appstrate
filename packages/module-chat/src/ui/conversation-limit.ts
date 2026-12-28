@@ -20,12 +20,8 @@ import { errorStatus, type ChatTransport } from "./runtime-context.ts";
 import { useLatest } from "./use-latest.ts";
 import {
   dropSessionFromLists,
-  orgSessionsQueryKey,
-  patchSessionsCache,
-  sessionQueryKey,
+  patchSession,
   setSessionLimit,
-  type SessionHistory,
-  type SessionsCache,
   type SessionSummary,
 } from "./sessions.ts";
 
@@ -43,7 +39,6 @@ export function creationFields(created: Limit): ConversationCreation {
 type LimitChange = { id: string; restricted: boolean; spaceId?: string };
 
 function limitedRow<T extends SessionSummary>(row: T, change: LimitChange): T {
-  if (row.id !== change.id) return row;
   const spaceId = change.spaceId ?? row.spaceId;
   return {
     ...row,
@@ -123,7 +118,6 @@ export function useConversationLimit({
     return creationFields(getLatest());
   }, [persistedAtMount, getLatest]);
 
-  const detailKey = sessionQueryKey(transport?.orgId, id);
   // The scope reads the same projection as the list and detail: it also covers a conversation
   // created in this mount that no list holds yet.
   const pending = usePendingLimits(transport?.orgId).find((limit) => limit.id === id);
@@ -156,14 +150,8 @@ export function useConversationLimit({
         spaceId: limitChange.spaceId ?? prev.spaceId,
         restricted: limitChange.restricted,
       }));
-      queryClient.setQueryData<SessionHistory | null>(
-        detailKey,
-        (row) => row && limitedRow(row, limitChange),
-      );
-      queryClient.setQueriesData<SessionsCache>(
-        { queryKey: orgSessionsQueryKey(transport?.orgId) },
-        (cache) =>
-          patchSessionsCache(cache, (rows) => rows.map((row) => limitedRow(row, limitChange))),
+      patchSession(queryClient, transport?.orgId, limitChange.id, (row) =>
+        limitedRow(row, limitChange),
       );
     },
   });

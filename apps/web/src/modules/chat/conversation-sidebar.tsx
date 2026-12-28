@@ -453,7 +453,8 @@ export function ConversationSidebar({
     desktop && state.expanded ? `calc(${size.width}px + ${SCROLLBAR_GUTTER})` : undefined;
   return (
     <div
-      className="relative flex min-h-0 min-w-0 flex-1"
+      // The closed panel waits past the right edge: a focus in the thread must not scroll to it.
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip"
       style={{ ["--chat-context-inset" as string]: inset }}
     >
       {/* While the panel is resized, the thread's padding follows the pointer, not its transition.

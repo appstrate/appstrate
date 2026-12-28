@@ -145,7 +145,9 @@ describe("entering a space to act there", () => {
 describe("the deletions name their space", () => {
   let del: ReturnType<typeof spyOn>;
   beforeEach(() => {
-    del = spyOn(client, "DELETE").mockResolvedValue({ data: { deleted_count: 0 } });
+    del = spyOn(client, "DELETE").mockResolvedValue({
+      data: { deleted_count: 0, messages_kept: 0 },
+    });
   });
   afterEach(() => del.mockRestore());
 

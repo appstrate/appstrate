@@ -27,6 +27,7 @@ import { activatePackage } from "../../src/services/space-packages.ts";
 import { readScheduleGovernance } from "../../src/services/schedule-connections.ts";
 import { createSchedule, updateSchedule } from "../../src/services/scheduler.ts";
 import { actorFromIds, type Actor } from "../../src/lib/actor.ts";
+import { PLATFORM_WRITER } from "../../src/services/assistant/lock.ts";
 
 /** Minimal agent manifest — `version` is what publish snapshots under. */
 function agentManifest(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -115,23 +116,32 @@ export async function seedDivergedAgent(args: {
 const governanceNow = (spaceId: string, packageId: string, actor: Actor) =>
   readScheduleGovernance(spaceId, packageId, actor.type === "user" ? actor.id : null);
 
+type WithoutWriter<P extends unknown[]> = P extends [unknown, ...infer Rest] ? Rest : never;
+
 /**
  * `createSchedule` as its route calls it: judged under the governance standing now. For a test
  * about something else than the re-check (`assertScheduleGovernanceUnchanged`), which a test about
  * it reads itself.
  */
 export async function createJudgedSchedule(
-  ...[scope, packageId, actor, data]: Parameters<typeof createSchedule>
+  ...[scope, packageId, actor, data]: WithoutWriter<Parameters<typeof createSchedule>>
 ): ReturnType<typeof createSchedule> {
   const judgedGovernance = await governanceNow(scope.spaceId, packageId, actor);
-  return createSchedule(scope, packageId, actor, { ...data, judgedGovernance });
+  return createSchedule(PLATFORM_WRITER, scope, packageId, actor, { ...data, judgedGovernance });
 }
 
 /** `updateSchedule` as its route calls it, for the schedule's actor after the patch. */
 export async function updateJudgedSchedule(
-  ...[scope, expected, data, viewer, visibility]: Parameters<typeof updateSchedule>
+  ...[scope, expected, data, viewer, visibility]: WithoutWriter<Parameters<typeof updateSchedule>>
 ): ReturnType<typeof updateSchedule> {
   const actor = data.actor ?? actorFromIds(expected.userId, expected.endUserId)!;
   const judgedGovernance = await governanceNow(scope.spaceId, expected.packageId, actor);
-  return updateSchedule(scope, expected, { ...data, judgedGovernance }, viewer, visibility);
+  return updateSchedule(
+    PLATFORM_WRITER,
+    scope,
+    expected,
+    { ...data, judgedGovernance },
+    viewer,
+    visibility,
+  );
 }

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterAll, describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
-import { formatDay, formatRelativeTime, formatScheduledAt, formatTimeUntil } from "../format-date";
+import {
+  formatDay,
+  formatRelativeTime,
+  formatScheduledAt,
+  formatTime,
+  formatTimeUntil,
+} from "../format-date";
 
 await i18nReady;
 
@@ -34,6 +40,20 @@ describe("formatDay", () => {
   it("names the weekday, and the year only when asked for it in full", () => {
     expect(formatDay("2026-12-09", "long")).toBe("mercredi 9 décembre");
     expect(formatDay("2026-12-09", "full")).toBe("mercredi 9 décembre 2026");
+  });
+});
+
+describe("a moment in the reader's own zone", () => {
+  it("gives its day and its time apart, each in the interface's language", async () => {
+    const local = new Date(2026, 11, 25, 8, 13);
+    const read = () => [formatDay(local, "short", null), formatTime(local)].map(plain);
+    expect(read()).toEqual(["25 déc.", "08:13"]);
+    await i18n.changeLanguage("en");
+    try {
+      expect(read()).toEqual(["Dec 25", "08:13 AM"]);
+    } finally {
+      await i18n.changeLanguage("fr");
+    }
   });
 });
 

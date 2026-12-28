@@ -17,6 +17,7 @@ import type {
   ToolAnnotations,
 } from "@appstrate/mcp-transport";
 import { legacyMcpHandler, modernMcpHandler } from "@appstrate/mcp-transport/testing";
+import type { OpenRunToolSourcesInput } from "../../src/services/run-loop/tool-sources/index.ts";
 
 /**
  * A name alone gets the description `Tool <name>` and no annotations. A call answers `result`,
@@ -34,6 +35,15 @@ export type FakeMcpTool =
       inputSchema?: Tool["inputSchema"];
       result?: CallToolResult;
     };
+
+/** What a run hands its model of a result: its texts, whatever tool answered it. */
+export const textOnly: OpenRunToolSourcesInput["finishResult"] = async (result) => ({
+  content: result.content.map((c) => ({
+    type: "text" as const,
+    text: (c as { text?: string }).text ?? "",
+  })),
+  details: undefined,
+});
 
 /** A 1×1 transparent PNG as an MCP `image` content block. */
 export const PNG_IMAGE_CONTENT = {
@@ -84,7 +94,7 @@ export interface FakeMcpServer {
   /** The HTTP methods received, in order. */
   methods: string[];
   /** Every request's headers and body text, in order. */
-  requests: { headers: Headers; body: string }[];
+  requests: { url: string; headers: Headers; body: string }[];
   /** Lists the tools in the reverse order from now on (stateless eras: the next request). */
   reverseTools(): void;
   /** Serves exactly `next` from now on (stateless eras: the next request). */
@@ -114,7 +124,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
   };
   const authorizations: (string | null)[] = [];
   const methods: string[] = [];
-  const requests: { headers: Headers; body: string }[] = [];
+  const requests: { url: string; headers: Headers; body: string }[] = [];
 
   const era = opts.era ?? "legacy";
   const legacy = legacyMcpHandler({ ...served, ...(opts.sse ? { sse: true } : {}) });
@@ -130,7 +140,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
       const body = await req.text();
       authorizations.push(req.headers.get("authorization"));
       methods.push(req.method);
-      requests.push({ headers: req.headers, body });
+      requests.push({ url: req.url, headers: req.headers, body });
       const hold = opts.hold;
       if (hold && body.includes(`"${hold.method}"`)) {
         hold.arrived?.();

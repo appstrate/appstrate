@@ -394,8 +394,9 @@ export async function removeNamingLayer<
 >(
   layer: NamingLayer,
   remove: (tx: Tx) => Promise<R>,
+  executor: DbOrTx = db,
 ): Promise<R & { disabledScheduleIds: string[] }> {
-  return db.transaction(async (tx) => {
+  return executor.transaction(async (tx) => {
     const removed = await remove(tx);
     if (removed.previous === null) return { ...removed, disabledScheduleIds: [] };
     const disabledScheduleIds = await disableSchedulesOfRemovedLayers(tx, [

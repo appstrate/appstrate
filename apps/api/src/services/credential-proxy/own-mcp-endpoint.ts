@@ -8,7 +8,7 @@
  */
 
 import { getEnv } from "@appstrate/env";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
 import { mcpBindingOfPath, type McpResourceBinding } from "../../lib/audiences.ts";
 
 /**

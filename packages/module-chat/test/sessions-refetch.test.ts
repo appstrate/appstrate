@@ -3,18 +3,9 @@
 import { describe, expect, it } from "bun:test";
 import { sessionsRefetchInterval } from "../src/ui/use-sessions.ts";
 import type { SessionSummary } from "../src/ui/sessions.ts";
+import { sessionRow } from "./test-host.ts";
 
-const row = (id: string, generating: boolean): SessionSummary => ({
-  id,
-  title: null,
-  generating,
-  active_runs: 0,
-  unread: false,
-  updatedAt: "2026-09-02T10:00:00.000Z",
-  spaceId: null,
-  restricted: false,
-  space_ids: [],
-});
+const row = (id: string, generating: boolean) => sessionRow({ id, generating });
 
 /** Rows split over two loaded pages, so a generating row on page 2 counts too. */
 const query = (rows: SessionSummary[] | undefined) => ({

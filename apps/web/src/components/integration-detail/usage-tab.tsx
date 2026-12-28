@@ -34,7 +34,7 @@ import {
   USAGE_PERIODS,
   type UsagePeriod,
 } from "../../lib/usage-period";
-import { isNarrowed, readUsageView, usageHref, type UsageView } from "../../lib/usage-view";
+import { readUsageView, usageHref, type UsageView } from "../../lib/usage-view";
 import { DetailSectionCard } from "../detail-section-card";
 import { CollectionTabs } from "../detail-tabs";
 import { Waiting } from "../loading-skeletons";
@@ -496,7 +496,7 @@ export function IntegrationUsageSkeleton() {
         <SkeletonLine className="w-40 text-sm" />
       </div>
       {view.view === "calls" ? (
-        <CallJournalSkeleton narrowed={isNarrowed(view)} />
+        <CallJournalSkeleton />
       ) : (
         <UsageBody usage={undefined} callsHref={hrefOf} />
       )}

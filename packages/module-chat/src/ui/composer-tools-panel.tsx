@@ -4,14 +4,17 @@
  * The composer's tools panel, the same on every format: its rows (the skills, the model, the space
  * limit, the context of every space), and the levels they open in their place, each named, with a way back —
  * the skills, the models (with the inline-run model switch and the context's detail), then one
- * model's settings, and the spaces a conversation without an origin may be limited to. The container is the caller's `Popover` (`composer-tools.tsx`), a bottom
- * sheet below `md`. Below `md` the panel also holds attaching a file and, as its last line, the
- * disclaimer: a phone's composer line has room for neither.
+ * model's settings, and the spaces a conversation without an origin may be limited to. The last row
+ * is a link to the assistant's settings: the others act on the conversation alone. The container is
+ * the caller's `Popover` (`composer-tools.tsx`), a bottom sheet below `md`. Below `md` the panel
+ * also holds attaching a file and, as its last line, the disclaimer: a phone's composer line has
+ * room for neither.
  */
 
 import { useEffect, useId, useRef } from "react";
 import {
   BookOpenIcon,
+  BotIcon,
   CpuIcon,
   LayersIcon,
   MapPinIcon,
@@ -41,6 +44,7 @@ import { ModelPanel } from "./model-select.tsx";
 import { useChatHost } from "./runtime-context.ts";
 import {
   SheetMenuLevelRow,
+  SheetMenuLinkRow,
   SheetMenuRow,
   SheetMenuSwitchRow,
 } from "@appstrate/ui/components/sheet-menu";
@@ -177,7 +181,7 @@ const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 export function ComposerToolsPanel() {
-  const { t, modelLabel } = useChatHost();
+  const { t, modelLabel, assistantSettings } = useChatHost();
   const { level, setLevel, close } = useComposerPanel();
   // Offered with `skills:read` on a readable conversation: the context is null otherwise.
   const conversation = useConversationSkillsContext();
@@ -282,6 +286,18 @@ export function ComposerToolsPanel() {
             onCheckedChange={setContextAllSpacesEnabled}
             testId="composer-context-all-spaces-item"
           />
+        )}
+        {assistantSettings && (
+          <div className="mt-1 flex flex-col border-t pt-1">
+            <SheetMenuLinkRow
+              render={assistantSettings}
+              onClick={close}
+              data-testid="composer-assistant-settings"
+            >
+              <BotIcon />
+              {t("composer.assistantSettings")}
+            </SheetMenuLinkRow>
+          </div>
         )}
         {/* A phone's composer line has no room for it: the panel's last line. */}
         <p className="text-muted-foreground mt-1 border-t px-5 pt-3 pb-2 text-sm md:hidden">

@@ -3,10 +3,10 @@
 /**
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
- * platform allocated. The tools announced come from the integration's stored listing when there is
- * one, else from the definitions its manifest declares; its real definitions are the sidecar's
- * report (`GET /integrations`), which names every tool of the runner: the run's selection is
- * applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
+ * platform allocated. The tools announced come from the definitions its manifest declares, else, in
+ * a chat message, from the version's stored listing when it gives any; its real definitions are the
+ * sidecar's report (`GET /integrations`), which names every tool of the runner: the run's selection
+ * is applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
  *
  * A call is sent once: a stream cut midway is the call's error, never a retry. Cancelling a call
  * closes its stream, and the sidecar cancels the runner's call.
@@ -17,7 +17,7 @@ import type { IntegrationSpawnSpec, SidecarIntegrationReport } from "@appstrate/
 import { SIDECAR_LONG_POLL_MAX_MS } from "@appstrate/core/sidecar-types";
 import { CONNECTION_PARAM, isMcpProtocolError } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
+import { untilAborted } from "@appstrate/runner-pi";
 import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import { logger } from "../../../lib/logger.ts";
@@ -32,6 +32,8 @@ import {
   exposeReportedTools,
   exposeSpecTools,
   upstreamTool,
+  type ListedToolSource,
+  type SpecExposure,
   type StartRefusal,
   type UpstreamTool,
 } from "./exposure.ts";
@@ -45,13 +47,11 @@ const READY_POLL_MIN_MS = 250;
 /** Most refused names one log line carries. */
 const REFUSED_NAMES_LOGGED = 20;
 
-export interface LocalToolSource extends ToolSource {
-  /**
-   * The definitions announced before the sandbox starts: the stored listing's, else those the
-   * manifest declares. `null`: neither exists; the session waits for {@link ToolSource.ready}.
-   */
-  readonly announcedBeforeStart: readonly ToolSourceDefinition[] | null;
-}
+/**
+ * A local server that did not start, in the words its sandbox reports: whatever the server wrote
+ * on its way down is in them.
+ */
+export class LocalServerError extends Error {}
 
 export function localToolSource(input: {
   /** The spec under the namespace the platform allocated. */
@@ -61,8 +61,10 @@ export function localToolSource(input: {
   refuseStart: StartRefusal;
   /** The run's sandbox, starting: nothing here waits for it but `ready` and a call. */
   session: Promise<SandboxSession>;
-  /** The connection's stored listing, the integration's for a run binding none. */
+  /** The listing a message stored of this version, on its connection if it binds one. */
   snapshot: ToolSnapshot | null;
+  /** Its report is stored for the next message. */
+  lists?: boolean;
   signal: AbortSignal;
   /**
    * The source's own bound on its start: the sidecar reports this integration started or failed
@@ -71,11 +73,13 @@ export function localToolSource(input: {
   readinessDeadlineMs: number;
   /** A required source whose sandbox stopped answering mid-run: the caller stops the run. */
   onLost: (error: Error) => void;
-}): LocalToolSource {
+}): ListedToolSource {
   const { spec } = input;
   const integrationId = spec.integrationId;
   /** Its connection's label in the sandbox, once opened. */
   let label: string | null = null;
+  /** What the listing it announces from gives of the spec. */
+  let exposed: Pick<SpecExposure, "definitions" | "unavailable"> | undefined;
   /** Exposed name → the sidecar's. */
   let servedNames: ReadonlyMap<string, string> = new Map();
 
@@ -90,13 +94,14 @@ export function localToolSource(input: {
     if (connection === null || !properties || !(CONNECTION_PARAM in properties)) return tool;
     selects = true;
     const { [CONNECTION_PARAM]: _selector, ...rest } = properties;
-    const required = (tool.inputSchema.required ?? []).filter((n) => n !== CONNECTION_PARAM);
+    const { required = [], ...schema } = tool.inputSchema;
+    const kept = required.filter((n) => n !== CONNECTION_PARAM);
     return {
       ...tool,
       inputSchema: {
-        ...tool.inputSchema,
+        ...schema,
         properties: rest,
-        ...(required.length > 0 ? { required } : {}),
+        ...(kept.length > 0 ? { required: kept } : {}),
       },
     };
   };
@@ -133,7 +138,9 @@ export function localToolSource(input: {
         throw new Error(`The sandbox does not run integration '${integrationId}'`);
       }
       if (entry.state === "failed") {
-        throw new Error(entry.error ?? `Integration '${integrationId}' failed to start`);
+        throw entry.error
+          ? new LocalServerError(entry.error)
+          : new Error(`Integration '${integrationId}' failed to start`);
       }
       // The sidecar serves its tools once every integration of the sandbox has settled: an
       // entry reported `ready` beside one still `starting` is not callable yet.
@@ -147,11 +154,25 @@ export function localToolSource(input: {
       if (early > 0) await Bun.sleep(Math.min(early, deadline - Date.now()));
     }
     const exposure = exposeReportedTools(spec, runner.namespace, entry);
+    exposed ??= exposure;
     await recordRunObservedTools({
       run: input.run,
       integrationId,
       connectionId: spec.connection?.id ?? null,
       unavailable: exposure.unavailable,
+      ...(input.lists
+        ? {
+            listing: {
+              tools: exposure.listed.map(({ tool }) => withoutSelector(tool, label)),
+              fingerprints: new Map(
+                exposure.listed.map(({ tool, fingerprint }) => [tool.name, fingerprint]),
+              ),
+              truncated:
+                entry.unavailable_tools?.some(({ reason }) => reason === "listing_too_large") ??
+                false,
+            },
+          }
+        : {}),
     });
     const { refused } = exposure;
     if (refused.length > 0) {
@@ -175,6 +196,7 @@ export function localToolSource(input: {
 
   // The fingerprint of a declared definition is the one the server's own listing of it gets
   // (`toolDefinitionFingerprint` of the raw tool), so an unchanged server reports no drift.
+  const asksNothing = spec.toolAllowlist?.length === 0;
   const announcedTools: UpstreamTool[] | null = input.snapshot
     ? input.snapshot.tools.flatMap((entry) =>
         entry.definition
@@ -183,10 +205,16 @@ export function localToolSource(input: {
       )
     : spec.declaredTools
       ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
-      : null;
-  const announcedBeforeStart = announcedTools
-    ? exposeSpecTools(spec, announcedTools, { from: "server" }).definitions
-    : null;
+      : // A message that selects none of its tools waits for no listing.
+        input.lists && !input.required && asksNothing
+        ? []
+        : null;
+  if (announcedTools) {
+    const known = exposeSpecTools(spec, announcedTools, { from: "server" });
+    // A stored listing that gives no tool counts for none: this start lists anew.
+    if (!input.snapshot || known.definitions.length > 0 || asksNothing) exposed = known;
+  }
+  const announcedBeforeStart = exposed?.definitions ?? null;
 
   return {
     integrationId,
@@ -194,6 +222,9 @@ export function localToolSource(input: {
     ...connectionOf(spec),
     announced: announcedBeforeStart ?? [],
     announcedBeforeStart,
+    get unavailable() {
+      return exposed?.unavailable ?? [];
+    },
     ready,
     call: async (name, args, signal) => {
       await ready;

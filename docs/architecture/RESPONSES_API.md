@@ -36,8 +36,19 @@ credential bound to a space, an API key or an end user's token, needs no header;
   An `item_reference`, the way a client sends back an item of a stored response, is first replaced by
   the item it names (`references.ts`): the item's id names its run, which is read as
   `GET /api/responses/{id}` reads it, so an item of a run the caller may not read is a missing one.
-  The agent's own schema then judges the whole, as at any launch. An agent that declares no `message`
-  is refused, and so are earlier messages when it declares no `history`.
+  The agent's own schema then judges the whole, as at any launch. Earlier messages are refused when it
+  declares no `history`.
+
+  An agent that declares no `message` is called all the same (`toAgentInput`). `history` aside, the text
+  goes to its only required field, or to its only field when none is required; without any field, not even
+  `history`, it is passed as `message`, which the prompt shows, and which a schema closed to undeclared
+  fields refuses. Otherwise, `history` declared alone included, the text must be a JSON object that fills
+  the fields, or the request is refused with their names. The schema alone decides, never a default, a
+  stored value or a lock: a setting changed in a space must not change how a client's text is read. A
+  field that takes no text gets the JSON the text holds. That is judged without the coercion of a
+  launch, which would accept `"42"` for a number and leave it a text. A text that is not JSON stays one:
+  a number accepts `007` that way, since the launch coerces to judge, and refuses `many`.
+
 - `previous_response_id` is the launch parameter of that name (`RUN_TREES.md`), and `input` then holds
   what is new alone: the results of the calls that response handed over, a message, or both.
 - `tools` declares client tools, below.

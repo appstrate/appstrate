@@ -53,6 +53,21 @@ The byte count must match the declared `size`, and binary types are checked by m
 
 When the run starts, uploads are copied into durable files and the stored input is rewritten from `upload://` to `appfile://`. They are listed in the agent's prompt: under `./files/` in its workspace when the run has one (`.runs/<run id>/files/` for a [child run](/features/child-runs) sharing its parent's (Preview)), otherwise as URIs the agent reads with `read_resource`. An [inline run](/features/runs#inline-runs) can also mount existing files with `context_files`. A run that launches [child runs](/features/child-runs) reads the text files they publish with `read_resource`, by their `appfile://` URI (Preview).
 
+### What the model sees
+
+<Callout type="info" title="Preview">
+  Giving a run's model the images and PDFs themselves is not yet in the latest release.
+</Callout>
+
+The model of a run gets the **images** (PNG, JPEG, GIF, WebP) and **PDFs** given as input as such, with its first message: an agent reads a scan or a contract without a tool and without a sandbox. They stay in the list of files too, so the agent's tools can still open them.
+
+- One message sends at most 4 images and 4 PDFs, and one run at most 700 KiB of PDFs. The model is told of what is left out.
+- When a run [continues another](/features/continuing-runs), the images given to its three most recent messages are sent again. A PDF is sent only to the run it was given to.
+- A model declared without vision gets no image and no PDF. The Mistral Conversations adapter cannot send PDFs.
+- If the model provider refuses a request that carries a file, the run retries without the file, at most twice, and goes on.
+
+Any other file is read with a tool: from `./files/` in the workspace, or with `read_resource`. A run launched with [`appstrate run`](/using-appstrate/cli) reads every file from its workspace.
+
 ## Getting deliverables out
 
 An agent produces output files in two ways:

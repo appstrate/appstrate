@@ -47,7 +47,7 @@ export function PackageDetailBar<T extends string>({
   tabs: readonly DetailTab<T>[];
   actions?: ReactNode;
 }) {
-  const listCrumb = usePackageListCrumb(detail.type);
+  const listCrumb = usePackageListCrumb(detail.type, detail.id);
 
   return (
     <DetailBar

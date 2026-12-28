@@ -7,11 +7,11 @@
  *
  *   - `serving`  — transparent.
  *   - `draining` — the process waits for its in-flight runs. New work is
- *     refused; the run-scoped surfaces stay open, because a run can only
- *     finish through this API: its inference goes through the metered
- *     llm-proxy, its events and its terminal result are POSTed to the run
- *     sink. Refusing those starves the very runs the drain waits for — the
- *     wait could then only time out, and the run failed on its next LLM call.
+ *     refused; the run-scoped surfaces stay open, because a run finishes
+ *     through them: a sandbox's sidecar reports to `/internal/*`, a remote
+ *     run POSTs its events and its terminal result to its sink. The model
+ *     calls of a loop this process hosts pass no gate. Refusing the first
+ *     starves the very runs the drain waits for.
  *   - `closing`  — the drain window is over and the teardown (workers,
  *     modules, database) has started. Every mutating request is refused, the
  *     run-scoped ones included: a 503 a runner retries against the successor

@@ -14,7 +14,7 @@ import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { auditEvents, chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import {
   inlineAgentManifest,
@@ -24,9 +24,10 @@ import {
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { assistantOf } from "../../helpers/assistant.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { dispatchInProcess } from "../../../src/lib/platform-app.ts";
-import { internalDispatchHeader } from "../../../src/lib/internal-dispatch.ts";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import { internalDispatchHeader, type LaunchOrigin } from "../../../src/lib/internal-dispatch.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -36,6 +37,8 @@ const INLINE_BODY = { manifest: inlineAgentManifest(), prompt: "Résume la situa
 describe("run launch origin", () => {
   let ctx: TestContext;
   let sessionId: string;
+  /** The message of the conversation whose tool calls launch. */
+  let messageId: string;
   let restoreSystemPackages: () => void;
 
   beforeEach(async () => {
@@ -43,11 +46,17 @@ describe("run launch origin", () => {
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "launchorigin" });
     await seedDefaultOrgModel(ctx);
-    sessionId = `chs_${crypto.randomUUID()}`;
-    await db.insert(chatSessions).values({ id: sessionId, orgId: ctx.orgId, userId: ctx.user.id });
+    sessionId = await seedConversation(ctx);
+    const assistant = await assistantOf(ctx);
+    const message = await seedMessage(ctx, assistant.packageId, sessionId, {
+      status: "running",
+      entries: [],
+    });
+    messageId = message.id;
   });
 
   afterEach(async () => {
+    await db.update(runs).set({ status: "success" }).where(eq(runs.id, messageId));
     await waitForRunPipelineSettled();
     restoreSystemPackages();
   });
@@ -142,15 +151,14 @@ describe("run launch origin", () => {
 
   it("records the chat tool call that launched an inline run in-process", async () => {
     const origin: LaunchOrigin = {
-      chatSessionId: sessionId,
-      turnId: "trn_inline",
+      runId: messageId,
       toolCallId: "toolu_inline",
     };
     const runId = await launchedRunId(
       await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
     );
     expect(await originOf(runId)).toEqual({
-      runId: null,
+      runId: messageId,
       chatSessionId: sessionId,
       toolCallId: "toolu_inline",
       chatEndOwed: true,
@@ -158,7 +166,7 @@ describe("run launch origin", () => {
 
     const dto = await app.request(`/api/runs/${runId}`, { headers: authHeaders(ctx) });
     expect(await dto.json()).toMatchObject({
-      origin_run_id: null,
+      origin_run_id: messageId,
       origin_chat_session_id: sessionId,
       origin_tool_call_id: "toolu_inline",
     });
@@ -166,7 +174,7 @@ describe("run launch origin", () => {
     expect(await entriesOf({ chatSessionId: sessionId })).toEqual([
       {
         orgId: ctx.orgId,
-        turnId: "trn_inline",
+        turnId: messageId,
         entry: {
           kind: "step",
           type: "run_launched",
@@ -192,12 +200,10 @@ describe("run launch origin", () => {
 
   it("carries the origin through the MCP router to the route a tool re-enters", async () => {
     const origin: LaunchOrigin = {
-      chatSessionId: sessionId,
-      turnId: "trn_mcp",
+      runId: messageId,
       toolCallId: "toolu_mcp",
     };
-    const bearer = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const bearer = messageHeaders(ctx, ctx.orgId, {
       permissions: ["mcp:read", "mcp:invoke", "agents:read", "agents:write", "agents:run"],
       chatSessionId: sessionId,
     });
@@ -206,7 +212,7 @@ describe("run launch origin", () => {
       bearer,
     );
     expect(await originOf(runId)).toEqual({
-      runId: null,
+      runId: messageId,
       chatSessionId: sessionId,
       toolCallId: "toolu_mcp",
       chatEndOwed: true,
@@ -253,28 +259,22 @@ describe("run launch origin", () => {
     ]);
   });
 
-  it("launches with no origin, and notes nothing, when the conversation or run behind it is gone", async () => {
-    const gone: LaunchOrigin[] = [
-      { chatSessionId: "chs_deleted", turnId: "trn_gone", toolCallId: "toolu_gone" },
-      { runId: "run_deleted", toolCallId: "toolu_gone" },
-    ];
-    for (const origin of gone) {
-      const runId = await launchedRunId(
-        await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
-      );
-      expect(await originOf(runId)).toEqual({
-        runId: null,
-        chatSessionId: null,
-        toolCallId: null,
-        chatEndOwed: false,
-      });
-    }
-    expect(await entriesOf({ chatSessionId: "chs_deleted" })).toEqual([]);
+  it("launches with no origin, and notes nothing, when the run behind it is gone", async () => {
+    const origin: LaunchOrigin = { runId: "run_deleted", toolCallId: "toolu_gone" };
+    const runId = await launchedRunId(
+      await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
+    );
+    expect(await originOf(runId)).toEqual({
+      runId: null,
+      chatSessionId: null,
+      toolCallId: null,
+      chatEndOwed: false,
+    });
     expect(await entriesOf({ runId: "run_deleted" })).toEqual([]);
   });
 
   it("records no launch without a tool call", async () => {
-    const origin: LaunchOrigin = { chatSessionId: sessionId, turnId: "trn_none", toolCallId: null };
+    const origin: LaunchOrigin = { runId: messageId, toolCallId: null };
     const runId = await launchedRunId(
       await dispatchInProcess(inlineRequest(authHeaders(ctx)), { origin }),
     );
@@ -284,8 +284,7 @@ describe("run launch origin", () => {
 
   it("records no launch when the run is not created", async () => {
     const origin: LaunchOrigin = {
-      chatSessionId: sessionId,
-      turnId: "trn_refused",
+      runId: messageId,
       toolCallId: "toolu_refused",
     };
     const res = await dispatchInProcess(
@@ -359,8 +358,7 @@ describe("run launch origin", () => {
     });
 
     // The chat's own bearer sent over HTTP names its conversation, and still launches no origin.
-    const bearer = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const bearer = messageHeaders(ctx, ctx.orgId, {
       permissions: ["agents:read", "agents:write", "agents:run"],
       chatSessionId: sessionId,
     });
@@ -385,6 +383,6 @@ describe("run launch origin", () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
+    expect(await db.select({ id: runs.id }).from(runs)).toEqual([{ id: messageId }]);
   });
 });

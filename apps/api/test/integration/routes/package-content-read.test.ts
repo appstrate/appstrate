@@ -3,7 +3,7 @@
 /**
  * The content read of a package (#2638, #2689): `<type>:read` in a space where it is placed,
  * whatever space the request enters, on every content door and through every transport — a
- * session, the chat's loopback bearer and a real MCP instance token re-entering through
+ * session, a message's bearer and a real MCP instance token re-entering through
  * `invoke_operation` (apps/api/AGENTS.md, "One rule per resource, whatever the door").
  *
  * A team agent; V views the team (reads agents, does not run them), R runs in it (no read).
@@ -33,7 +33,7 @@ import {
   seedSpacePackage,
   seedUnreachableSpace,
 } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { invokeOperation, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
@@ -191,12 +191,8 @@ async function call(
     transport === "session"
       ? authHeaders(member, { "X-Space-Id": spaceId })
       : {
-          // The chat's bearer for a conversation over both of the member's spaces.
-          ...loopbackHeaders(member, owner.orgId, {
-            orgRole: "member",
+          ...messageHeaders(member, owner.orgId, {
             permissions: [...new Set([...orgPermissions("member"), ...presetPermissions("admin")])],
-            spaceIds: [await personalOf(member), team],
-            restricted: false,
           }),
           "X-Space-Id": spaceId,
         };

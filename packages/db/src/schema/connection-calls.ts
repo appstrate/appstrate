@@ -39,8 +39,8 @@ import {
  * request that made the call, NULL for a call a run's sidecar reported (the batch's own request
  * is not the call's).
  *
- * `run_id` is the run the call belongs to, `chat_session_id` the conversation whose loopback
- * bearer issued it: at most one of the two (`connection_calls_one_context`).
+ * `run_id` is the run the call belongs to, `chat_session_id` the conversation whose
+ * message that run is: both are then set.
  *
  * `host` comes from the target as the caller wrote it, before substitution: a `{{field}}`
  * placeholder is stored as written, so the row never holds a decrypted credential value; NULL for
@@ -111,7 +111,6 @@ export const connectionCalls = pgTable(
     uniqueIndex("uq_connection_calls_run_call")
       .on(table.runId, table.callId)
       .where(sql`${table.callId} IS NOT NULL`),
-    check("connection_calls_one_context", sql`run_id IS NULL OR chat_session_id IS NULL`),
     check("connection_calls_actor_type_valid", sql`actor_type IN ('user', 'end_user')`),
     check(
       "connection_calls_no_connection_no_owner",

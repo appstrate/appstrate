@@ -12,7 +12,7 @@
 // mounted on every format, while the list sits in a drawer unmounted on a phone.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -26,6 +26,7 @@ import {
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
 import { useActiveSessionRead } from "@appstrate/module-chat/unread";
+import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
@@ -54,6 +55,7 @@ import { ConversationContextToggle, ConversationSidebar } from "./conversation-s
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { RunningAgentsBand } from "./running-agents-band";
+import { ProposalCard } from "./proposal-card";
 import { renderSpaces } from "./render-spaces";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
@@ -64,17 +66,23 @@ import {
   useChatTranslate,
 } from "./use-chat-runtime";
 import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
-import { readChatComposerDraft } from "../../lib/creation-handoff";
+import { readChatHandoff } from "../../lib/creation-handoff";
 import { useModelConfigs } from "../../hooks/use-model-configs";
 import { useModelProviderCredentials } from "../../hooks/use-model-provider-credentials";
 import { pickerCredentials } from "../../lib/model-picker";
 import { refreshPackageLists } from "../../hooks/use-mutations";
+import {
+  useAssistantAccess,
+  useAssistantModel,
+  useDeleteAssistantMemory,
+} from "../../hooks/use-assistant";
 
 export function ChatModulePage() {
   // The composer's preferences are per user: bind them before the composer paints.
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const firstName = useFirstName();
+  const { modelCompaction } = useAppConfig().features;
   useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
   // Conversation id lives in the URL (`/o/:org/s/:space/chat/:conversationId`) so a refresh or
   // deep-link restores the open conversation. `replace` keeps message/title
@@ -121,7 +129,7 @@ export function ChatModulePage() {
     [],
   );
   const contextViews = useConversationContextViews(selectContextTab);
-  const initialComposerDraft = readChatComposerDraft(location.state);
+  const handoff = useMemo(() => readChatHandoff(location.state), [location.state]);
   // The same namespace's `t` is injected into the module, so the shell AROUND
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
@@ -188,6 +196,9 @@ export function ChatModulePage() {
   );
   // The configurations say which models a person's own connection may serve; unknown until read.
   const { data: modelConfigs } = useModelConfigs();
+  const assistantAccess = useAssistantAccess();
+  const assistantModel = useAssistantModel();
+  const { mutateAsync: deleteMemory } = useDeleteAssistantMemory();
   // The credentials that name the model picker's groups, as in the dashboard's pickers.
   const { data: credentials } = useModelProviderCredentials();
   const modelCredentials = useMemo(
@@ -229,6 +240,11 @@ export function ChatModulePage() {
   const reachableLink = useReachableSpaceLink();
   const studio = useStudioPath();
   const orgHref = useOrgPath();
+  const assistantPath = studio("assistant");
+  const assistantSettings = useMemo(
+    () => (assistantAccess === "granted" ? <Link to={assistantPath} /> : null),
+    [assistantAccess, assistantPath],
+  );
   const runHref = useCallback(
     (packageId: string, runId: string, spaceId: string | undefined) =>
       reachableLink(studio(runRest(packageId, runId)), spaceId),
@@ -299,7 +315,7 @@ export function ChatModulePage() {
             transport={transport}
             conversationId={conversationId ?? null}
             newChatKey={location.key}
-            initialComposerDraft={initialComposerDraft}
+            handoff={handoff}
             onConversationChange={onConversationChange}
             composerBand={runningAgents}
             onOpenFile={presentFile}
@@ -313,15 +329,20 @@ export function ChatModulePage() {
             actingSpaceIds={actingSpaceIds}
             attachTarget={attachTarget}
             modelConfigs={modelConfigs}
+            assistantModel={assistantModel}
             modelCredentials={modelCredentials}
             formatBytes={formatBytes}
             lang={i18n.language}
+            modelCompaction={modelCompaction}
             onPackagesChanged={onPackagesChanged}
+            deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
+            ProposalCard={ProposalCard}
             firstName={firstName || null}
             renderSpaces={renderSpaces}
             runHref={runHref}
             packageHref={packageHref}
             orgHref={orgHref}
+            assistantSettings={assistantSettings}
             useSpaceLabelOf={useSpaceLabelOf}
           />
         </ConversationSidebar>

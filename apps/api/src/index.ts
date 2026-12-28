@@ -52,9 +52,10 @@ import { createOrgIntegrationsRouter } from "./routes/org-integrations.ts";
 import { createOrgPackagesRouter } from "./routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "./routes/connection-requests.ts";
 import { createCrossSpaceReadsRouter } from "./routes/cross-space-reads.ts";
+import { createAssistantRouter } from "./routes/assistant.ts";
 import { createCredentialProxyRouter } from "./routes/credential-proxy.ts";
-import { createLlmProxyRouter, createRunLlmProxyRouter } from "./routes/llm-proxy.ts";
-import { LLM_PROXY_MOUNT, RUN_LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
+import { createLlmProxyRouter } from "./routes/llm-proxy.ts";
+import { LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
 import { createLibraryRouter } from "./routes/library.ts";
 import { createAuthBootstrapRouter } from "./routes/auth-bootstrap.ts";
 import orgsRouter from "./routes/organizations.ts";
@@ -74,7 +75,6 @@ import {
 import { notFound } from "./lib/errors.ts";
 import { markFallback } from "./lib/route-requirements.ts";
 import { getPlatformOperations, registerPlatformApp } from "./lib/platform-app.ts";
-import { setInProcessRunTransport } from "./services/run-launcher/run-transport.ts";
 import { apiVersion } from "./middleware/api-version.ts";
 import { idempotencyGuard } from "./middleware/idempotency-guard.ts";
 import { requestDone } from "./middleware/request-done.ts";
@@ -130,9 +130,6 @@ const globalBodyLimit = bodyLimit(env.API_BODY_LIMIT_BYTES);
 const RUN_FILE_UPLOAD_PATH = /^\/api\/runs\/[^/]+\/files$/;
 app.use("*", async (c, next) => {
   if (c.req.path === "/api/uploads/_content") return next();
-  // A run's own inference is capped by `LLM_PROXY_LIMITS.max_request_bytes`
-  // on its router, so one knob sizes it.
-  if (c.req.path.startsWith(`${RUN_LLM_PROXY_MOUNT}/`)) return next();
   if (c.req.method === "POST" && RUN_FILE_UPLOAD_PATH.test(c.req.path)) return next();
   return globalBodyLimit(c, next);
 });
@@ -231,7 +228,7 @@ app.use("*", async (c, next) => {
 // request. Non-session auth (API key, module strategies) resolves orgId
 // inline without that middleware, so fall back to `getCachedOrgApiVersion`
 // there: ONLY the pin is cached (10 s, `services/org-settings-cache.ts`), so
-// the chat module's in-process `chatloop_` hops (two per tool call) cost one
+// the in-process calls of a run or a message (`apprun_`, two per tool call) cost one
 // organizations query per org per window rather than one per hop, while the
 // rest of `org_settings` — including the oidc SSO gate — still reads fresh.
 // The `Appstrate-Version` header override never touches the cache: the
@@ -353,6 +350,7 @@ app.use("/api/orgs/:orgId/*", ...ORG_PATH_MIDDLEWARE);
 // Organization routes (no org context needed — self-managed auth)
 app.route("/api/orgs", orgsRouter);
 app.route("/api/orgs", createCrossSpaceReadsRouter());
+app.route("/api/orgs", createAssistantRouter());
 // The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
 app.route("/api/orgs", createOrgRealtimeRouter());
 
@@ -411,8 +409,6 @@ app.route("/api", welcomeRouter);
 // Internal routes (sidecar to platform, auth via run token — no JWT)
 const internalRouter = createInternalRouter();
 app.route("/internal", internalRouter);
-// A platform run's own inference, metered by the llm-proxy (auth via run token).
-app.route(RUN_LLM_PROXY_MOUNT, createRunLlmProxyRouter());
 
 // Module routes — mounted at root. Modules declare full paths (typically
 // `/api/<name>/*` for business endpoints, plus `/.well-known/*` for any
@@ -447,11 +443,6 @@ app.get("/*", markFallback(createSpaFallbackHandler(buildAppConfigScript)));
 // documented operation onto its route and throws on one no route serves, so a
 // spec/route mismatch refuses the boot. In-process dispatch reads it too.
 registerPlatformApp(app);
-// An in-process run reaches its llm-proxy through this app, never over a socket.
-setInProcessRunTransport({
-  platform: async (request) => app.fetch(request),
-  provider: (request) => fetch(request),
-});
 
 // Start server — bind 0.0.0.0 so both IPv4 and IPv6 clients can connect
 export default {

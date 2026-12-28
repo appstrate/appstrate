@@ -7,7 +7,12 @@
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { ProtocolError, withToolIntegration, type Tool } from "@appstrate/mcp-transport";
+import {
+  ProtocolError,
+  withConnectionParam,
+  withToolIntegration,
+  type Tool,
+} from "@appstrate/mcp-transport";
 import {
   CALL_JOURNAL_DRAIN_DEADLINE_MS,
   OBSERVED_TOOLS_MAX_BYTES,
@@ -19,7 +24,6 @@ import {
   installTelemetryProvider,
   type TelemetryProvider,
 } from "@appstrate/core/telemetry";
-import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   deferredWorkspacePort,
   openSandboxSession,
@@ -47,31 +51,6 @@ import { withEnv } from "../../helpers/env.ts";
 const RUN_ID = "run_sandbox_session";
 const LOCAL = "@acme/shell";
 const encode = (text: string) => new TextEncoder().encode(text);
-
-function bundle(): AppstrateRunPlan["bundle"] {
-  const packages: AppstrateRunPlan["bundle"]["packages"] = new Map();
-  const add = (manifest: Record<string, unknown> & { name: string }) =>
-    packages.set(`${manifest.name}@1.0.0` as never, {
-      identity: `${manifest.name}@1.0.0` as never,
-      manifest: manifest as never,
-      files: new Map([["manifest.json", encode(JSON.stringify(manifest))]]),
-      integrity: "sha256-stub",
-    });
-  add({ name: "@acme/agent", version: "1.0.0", type: "agent" });
-  add({
-    name: LOCAL,
-    version: "1.0.0",
-    type: "integration",
-    source: { kind: "local" },
-    _meta: { "dev.appstrate/runner": { sized: true }, "dev.appstrate/workspace": {} },
-  });
-  return {
-    bundleFormatVersion: "1.0",
-    root: "@acme/agent@1.0.0" as never,
-    packages,
-    integrity: "sha256-stub",
-  };
-}
 
 const SPEC: IntegrationSpawnSpec = {
   integrationId: LOCAL,
@@ -102,7 +81,7 @@ function open(
   {
     timeout = 60,
     ...extra
-  }: Pick<OpenSandboxSessionInput, "workspaceBusyRetryMs"> & {
+  }: Partial<Pick<OpenSandboxSessionInput, "workspaceBusyRetryMs" | "specs">> & {
     timeout?: number;
   } = {},
 ): { fake: FakeSandbox; opening: Promise<SandboxSession> } {
@@ -110,12 +89,11 @@ function open(
   const opening = openSandboxSession({
     runId: RUN_ID,
     plan: {
-      bundle: bundle(),
       runToken: "run-token",
       timeout,
       resources: defaultTestAgentResources(),
-      llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
     },
+    workspace: true,
     specs: [SPEC],
     signal,
     backend: fake.backend,
@@ -1140,12 +1118,11 @@ describe("a local source beside another integration of its sandbox", () => {
     const opening = openSandboxSession({
       runId: RUN_ID,
       plan: {
-        bundle: bundle(),
         runToken: "run-token",
         timeout: 60,
         resources: defaultTestAgentResources(),
-        llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
       },
+      workspace: true,
       specs: [SPEC, SLOW],
       signal: new AbortController().signal,
       backend: fake.backend,
@@ -1198,6 +1175,53 @@ describe("a local source whose run stops while its sandbox starts", () => {
     await opening.catch(() => {});
     expect(fake.stops).toEqual([RUN_ID]);
   });
+});
+
+describe("a local source of an integration bound to several connections", () => {
+  const boundTo = (label: string): IntegrationSpawnSpec => ({
+    ...SPEC,
+    connection: { id: `conn-${label}`, label, accountId: null },
+  });
+  const specs = [boundTo("work"), boundTo("home")];
+  const routes = new Map(specs.map((s) => [s.connection!.label, s.connection!]));
+
+  it.each<[string, Tool["inputSchema"]]>([
+    ["requires no argument", { type: "object", properties: {} }],
+    [
+      "requires one",
+      { type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"] },
+    ],
+  ])(
+    "gives back the schema of a tool that %s, and names its connection",
+    async (_, inputSchema) => {
+      // The sidecar serves several connections of one integration: it adds its own selector.
+      const served = withConnectionParam({ name: "exec", inputSchema }, routes);
+      const { fake, opening } = open(
+        { definitions: { [LOCAL]: { exec: { inputSchema: served.inputSchema } } } },
+        {},
+        undefined,
+        { specs },
+      );
+      const source = localToolSource({
+        spec: specs[1]!,
+        run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
+        required: false,
+        refuseStart: () => null,
+        session: opening,
+        snapshot: null,
+        signal: new AbortController().signal,
+        readinessDeadlineMs: 2_000,
+        onLost: () => {},
+      });
+
+      const [exec] = await source.ready;
+      expect(exec!.descriptor.inputSchema).toEqual(inputSchema);
+      await source.call("shell__exec", { cmd: "ls" });
+      expect(fake.calls).toEqual([
+        { name: "shell__exec", args: { cmd: "ls", connection: "home" } },
+      ]);
+    },
+  );
 });
 
 describe("what a local source announces of its sidecar's report", () => {

@@ -21,6 +21,8 @@ const { OrganizationShell } = await import("../organization-shell.tsx");
 const { memberSpaceClient } = await import("../../test/space-context.ts");
 const { renderAtAddress } = await import("../../test/render-at-address.ts");
 const { routeHandleAt } = await import("../../test/route-tree.ts");
+const { libraryItem } = await import("../../test/library-item.ts");
+const { $api } = await import("../../api/client.ts");
 const { scopeMemoryStore } = await import("../../stores/scope-memory-store.ts");
 const { QueryClient } = await import("@tanstack/react-query");
 await i18nReady;
@@ -30,12 +32,25 @@ const t = i18n.getFixedT("fr");
 // An owner's grants: every entry of both layouts is reachable.
 const OWNER = ["spaces:read", "org:read", "members:read", "models:read"];
 
+const LIBRARY = {
+  agent: [
+    libraryItem({ id: "@acme/mine", type: "agent", is_assistant: true }),
+    libraryItem({ id: "@acme/reporter", type: "agent" }),
+  ],
+  skill: [],
+  integration: [],
+};
+
 function shellAt(path: string, permissions: string[] = OWNER) {
   const qc = memberSpaceClient([]);
   qc.setQueryData(
     ["orgs"],
     [{ id: "org_1", name: "Acme", slug: "acme", role: "owner", permissions }],
   );
+  const library = $api.queryOptions("get", "/api/library", {
+    params: { header: { "X-Org-Id": "org_1" } },
+  });
+  qc.setQueryData(library.queryKey, { object: "library", spaces: [], packages: LIBRARY });
   return renderAtAddress(<OrganizationShell />, {
     path,
     queryClient: qc,
@@ -85,6 +100,19 @@ describe("the Organization shell", () => {
       // The settings' first entry, which every member reaches.
       expect(html).not.toContain('href="/o/acme/settings/general"');
     }
+  });
+
+  it("counts the reader's assistant in no kind, and marks none on its package page", () => {
+    /** The « Agents » entry, from its opening tag. */
+    const agents = (path: string) => {
+      const html = rail(shellAt(path));
+      const at = html.indexOf('href="/o/acme/catalogue/agent"');
+      return html.slice(html.lastIndexOf("<a ", at), html.indexOf("</a>", at) + 4);
+    };
+    const mine = agents("/o/acme/packages/@acme/mine");
+    expect(mine.replace(/<[^>]*>/g, "")).toBe("Agents1");
+    expect(mine).not.toContain('aria-current="page"');
+    expect(agents("/o/acme/packages/@acme/reporter")).toContain('aria-current="page"');
   });
 
   it("draws the settings, and not the catalogue's kinds, on a settings page", () => {

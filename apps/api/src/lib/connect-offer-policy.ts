@@ -34,12 +34,15 @@ const OPT_IN_VALUE = "1";
  * `null` when the header is absent or carries another value — the
  * overwhelmingly common case, and the one that must cost nothing downstream.
  */
-export function connectOfferPolicyFromRequest(c: Context<AppEnv>): ConnectOfferPolicy | null {
+export function connectOfferPolicyFromRequest(
+  c: Context<AppEnv>,
+  /** The caller's in the space the links connect in, when it is not the request's own. */
+  permissions: ReadonlySet<string> = callerPermissions(c),
+): ConnectOfferPolicy | null {
   if (c.req.header(RUN_CONNECT_OFFERS_HEADER) !== OPT_IN_VALUE) return null;
-  const permissions = callerPermissions(c);
   return {
     canConnect: permissions.has("integrations:connect"),
-    lifts: callerBlockLifts(c),
+    lifts: callerBlockLifts(c, permissions),
     delegated: writesDelegated(connectionPrincipal(c)),
   };
 }

@@ -3,13 +3,14 @@
 import { useTranslation } from "react-i18next";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { MemoryPanel } from "../persistence/memory-panel";
+import { useIsAssistant } from "../../hooks/use-library";
 import { useSchedules } from "../../hooks/use-schedules";
 import { schemaHasFileFields } from "@appstrate/core/form";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { ScopedRunList } from "../scoped-run-list";
 import { SchedulesTable } from "../schedules-table";
 import { useScheduleColumns } from "../schedule-columns";
-import { AgentRunButton } from "./agent-run-button";
+import { AgentPageButton } from "./agent-page-button";
 import { Ban, CalendarClock, Play } from "lucide-react";
 import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
@@ -23,14 +24,16 @@ export function AgentRunsTab({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "common"]);
   // The overview's counters open this tab already filtered.
   const list = usePanelListParams(AGENT_RUN_PARAMS);
+  const withMessages = useIsAssistant(packageId);
 
   return (
     <ScopedRunList
       scope={{ packageId }}
       list={list}
+      withMessages={withMessages}
       emptyState={
         <EmptyState message={t("detail.emptyRuns")} icon={Play} compact>
-          <AgentRunButton packageId={packageId} />
+          <AgentPageButton packageId={packageId} />
         </EmptyState>
       }
     />

@@ -5,6 +5,8 @@ description: What each tool of the Appstrate MCP server does, from finding an AP
 
 This page describes what a client can do once it is connected to an Appstrate MCP endpoint. To connect one, and to see which permission each tool needs, start with [MCP clients](/using-appstrate/mcp-clients).
 
+An agent of your personal space can use most of these tools during a run, without connecting to the server (Preview). See [Tools that act in Appstrate](/features/tools#tools-that-act-in-appstrate).
+
 ## Find and call an API operation
 
 The server does not declare one tool per API operation. The client finds the operation, reads its definition, then calls it:
@@ -64,6 +66,8 @@ Following or cancelling a task needs `mcp:invoke`. Claude Code supports tasks, u
 - A tool of a remote MCP server, under the server's own tool name when that name is valid. Otherwise the name is made valid and followed by a hash.
 
 Tool descriptions and results come from the integration's server or API. Treat them as data, not instructions.
+
+This tool is for an external client. An agent running on Appstrate, your assistant included, uses only the integrations of its own list, each through that integration's tools. For it, `search` lists the integrations you could add to that list instead, and says how each one is added.
 
 ### Find a tool
 

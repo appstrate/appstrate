@@ -9,6 +9,7 @@ import { ApiError } from "../../lib/errors.ts";
 
 let ready = false;
 let runCapacityReady = false;
+let runCapacity = Promise.withResolvers<void>();
 
 export function initializeAgentRuntime(
   backend: Pick<SandboxBackend, "initialize"> | null,
@@ -48,10 +49,17 @@ export function _resetAgentRuntimeReadinessForTesting(): void {
  */
 export function markRunCapacityReady(): void {
   runCapacityReady = true;
+  runCapacity.resolve();
+}
+
+/** Resolves once {@link assertRunCapacityReady} lets launches through. */
+export function whenRunCapacityReady(): Promise<void> {
+  return runCapacity.promise;
 }
 
 export function _resetRunCapacityReadyForTesting(): void {
   runCapacityReady = false;
+  runCapacity = Promise.withResolvers<void>();
 }
 
 /** Refuse a launch while the boot's run-capacity phase is still running. Throws before any write. */

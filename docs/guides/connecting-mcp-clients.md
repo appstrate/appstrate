@@ -349,14 +349,15 @@ space alone.
   words. The model builds the run's `input` from it against the agent's schema,
   and asks only for a missing required field.
 - **Text.** `prompts/get` returns one `user` message: the steps to launch the
-  agent at its latest published version with this server's `start_run`
+  agent with this server's `start_run`, at its draft when you can write the
+  agent, else at its latest published version
   (in the agent's space, `space_id`), to follow a run still going with
   `getRun`, to upload a file input, and to handle warnings and errors, followed
   by the agent's input contract (its JSON Schema and which fields are prompted,
   prefilled or locked; never a stored value) and the request. An agent with no
-  published version has no prompt.
+  published version has a prompt in its home space only, for who can write it.
 - **Errors.** A name `prompts/list` would not return you — unknown, in a space
-  you cannot launch from, or unpublished — is answered `-32602`
+  you cannot launch from, or unpublished and not yours to write — is answered `-32602`
   `Invalid prompt name`, the same for each.
 
 A prompt is user-controlled: clients expose it as a command (Claude Code as
@@ -752,6 +753,14 @@ depends on one reads `{$credential.<field>}`, and you target it by writing
 is `{$credential.webhook_url}` alone, `https://{{host}}/v1/items` for
 `https://{$credential.host}/**`); the platform fills it in.
 
+A `{{<field>}}` works anywhere in `target`, a path segment or a query value included,
+in a header value, and in the body with `substitute_body: true`. That is how to call an
+API that wants its key in the URL path or in the body. The fields are what the
+connection stores: `access_token` on an `oauth2` auth; else, in `getIntegration` under
+`manifest.auths.<auth_key>`, the `outputs` of `connect.login` or the `produces` of a
+`connect.tool` (`credentials.schema` is then only the login form), and with no `connect`,
+the properties of `credentials.schema`.
+
 #### Calling an `api_call`
 
 `call_integration_tool` takes the `tool` (the integration tool's `id`) and its
@@ -769,7 +778,7 @@ shared one; required when the tool lists several and the integration also
 has connections of another auth). A batch therefore never mixes two
 integrations.
 
-The platform injects the credential: a
+The platform injects the credential, in a header or a query parameter: a
 header of your own platform request (`Authorization`, `Cookie`, …) or one of
 the proxy's control headers is refused in `headers`, and the whole call is
 refused before anything is sent when an argument is malformed. Requests run
@@ -890,13 +899,13 @@ stop the others. The result is `isError` only when no request succeeded.
 Pass a previous result's `session_id` to keep the cookies the
 upstream set; omit it to start a session.
 
-#### The platform's own chat
+#### An agent running on Appstrate
 
-These numbers are an MCP client's. The
-dashboard's chat, recognised by the bearer the platform mints for it and
-never by anything a client sends, receives larger results, which it keeps
-out of its model's context and reads in pieces: see
-`docs/site/using-appstrate/chat.mdx`, "Large tool results".
+A run and the dashboard's chat, recognised by the bearer the platform mints
+for them and never by anything a client sends, are not offered
+`call_integration_tool`: an agent uses the integrations of its own list, each
+as tools of its own. What `search` tells it instead:
+`docs/architecture/INTEGRATIONS_RUNTIME.md`, "Through MCP".
 
 #### Difference with a run's `api_call`
 
@@ -1002,7 +1011,8 @@ result's `content`; the schema is `toolPresentationSchema` in
   Nothing is fetched.
 - **Lookups.** A tool whose calls only look things up declares the standard
   `readOnlyHint: true`; `search` and `describe` declaring the `integration_tool`
-  kind add `openWorldHint: true` (they may read a third-party catalog).
+  kind to an external client add `openWorldHint: true` (they may read a
+  third-party catalog).
   `isLookupTool` reads `readOnlyHint` alone.
 - **Presentation.** A result carries `_meta["dev.appstrate/presentation"]`
   when the server knows more of the call than its tool's descriptor, a failed
@@ -1017,12 +1027,13 @@ result's `content`; the schema is `toolPresentationSchema` in
     `skills` or `integrations` segment (so a run or schedule operation under
     `/api/agents/{scope}/{name}` names that agent), whether the operation
     succeeds or fails: it is what the call aimed at;
-  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`):
-    `subject`, the integration it reached, its refusal of the arguments
+  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`, or an
+    agent's own tool of that name): `subject`, the integration it reached, its refusal of the arguments
     included; `method`, that of its one request (none for a batch of several);
     `requests`, the number of requests its arguments hold (absent when they
     carry no readable `requests` array);
-  - `remote_tool` (`call_integration_tool` of a remote server's tool): `title`,
+  - `remote_tool` (`call_integration_tool` of a remote server's tool, or an
+    agent's own `{ns}__{tool}` of one): `title`,
     the server's title for it, else its name there, never the call's
     arguments; `subject`, the integration;
   - `search`: `count`, the sum of its sections' `total`, what each kind matched

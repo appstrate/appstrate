@@ -2,9 +2,9 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
-import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
 import { readTranscript } from "../../helpers/chat-transcript.ts";
-import { remoteToolStep, withRemoteIntegration } from "../../helpers/remote-integration.ts";
+import { withAssistantIntegration } from "../../helpers/remote-integration.ts";
 
 for (const [scenario, title] of [
   ["success", "reads a remote tool image for the current turn and reloads only its receipt"],
@@ -21,14 +21,13 @@ for (const [scenario, title] of [
     const privateImage =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC";
     const rawRefusal = "Cannot decode PNG: incomplete image data";
-    // What replaces an image the provider refused (`pi-chat/file-refusal.ts`).
+    // What replaces an image the provider refused (`packages/runner-pi/src/file-refusal.ts`).
     const withheld = "[image withheld: the provider rejected the request carrying it]";
-    // The receipt history keeps of a relayed image (`pi-chat/mcp-tools.ts`).
+    // The receipt history keeps of a relayed image (`packages/runner-pi/src/platform-result.ts`).
     const receipt = "bytes, read for this turn]";
     let refusals = 0;
     let reads = 0;
     const { orgSlug, defaultSpaceId, orgId } = browserCtx.org;
-    const integration = `@${orgSlug}/photo`;
     const modelId = "local-relay-vision";
     const answer =
       scenario === "corrupt" ? "Image illisible, réponse sans elle." : "Image du connecteur reçue.";
@@ -43,12 +42,7 @@ for (const [scenario, title] of [
           ? followup
           : "Unexpected replay";
       }
-      const results = body.messages.filter((m) => m.role === "tool");
-      const step = remoteToolStep(results, {
-        integration,
-        tool: "read_media_file",
-        spaceId: defaultSpaceId,
-      });
+      const step = toolStep(body, "read_media_file");
       if (step !== undefined) return step;
       const imageUrls = body.messages.flatMap((message) =>
         Array.isArray(message.content)
@@ -70,7 +64,7 @@ for (const [scenario, title] of [
       if (imageUrls.length !== 1 || imageUrls[0] !== `data:image/png;base64,${data}`) {
         return "Missing typed image input";
       }
-      if (scenario === "diagnostic" && !JSON.stringify(results).includes("Remote preview failed")) {
+      if (scenario === "diagnostic" && !messages.includes("Remote preview failed")) {
         return "Missing diagnostic text";
       }
       if (scenario === "corrupt") {
@@ -84,10 +78,11 @@ for (const [scenario, title] of [
       }
       return answer;
     };
-    await withRemoteIntegration(
+    await withAssistantIntegration(
       apiClient,
+      orgId,
       {
-        name: integration,
+        name: `@${orgSlug}/photo`,
         display_name: "Photo",
         description: "Returns a test PNG",
         tools: [

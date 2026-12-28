@@ -8,7 +8,7 @@ import {
   directivesOf,
   readableDirectives,
   serializeDirective,
-} from "../src/directives.ts";
+} from "@appstrate/shared-types/chat/directives";
 
 const skill = { type: "skill", label: "tone", id: "@acme/tone" } as const;
 const agent = { type: "agent", label: "Weekly report", id: "run-report" } as const;

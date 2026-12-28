@@ -56,7 +56,7 @@
  * It deliberately does not check the reverse direction. A documented row with
  * no schema key and no `.env.example` entry is the normal shape of a var read
  * straight from `process.env` by a module, the sidecar or the runtime image
- * (`OTEL_*`, `RUNNER_IMAGE_*`, `CHAT_PI_MAX_CONCURRENCY`), so "orphan row"
+ * (`OTEL_*`, `RUNNER_IMAGE_*`), so "orphan row"
  * would fire on 21 correct rows and need an allowlist longer than the finding.
  *
  * Usage: bun scripts/verify-env-docs.ts

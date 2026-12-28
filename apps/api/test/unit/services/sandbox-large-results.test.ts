@@ -15,7 +15,6 @@ import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { createApp } from "../../../../../sandbox/sidecar/app.ts";
 import { McpHost } from "../../../../../sandbox/sidecar/mcp-host.ts";
 import { memoryWorkspace } from "../../../../../packages/runner-pi/test/memory-workspace.ts";
-import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   openSandboxSession,
   type SandboxSession,
@@ -80,22 +79,11 @@ beforeAll(async () => {
   session = await openSandboxSession({
     runId: RUN_ID,
     plan: {
-      bundle: {
-        bundleFormatVersion: "1.0",
-        root: `${ID}@1.0.0`,
-        packages: new Map([
-          [
-            `${ID}@1.0.0`,
-            { identity: `${ID}@1.0.0`, manifest, files: new Map(), integrity: "sha256-stub" },
-          ],
-        ]),
-        integrity: "sha256-stub",
-      } as unknown as AppstrateRunPlan["bundle"],
       runToken: "owner-token",
       timeout: 60,
       resources: defaultTestAgentResources(),
-      llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
     },
+    workspace: false,
     specs: [
       { integrationId: ID, namespace: "files", sourceKind: "local", manifest, spawnEnv: {} },
     ] as IntegrationSpawnSpec[],

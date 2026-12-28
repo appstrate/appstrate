@@ -79,6 +79,7 @@ function caller(
   accessible?: AccessibleSpaces,
 ): Context<AppEnv> {
   const values: Record<string, unknown> = {
+    user: ctx.user,
     orgId: ctx.orgId,
     orgRole: opts.orgRole,
     authMethod: opts.authMethod ?? "session",
@@ -92,7 +93,9 @@ function caller(
         }
       : {}),
   };
+  const raw = new Request("http://localhost/");
   return {
+    req: { raw, header: (name: string) => raw.headers.get(name) ?? undefined },
     get: (key: string) => values[key],
     set: (key: string, value: unknown) => {
       values[key] = value;

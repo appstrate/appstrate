@@ -5,7 +5,7 @@
  * definitions: the usage of a period, and the access no recorded call has used.
  */
 
-import { and, asc, count, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import { connectionCalls, packageVersions, runs, spaces } from "@appstrate/db/schema";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
@@ -22,7 +22,7 @@ import {
   callOrigin,
   callRun,
   isCall,
-  namesCallers,
+  namesAgent,
   spaceCallFilter,
   type CallReader,
   type SpaceCallFilters,
@@ -127,7 +127,7 @@ export async function readConnectionUsage(
         ${connectionCalls.spaceId} AS space_id,
         ${callOrigin()} AS origin,
         ${runs.packageId} AS package_id,
-        ${namesCallers(reader)} AS named,
+        ${namesAgent(reader)} AS named,
         (${connectionCalls.createdAt} AT TIME ZONE ${timezone}::text)::date AS day,
         ${connectionCalls.toolName} AS tool_name,
         CASE WHEN ${connectionCalls.toolName} IS NULL THEN ${connectionCalls.method} END AS method,
@@ -336,6 +336,8 @@ export async function readUnusedAccess(
           inArray(connectionCalls.spaceId, [...spaceIds]),
           eq(connectionCalls.integrationId, integrationId),
           isCall(),
+          // A conversation's are no agent's, its deletion included.
+          isNull(connectionCalls.chatSessionId),
         ),
       )
       .groupBy(connectionCalls.spaceId, runs.packageId, connectionCalls.toolName),

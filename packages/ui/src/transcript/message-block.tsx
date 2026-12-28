@@ -43,25 +43,30 @@ function PartView({ part }: { part: UserPart }) {
   }
 }
 
-/** A text in the thread: an icon on the column's edge, who speaks for a screen reader, what is said. */
+/** A text in the thread, after an icon on the column's edge. */
 function TextBlock({
   icon: Icon,
   iconClassName = "text-muted-foreground",
-  label,
   children,
 }: {
   icon: LucideIcon;
   iconClassName?: string;
-  label: string;
   children: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 gap-2 py-2 text-sm">
       <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", iconClassName)} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="sr-only">{label}</span>
-        {children}
-      </div>
+      {children}
+    </div>
+  );
+}
+
+/** What is said, under who speaks for a screen reader. */
+function Said({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="sr-only">{label}</span>
+      {children}
     </div>
   );
 }
@@ -70,17 +75,23 @@ function TextBlock({
  * A text a user or the model wrote: its text and files, under who wrote it. The model's text is
  * markdown, drawn by the host's renderer when it provides one (`transcript-markdown.ts`).
  */
-export function MessageBlock({ item }: { item: MessageItem }) {
+export function MessageText({ item }: { item: MessageItem }) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
   return (
-    <TextBlock
-      icon={item.role === "user" ? UserIcon : BotIcon}
-      label={t(`transcript.role.${item.role}`)}
-    >
+    <Said label={t(`transcript.role.${item.role}`)}>
       {item.role === "assistant" && markdown
         ? markdown(item.parts.map((part) => (part.type === "text" ? part.content : "")).join(""))
         : item.parts.map((part, index) => <PartView key={index} part={part} />)}
+    </Said>
+  );
+}
+
+/** {@link MessageText} after the icon of who wrote it. */
+export function MessageBlock({ item }: { item: MessageItem }) {
+  return (
+    <TextBlock icon={item.role === "user" ? UserIcon : BotIcon}>
+      <MessageText item={item} />
     </TextBlock>
   );
 }
@@ -101,8 +112,10 @@ export function LogBlock({ item }: { item: StepItem }) {
   const { label, detail = "" } = stepText(item.step, t);
   const level = LOG_LEVEL_ICONS[item.step.level];
   return (
-    <TextBlock icon={level?.icon ?? BotIcon} iconClassName={level?.className} label={label}>
-      {markdown ? markdown(detail) : <p className="break-words whitespace-pre-wrap">{detail}</p>}
+    <TextBlock icon={level?.icon ?? BotIcon} iconClassName={level?.className}>
+      <Said label={label}>
+        {markdown ? markdown(detail) : <p className="break-words whitespace-pre-wrap">{detail}</p>}
+      </Said>
     </TextBlock>
   );
 }

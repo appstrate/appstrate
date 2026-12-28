@@ -17,9 +17,12 @@ import {
   authHeaders,
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
-import { recordAnswer, storeUserEntry } from "../src/persistence.ts";
-import { mintTurnId } from "../src/session-id.ts";
-import { transcriptService } from "./transcript-service.ts";
+import { seedMessage } from "../../../apps/api/test/helpers/message-fixtures.ts";
+import {
+  recordAnswer,
+  storeOpening,
+} from "../../../apps/api/src/services/chat-messages/conversation.ts";
+import { appendTranscriptEntry } from "../../../apps/api/src/services/state/transcript.ts";
 
 const app = getTestApp();
 
@@ -49,32 +52,27 @@ describe("chat session read state", () => {
     return (await res.json()) as { unread: boolean; title: string | null };
   }
 
-  async function sendMessage(sessionId: string, text: string) {
-    const turnId = mintTurnId();
-    const position = await storeUserEntry(transcriptService, {
-      orgId: ctx.orgId,
-      sessionId,
-      turnId,
-      entry: { kind: "message", role: "user", parts: [{ type: "text", content: text }] },
-      choices: {},
+  async function sendMessage(sessionId: string, text: string): Promise<string> {
+    const { id: runId } = await seedMessage(ctx, null, sessionId, {
+      status: "running",
+      entries: [],
     });
-    return { turnId, position };
+    await storeOpening(
+      { orgId: ctx.orgId, sessionId, runId, userId: ctx.user.id },
+      { kind: "message", role: "user", parts: [{ type: "text", content: text }] },
+      {},
+    );
+    return runId;
   }
 
-  async function answer(sessionId: string, turnId: string, text: string) {
-    const [position] = await transcriptService.append(
-      ctx.orgId,
-      { chatSessionId: sessionId, turnId },
-      [
-        {
-          kind: "message",
-          role: "assistant",
-          parts: [{ type: "text", content: text }],
-        },
-      ],
+  async function answer(sessionId: string, runId: string, text: string): Promise<number> {
+    const position = await appendTranscriptEntry(
+      { orgId: ctx.orgId },
+      { runId },
+      { kind: "message", role: "assistant", parts: [{ type: "text", content: text }] },
     );
-    await recordAnswer(sessionId, position!);
-    return position!;
+    await recordAnswer(sessionId, position);
+    return position;
   }
 
   it("titles the conversation from its first message, which leaves it read", async () => {
@@ -87,8 +85,8 @@ describe("chat session read state", () => {
 
   it("is unread once an answer lands, and read again after PUT …/read", async () => {
     const id = await createSession();
-    const { turnId } = await sendMessage(id, "bonjour");
-    await answer(id, turnId, "Salut");
+    const runId = await sendMessage(id, "bonjour");
+    await answer(id, runId, "Salut");
     expect((await getSession(id)).unread).toBe(true);
 
     const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions/${id}/read`, {
@@ -101,8 +99,8 @@ describe("chat session read state", () => {
 
   it("never moves a watermark back", async () => {
     const id = await createSession();
-    const { turnId } = await sendMessage(id, "bonjour");
-    const position = await answer(id, turnId, "Salut");
+    const runId = await sendMessage(id, "bonjour");
+    const position = await answer(id, runId, "Salut");
     await recordAnswer(id, position - 1);
     const [row] = await db
       .select({ answer: chatSessions.lastAnswerEntryId })

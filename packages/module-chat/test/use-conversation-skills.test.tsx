@@ -12,7 +12,7 @@ import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PinnedSkill, SkillSettingsPatch } from "../src/skills.ts";
+import type { PinnedSkill, SkillSettingsPatch } from "@appstrate/shared-types/chat/skills";
 import { pinIds } from "../src/ui/chat-skills.ts";
 import { sessionQueryKey, type SessionHistory } from "../src/ui/sessions.ts";
 import {

@@ -83,7 +83,7 @@ describe("llm_usage detach-on-delete (migration 0028)", () => {
   it("detaches ledger rows when runs are bulk-deleted via deletePackageRuns", async () => {
     const { runId, runnerId, proxyId } = await seedRunWithLedger();
 
-    const deleted = await deletePackageRuns(
+    const { deleted } = await deletePackageRuns(
       { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
       "@detachorg/agent",
     );

@@ -47,12 +47,3 @@ export function sameModelContinues(message: unknown, next: unknown): boolean {
 export function turnModelId(message: unknown): string | null {
   return turnEndOf(message)?.modelId ?? null;
 }
-
-/** The model of the newest message that carries one; may name one that no longer exists. */
-export function latestTurnModelId(messages: readonly unknown[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const id = turnModelId(messages[i]);
-    if (id !== null) return id;
-  }
-  return null;
-}

@@ -14,7 +14,7 @@
  * | member session                             | `closed` space, not joined (Fermé)            | none                                  |
  * | member session                             | `private` space, not a member (Privé)         | none                                  |
  * | guest session                              | explicit `operator` row (Un)                  | the guest's own runs of Un            |
- * | chat loopback bearer (user, ceiling)       | the session's reach, capped by the ceiling    | ceiling `runs:read` → own runs only   |
+ * | message bearer (user, ceiling)       | the session's reach, capped by the ceiling    | ceiling `runs:read` → own runs only   |
  * | member session                             | own live personal space                       | the member's runs there               |
  * | owner / admin session                      | a member's live personal space                | never                                 |
  * | owner / admin session                      | an orphaned personal space (listed, no role)  | never                                 |
@@ -52,7 +52,7 @@ import {
   seedSpaceMember,
   seedSpaceGrant,
 } from "../../helpers/seed.ts";
-import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
+import { enteringSpace, messageHeaders } from "../../helpers/message-headers.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 
 const app = getTestApp();
@@ -137,8 +137,8 @@ describe("GET /api/orgs/{orgId}/runs", () => {
     ...extra,
   });
 
-  async function list(headers: Record<string, string>, query = ""): Promise<RunPage> {
-    const res = await app.request(path(query), { headers });
+  async function list(headers: Record<string, string>, query = "", env?: object): Promise<RunPage> {
+    const res = await app.request(path(query), { headers }, env);
     expect(res.status, await res.clone().text()).toBe(200);
     return (await res.json()) as RunPage;
   }
@@ -327,14 +327,14 @@ describe("GET /api/orgs/{orgId}/runs", () => {
     expect(ids(await list(session(guest)))).toEqual([guestRun]);
   });
 
-  it("caps the chat's loopback bearer with the permissions it carries", async () => {
-    const loopback = (permissions: string[]) =>
-      memberLoopbackHeaders(member, owner.orgId, permissions);
-    const full = await list(loopback(["runs:read", "runs:read-all", "agents:read"]));
-    expect(ids(full)).toEqual(sorted(r.unOwner!, r.unMember!, r.deuxMember!, r.defaultMember!));
+  it("caps a chat message with the permissions it carries, in the space it enters", async () => {
+    const inUn = (permissions: string[]) =>
+      list(messageHeaders(member, owner.orgId, { permissions }), "", enteringSpace(un));
+    const full = await inUn(["runs:read", "runs:read-all", "agents:read"]);
+    expect(ids(full)).toEqual(sorted(r.unOwner!, r.unMember!));
     // Without `runs:read-all` in its ceiling, Un is own-only; without `agents:read`, no input.
-    const capped = await list(loopback(["runs:read"]));
-    expect(ids(capped)).toEqual(sorted(r.unMember!, r.deuxMember!, r.defaultMember!));
+    const capped = await inUn(["runs:read"]);
+    expect(ids(capped)).toEqual([r.unMember!]);
     expect(capped.data.every((run) => run.input === null)).toBe(true);
   });
 

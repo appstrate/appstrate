@@ -100,7 +100,7 @@ function makeTools(
     new Set(permissions),
     undefined,
     { type: "user", id: "user_1" },
-    true,
+    "proxy",
     {
       credentialProxyOpen: true,
     },
@@ -109,7 +109,7 @@ function makeTools(
     new Set(permissions.filter((p) => p !== "mcp:invoke")),
     undefined,
     { type: "user", id: "user_1" },
-    true,
+    "proxy",
     { credentialProxyOpen: true },
   );
   const space = (id: string) => ({

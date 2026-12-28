@@ -67,6 +67,10 @@ automatically) — it fails, the platform does not start, the job fails naming t
 script's output is in the `appstrate-data-scripts` log. Fix the script on `main`, or reset staging:
 **its data is still disposable**.
 
+A script can make the code before it unable to read the data: once `0078` has converted the
+conversations, a build older than the assistant answers in them with no memory. Staging then goes
+forward only, or is reset.
+
 What this does not prove: staging's rows are not production's. The evidence that a script passes
 on real data is the rehearsal on a production dump before each release, and staging does not
 replace it.

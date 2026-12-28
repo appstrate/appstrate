@@ -14,6 +14,7 @@ import {
   packageRest,
   parseStudioSpace,
   readAddress,
+  runConversationRest,
   runRest,
   sheetRest,
   isSheetAddress,
@@ -43,6 +44,8 @@ describe("address builders", () => {
     );
     expect(packageListRest("skill")).toBe("skills");
     expect(runRest("@acme/triage", "run_1")).toBe("agents/@acme/triage/runs/run_1");
+    expect(runConversationRest("run_1")).toBe("runs/conversations/run_1");
+    expect(runConversationRest("run_1", "run_2")).toBe("runs/conversations/run_1?message=run_2");
   });
 });
 
@@ -72,6 +75,7 @@ describe("the chat's addresses", () => {
   it("tells the chat from the Studio's pages", () => {
     expect(isChatAddress(readAddress("/o/acme/s/all/dashboard"))).toBe(false);
     expect(isChatAddress(readAddress("/o/acme/s/all/chats"))).toBe(false);
+    expect(isChatAddress(readAddress("/o/acme/s/all/assistant"))).toBe(false);
     expect(chatConversationOf(readAddress("/o/acme/s/spc_1/runs"))).toBeNull();
   });
 

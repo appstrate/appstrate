@@ -75,6 +75,10 @@ import {
   collectLoginCriteriaWarnings,
   collectRetiredDependencyKeyWarnings,
 } from "./integration-import-warnings.ts";
+import {
+  bundlePackageWithoutAppstrateTools,
+  droppedToolsWarning,
+} from "./appstrate-tools-import.ts";
 import { collectAgentImportWarnings } from "./agent-import-warnings.ts";
 
 // Pinned mtime — must match the bundle writer exactly for cross-format
@@ -153,6 +157,22 @@ interface BundleConflict {
 }
 
 /**
+ * The RECORD-based content integrity of a published version, or null when there is none to read. The
+ * DB stores the integrity of the AFPS ZIP envelope, which has different inputs: the stored ZIP is
+ * decoded back into a BundlePackage (which computes the RECORD hash a bundle carries as
+ * `pkg.integrity`), so two round-trips of the same content agree whatever their envelopes.
+ */
+async function storedContentIntegrity(packageId: string, version: string): Promise<string | null> {
+  const [stored] = await db
+    .select({ version: packageVersions.version })
+    .from(packageVersions)
+    .where(and(eq(packageVersions.packageId, packageId), eq(packageVersions.version, version)))
+    .limit(1);
+  const storedZip = stored && (await downloadVersionZip(packageId, stored.version));
+  return storedZip ? extractRootFromAfps(new Uint8Array(storedZip)).integrity : null;
+}
+
+/**
  * Pre-flight check: does every (packageId, version) in the bundle match
  * what the DB currently knows? Runs ONLY reads — no writes. The caller
  * decides whether a non-empty result is a 409.
@@ -198,31 +218,14 @@ export async function detectBundleConflicts(
       continue;
     }
 
-    // Per-version content check. The bundle carries a RECORD-based
-    // content integrity (`pkg.integrity`); the DB stores the AFPS ZIP
-    // envelope integrity. They have different inputs, so we can't
-    // compare them directly — decode the stored ZIP back into a
-    // BundlePackage (which recomputes the RECORD hash the same way),
-    // then compare content hashes. Two round-trips of the same content
-    // yield the same RECORD integrity regardless of ZIP envelope.
-    const [existingVer] = await db
-      .select({ integrity: packageVersions.integrity, version: packageVersions.version })
-      .from(packageVersions)
-      .where(and(eq(packageVersions.packageId, packageId), eq(packageVersions.version, version)))
-      .limit(1);
-    if (existingVer) {
-      const storedZip = await downloadVersionZip(packageId, existingVer.version);
-      if (storedZip) {
-        const storedPkg = extractRootFromAfps(new Uint8Array(storedZip));
-        if (storedPkg.integrity !== pkg.integrity) {
-          conflicts.push({
-            identity,
-            reason: "integrity_mismatch",
-            existingIntegrity: storedPkg.integrity,
-            incomingIntegrity: pkg.integrity,
-          });
-        }
-      }
+    const existingIntegrity = await storedContentIntegrity(packageId, version);
+    if (existingIntegrity && existingIntegrity !== pkg.integrity) {
+      conflicts.push({
+        identity,
+        reason: "integrity_mismatch",
+        existingIntegrity,
+        incomingIntegrity: pkg.integrity,
+      });
     }
   }
 
@@ -326,6 +329,29 @@ async function assertRootVersionForward(
 interface BundleImportPreflight {
   bundle: Bundle;
   conflicts: BundleConflict[];
+  /** What the import changed of the packages it was given. */
+  warnings: string[];
+}
+
+/**
+ * `bundle` with its agents rid of Appstrate's tools (`appstrate-tools-import.ts`), but for a version
+ * already published here as it stands: that one is reused, not brought from elsewhere.
+ */
+async function withoutForeignAppstrateTools(
+  bundle: Bundle,
+): Promise<{ bundle: Bundle; warnings: string[] }> {
+  const warnings: string[] = [];
+  const carried = new Map(bundle.packages);
+  for (const [identity, pkg] of bundle.packages) {
+    const stripped = bundlePackageWithoutAppstrateTools(pkg);
+    const parsed = parsePackageIdentity(identity);
+    if (!stripped || !parsed) continue;
+    const published = await storedContentIntegrity(parsed.packageId, parsed.version);
+    if (published === pkg.integrity) continue;
+    carried.set(identity, stripped.value);
+    warnings.push(`${identity}: ${droppedToolsWarning(stripped.dropped)}`);
+  }
+  return { bundle: { ...bundle, packages: carried }, warnings };
 }
 
 /**
@@ -765,7 +791,9 @@ export async function preflightBundleImport(
   scope: BundleAssemblyScope,
   authorize: (bundle: Bundle) => Promise<void>,
 ): Promise<BundleImportPreflight> {
-  const bundle = await readOrBuildBundle(bytes, scope);
+  const { bundle, warnings } = await withoutForeignAppstrateTools(
+    await readOrBuildBundle(bytes, scope),
+  );
   assertBundleRootConforms(bundle);
   assertBundleScopesNotReserved(bundle);
   assertBundleDependenciesStorable(bundle);
@@ -773,7 +801,7 @@ export async function preflightBundleImport(
   const carried = carriedVersionsById(bundle);
   await assertBundleAgentsExposeCallableTools(bundle, scope.orgId, carried);
   const conflicts = await detectBundleConflicts(bundle, scope);
-  return { bundle, conflicts };
+  return { bundle, conflicts, warnings };
 }
 
 /**
@@ -788,7 +816,7 @@ export async function handleImportBundle(
   placeRootAs: (packageId: string) => Promise<PlacementAuthority | null>,
   expectedRootType?: PackageType,
 ): Promise<ImportBundleResult> {
-  const { bundle, conflicts } = await preflightBundleImport(bytes, scope, authorize);
+  const { bundle, conflicts, warnings } = await preflightBundleImport(bytes, scope, authorize);
   // Before the conflict report: a bundle of the wrong kind is refused whatever it collides with.
   assertImportedType(bundleRootType(bundle), expectedRootType);
   if (conflicts.length > 0) {
@@ -801,5 +829,6 @@ export async function handleImportBundle(
       .join("; ");
     throw conflict("bundle_conflict", `Bundle conflicts with existing packages: ${summary}`);
   }
-  return importBundle(bundle, scope, userId, placeRootAs);
+  const result = await importBundle(bundle, scope, userId, placeRootAs);
+  return { ...result, warnings: [...warnings, ...result.warnings] };
 }

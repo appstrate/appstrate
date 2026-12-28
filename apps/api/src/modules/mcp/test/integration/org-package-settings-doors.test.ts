@@ -3,7 +3,7 @@
 /**
  * The organization's level of a package's settings is an operation like its space twins: the
  * session, a minted MCP instance token re-entering through `invoke_operation`'s in-process
- * dispatch and the chat's loopback bearer all reach it, under the same rule
+ * dispatch and a message's bearer all reach it, under the same rule
  * (`org-agents:configure` for an agent's write). Only a credential acting org-wide writes it, the
  * level governing every space; one pinned to a space resets that space alone. The same rule
  * holds a package's offer to the organization.
@@ -19,7 +19,7 @@ import { flushRedis } from "../../../../../test/helpers/redis.ts";
 import { createTestContext, type TestContext } from "../../../../../test/helpers/auth.ts";
 import { invokeOperation } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
   seedAgent,
   seedPackageVersion,
@@ -122,31 +122,12 @@ describe("the organization's package settings, through every door", () => {
     expect(((await read.json()) as { run_size: string }).run_size).toBe("s");
   });
 
-  it("holds the chat's loopback bearer to the permission it carries", async () => {
-    const without = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
-      permissions: ["agents:read", "org-integrations:configure"],
+  it("refuses a chat message, whose reach is a set of spaces, the level governing them all", async () => {
+    const headers = messageHeaders(ctx, ctx.orgId, {
+      permissions: ["agents:read", "org-agents:configure"],
     });
-    const refused = await patch(without, { run_size: "s" });
-    expect(refused.status, await refused.clone().text()).toBe(403);
+    expect((await patch(headers, { run_size: "m" })).status).toBe(403);
     expect(await storedSize()).toBeNull();
-
-    const holding = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
-      permissions: ["agents:read", "org-agents:configure"],
-    });
-    const res = await patch(holding, { run_size: "m" });
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(await storedSize()).toBe("m");
-
-    // A conversation limited to a space does not write a level governing every space.
-    const limited = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
-      permissions: ["agents:read", "org-agents:configure"],
-      spaceIds: [ctx.defaultSpaceId],
-    });
-    expect((await patch(limited, { run_size: "l" })).status).toBe(403);
-    expect(await storedSize()).toBe("m");
   });
 
   /** `operationId` on an MCP endpoint (the default space's pinned one unless named), relayed. */
@@ -224,8 +205,7 @@ describe("the organization's package settings, through every door", () => {
     // A bearer bound to a set of spaces acts in the one a request enters; an organization-level
     // route enters none, so it reaches no space to reset (`callerReachableSpaces`).
     it("resets no space through a conversation limited to one, its own included", async () => {
-      const limited = loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      const limited = messageHeaders(ctx, ctx.orgId, {
         permissions: ["agents:read", "agents:configure"],
         spaceIds: [ctx.defaultSpaceId],
       });

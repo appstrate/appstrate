@@ -469,7 +469,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
     expect(extensions.unavailable).toEqual([]);
   });
 
-  it("reports an integration whose connection is optional unavailable, without connecting", async () => {
+  it("leaves out an integration whose connection is optional, without connecting", async () => {
     let requests = 0;
     const counting = Bun.serve({
       hostname: "127.0.0.1",
@@ -504,23 +504,8 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
       const { extensions, tools } = await wire(bundle);
       expect(tools).toEqual([]);
       expect(extensions.integrationIds.size).toBe(0);
-      expect(extensions.unavailable).toEqual([
-        {
-          id: DOCS,
-          reason: UNAVAILABLE_INTEGRATION_REASONS.unbound,
-          detail: expect.stringContaining("--remote"),
-        },
-      ]);
+      expect(extensions.unavailable).toEqual([]);
       expect(requests).toBe(0);
-      const prompt = renderPlatformPrompt(
-        cliPromptInputs(
-          bundle,
-          { runId: "run_test", input: {}, memories: [] },
-          extensions.unavailable,
-          extensions.integrationIds,
-        ),
-      ).systemPrompt;
-      expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.unbound}`);
     } finally {
       counting.stop(true);
     }
@@ -932,7 +917,7 @@ describe("run --local — integration bound to the runtime", () => {
     expect(extensions.unavailable).toEqual([entry]);
     expect(seen).toEqual([]);
     // The person reads the true cause; the agent, the reason alone.
-    expect(unavailableIntegrationLines(extensions.unavailable)).toBe(
+    expect(unavailableIntegrationLines(extensions.unavailable, new Set())).toBe(
       `warn: integration ${DOCS} unavailable: ${entry.reason}\n  the run reports to no instance\n`,
     );
   });

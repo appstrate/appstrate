@@ -20,6 +20,7 @@ export const RUN_TREE_FIELDS = [
   "previous_response_id",
   "previous_run",
   "conversation_id",
+  "message_session_id",
   "packageId",
   "spaceId",
   "agent_name",
@@ -40,21 +41,31 @@ export const RUN_TREE_FIELDS = [
 
 export type TreeRun = Pick<EnrichedRun, (typeof RUN_TREE_FIELDS)[number]>;
 
+/** Every run the reader may read of one tree or one conversation, whatever its space, page after page. */
+export function readOrgRuns<T extends Pick<EnrichedRun, "id">>(
+  orgId: string | null,
+  among: { root_run_id: string } | { conversation_id: string },
+  fields: readonly (keyof T & keyof EnrichedRun)[],
+  signal: AbortSignal,
+): Promise<T[]> {
+  const path = { orgId: orgId ?? "" };
+  const query = { ...among, limit: PAGE_SIZE, fields: fields.join(",") };
+  return readAllPages(async (startingAfter) => {
+    const { data } = await client.GET("/api/orgs/{orgId}/runs", {
+      params: { path, query: { ...query, startingAfter } },
+      signal,
+    });
+    // The list schema types a row as optional-keyed; every field `T` holds is asked for.
+    return { data: data!.data as T[], hasMore: data!.hasMore };
+  });
+}
+
 /** Exported for its test. */
 export function runTreeQuery(orgId: string | null, rootId: string) {
-  const path = { orgId: orgId ?? "" };
-  const query = { root_run_id: rootId, limit: PAGE_SIZE, fields: RUN_TREE_FIELDS.join(",") };
   return queryOptions({
     queryKey: runTreeKeys.of(orgId, rootId),
     queryFn: ({ signal }) =>
-      readAllPages(async (startingAfter) => {
-        const { data } = await client.GET("/api/orgs/{orgId}/runs", {
-          params: { path, query: { ...query, startingAfter } },
-          signal,
-        });
-        // The list schema types a row as optional-keyed; every field `TreeRun` holds is asked for.
-        return { data: data!.data as TreeRun[], hasMore: data!.hasMore };
-      }),
+      readOrgRuns<TreeRun>(orgId, { root_run_id: rootId }, RUN_TREE_FIELDS, signal),
   });
 }
 
@@ -75,15 +86,15 @@ export function useRunTrees(rootIds: readonly string[]) {
   });
 }
 
-/** What a screen shows under a run: its rows, or what stands for them. */
+/** What a screen shows under a run: its rows, or what stands for them until they are read. */
 export interface RunsBelow {
   rows: UnfoldedRow<TreeRun>[];
-  /** Rows to hold while the tree loads. */
+  /** Rows to hold while they load. */
   loading: number;
   failure?: { error: unknown; retry: () => void };
 }
 
-/** A tree is read at once whatever its size: a few rows stand for it. */
+/** They are read at once whatever their number: a few rows stand for them. */
 const MAX_LOADING_ROWS = 3;
 
 /**
@@ -99,14 +110,11 @@ export function runsBelow(
 ): RunsBelow & { known: boolean } {
   const nodes = tree?.data && buildRunTree(tree.data, top);
   if (nodes) return { known: true, rows: unfoldedRows(nodes, isUnfolded, [top.id]), loading: 0 };
+  const unread = { known: false, rows: [] };
   if (tree?.isError) {
-    return {
-      known: false,
-      rows: [],
-      loading: 0,
-      failure: { error: tree.error, retry: () => void tree.refetch() },
-    };
+    const failure = { error: tree.error, retry: () => void tree.refetch() };
+    return { ...unread, loading: 0, failure };
   }
   const waiting = tree && (!tree.data || tree.isFetching);
-  return { known: false, rows: [], loading: waiting ? Math.min(expected, MAX_LOADING_ROWS) : 0 };
+  return { ...unread, loading: waiting ? Math.min(expected, MAX_LOADING_ROWS) : 0 };
 }

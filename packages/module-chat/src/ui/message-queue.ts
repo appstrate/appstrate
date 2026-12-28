@@ -19,12 +19,17 @@ export interface QueuedMessage {
   readonly append?: Pick<AppendMessage, "content" | "attachments" | "metadata">;
 }
 
+/** What a message says, its files aside: one paragraph per text. */
+export function textOfMessage({ content }: Pick<AppendMessage, "content">): string {
+  return joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
+}
+
 export function queuedAgain({
   content,
   attachments,
   metadata,
 }: Pick<AppendMessage, "content" | "attachments" | "metadata">): QueuedMessage {
-  const text = joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
+  const text = textOfMessage({ content });
   const textAlone =
     (attachments ?? []).length === 0 && Object.keys(metadata?.custom ?? {}).length === 0;
   return textAlone ? { text } : { text, append: { content, attachments, metadata } };

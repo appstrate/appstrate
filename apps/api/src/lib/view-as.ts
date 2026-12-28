@@ -359,9 +359,8 @@ export async function resolveListingViewAs(
 }
 
 /**
- * ADOPTED, not re-validated: HMAC-signed with a process-local secret, minted from a request
- * the pipeline already validated, and the hop's ceiling IS the persona's set. `"viewAs"` is a
- * literal on both ends — module-chat writes it and cannot import from here.
+ * ADOPTED, not resolved again: `lib/run-bearer.ts`, its only source, has just validated it
+ * against what the author holds, and the credential's ceiling IS the persona's set.
  */
 export function adoptViewAs(
   c: Context<AppEnv>,
@@ -372,7 +371,7 @@ export function adoptViewAs(
   if (raw === undefined) return;
   const parsed = personaSchema.safeParse(raw);
   if (!parsed.success) {
-    throw invalidViewAs("The loopback bearer carries a role preview this server cannot read.");
+    throw invalidViewAs("The credential carries a role preview this server cannot read.");
   }
   // A persona applies in ONE org. Publishing one minted for another would stamp the active
   // marker on a response no persona shaped: every accessor here is org-keyed, so it misleads.
@@ -385,12 +384,20 @@ export function personaFor(c: Context<AppEnv>, orgId: string): ViewAsPersona | u
   return persona?.orgId === orgId ? persona : undefined;
 }
 
+/** What a caller holding `real` at the organization keeps under `persona`: its role's grants among them. */
+export function personaOrgPermissions(
+  real: Set<string>,
+  persona: ViewAsPersona | undefined,
+): Set<string> {
+  return persona ? orgPermissions(persona.orgRole).intersection(real) : real;
+}
+
 /**
  * The org half of `permissions`, for every site that writes it (one helper, so a persona
  * cannot apply on some paths and not others): the caller's role grants ∪ their principal
- * grants, replaced under a preview by the persona's role grants INTERSECTED with that. A
- * persona takes none of the principal grants itself, but the set it is intersected with keeps
- * them, so a preview can never exceed the caller.
+ * grants, replaced under a preview by the persona's role grants INTERSECTED with that
+ * ({@link personaOrgPermissions}). A persona takes none of the principal grants itself, but the
+ * set it is intersected with keeps them, so a preview can never exceed the caller.
  */
 export function orgHalfFor(
   c: Context<AppEnv>,
@@ -402,13 +409,7 @@ export function orgHalfFor(
   const real: Set<string> =
     principal && principal.size > 0 ? new Set<string>([...fromRole, ...principal]) : fromRole;
   const persona = orgId === undefined ? undefined : personaFor(c, orgId);
-  let org = real;
-  if (persona) {
-    org = new Set<string>();
-    for (const permission of orgPermissions(persona.orgRole)) {
-      if (real.has(permission)) org.add(permission);
-    }
-  }
+  const org = personaOrgPermissions(real, persona);
   return {
     orgPermissions: org,
     effective: effectivePermissions({ orgPermissions: org, scopeCeiling: c.get("scopeCeiling") }),

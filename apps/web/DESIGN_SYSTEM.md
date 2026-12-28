@@ -262,8 +262,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     schedule is a trigger you set up, like an agent), then Catalogue, where a package is looked for;
     it opens the organization's catalogue, under its own access rule and never marked active, as it
     leaves the Work shell.
-  - Réglages holds « Espace » (`components/nav-space-settings.tsx`, the grid icon), then «
-    Organisation » (the building), which opens the organization's settings.
+  - Réglages holds « Mon assistant » (the same page from every space, for who may write in the chat),
+    « Espace » (`components/nav-space-settings.tsx`, the grid icon), then « Organisation » (the
+    building), which opens the organization's settings.
   - The order is declared once there; the desktop sidebar and the phone sheet both read it. A group
     whose entries are all closed to the caller is not drawn.
 - **A label that leans on its group's heading has a full accessible name**, as the heading is no
@@ -289,7 +290,7 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   desktop tall enough, a stack of small cards at the top of the foot, above the credit gauge and the
   profile, one first step each (title, two lines of text, a small visual, one outline button to its
   page).
-  - Tall enough is 880 px in the Studio, where the whole navigation stays in view above the cards,
+  - Tall enough is 916 px in the Studio, where the whole navigation stays in view above the cards,
     and 760 px in the chat, whose list scrolls (`SHORT_WINDOW_CLASS`): an entry added to the
     navigation raises the Studio's.
   - The next card peeks above the top one; they turn every 6 s, hold still under the pointer or the
@@ -323,8 +324,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     names the panel in its heading. Never choose the container by hand (`useIsMobile` + a `Sheet`):
     use the primitive.
   - The chat composer is one line for good on a phone: "+" (attach, skills, model, space limit, the
-    context of every space, the disclaimer), the field, send; the model is named in the field's
-    placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool button stays beside
+    context of every space, the assistant's settings, the disclaimer), the field, send; the model is
+    named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool button stays beside
     the field. A dot on the "+" says a setting is off its default (never the space limit, which is
     on whenever the address names a space).
   - The model panel has no tabs: one icon at the end of each model that has settings picks it and
@@ -380,10 +381,10 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   current version), the line under the title, the page's ancestors in `trail`, the `tabs`, and in
   `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`), so a caller
   passes siblings and never wraps them.
-  - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
+  - They come in one order: the page's deed (Lancer or Discuter, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
   - Every one is `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
-    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton` given that class,
+    `HeaderActionButton` (`components/header-action-button.tsx`), `AgentMainButton` given that class,
     or the menu's own trigger. Never a bare `<Button size="sm">`, which is 36 px. The bar's one
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
     its own `className` (`text-primary`, `text-destructive`). A link that loses its label under `lg`
@@ -496,9 +497,8 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
     total.
   - A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté »
     links to that one); a phone's header keeps the last segment alone, so « Lancé par » stands
-    beside the title there. The run it continues (« Poursuit le run #41 »,
-    `components/previous-turn-line.tsx`) and the ones that continue it (« Poursuivi par le run #43
-    », `next-turn-links.tsx`) stand there at every width. « Relancer » is refused before the press,
+    beside the title there. A message's « Conversation » link (`RunConversationLink`) stands there
+    at every width. « Relancer » is refused before the press,
     with its reason, when the server is sure to refuse the turn (`turnReplayRefusal`).
   - **A run served by another model than the one chosen** is told after the launch, never as a band
     (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's overview (the
@@ -520,7 +520,8 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
 - One row per setting: `SettingRow` (`components/settings/setting-row.tsx`), `variant` `field`
   (label, description, control under it), `toggle` (switch beside the label) or `action` (button
   opposite its explanation). Groups: `SettingsGroup` (same file); headings: `SettingsHeading`
-  (`components/settings/settings-heading.tsx`, `level` `page` or `group`).
+  (`components/settings/settings-heading.tsx`, `level` `page` or `group`; `aside` holds the
+  group's own feedback and button, `as` its rank where only the page's title stands above it).
 - **One rule decides whether a change waits for Save.** Text, and values that only make sense
   together, are a draft with Save / Cancel; a single choice (a select, a switch, a radio, a file or
   an emoji picked) and a named action apply at once. Typing, leaving a field, waiting, hiding the
@@ -835,11 +836,14 @@ picks a model uses this component.
 - `DataTable` (`components/data-table.tsx`, the shadcn `Table`) under a `ListToolbar`
   (`components/list-toolbar.tsx`: search, filters behind one button, column menu; `ListFooter` for
   the count).
+  - The filter row is shut on every list until its reader presses « Filtres », whatever the address
+    or a default filters: the button counts what narrows the list, and « Réinitialiser » stands
+    beside it once the reader filtered.
   - A column's `width` is a number of pixels: fixed, or with `elastic` the floor of a column that
     shares what is left. A header that truncates at 1440 px is a column too narrow, fix the width.
     Text a cell truncates carries its full value in `title` (a name, an email, a list); a column
     that holds a name has a floor that fits a usual one. A column whose cells say what they are (a
-    status badge) sets `hideHeader`: its head is read by screen readers and named in the column
+    run's status) sets `hideHeader`: its head is read by screen readers and named in the column
     menu, but not drawn.
   - Every column the reader keeps is drawn, at every width, and a table too wide for its container
     scrolls sideways: the width never hides a column, the column menu does.
@@ -884,7 +888,8 @@ picks a model uses this component.
 - **Rows that unfold** (`DataTable`'s `lead`, `rowMuted`, `rowBelow`): the rows under a row are
   plain rows of the same table, on the `muted` tone. The button that unfolds them comes before the
   row's link, never inside it (`aria-expanded`, named after the row), and the link's label says the
-  level; no `treegrid`. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5
+  level; no `treegrid`. A row that unfolds nothing keeps the button's room empty when another of the
+  table has one. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5
   from there): the name it leads to keeps its room. While they load, placeholder rows; a failed read
   is one row with a retry.
 
@@ -893,20 +898,49 @@ picks a model uses this component.
 - **Runs** (`components/run-columns.tsx`): identity, timing and total cost only; the outcome (error,
   output, files) lives on the run's own page.
   - A list is on one « Niveau »: « Racines » (the runs page's default) unfolds each run's sub-runs
-    in place, « Tous » (an agent's tab's) is flat. When the filters also match sub-runs, or their
-    count failed, a strip above the roots says so and leads to « Tous ».
+    in place, « Tous » (an agent's tab's) is flat: nothing unfolds there. When the filters
+    also match sub-runs, or their count failed, a strip above the roots says so and leads to « Tous ».
+  - The status leads as its icon alone at every width (`RunStatusMark`), its word on hover: the
+    column is read down, and the same word on every line would only take the names' room.
   - A run takes two lines at every width (`RunIdentity`), wherever it is listed: what does not fit
-    is cut, whole on hover, its duration never. On a line under 20rem the pill keeps its figures
+    is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
     name of some twenty characters is whole down to level 2.
-  - `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
-    name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
-    and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
-  - The run a row continues, « Poursuit le run #41 » (`PreviousTurnLine`, drawn with `RunLine`,
-    `components/run-line.tsx`, the one line that ties a run to another), is a second line there, a
-    link of its own over the row's; in the tree it stands under the name, on the dashboard before
-    the status, its icon alone under 32rem. Without a run to open it is words alone: « Poursuit un
-    autre run » for one the reader may not read, « Poursuit un run supprimé ».
+  - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`; `everyRun`
+    for a read that counts runs and draws none). The line shows the message the API chose, and says
+    of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`) and, from two
+    messages on, their number (`MessagesPill`). From the first message on it opens the
+    conversation's page, or the chat for a message of it, unfolds nothing and does not count its
+    sub-runs (`isConversationLine`, `useRunLineLink`: a list's line goes through it, a link that
+    names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
+    filter than « Type » (agent, inline).
+  - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
+    a `MessagesPill`; both share their drawing (`RunCountPill`). An inline run has a name and no
+    number.
+    Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
+    nothing is recorded; a sub-run unfolded under its parent leaves it blank.
+  - A row that opens a run which continues another (a sub-run under its parent, a run of « Arbre
+    d’exécution ») carries « Conversation » (`RunConversationLink`), a link of its own over the row's;
+    a line that already opens the conversation never does. `RunLine` is the one line that ties a run
+    to another page.
+- **A conversation's page** (`pages/run-conversation.tsx`): read-only, drawn as the chat's exchange
+  and never as a second one: the thread's column (`THREAD_WIDTH_CLASS`), one article per run, 32px
+  apart.
+  - The person's side is `UserTurn`: files, then `UserBubble`. A question past its retention or never
+    recorded is said in words in its place; one the reader's role does not show, once, on the first
+    message.
+  - Under it the run's line, muted, breaking between two figures: status, « Run #42 » (the one link to
+    the run's page), duration, tools, cost with its sub-runs'. Then the work, folded, and the answer
+    (`RunWork`), on the column's edge without an icon as in the chat, the output, the files, and a
+    failure as an `Alert` where the answer would be, said once.
+  - A gap is a rule across the column with its words in the middle, above the message that follows it.
+  - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the bubble. It
+    replaces `?message=`, so Back leaves the page; the message chosen stands where the other was, the
+    focus on the switch. A branch too short to scroll that far stands at the page's end.
+  - The page stands at the message its address names, else at its end; the reader's own scroll takes
+    over (`useThreadScroll`). Until a message comes near the screen its run's line is drawn over a
+    skeleton.
+  - A table or a code block wider than the column scrolls in its own box.
 
 ### Model configurations
 
@@ -925,6 +959,9 @@ picks a model uses this component.
     needs, open to its connections and models. The organization's default model sits above the list,
     not in a row. A narrow row (`row-layout.ts`, shared with « Mes clés de modèles » and the
     skeleton) moves badge, repair and menus under the label.
+  - **A connection whose quota is exhausted** says until when in a `secondary` `QuotaBadge`, in place
+    of « Active »: information, nothing to repair. Suspended, « À reconnecter » and « Inutilisée »
+    come first.
   - **« Ajouter une configuration » is one dialog, in three steps** (`AddConfigFlow`, driven by
     `nextAddConfigStep`): the service, its connection, its models. The title names the step and
     takes the focus. A configuration that takes several ways to connect asks « Comment vous
@@ -1062,7 +1099,8 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
 
 - **Status badge**: `RunStatusBadge` from `components/status-badge.tsx` maps a run status (success,
   failed, running, pending, timeout, cancelled) to the `packages/ui` `Badge` variant, icon and
-  translated label; `compact` is a bare icon on a phone, `unread` adds the dot. Other statuses have
+  translated label; `compact` is a bare icon in a narrow container. A list of runs (the runs table,
+  `RunRow`) draws `RunStatusMark`, the icon alone, where `unread` adds the dot. Other statuses have
   their own small component, same `packages/ui` `Badge`: `ScheduleStatusBadge`,
   `ModelUnavailableBadge`, `HealthIssueBadge`; an integration's tool wears one badge from
   `toolStatusBadge` (`lib/tool-status.ts`), what the label leaves out (the space, the date) drawn
@@ -1076,7 +1114,8 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   tints the surface, border and icon, never the text. `size="sm"` inside a form or a dialog. A
   static fact passes `role="note"` (`RoleLimitNotice`).
   - `MetaBadge` (same file) is the outline badge that says WHAT a row is (Inline, Supprimé), not how
-    it ended. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
+    it ended. `ConversationBadge` wears it on an agent, after its name; in a narrow table, its icon
+    alone. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
     from its last published version (or has none) wears « Brouillon » in its place, and only then; a
     disabled reason hangs on `DisabledReasonTooltip`.
 
@@ -1408,6 +1447,16 @@ under a fine pointer. A folded group holding the open conversation still shows t
 its heading, the others hidden (as Slack does); folded groups are remembered per browser
 (`appstrate:chat:collapsedGroups`). Search results are never grouped, so never folded.
 
+« Mon assistant » (`modules/chat/assistant-page.tsx`, `/o/<org>/s/<space>/assistant`) is a page of the
+Studio, first of its Réglages (§3), and the chat leads there from its composer's settings panel: a last
+row, « Réglages de l'assistant », under a rule, as the rows above act on the conversation alone. The
+row is a link the host gives (`ChatHost.assistantSettings`). Text and model wait for one save bar;
+skills and the memory switch apply at once; what the agent's own pages change is read-only here, with
+the way there. Its integrations are one section, the same list for the chat, the schedules and the
+launches (`assistant-integrations.tsx`): the tools of each, « Requise » (`RequiredBadge`) and its
+status (`IntegrationStatusBadge`) as on the agent's Connexions tab, where each row leads. « Sans vous »
+holds the schedules alone. Which lists show the assistant: `docs/architecture/ASSISTANT.md`.
+
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
 
@@ -1452,7 +1501,30 @@ warning on its own line, the others folded into « N étapes système »; the tu
 message's error, never a step. The panel locates a call or a run back in the thread (« Voir dans le
 fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays
 in view under the line whatever the fold: a connect card, a launched run's offers, a created
-package's link, a read skill's chip.
+package's link, a read skill's chip, a memory written, changed or deleted (`memory-line.tsx`: one
+line, « Supprimer » beside a memory the latest reply wrote), a change the assistant proposes.
+
+The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
+model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
+answer replaces the two buttons by a badge in place; a card read already answered is folded to its
+reason and « Voir le détail ».
+
+A question of the assistant is a card in its reply (`question-card.tsx`): « L’assistant vous pose une
+question », one bordered list per question (real radios or checkboxes, the person's own words as its
+last row), « Répondre » and « Passer ». A card taller than the thread shows from its head. One question
+with one choice to make is answered by the click on it; from the keyboard a choice is only taken,
+since the arrows go through all of them. The composer stays usable, its placeholder says it answers
+the card. Answered, the card reads as questions and answers, with « Changer la réponse »; answered in
+another tab or by a plain message, what was being typed in it goes to the composer. The run that opens on the answer shows the
+same answers in its journal (`AnswerLines`), never the text its model reads.
+
+Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
+versions, the switch « 1 / 2 » (`MessageVersions`), the same on an answered card
+(`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
+place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
+reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a
+tool acted, an agent was launched or a file was published after the message. A version shown keeps the
+message where it was on screen and the focus on the switch. On screen it is a « version », never a branch.
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

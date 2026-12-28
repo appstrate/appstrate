@@ -24,7 +24,7 @@
  *     `setSessionOutputs`. `bootIntegrations` creates it once and threads the
  *     SAME instance into every consumer.
  *   - Its consumers read from that one Source: the MITM listener (TLS-intercept
- *     header injection), the env/file delivery of a local runner, and the
+ *     injection), the env/file delivery of a local runner, and the
  *     connect-login hook. Sharing the Source is what makes a connect.tool
  *     session minted at run-start visible to the listener on the same authKey,
  *     and what keeps the refresh dedup / cooldown / re-login handler correct
@@ -83,9 +83,7 @@ export type { IntegrationCredentialsWire };
  *   delivery_plans        → deliveryPlans
  *   rejection_streak      → rejectionStreak
  *   credential_revision   → credentialRevision
- *   header_name           → headerName           (per delivery plan)
- *   header_prefix         → headerPrefix         (per delivery plan)
- *   allow_server_override → allowServerOverride  (per delivery plan)
+ *   allow_server_override → allowServerOverride  (per delivery plan; its other keys are the same)
  */
 function normalizeIntegrationCredentialsWire(raw: unknown): IntegrationCredentialsWire {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -100,8 +98,9 @@ function normalizeIntegrationCredentialsWire(raw: unknown): IntegrationCredentia
   const deliveryPlans: Record<string, HttpDeliveryPlan> = {};
   for (const [k, p] of Object.entries(rawPlans)) {
     deliveryPlans[k] = {
-      headerName: p.header_name as string,
-      headerPrefix: p.header_prefix as string,
+      in: p.in as HttpDeliveryPlan["in"],
+      name: p.name as string,
+      prefix: p.prefix as string,
       value: p.value as string,
       allowServerOverride: p.allow_server_override as boolean,
     };
@@ -158,7 +157,7 @@ export interface IntegrationCredentialsSource extends MitmCredentialSource {
    * injectable for the rest of the run. Replaces that auth's entry in
    * `payload.auths` and installs its rendered `plan` under
    * `deliveryPlans[auth.authKey]`. After this call the MITM listener injects
-   * the captured session header on every matching upstream request.
+   * the captured session on every matching upstream request.
    */
   setSessionOutputs(auth: ResolvedAuthCredentials, plan: HttpDeliveryPlan): void;
   /**

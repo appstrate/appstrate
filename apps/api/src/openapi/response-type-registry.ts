@@ -23,6 +23,7 @@
  *     `paths[path][method].responses[status].content["application/json"].schema`.
  */
 
+import { assistantSchemas } from "./assistant-schemas.ts";
 import { responseSchemas, sseEventSchemas } from "./sse-events.ts";
 
 type ResponseTypeEntry = {
@@ -261,6 +262,10 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   InlineAgentManifest: "Generated from the agent manifest validator, not a shared-type",
   SkillManifest: "Generated from the skill manifest validator, not a shared-type",
   IntegrationManifest: "Generated from the integration manifest validator, not a shared-type",
+  // Read through the types generated from these schemas; `assistant.test.ts` holds the answers to them.
+  ...Object.fromEntries(
+    Object.keys(assistantSchemas).map((name) => [name, "No shared-type: the web reads this one"]),
+  ),
   OrgWebhookInput: "Request body, compared with its Zod schema by verify-openapi §4",
   SpaceWebhookInput: "Request body, compared with its Zod schema by verify-openapi §4",
   AgentSkillRef: "AFPS dependency sub-object embedded in AgentDetail.dependencies",

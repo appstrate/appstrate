@@ -59,6 +59,8 @@ export interface PlatformPromptIntegration {
   description?: string;
   /** The URI the member's `INTEGRATION.md` is read at, when it ships one. */
   location?: string;
+  /** The run has its `api_call` tools and none of its server's: the entry says so. */
+  withoutServerTools?: boolean;
 }
 
 export interface PlatformPromptSchema {
@@ -82,6 +84,13 @@ export const UNAVAILABLE_INTEGRATION_REASONS = {
   bound_set_incomplete: "another connection bound with it failed to start",
   resolve_error: "it failed to start",
 } as const;
+
+/** The manual the server of the platform's own tools gives, which names them without a prefix. */
+export interface AppstrateManual {
+  /** What the agent's tool list prefixes them with. */
+  namespace: string;
+  instructions: string;
+}
 
 export interface PlatformPromptOptions {
   /** Raw prompt template from the bundle's root package (`prompt.md`). */
@@ -188,6 +197,8 @@ export interface PlatformPromptOptions {
 
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
+  /** Set when the agent holds tools that act on the platform itself. */
+  appstrateManual?: AppstrateManual;
 
   /** The names of the tools the application that launched it executes itself. */
   clientTools?: readonly string[];
@@ -330,6 +341,17 @@ function renderAudience(
   ];
 }
 
+/** The section holding the manual of the tools that act on the platform itself. */
+export const renderAppstrateManual = (
+  { namespace, instructions }: AppstrateManual,
+  platformName = "Appstrate",
+): string =>
+  [
+    `## Tools of the ${platformName} platform\n`,
+    `What follows is the manual of your tools that act on the ${platformName} platform itself. It names them without the prefix your tool list gives them: \`search\` there is ${inlineCode(`${namespace}__search`)} here.\n`,
+    `${instructions}\n`,
+  ].join("\n");
+
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
   /** The system prompt's sections. */
   const sections: string[] = [];
@@ -456,9 +478,17 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       if (integ.location) {
         sections.push(`    <location>${escapeXml(integ.location)}</location>`);
       }
+      if (integ.withoutServerTools) {
+        sections.push(
+          "    <missing_tools>Only its `api_call` tools work in this run: every other tool is missing. Do the work of a missing one with `api_call` only at an address the task or the API's documentation gives, never a guessed one. Otherwise report the tool as unavailable in this run.</missing_tools>",
+        );
+      }
       sections.push("  </integration>");
     }
     sections.push("</available_integrations>\n");
+  }
+  if (opts.appstrateManual) {
+    sections.push(renderAppstrateManual(opts.appstrateManual, platformName));
   }
   if (opts.unavailableIntegrations && opts.unavailableIntegrations.length > 0) {
     sections.push("## Unavailable Integrations\n");
@@ -479,7 +509,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   if (launch.length > 0) taskParts.push(["## Launch", ...launch].join("\n\n"));
 
   // --- User input ---
-  const inputProps = opts.inputSchema?.properties;
+  const declaredProps = opts.inputSchema?.properties ?? {};
+  // A schema that declares no field lists none: the values given are then shown as they are.
+  const inputProps = Object.keys(declaredProps).length > 0 ? declaredProps : undefined;
   const inputRequired = opts.inputSchema?.required ?? [];
   const nonFileInputEntries = Object.entries(input).filter(([key]) => {
     const prop = inputProps?.[key];
@@ -488,10 +520,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
 
   // Launched on the application's results alone, it was given no input to list the fields of.
   const answersAlone = opts.continues?.answered && Object.keys(input).length === 0;
-  if (
-    nonFileInputEntries.length > 0 ||
-    (inputProps && Object.keys(inputProps).length > 0 && !answersAlone)
-  ) {
+  if (nonFileInputEntries.length > 0 || (inputProps && !answersAlone)) {
     const lines = ["## User Input\n"];
     if (inputProps) {
       for (const [key, prop] of Object.entries(inputProps)) {
@@ -851,7 +880,7 @@ function renderSkills(
 }
 
 /**
- * A `SKILL.md` as authored, tagged like the chat's (`packages/module-chat/src/prompt.ts`). Only
+ * A `SKILL.md` as authored, tagged like the chat's (`apps/api/src/services/chat-messages/skills-reading.ts`). Only
  * `<skill>` tags are escaped, so that the text can neither end its block nor open one; escaping it
  * all would corrupt the code it shows.
  */

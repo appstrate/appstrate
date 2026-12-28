@@ -16,10 +16,12 @@ export function latestMemoryDate(
 /** The URL names of an agent's runs tab list (`usePanelListParams`). */
 export const AGENT_RUN_PARAMS = {
   level: "agentRunLevel",
+  mode: "agentRunMode",
   status: "agentRunStatus",
   user: "agentRunUser",
   period: "agentRunPeriod",
   read: "agentRunRead",
+  messages: "agentRunMessages",
   q: "agentRunSearch",
 } as const;
 

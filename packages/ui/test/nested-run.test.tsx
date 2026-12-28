@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { platformToolName } from "@appstrate/core/integration";
 import type { PublicTranscriptEntry, RunLaunchedStepData } from "@appstrate/core/transcript";
 import {
   isRunCall,
@@ -18,7 +19,8 @@ import {
   runCallOf,
   runSummary,
 } from "../src/transcript/run-call.ts";
-import { NestedRunBlock, OpenRunScope } from "../src/transcript/nested-run.tsx";
+import { NestedRunBlock } from "../src/transcript/nested-run.tsx";
+import { OpenRunScope } from "../src/transcript/run-work.tsx";
 import {
   NestedRunHostContext,
   type NestedRunHost,
@@ -103,7 +105,18 @@ describe("runCallOf", () => {
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runAgent" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runInline" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "listRuns" })).toBe(false);
-    expect(runCallOf(call("start_run", AGENT))).toEqual({ runId: null, launchFailed: false });
+    for (const [tool, args] of [
+      ["start_run", {}],
+      ["continue_run", {}],
+      ["invoke_operation", { operation_id: "runInline" }],
+      ["invoke_operation", { operation_id: "listRuns" }],
+      ["search", {}],
+    ] as const) {
+      expect(isRunLaunchCall(platformToolName(tool), args)).toBe(isRunLaunchCall(tool, args));
+    }
+    for (const name of ["start_run", platformToolName("start_run")]) {
+      expect(runCallOf(call(name, AGENT))).toEqual({ runId: null, launchFailed: false });
+    }
   });
 
   it("reads the run a response names: its id, status, space and agent", () => {
@@ -158,11 +171,11 @@ describe("runCallOf", () => {
   });
 
   it("reads the status a recorded launch's response states, whatever the tool's name", () => {
-    // The name a hosted run gives `start_run`: the platform's record alone says it launched.
+    // Its name says nothing of a launch: the platform's record alone does.
     const hosted = (response: unknown, is_error = false) =>
       runCallOf(
         call(
-          "appstrate_platform__start_run",
+          "appstrate__call",
           AGENT,
           { response, is_error },
           is_error ? "error" : "success",

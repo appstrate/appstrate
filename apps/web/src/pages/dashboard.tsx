@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useFirstName } from "../hooks/use-first-name";
-import { useAgents } from "../hooks/use-packages";
+import { listedAgents, useAgents } from "../hooks/use-packages";
 import { useAllSchedules } from "../hooks/use-schedules";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { usePermissions } from "../hooks/use-permissions";
@@ -10,6 +10,8 @@ import { ErrorState } from "../components/page-states";
 import { DashboardBodySkeleton } from "../components/loading-skeletons";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { DashboardContent, DashboardHeader } from "./dashboard-content";
+
+const RECENT_RUNS = 15;
 
 /**
  * `/o/:org/s/:space/dashboard`: the working space's dashboard, or in « Tous les espaces » the organization's home, drawn from every
@@ -23,8 +25,22 @@ export function DashboardPage() {
     data: runsData,
     isLoading: runsLoading,
     error: runsError,
-  } = useFirstRunsPage({ level: "root", limit: 15, spanning });
-  const running = useFirstRunsPage({ level: "root", status: ["running"], limit: 1, spanning });
+  } = useFirstRunsPage({ level: "root", limit: RECENT_RUNS, spanning });
+  // The cards count runs, not the lines above.
+  const figures = useFirstRunsPage({
+    level: "root",
+    everyRun: true,
+    fields: ["status"],
+    limit: RECENT_RUNS,
+    spanning,
+  });
+  const running = useFirstRunsPage({
+    level: "root",
+    status: ["running"],
+    everyRun: true,
+    limit: 1,
+    spanning,
+  });
   const { data: agents, isLoading: agentsLoading, error: agentsError } = useAgents({ spanning });
   // The same query as the agents above: no second request.
   const agentName = useRunAgentName({ spanning });
@@ -48,11 +64,8 @@ export function DashboardPage() {
 
   const runs = runsData?.data ?? [];
 
-  // Build agent lookup map
-  const agentMap = new Map<string, NonNullable<typeof agents>[number]>();
-  if (agents) {
-    for (const agent of agents) agentMap.set(agent.id, agent);
-  }
+  const listed = listedAgents(agents ?? []);
+  const agentMap = new Map(listed.map((agent) => [agent.id, agent]));
 
   // Deduplicate runs by packageId (keep first = most recent), limit to 8
   // Only include agents that still exist (agentMap lookup)
@@ -70,7 +83,7 @@ export function DashboardPage() {
   const orderedAgents = recentAgentIds
     .map((id) => agentMap.get(id))
     .filter((agent): agent is NonNullable<typeof agent> => Boolean(agent));
-  for (const agent of agents ?? []) {
+  for (const agent of listed) {
     if (!seen.has(agent.id)) orderedAgents.push(agent);
   }
 
@@ -80,8 +93,9 @@ export function DashboardPage() {
         firstName,
         spanning,
         agents: orderedAgents,
+        agentById: new Map((agents ?? []).map((agent) => [agent.id, agent])),
         runs,
-        runTotal: runsData?.total ?? runs.length,
+        figures: figures.data ?? (figures.isLoading ? undefined : null),
         runningTotal: running.data?.total ?? (running.isLoading ? undefined : null),
         schedules: schedules ?? [],
         agentName,

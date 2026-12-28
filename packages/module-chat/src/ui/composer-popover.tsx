@@ -16,7 +16,7 @@ import {
 import type { TriggerAdapter, TriggerItem } from "@assistant-ui/core";
 import { BookOpenIcon, CheckIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
-import { AGENT_DIRECTIVE } from "../directives.ts";
+import { AGENT_DIRECTIVE } from "@appstrate/shared-types/chat/directives";
 import { AgentGlyph, type AgentAppearance } from "./agent-glyph.tsx";
 import { commandList, noCommandMatch, searchCommands, slashMatch } from "./composer-commands.ts";
 import { useChatHost } from "./runtime-context.ts";

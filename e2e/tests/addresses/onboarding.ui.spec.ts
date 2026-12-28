@@ -45,6 +45,11 @@ base(
     await expect(steps.getByRole("link", { name: "Organisation", exact: true })).toHaveCount(0);
     await next.click();
     await expect(page).toHaveURL(atPath(onboardingPath(slug, "members")));
+    // The address changes first: until this step's chunk has loaded, the previous step stays
+    // drawn, with a « Continuer » of its own that leads back here.
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Inviter des utilisateurs", exact: true }),
+    ).toBeVisible();
     await next.click();
     await expect(page).toHaveURL(atPath(onboardingPath(slug, "done")));
 

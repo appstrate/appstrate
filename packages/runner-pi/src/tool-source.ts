@@ -50,10 +50,13 @@ export interface ToolSource {
   readonly servesApiCalls?: true;
   /** The definitions announced to the model, known without starting anything. */
   readonly announced: readonly ToolSourceDefinition[];
+  /** Begins a start that waited for the first call to one of its tools. Idempotent. */
+  start?(): void;
   /**
-   * Started with the loop: the definitions the source really serves. It settles by itself: the
-   * source bounds its own start, and rejects with its own error when the start fails, runs past
-   * that bound, or the loop's signal aborts. The host sets no deadline of its own over it.
+   * Started with the loop, or by {@link start}: the definitions the source really serves. It
+   * settles by itself: the source bounds its own start, and rejects with its own error when the
+   * start fails, runs past that bound, or the loop's signal aborts. The host sets no deadline of
+   * its own over it.
    */
   readonly ready: Promise<readonly ToolSourceDefinition[]>;
   /**
@@ -66,6 +69,8 @@ export interface ToolSource {
     signal?: AbortSignal,
     toolCallId?: string,
   ): Promise<CallToolResult>;
+  /** Shapes this source's results for the model, in place of the host's `finishResult`. */
+  finishResult?(result: CallToolResult, ctx: ToolSourceFinishContext): Promise<PiToolResult>;
   /** How a call of the tool exposed as `name` with `args` is shown in the transcript. */
   present?(name: string, args: Record<string, unknown>): ToolPresentation | undefined;
 }
@@ -73,7 +78,7 @@ export interface ToolSource {
 /** Whether a definition that differs from the announced one may be called. */
 export type ToolDefinitionVerdict = "approved" | "pending";
 
-interface ToolSourceLog {
+export interface ToolSourceLog {
   warn(message: string, data: Record<string, unknown>): void;
 }
 
@@ -304,15 +309,17 @@ function forwardTool<R extends PiToolResult>(
       if (refusal !== null) return { error: refusal };
       return {
         args,
-        finish: (result, toolCallId, signal) =>
-          opts.finishResult(result, {
+        finish: (result, toolCallId, signal) => {
+          const ctx: ToolSourceFinishContext = {
             toolCallId,
             integrationId: route.source.integrationId,
             toolName: descriptor.name,
             ...(route.source.servesApiCalls ? { servesApiCalls: true } : {}),
             args,
             ...(signal ? { signal } : {}),
-          }),
+          };
+          return route.source.finishResult?.(result, ctx) ?? opts.finishResult(result, ctx);
+        },
       };
     },
   });
@@ -368,6 +375,7 @@ function hostSource(
       signal?: AbortSignal,
     ): Promise<string | null> {
       const name = announced.descriptor.name;
+      source.start?.();
       const state = await untilAborted(settled, signal);
       if (state.state === "failed") {
         return (

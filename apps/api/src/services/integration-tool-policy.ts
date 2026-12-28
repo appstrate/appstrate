@@ -27,6 +27,7 @@ import {
 import {
   atLevel,
   declaredToolNames,
+  judgedSnapshots,
   planToolAdmission,
   policyOfRows,
   readToolPolicyRows,
@@ -91,6 +92,7 @@ async function loadListedTools(target: ToolPolicyTarget) {
       connectionIds: toolSnapshotConnectionIds(manifest, connections),
     });
   }
+  snapshots = judgedSnapshots(manifest, snapshots);
   const listed = new Map<string, ListedDefinition>();
   for (const snapshot of snapshots) {
     for (const { name, fingerprint, definition } of snapshot.tools) {
@@ -361,7 +363,7 @@ export async function blockTools(
   const wanted = [...new Set(names)];
   const blocked = await db.transaction(async (tx) => {
     await lockToolPolicy(tx, level, packageId);
-    const holding = await toolPolicyQueries(tx, level, packageId).blocks({
+    const holding = await toolPolicyQueries(tx, level, [packageId]).blocks({
       toolName: integrationToolBlocks.toolName,
       spaceId: integrationToolBlocks.spaceId,
     });

@@ -21,9 +21,15 @@ import {
   specApiAccess,
   specTools,
   type HostedRunTreeScope,
+  type ParentScope,
   type RunTreeScope,
+  holdRunTreeScope,
+  hostedRunTreeScope,
+  holdsTool,
+  loopHoldings,
 } from "../../src/services/run-tree.ts";
 
+const EVERY = { withheld: new Set<string>() };
 const GMAIL = "@acme/gmail";
 const SLACK = "@acme/slack";
 
@@ -47,7 +53,7 @@ function scope(overrides: Partial<RunTreeScope> = {}): RunTreeScope {
   };
 }
 
-function codeOf(parent: RunTreeScope, child: RunTreeScope): string | null {
+function codeOf(parent: ParentScope, child: RunTreeScope): string | null {
   return childScopeRefusal(parent, child)?.code ?? null;
 }
 
@@ -66,10 +72,69 @@ describe("childScopeRefusal", () => {
       '`manifest.dependencies.skills["@acme/summarize"]`',
     );
     expect(at({ tools: new Map([[GMAIL, new Set(["delete"])]]) })).toContain(tools);
-    expect(at({ tools: new Map([[GMAIL, "*"]]) })).toContain(tools);
+    expect(at({ tools: new Map([[GMAIL, EVERY]]) })).toContain(tools);
     expect(at({ connections: { [GMAIL]: [connection("conn_b")] } })).toContain(
       `\`connection_overrides["${GMAIL}"]\``,
     );
+  });
+
+  describe("of a launcher in another space, or a chat message", () => {
+    const SANDBOX = "@appstrate/sandbox";
+    const apart = (parent: Partial<ParentScope> = {}): ParentScope => ({
+      ...scope(parent),
+      apart: new Set([SANDBOX]),
+    });
+    const resolved = (...ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, { version: "9.0.0", source: "version" as const }]));
+
+    it("compares neither the skills, nor the versions, nor what is part of every run", () => {
+      const child = scope({
+        integrationVersions: resolved(GMAIL, SANDBOX),
+        tools: new Map<string, Set<string> | typeof EVERY>([
+          [GMAIL, new Set(["search"])],
+          [SANDBOX, EVERY],
+        ]),
+        apiAccess: new Map([[SANDBOX, {}]]),
+        connections: { [SANDBOX]: [connection("conn_s")] },
+        skills: new Set(["@acme/other@1.0.0"]),
+      });
+      expect(codeOf(apart(), child)).toBeNull();
+      expect(codeOf(scope(), child)).toBe("run_tree_integration_not_held");
+    });
+
+    it("refuses an integration, a tool, an `api_call` or a connection it lacks", () => {
+      const at = (child: Partial<RunTreeScope>) => codeOf(apart(), scope(child));
+      expect(at({ integrationVersions: resolved(GMAIL, SLACK) })).toBe(
+        "run_tree_integration_not_held",
+      );
+      expect(at({ tools: new Map([[GMAIL, EVERY]]) })).toBe("run_tree_tool_not_held");
+      expect(at({ apiAccess: new Map([[GMAIL, {}]]) })).toBe("run_tree_api_access_not_held");
+      expect(at({ connections: { [GMAIL]: [connection("conn_b")] } })).toBe(
+        "run_tree_connection_not_held",
+      );
+    });
+
+    it("refuses a tool its space blocks, unless the child's blocks it too", () => {
+      const every = (...blocked: string[]) =>
+        scope({ tools: new Map([[GMAIL, { withheld: new Set(blocked) }]]) });
+      const parent = apart(every("send"));
+      expect(codeOf(parent, every("send", "delete"))).toBeNull();
+      expect(codeOf(parent, every("delete"))).toBe("run_tree_tool_not_held");
+      expect(codeOf(parent, scope({ tools: new Map([[GMAIL, EVERY]]) }))).toBe(
+        "run_tree_tool_not_held",
+      );
+      expect(codeOf(parent, scope({ tools: new Map([[GMAIL, new Set(["send"])]]) }))).toBe(
+        "run_tree_tool_not_held",
+      );
+      expect(codeOf(parent, scope({ tools: new Map([[GMAIL, new Set(["search"])]]) }))).toBeNull();
+    });
+
+    it("says to propose what is missing, or to say so", () => {
+      const lacking = scope({ integrationVersions: resolved(GMAIL, SLACK) });
+      const message = childScopeRefusal(apart(), lacking)?.message;
+      expect(message).toContain("`appstrate_platform__propose_settings`");
+      expect(message).toContain("say so in your answer");
+    });
   });
 
   it("passes a child holding exactly what its parent holds, or less", () => {
@@ -117,7 +182,7 @@ describe("childScopeRefusal", () => {
   });
 
   it("refuses every tool of an integration when the parent holds a list", () => {
-    expect(codeOf(scope(), scope({ tools: new Map([[GMAIL, "*"]]) }))).toBe(
+    expect(codeOf(scope(), scope({ tools: new Map([[GMAIL, EVERY]]) }))).toBe(
       "run_tree_tool_not_held",
     );
   });
@@ -130,8 +195,8 @@ describe("childScopeRefusal", () => {
   });
 
   it("passes any tool list under a parent holding every tool", () => {
-    const parent = scope({ tools: new Map([[GMAIL, "*"]]) });
-    expect(codeOf(parent, scope({ tools: new Map([[GMAIL, "*"]]) }))).toBeNull();
+    const parent = scope({ tools: new Map([[GMAIL, EVERY]]) });
+    expect(codeOf(parent, scope({ tools: new Map([[GMAIL, EVERY]]) }))).toBeNull();
     expect(codeOf(parent, scope())).toBeNull();
   });
 
@@ -174,7 +239,7 @@ describe("childScopeRefusal", () => {
       expect(error).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
       expect(error?.message).toContain(`on \`${axis}\``);
       // Leaving the key out helps only where the parent has a limit to give.
-      expect(error?.message.includes("to take this run's")).toBe(!!parent?.[axis]?.length);
+      expect(error?.message.includes("to take yours")).toBe(!!parent?.[axis]?.length);
     });
 
     it("says what the parent allows and which key to change", () => {
@@ -359,8 +424,8 @@ describe("inheritDependencies", () => {
         [GMAIL]: { version: null, source: "draft" as const },
         [SLACK]: { version: null, source: "system" as const },
       },
-      tools: new Map<string, ReadonlySet<string> | "*">([
-        [GMAIL, "*"],
+      tools: new Map<string, Set<string> | typeof EVERY>([
+        [GMAIL, EVERY],
         [SLACK, new Set(["post"])],
       ]),
     };
@@ -458,9 +523,82 @@ describe("specTools", () => {
     );
   });
 
+  it("holds every tool but those withheld without an allowlist, its `api_call` served or not", () => {
+    const wildcard = spec({
+      blockedTools: ["delete"],
+      hiddenTools: ["internal", "api_call"],
+      approvedToolFingerprints: { search: ["sha"], send: [] },
+    });
+    const withheld = ["delete", "internal", "api_call", "send"];
+    expect(specTools([wildcard]).get(GMAIL)).toEqual({ withheld: new Set(withheld) });
+    const apiCalls = [{ toolName: "api_call" }] as unknown as IntegrationSpawnSpec["apiCalls"];
+    const held = specTools([{ ...wildcard, apiCalls }]);
+    expect(holdsTool(held, GMAIL, "api_call")).toBe(true);
+    expect(holdsTool(held, GMAIL, "send")).toBe(false);
+    expect(holdsTool(held, GMAIL, "search")).toBe(true);
+  });
+
   it("holds every tool without an allowlist, whatever another spec of it lists", () => {
     const tools = specTools([spec({ toolAllowlist: ["search"] }), spec({})]);
-    expect(tools.get(GMAIL)).toBe("*");
+    expect(tools.get(GMAIL)).toEqual(EVERY);
+  });
+
+  describe("of an integration bound on several connections", () => {
+    const reserved = ["api_call__a", "api_call__b", "api_call__c"];
+    /** The spec of a connection on `auth`, which serves that auth's `api_call` alone. */
+    const on = (auth: string, overrides: Partial<IntegrationSpawnSpec> = {}) =>
+      spec({
+        hiddenTools: reserved,
+        apiCalls: [
+          { authKey: auth, toolName: `api_call__${auth}` },
+        ] as unknown as IntegrationSpawnSpec["apiCalls"],
+        ...overrides,
+      });
+    const blocked = { blockedTools: ["delete"] };
+    const list = { toolAllowlist: ["search", "api_call__a", "api_call__b"] };
+
+    for (const [what, specs, held] of [
+      ["two auths", [on("a"), on("b")], { withheld: new Set(["api_call__c"]) }],
+      ["every auth", [on("a"), on("b"), on("c")], EVERY],
+      [
+        "two accounts of one auth",
+        [on("a"), on("a")],
+        { withheld: new Set(["api_call__b", "api_call__c"]) },
+      ],
+      [
+        "two auths, a tool blocked in the space",
+        [on("a", blocked), on("b", blocked)],
+        { withheld: new Set(["delete", "api_call__c"]) },
+      ],
+      [
+        "two auths, one spec with a list",
+        [on("a", { ...blocked, toolAllowlist: ["search"] }), on("b", blocked)],
+        { withheld: new Set(["delete", "api_call__c"]) },
+      ],
+      [
+        "two auths, both with a list",
+        [on("a", list), on("b", list)],
+        new Set(["search", "api_call__a", "api_call__b"]),
+      ],
+      ["one auth, with a list naming two", [on("a", list)], new Set(["search", "api_call__a"])],
+    ] as const) {
+      it(`withholds what every spec withholds, whatever their order: ${what}`, () => {
+        for (const ordered of [specs, specs.toReversed()]) {
+          expect(specTools(ordered).get(GMAIL)).toEqual(held);
+        }
+      });
+    }
+  });
+});
+
+describe("loopHoldings", () => {
+  it("holds a chat message's integrations, which launch no child of a tree", () => {
+    const held = scope();
+    const release = holdRunTreeScope("run_message", held);
+    expect(loopHoldings("run_message")).toBe(held);
+    expect(() => hostedRunTreeScope("run_message")).toThrow("launches child runs");
+    release();
+    expect(() => loopHoldings("run_message")).toThrow("launches child runs");
   });
 });
 

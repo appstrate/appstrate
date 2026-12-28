@@ -38,8 +38,9 @@ function makePayload(token: string): IntegrationCredentialsWire {
     ],
     deliveryPlans: {
       primary: {
-        headerName: "X-Test-Token",
-        headerPrefix: "",
+        in: "header",
+        name: "X-Test-Token",
+        prefix: "",
         value: token,
         allowServerOverride: false,
       },
@@ -65,8 +66,9 @@ function makeWireJson(token: string): Record<string, unknown> {
     ],
     delivery_plans: {
       primary: {
-        header_name: "X-Test-Token",
-        header_prefix: "",
+        in: "header",
+        name: "X-Test-Token",
+        prefix: "",
         value: token,
         allow_server_override: false,
       },
@@ -313,8 +315,9 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
       ],
       deliveryPlans: {
         apikey: {
-          headerName: "X-Api-Key",
-          headerPrefix: "",
+          in: "header",
+          name: "X-Api-Key",
+          prefix: "",
           value: "KEEP",
           allowServerOverride: false,
         },
@@ -337,7 +340,13 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
         authType: "custom",
         authorizedUris: ["https://x/session/**"],
       },
-      { headerName: "Cookie", headerPrefix: "session=", value: "SESS", allowServerOverride: false },
+      {
+        in: "header",
+        name: "Cookie",
+        prefix: "session=",
+        value: "SESS",
+        allowServerOverride: false,
+      },
     );
 
     const cur = source.current();
@@ -353,7 +362,7 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
     const plans = source.deliveryPlans();
     expect(plans.apikey?.value).toBe("KEEP");
     expect(plans.session?.value).toBe("SESS");
-    expect(plans.session?.headerName).toBe("Cookie");
+    expect(plans.session?.name).toBe("Cookie");
   });
 
   it("does not duplicate the auth entry on a re-mint (re-login)", () => {
@@ -371,7 +380,13 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
           authType: "custom",
           authorizedUris: ["https://x/**"],
         },
-        { headerName: "Cookie", headerPrefix: "session=", value: val, allowServerOverride: false },
+        {
+          in: "header",
+          name: "Cookie",
+          prefix: "session=",
+          value: val,
+          allowServerOverride: false,
+        },
       );
     mint("FIRST");
     mint("SECOND");
@@ -743,6 +758,23 @@ describe("fetchInitialIntegrationCredentials", () => {
     ).rejects.toThrow();
   });
 
+  it("reads a plan's placement off the wire", async () => {
+    const plan = { in: "query", name: "key", prefix: "", value: "k", allow_server_override: false };
+    const wire = { ...makeWireJson("k"), delivery_plans: { primary: plan } };
+    const payload = await fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
+      platformApiUrl: "http://api",
+      runToken: "tok",
+      fetchFn: (async () => Response.json(wire)) as unknown as typeof fetch,
+    });
+    expect(payload.deliveryPlans.primary).toEqual({
+      in: "query",
+      name: "key",
+      prefix: "",
+      value: "k",
+      allowServerOverride: false,
+    });
+  });
+
   it("an EMPTY payload yields a source that injects NOTHING, and still accepts the minted session", async () => {
     // The other half of that justification: `200` + empty is not read as "we
     // have credentials". This is the EXACT wire the platform's connect branch
@@ -780,8 +812,9 @@ describe("fetchInitialIntegrationCredentials", () => {
         authorizedUris: ["https://api.example.test/**"],
       },
       {
-        headerName: "Authorization",
-        headerPrefix: "Bearer ",
+        in: "header",
+        name: "Authorization",
+        prefix: "Bearer ",
         value: "sess-1",
         allowServerOverride: false,
       },

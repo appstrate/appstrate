@@ -13,7 +13,12 @@ import { completionStream, type CompletionAnswer } from "./completion-stream.ts"
 
 interface ChatCompletionBody {
   model: string;
-  messages: Array<{ role: string; content: unknown }>;
+  messages: Array<{
+    role: string;
+    content: unknown;
+    tool_calls?: Array<{ function: { name: string } }>;
+  }>;
+  tools?: Array<{ function: { name: string } }>;
 }
 
 export interface LocalChatModel {
@@ -89,4 +94,22 @@ export async function pickModel(page: Page, modelId: string): Promise<void> {
   await expect(panel.getByTestId("composer-panel-model")).toContainText(modelId);
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+}
+
+/** The name under which the scripted model is offered `tool` (`{ns}__{tool}`), if it is. */
+export const offeredTool = ({ tools = [] }: ChatCompletionBody, tool: string) =>
+  tools.map((offered) => offered.function.name).find((name) => name.endsWith(`__${tool}`));
+
+/** The scripted model's one call of `tool`; `undefined` once it was made. */
+export function toolStep(
+  body: ChatCompletionBody,
+  tool: string,
+  args: Record<string, unknown> = {},
+): CompletionAnswer | undefined {
+  const name = offeredTool(body, tool);
+  if (!name) return `Missing tool ${tool}`;
+  const called = body.messages.some(({ tool_calls }) =>
+    tool_calls?.some((call) => call.function.name === name),
+  );
+  return called ? undefined : { name, arguments: args };
 }

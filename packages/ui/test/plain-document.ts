@@ -3,7 +3,7 @@
 /**
  * The DOM React needs to lay plain elements out and to read back what it drew, for a test a static
  * render cannot serve: a hook's life, what an effect reads, a line kept or made anew. No layout, no
- * events, no selectors.
+ * events, no focus, and a selector matches nothing.
  */
 
 import { afterAll, beforeAll } from "bun:test";
@@ -32,6 +32,9 @@ class PlainNode {
   }
   get lastChild() {
     return this.childNodes[this.childNodes.length - 1] ?? null;
+  }
+  get children() {
+    return this.childNodes.filter((child) => child.nodeType === 1);
   }
   get textContent(): string {
     return this.nodeType === 3
@@ -71,10 +74,18 @@ class PlainNode {
   contains(node: PlainNode | null): boolean {
     return node === this || (node?.parentNode ? this.contains(node.parentNode) : false);
   }
+  getRootNode(): PlainNode | PlainDocument {
+    if (this.parentNode) return this.parentNode.getRootNode();
+    return this === this.ownerDocument.body ? this.ownerDocument : this;
+  }
   addEventListener = noop;
   removeEventListener = noop;
   scrollIntoView = noop;
+  focus = noop;
+  closest = () => null;
   querySelector = () => null;
+  querySelectorAll = () => [];
+  matches = () => false;
 }
 
 class PlainDocument {
@@ -89,6 +100,23 @@ class PlainDocument {
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
 }
 
+export type Drawn = HTMLElement &
+  Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
+
+/** Every element under `at`. */
+export function elementsOf(at: HTMLElement): Drawn[] {
+  return [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
+    node.nodeType === 1 ? [node, ...elementsOf(node)] : [],
+  );
+}
+
+/** What React runs: the plain document dispatches nothing. */
+export const propsOf = (node: Drawn) =>
+  node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
+    "onClick" | "onChange",
+    (event?: object) => void
+  >;
+
 /**
  * Installs the document for the calling file, over the `window` it may already have, and removes it
  * after; returns a maker of root containers, one per mount. A file that sets a `window` of its own
@@ -99,6 +127,7 @@ export function installPlainDocument(): () => HTMLElement {
   // What Base UI asks of a browser before it touches an element.
   const browser = {
     document: doc,
+    Node: PlainNode,
     Element: PlainNode,
     HTMLElement: PlainNode,
     HTMLIFrameElement: class {},

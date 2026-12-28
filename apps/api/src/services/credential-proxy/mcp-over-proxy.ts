@@ -17,6 +17,7 @@ import {
   jsonRpcErrorOf,
   mcpMethodOf,
   ProtocolErrorCode,
+  stoppedOutcome,
   toolCallEnd,
   type AppstrateMcpClient,
   type AppstrateTool,
@@ -32,7 +33,7 @@ import {
   parseBearerChallenge,
   requiredScopesFromChallenge,
 } from "@appstrate/core/www-authenticate";
-import { templateHost } from "@appstrate/afps-runtime/resolvers";
+import { relayableStatus, templateHost } from "@appstrate/afps-runtime/resolvers";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -44,6 +45,7 @@ import {
   proxyProblem,
   upstreamFailureDetail,
   upstreamProxyStatus,
+  type ProxyProblemCode,
 } from "../../lib/proxy-status.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { trackAudit } from "../audit.ts";
@@ -66,7 +68,8 @@ interface McpOperationInput {
   actor: Actor | null;
   integrationId: string;
   /** Who issued the exchanges: a platform request's caller, or a run's (no request). */
-  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId">;
+  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId"> &
+    Partial<Pick<ConnectionCall, "runId" | "toolCallId">>;
   deadline: AbortSignal;
   /**
    * The run a session open for its whole length belongs to: each of its operation exchanges is
@@ -90,6 +93,8 @@ type ProxiedMcpOperationInput = McpOperationInput & {
         reach: ProxyReach;
         /** The version the exchange is authorized against; the latest published one when omitted. */
         version?: ResolvedIntegrationVersion;
+        /** `ProxyCallPath.beforeActivation` */
+        beforeActivation?: boolean;
       }
     | { run: ProxyRunSelection }
   );
@@ -224,7 +229,8 @@ interface ToolCall {
 /** The `callTool` an exchange is sent for: several share one session, each its own row. */
 const toolCallInFlight = new AsyncLocalStorage<ToolCall>();
 
-type Reached = (connectionId: string | null, outcome: string) => void;
+/** Journals an exchange as having reached the server: the status it sent, or a failure's code. */
+type Reached = (connectionId: string | null, outcome: number | ProxyProblemCode) => void;
 
 /**
  * The journal rows of an operation. A tool call is one row, on every path. What else its session
@@ -255,8 +261,8 @@ function operationJournal(input: McpOperationInput, failed: AbortSignal) {
         spaceId: input.scope.spaceId,
         integrationId: input.integrationId,
         actor,
-        runId: runId ?? null,
-        toolCallId,
+        runId: runId ?? input.caller.runId ?? null,
+        toolCallId: toolCallId ?? input.caller.toolCallId ?? null,
       },
     ]);
   };
@@ -333,7 +339,7 @@ function operationJournal(input: McpOperationInput, failed: AbortSignal) {
           connectionId,
           method,
           host: templateHost(target),
-          outcome,
+          outcome: String(outcome),
           durationMs: Date.now() - started,
           calledAt: new Date(started),
           ...(mcpMethod !== undefined ? { mcp: { method: mcpMethod } } : {}),
@@ -382,7 +388,6 @@ interface Exchange {
   init: RequestInit | undefined;
   /** The request's own signal joined to the operation's. */
   signal: AbortSignal;
-  /** Journals the exchange as having reached the server. */
   reached: Reached;
   /** Fails the whole operation (see {@link McpOperation.guard}). */
   fail(err: Error): void;
@@ -409,18 +414,19 @@ function mcpOperation(
     signal.throwIfAborted();
     const method = init?.method ?? "POST";
     const href = target instanceof Request ? target.url : String(target);
-    const res = await journal.exchange(method, href, mcpMethodOf(init?.body), (reached) =>
+    return journal.exchange(method, href, mcpMethodOf(init?.body), (reached) =>
       transport({
         method,
         href,
         init,
         signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
-        reached,
+        reached: (connectionId, outcome) => {
+          if (typeof outcome === "number") receivedStatus = outcome;
+          reached(connectionId, outcome);
+        },
         fail,
       }),
     );
-    receivedStatus = res.status;
-    return res;
   }) as typeof fetch;
 
   return {
@@ -446,14 +452,15 @@ function mcpOperation(
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
-    const { runId, toolCallId } = input;
+    // The run whose loop holds the session, or the one the platform request making it comes from.
+    const runId = input.runId ?? input.caller.runId ?? null;
     // A run's exchange with this instance's own MCP endpoint is served in-process and carries what
     // it launches from (`own-mcp-endpoint.ts`).
     const inProcess =
-      runId !== undefined &&
+      runId !== null &&
       inProcessOwnOrgMcpFetch(href, input.scope.orgId, () => ({
         runId,
-        toolCallId: toolCallId?.() ?? null,
+        toolCallId: input.toolCallId?.() ?? input.caller.toolCallId ?? null,
       }));
     let result;
     try {
@@ -466,7 +473,11 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         mcpTransport: true,
         ...("run" in input
           ? { run: input.run }
-          : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
+          : {
+              reach: input.reach,
+              ...(input.version ? { version: input.version } : {}),
+              beforeActivation: input.beforeActivation,
+            }),
         integrationId: input.integrationId,
         method,
         target: href,
@@ -481,7 +492,7 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
       if (err instanceof ProxyCallError && err.connectionId) reached(err.connectionId, err.code);
       throw err;
     }
-    reached(result.connectionId, String(result.status));
+    reached(result.connectionId, result.receivedStatus);
     if (result.status === 401 || result.status === 403) {
       fail(
         new McpCredentialRejectedError(
@@ -645,7 +656,7 @@ export function directMcpOperation(
     } catch (err) {
       throw failed(err);
     }
-    reached(null, String(res.status));
+    reached(null, res.status);
     if (res.status === 401 || res.status === 403) {
       fail(new McpCredentialRejectedError(res.status, res.headers.get("www-authenticate"), null));
     }
@@ -656,7 +667,7 @@ export function directMcpOperation(
       readFailure: (err) => directFailure(err, target.origin),
       fail,
     });
-    return new Response(relayed, { status: res.status, headers: res.headers });
+    return new Response(relayed, { status: relayableStatus(res.status), headers: res.headers });
   });
 }
 
@@ -781,17 +792,21 @@ export function mcpServerFailure(
     toolCall?: boolean;
     /** The HTTP status of the last exchange the server answered. */
     receivedStatus?: number;
+    /** What the caller stops the exchange by: one it cancelled is no failure to log. */
+    signal?: AbortSignal;
   },
 ): Error {
   if (err instanceof ApiError) return err;
   if (err instanceof ProxyCallError) return proxyProblem(err.code, err.message);
   const origin = URL.parse(input.url)?.origin;
   const server = `The MCP server at ${origin}`;
-  logger.warn("credential-proxy: remote MCP exchange failed", {
-    integrationId: input.integrationId,
-    origin,
-    error: untrustedText(getErrorMessage(err)),
-  });
+  if (stoppedOutcome(input.signal) !== "cancelled") {
+    logger.warn("credential-proxy: remote MCP exchange failed", {
+      integrationId: input.integrationId,
+      origin,
+      error: untrustedText(getErrorMessage(err)),
+    });
+  }
   // A response generated from the server's answer: its HTTP status, when one was received.
   const protocolError = upstreamProxyStatus({
     error: "http_protocol_error",

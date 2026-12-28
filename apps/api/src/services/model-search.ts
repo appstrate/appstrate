@@ -57,6 +57,7 @@ export async function searchOpenRouterModels(query: string): Promise<SearchedMod
       const promptPerToken = parseFloat(pricing?.prompt);
       const completionPerToken = parseFloat(pricing?.completion);
       const cacheReadPerToken = parseFloat(pricing?.input_cache_read);
+      const cacheWritePerToken = parseFloat(pricing?.input_cache_write);
       // A missing (NaN) or negative rate is unpublished: OpenRouter's `-1` marks
       // a variable price (`openrouter/auto`), the Pi catalog's rule too.
       const published = (rate: number): boolean => rate >= 0;
@@ -78,6 +79,9 @@ export async function searchOpenRouterModels(query: string): Promise<SearchedMod
               input: promptPerToken * 1_000_000,
               output: completionPerToken * 1_000_000,
               ...(published(cacheReadPerToken) ? { cacheRead: cacheReadPerToken * 1_000_000 } : {}),
+              ...(published(cacheWritePerToken)
+                ? { cacheWrite: cacheWritePerToken * 1_000_000 }
+                : {}),
             }
           : null,
       };

@@ -16,6 +16,7 @@ import { Route } from "react-router";
 import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
 import {
+  AssistantSkeleton,
   ChatConversationSkeleton,
   ChatPanelSkeleton,
   DashboardSkeleton,
@@ -24,6 +25,7 @@ import {
   ListPageSkeleton,
   NotificationDetailSkeleton,
   PackageDetailSkeleton,
+  RunConversationSkeleton,
   RunDetailSkeleton,
   ScheduleDetailSkeleton,
   SettingsPageSkeleton,
@@ -49,6 +51,7 @@ const WebhookDetailPage = lazyPage(
   () => import("../modules/webhooks/pages/webhook-detail-page"),
   "WebhookDetailPage",
 );
+const AssistantPage = lazyPage(() => import("../modules/chat/assistant-page"), "AssistantPage");
 const ChatModulePage = lazyPage(() => import("../modules/chat/chat-page"), "ChatModulePage");
 
 const AgentDetailPage = lazyPage(() => import("../pages/agent-detail"), "AgentDetailPage");
@@ -58,6 +61,10 @@ const IntegrationFromMcpUrlPage = lazyPage(
 );
 const RunDetailPage = lazyPage(() => import("../pages/run-detail"), "RunDetailPage");
 const RunsPage = lazyPage(() => import("../pages/runs-page"), "RunsPage");
+const RunConversationPage = lazyPage(
+  () => import("../pages/run-conversation"),
+  "RunConversationPage",
+);
 const FilesPage = lazyPage(() => import("../pages/files"), "FilesPage");
 const FileReaderPage = lazyPage(() => import("../pages/file-reader"), "FileReaderPage");
 const SchedulesListPage = lazyPage(() => import("../pages/schedules-list"), "SchedulesListPage");
@@ -135,6 +142,10 @@ const STUDIO: Record<StudioPagePath, PageEntry> = {
     skeleton: <RunDetailSkeleton />,
   },
   "/o/:org/s/:space/runs": { page: <RunsPage />, skeleton: list.runs },
+  "/o/:org/s/:space/runs/conversations/:conversationId": {
+    page: <RunConversationPage />,
+    skeleton: <RunConversationSkeleton />,
+  },
   "/o/:org/s/:space/files": { page: <FilesPage />, skeleton: list.files },
   "/o/:org/s/:space/files/:fileId": { page: <FileReaderPage />, skeleton: <FileReaderSkeleton /> },
   "/o/:org/s/:space/schedules": { page: <SchedulesListPage />, skeleton: list.schedules },
@@ -207,6 +218,7 @@ const CHAT: Record<keyof typeof CHAT_ROUTES, PageEntry> = {
     page: <ChatModulePage />,
     skeleton: <ChatConversationSkeleton />,
   },
+  "/o/:org/s/:space/assistant": { page: <AssistantPage />, skeleton: <AssistantSkeleton /> },
 };
 
 /** The table; render inside the organization scope gate (`/o/:org`). */

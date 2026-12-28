@@ -18,6 +18,8 @@
  *   its `settled` never lingers into the next turn.
  * - `end` (a run's transcript, once the run is over) completes it: every entry was sent, and a
  *   message still in progress will never settle, so it is dropped.
+ * - A conversation whose path changed is read again from its start: `replaced` puts what was read
+ *   in place of what is held, in one step.
  */
 
 import {
@@ -65,7 +67,9 @@ export type TranscriptAction =
   /** The stream connected again: what it streams now is sent afresh. */
   | { type: "reopened" }
   /** The stream ended: the transcript is complete. */
-  | { type: "ended" };
+  | { type: "ended" }
+  /** Read again from its start: these entries, and none of those held. */
+  | { type: "replaced"; entries: readonly PublicTranscriptEntry[] };
 
 function position(entry: { id: string }): number {
   return Number(entry.id);
@@ -168,15 +172,18 @@ export function transcriptReducer(
       return state.live.length === 0 ? state : { ...state, live: [] };
     case "ended":
       return { ...state, live: [], complete: true };
+    case "replaced": {
+      // An entry never changes: one both paths hold stays the same object, and is not drawn again.
+      const held = new Map(state.entries.map((entry) => [entry.id, entry]));
+      const entries = action.entries.map((entry) => held.get(entry.id) ?? entry);
+      return transcriptReducer(EMPTY_TRANSCRIPT, { type: "entries", entries });
+    }
   }
 }
 
 /** The entries of a page that read as entries; anything else is dropped. */
 export function parseTranscriptEntries(data: readonly unknown[]): PublicTranscriptEntry[] {
-  return data.flatMap((value) => {
-    const parsed = publicTranscriptEntrySchema.safeParse(value);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return data.flatMap((value) => publicTranscriptEntrySchema.safeParse(value).data ?? []);
 }
 
 /** The action a stream frame stands for; `null` for a keep-alive or a frame that does not parse. */
@@ -193,8 +200,8 @@ export function transcriptFrameAction(frame: {
   }
   switch (frame.event) {
     case "entry": {
-      const parsed = TRANSCRIPT_STREAM_EVENT_SCHEMAS.entry.safeParse(json);
-      return parsed.success ? { type: "entries", entries: [parsed.data] } : null;
+      const { data } = publicTranscriptEntrySchema.safeParse(json);
+      return data ? { type: "entries", entries: [data] } : null;
     }
     case "partial": {
       const parsed = TRANSCRIPT_STREAM_EVENT_SCHEMAS.partial.safeParse(json);

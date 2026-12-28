@@ -29,6 +29,7 @@ import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
+import { asRecord } from "@appstrate/core/safe-json";
 import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -55,7 +56,7 @@ import {
   waitForRunPipelineSettled,
   waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
-import { hang } from "../../helpers/scripted-model.ts";
+import { hang, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
 import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
@@ -85,17 +86,13 @@ import {
 } from "../../../src/services/run-tree-tools.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
 import { readRunApiAccess } from "../../../src/services/run-integration-access.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
 import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.2.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json";
 
 getTestApp();
 
@@ -110,7 +107,6 @@ describe("run trees", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
   let agentId: string;
-  let transport: ReturnType<typeof setInProcessRunTransport>;
   let endLaunched: () => void;
   const releases: Array<() => void> = [];
 
@@ -126,11 +122,7 @@ describe("run trees", () => {
     // What a test launches lives until it is cancelled or the test ends.
     const { promise: over, resolve } = Promise.withResolvers<void>();
     endLaunched = resolve;
-    transport = setInProcessRunTransport({
-      provider: inProcessRunTransport().provider,
-      platform: ((request: Request) =>
-        Promise.race([over.then(noModel), hang(request.signal)])) as unknown as typeof fetch,
-    });
+    scriptModel((_, signal) => Promise.race([over.then(noModel), hang(signal)]));
   });
 
   afterEach(async () => {
@@ -141,8 +133,8 @@ describe("run trees", () => {
       .set({ status: "success", sinkClosedAt: new Date() })
       .where(inArray(runs.status, ["pending", "running"]));
     endLaunched();
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
+  });
+  scriptedRuns(() => {
     restoreSystemPackages();
     initRunLimits();
   });
@@ -168,6 +160,8 @@ describe("run trees", () => {
     launchedAt: Date.now(),
     deadlineAt: Date.now() + 600_000,
     payerUserId: null,
+    integrationVersions: {},
+    connections: null,
     skills: new Set(),
     agentSkills: new Map(),
     tools: new Map(),
@@ -193,22 +187,23 @@ describe("run trees", () => {
         return work();
       },
     };
-    const children = watchRunTree(
-      { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-      seat,
-      options,
-    );
+    const children = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat, options);
     watches.set(parent.id, children);
-    releases.push(holdRunTreeScope(parent.id, hostedScope({ seat, children, ...scope })), () =>
-      children.close(),
-    );
+    const held = hostedScope({
+      seat,
+      children,
+      integrationVersions: overrides.resolvedIntegrationVersions ?? {},
+      connections: overrides.resolvedConnections ?? null,
+      ...scope,
+    });
+    releases.push(holdRunTreeScope(parent.id, held), () => children.close());
     return parent;
   }
 
   /** Follows a seeded child as a `start_run` call that did not return its end would. */
   function follow(watch: RunTreeWatch, childId: string) {
     const child = watch.launch();
-    child.launched(childId, []);
+    child.launched({ runId: childId, spaceId: ctx.defaultSpaceId, warnings: [] });
     child.settle(false);
   }
 
@@ -253,6 +248,7 @@ describe("run trees", () => {
     packageId: agentId,
     userId: ctx.user.id,
     endUserId: null,
+    ofAssistant: false,
   });
 
   /** A second model of the organization, which is not its default. */
@@ -284,6 +280,23 @@ describe("run trees", () => {
         payerUserId: null,
         versionRef: "1.0.0",
       });
+    });
+
+    it("records the Conversation mark of the agent a child runs, not its parent's", async () => {
+      const parent = await hostedParent();
+      const [agent] = await db.select().from(packages).where(eq(packages.id, agentId));
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...asRecord(agent!.draftManifest),
+            _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+          },
+        })
+        .where(eq(packages.id, agentId));
+      const { runId } = await launch(parent.id, { kind: "agent", packageId: agentId });
+      expect((await rowOf(runId)).interactionMode).toBe("conversation");
+      expect((await rowOf(parent.id)).interactionMode).toBeNull();
     });
 
     it("launches an inline child holding nothing its parent lacks", async () => {
@@ -1030,7 +1043,7 @@ describe("run trees", () => {
       const child = watch.launch();
       const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
-      child.launched(row.id, []);
+      child.launched({ runId: row.id, spaceId: ctx.defaultSpaceId, warnings: [] });
       expect(await watch.open()).toEqual([{ runId: row.id, packageId: agentId }]);
     });
 
@@ -1125,7 +1138,7 @@ describe("run trees", () => {
       const watch = watches.get(parent.id)!;
       const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       const child = watch.launch();
-      child.launched(row.id, []);
+      child.launched({ runId: row.id, spaceId: ctx.defaultSpaceId, warnings: [] });
       const next = watch.next(signal());
       const nextRead = async () => {
         await waitUntil("a read", async () => held.length > 0);
@@ -1185,10 +1198,7 @@ describe("run trees", () => {
         await gate.acquire(parent.id, loop),
         loop,
       );
-      const watch = watchRunTree(
-        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        seat,
-      );
+      const watch = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat);
       releases.push(() => watch.close());
       const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
@@ -1209,10 +1219,7 @@ describe("run trees", () => {
       const gate = createRunGate({ max: () => 1, holdDeadline: async () => true });
       const loop = signal();
       const seat = createRunSeat(gate, await gate.acquire(parent.id, loop), loop);
-      const watch = watchRunTree(
-        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        seat,
-      );
+      const watch = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat);
       releases.push(() => watch.close());
       const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       follow(watch, child.id);
@@ -1559,10 +1566,7 @@ describe("run trees", () => {
       const gate = createRunGate({ max: () => 1, holdDeadline: async () => true });
       const seat = createRunSeat(gate, await gate.acquire("run_parent", signal()), signal());
       const parent = await seedLivingRun();
-      const watch = watchRunTree(
-        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        seat,
-      );
+      const watch = watchRunTree({ id: parent.id, orgId: ctx.orgId }, seat);
       releases.push(
         holdRunTreeScope(parent.id, hostedScope({ seat, children: watch })),
         () => watch.close(),
@@ -1654,7 +1658,6 @@ describe("run trees", () => {
         {
           runId: callerId,
           orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
           actor: { type: "user", id: ctx.user.id },
         },
         runId,
@@ -1772,7 +1775,9 @@ describe("run trees", () => {
       platformToolSource({
         spec: { integrationId: PLATFORM, ...spec } as unknown as IntegrationSpawnSpec,
         run: run(),
+        namedSpaces: false,
         required: false,
+        finishResult: async () => ({ content: [], details: undefined }),
         signal: new AbortController().signal,
       }).announced.map((tool) => tool.descriptor.name);
 
@@ -1822,7 +1827,9 @@ describe("run trees", () => {
           toolAllowlist: ["start_run"],
         } as unknown as IntegrationSpawnSpec,
         run: { ...run(), id: parentId },
+        namedSpaces: false,
         required: false,
+        finishResult: async () => ({ content: [], details: undefined }),
         signal: new AbortController().signal,
       });
       const name = source.announced.find((t) => t.descriptor.name.endsWith("start_run"))!;
@@ -2065,7 +2072,7 @@ describe("run trees", () => {
       const started = startChildRun(
         { runId: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, toolCallId: "call_1" },
         { kind: "inline", manifest: { display_name: "Child" }, prompt: "Résume.", wait: false },
-        new AbortController().signal,
+        { namedSpaces: false, signal: new AbortController().signal },
       );
       expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
       const childId = (await started).payload.id as string;
@@ -2413,7 +2420,6 @@ describe("an inline child's `api_call` limit", () => {
   let ctx: TestContext;
   let connectionId: string;
   let release: (() => void) | undefined;
-  let transport: ReturnType<typeof setInProcessRunTransport>;
   /** At each model request of the child: the limit its loop holds, the methods it is offered. */
   let started: Array<{ access: unknown; methods: unknown }>;
   let parentId: string;
@@ -2457,19 +2463,15 @@ describe("an inline child's `api_call` limit", () => {
     connectionId = await seedIntegrationConnection(ctx, CRM);
 
     started = [];
-    transport = setInProcessRunTransport({
-      provider: inProcessRunTransport().provider,
-      platform: (async (request: Request) => {
-        const body = await request.text();
-        const [child] = await db.select().from(runs).where(eq(runs.originRunId, parentId));
-        const declared = (JSON.parse(body) as { tools: ModelTool[] }).tools;
-        const schema = declared.find(({ name }) => name.endsWith("api_call"))?.parameters;
-        started.push({
-          access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
-          methods: schema?.properties.method.enum,
-        });
-        return noModel();
-      }) as unknown as typeof fetch,
+    scriptModel(async (body) => {
+      const [child] = await db.select().from(runs).where(eq(runs.originRunId, parentId));
+      const declared = (JSON.parse(body) as { tools: ModelTool[] }).tools;
+      const schema = declared.find(({ name }) => name.endsWith("api_call"))?.parameters;
+      started.push({
+        access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
+        methods: schema?.properties.method.enum,
+      });
+      return noModel();
     });
   });
 
@@ -2477,9 +2479,8 @@ describe("an inline child's `api_call` limit", () => {
     release?.();
     release = undefined;
     await db.update(runs).set({ status: "success" }).where(eq(runs.id, parentId));
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
   });
+  scriptedRuns();
 
   /** Launches an inline child of a parent whose `api_call` is limited to `apiAccess`. */
   async function launchUnderReader(
@@ -2489,16 +2490,20 @@ describe("an inline child's `api_call` limit", () => {
   ) {
     const agentId = `@${ctx.org.slug}/reader`;
     await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
+    const held = {
+      integrationVersions: { [CRM]: { version: "1.0.0", source: "version" as const } },
+      connections: {
+        [CRM]: [{ connectionId, source: "run_override" as const, label: "CRM", accountId: "a" }],
+      },
+    };
     const parent = await seedRun({
       packageId: agentId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "running",
-      resolvedIntegrationVersions: { [CRM]: { version: "1.0.0", source: "version" } },
-      resolvedConnections: {
-        [CRM]: [{ connectionId, source: "run_override", label: "CRM", accountId: "a" }],
-      },
+      resolvedIntegrationVersions: held.integrationVersions,
+      resolvedConnections: held.connections,
     });
     parentId = parent.id;
     const apiCall = { toolName: "api_call", apiAccess };
@@ -2506,6 +2511,7 @@ describe("an inline child's `api_call` limit", () => {
       { integrationId: CRM, toolAllowlist: ["api_call"], apiCalls: [apiCall] },
     ] as unknown as IntegrationSpawnSpec[];
     release = holdRunTreeScope(parentId, {
+      ...held,
       launchedAt: Date.now(),
       deadlineAt: Date.now() + 600_000,
       payerUserId: null,

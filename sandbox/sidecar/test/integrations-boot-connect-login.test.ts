@@ -175,7 +175,7 @@ describe("runConnectLoginHook", () => {
       // listener will inject it on every subsequent upstream request.
       const plan = source.deliveryPlans().session;
       expect(plan).toBeDefined();
-      expect(plan!.headerName).toBe("Cookie");
+      expect(plan!.name).toBe("Cookie");
       expect(plan!.value).toBe("sess-xyz");
 
       // The substitution window is closed afterwards.

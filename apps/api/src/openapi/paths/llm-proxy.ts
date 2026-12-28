@@ -5,17 +5,12 @@ import { PROXY_STATUS_HEADER } from "../headers.ts";
 import {
   LLM_PROXY_MOUNT,
   LLM_PROXY_PRESET_PARAM,
-  LLM_PROXY_ROUTES,
-  RUN_LLM_PROXY_MOUNT,
   llmProxyUrlPath,
-  type ProxiedApiShape,
 } from "@appstrate/runner-pi/llm-proxy-routes";
 
 /**
  * LLM proxy endpoints — server-side model injection and per-call metering for
- * API callers (remote runs, the CLI, chat) under `LLM_PROXY_MOUNT`, and for a
- * platform run's own inference under `RUN_LLM_PROXY_MOUNT`. Route
- * implementation: `apps/api/src/routes/llm-proxy.ts`.
+ * API callers (remote runs, the CLI). Route implementation: `apps/api/src/routes/llm-proxy.ts`.
  *
  * Five protocol families ship today; each gets its own concrete endpoint
  * so callers hit the upstream shape they already know (OpenAI Chat
@@ -114,8 +109,7 @@ const baseResponses = {
       "a model backed by an OAuth subscription (use an API-key model), or a body over " +
       "the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). " +
       "`usage_context_required` — a platform-provided model " +
-      "called without a valid `X-Run-Id` or the first-party chat loopback while a metering " +
-      "module is loaded.",
+      "called without a valid `X-Run-Id` while a metering module is loaded.",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },
@@ -188,9 +182,12 @@ const baseResponses = {
   default: {
     description:
       "An upstream provider error, relayed verbatim at the upstream's own status (any " +
-      "non-2xx, a status listed above included) with its body, marked " +
+      "non-2xx, a status listed above included), or as a 502 when that is outside 200-599, " +
+      "with its body, marked " +
       "`Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it " +
-      "from the proxy's own problem document. No usage recorded.",
+      "from the proxy's own problem document. No usage recorded. For a managed (aliased) model " +
+      "the body is a neutral error, and `<n>` is the response's own status: a code specific to " +
+      "one provider is replaced by 400 or 502 in both.",
     headers: PROXY_STATUS_HEADER,
     content: { "application/json": { schema: { type: "object" } } },
   },
@@ -419,78 +416,3 @@ export const llmProxyPaths = {
     },
   },
 } as const;
-
-const RUN_OPERATION_IDS: Record<ProxiedApiShape, string> = {
-  "openai-completions": "runLlmProxyOpenaiChatCompletions",
-  "openai-responses": "runLlmProxyOpenaiResponses",
-  "anthropic-messages": "runLlmProxyAnthropicMessages",
-  "mistral-conversations": "runLlmProxyMistralChatCompletions",
-  "google-generative-ai": "runLlmProxyGoogleStreamGenerateContent",
-};
-
-/**
- * A platform run's own inference, one endpoint per shape at the same path
- * convention under `RUN_LLM_PROXY_MOUNT`. Route: `createRunLlmProxyRouter`.
- */
-export const runLlmProxyPaths = Object.fromEntries(
-  (Object.keys(RUN_OPERATION_IDS) as ProxiedApiShape[]).map((shape) => [
-    `${RUN_LLM_PROXY_MOUNT}${llmProxyUrlPath(shape)}`,
-    {
-      post: {
-        operationId: RUN_OPERATION_IDS[shape],
-        "x-appstrate-space": { kind: "organization" },
-        tags: ["Internal"],
-        summary: `Run inference (${shape}) — metered by the platform LLM proxy`,
-        description:
-          "In-process only: dispatched by the loop the platform hosts for the run, " +
-          "and answered 404 to any request over a socket. Auth via Bearer run token. Serves a running " +
-          "platform-origin run whose model is platform-provided: the run's own " +
-          "model is resolved and injected server-side whatever `body.model` " +
-          "or the URL names, and each call is metered from the provider's response and " +
-          "attributed to the run. Same request guards and response forwarding " +
-          "as the corresponding `/api/llm-proxy/…` endpoint.",
-        security: [{ bearerExecToken: [] }],
-        ...(LLM_PROXY_ROUTES[shape].modelIn === "url" ? { parameters: urlModelParameters } : {}),
-        requestBody: {
-          description: "The provider payload for this protocol; `model` is ignored.",
-          required: true,
-          content: {
-            "application/json": { schema: { type: "object", additionalProperties: true } },
-          },
-        },
-        responses: {
-          "200": baseResponses["200"],
-          "400": {
-            description:
-              "Validation error — malformed or empty body, a field the proxy cannot " +
-              "meter, or the run's model is not served by this endpoint.",
-            headers: PROXY_STATUS_HEADER,
-            content: problemContent,
-          },
-          "401": unauthorized,
-          "403": {
-            description:
-              "The run is not running, is remote-origin, or its model is not a " +
-              "platform-provided model pinned at launch. `blocked_target`: the model's upstream " +
-              "resolves into a blocked network range.",
-            headers: PROXY_STATUS_HEADER,
-            content: problemContent,
-          },
-          "404": { $ref: "#/components/responses/NotFound" },
-          "409": baseResponses["409"],
-          "413": {
-            description: "Request body exceeds `LLM_PROXY_LIMITS.max_request_bytes`.",
-            headers: PROXY_STATUS_HEADER,
-            content: problemContent,
-          },
-          "429": { $ref: "#/components/responses/RateLimited" },
-          "500": baseResponses["500"],
-          "502": baseResponses["502"],
-          "503": baseResponses["503"],
-          "504": baseResponses["504"],
-          default: baseResponses.default,
-        },
-      },
-    },
-  ]),
-);

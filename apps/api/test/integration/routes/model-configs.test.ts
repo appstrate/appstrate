@@ -40,7 +40,7 @@ import {
   seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { TEST_FAMILYLESS_PROVIDER } from "../../helpers/test-oauth-provider.ts";
@@ -611,7 +611,7 @@ describe("GET /api/model-configs — connection facts", () => {
     expect((await list())[0]).toMatchObject({ personal_connection_count: 2 });
   });
 
-  it("withholds the personal count from a caller without model-provider-credentials:read, API key and chat loopback bearer alike", async () => {
+  it("withholds the personal count from a caller without model-provider-credentials:read, API key and message bearer alike", async () => {
     const config = await create({ providerId: "openai" });
     const member = await memberContext(owner, "member");
     await seedOrgModelProviderKey({
@@ -623,8 +623,8 @@ describe("GET /api/model-configs — connection facts", () => {
     });
     const doors = {
       "API key": keyWith,
-      "loopback bearer": async (permissions: string[]) =>
-        loopbackHeaders(owner, owner.orgId, { orgRole: "owner", permissions }),
+      "message bearer": async (permissions: string[]) =>
+        messageHeaders(owner, owner.orgId, { permissions }),
     };
     for (const [door, headersFor] of Object.entries(doors)) {
       for (const [grants, expected] of [

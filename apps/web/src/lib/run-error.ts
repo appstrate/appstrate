@@ -13,6 +13,7 @@ type RunModelError = NonNullable<components["schemas"]["Run"]["model_error"]>;
 const RUN_ERROR_REASON_KEY: Record<ModelErrorReason, string> = {
   // Only a platform release clears it: the sentence offers no retry nor reconnection.
   runtime_version_too_old: "agents:run.error.runtimeVersionTooOld",
+  quota_exhausted: "agents:run.error.quotaExhausted",
 };
 
 /**

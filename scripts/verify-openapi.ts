@@ -67,7 +67,6 @@ import {
 import {
   LLM_PROXY_MOUNT,
   LLM_PROXY_ROUTES,
-  RUN_LLM_PROXY_MOUNT,
   llmProxyUrlPath,
   type ProxiedApiShape,
 } from "../packages/runner-pi/src/llm-proxy-routes.ts";
@@ -1993,11 +1992,9 @@ const SPEC_ONLY_ALLOWLIST = new Set<string>([
   // the mounted route, the document and this exemption in one step; the
   // symmetry between a client's base URL and the server's mount is asserted
   // directly in `packages/runner-pi/test/llm-proxy-routes.test.ts`.
-  ...(Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).flatMap((shape) => [
-    `POST ${LLM_PROXY_MOUNT}${llmProxyUrlPath(shape)}`,
-    // Same file, same table: a platform run's own inference entry.
-    `POST ${RUN_LLM_PROXY_MOUNT}${llmProxyUrlPath(shape)}`,
-  ]),
+  ...(Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).map(
+    (shape) => `POST ${LLM_PROXY_MOUNT}${llmProxyUrlPath(shape)}`,
+  ),
 ]);
 
 const undocumentedInCode = [...specEndpoints]
@@ -2271,12 +2268,10 @@ const NON_PROBLEM_ERROR_BODIES: ErrorBodyExemptions = {
     ]),
   ),
   ...Object.fromEntries(
-    (Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).flatMap((shape) =>
-      [LLM_PROXY_MOUNT, RUN_LLM_PROXY_MOUNT].map((mount) => [
-        `POST ${mount}${llmProxyUrlPath(shape)} default`,
-        "application/json",
-      ]),
-    ),
+    (Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).map((shape) => [
+      `POST ${LLM_PROXY_MOUNT}${llmProxyUrlPath(shape)} default`,
+      "application/json",
+    ]),
   ),
 };
 

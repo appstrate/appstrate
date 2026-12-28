@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { platformToolName } from "@appstrate/core/integration";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 
 import { renderConnectCard } from "./connect-card-render.tsx";
@@ -42,9 +43,13 @@ function callItem(
   } as ToolCallItem;
 }
 
-function breakout(operationId: string, offer: Record<string, string>): string {
+function breakout(
+  operationId: string,
+  offer: Record<string, string>,
+  name = "invoke_operation",
+): string {
   const args = { operation_id: operationId, path_params: { packageId: "@appstrate/gmail" } };
-  const item = callItem("invoke_operation", args, {
+  const item = callItem(name, args, {
     output: { ok: true },
     connectOffers: [offer],
   });
@@ -66,6 +71,13 @@ describe("an invoke_operation's connect card", () => {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
     expect(html).toContain("connect.start");
+  });
+
+  it("draws the same card by the name the message is given the tool under, and none for a stranger's", () => {
+    const offer = { connect_url: "https://app/api/integrations/connect/start?token=t" };
+    const card = (name: string) => breakout("initiateIntegrationConnect", offer, name);
+    expect(card(platformToolName("invoke_operation"))).toBe(card("invoke_operation"));
+    expect(card("acme_crm__invoke_operation")).toBe("");
   });
 
   it.each([undefined, { packageId: "not a package id" }])(
@@ -98,7 +110,10 @@ describe("a launch's connect cards", () => {
     ["continue_run", { agent: "digest" }],
   ])("draws a card per offer once a %s settled", (name, args) => {
     const item = callItem(name, args, refused);
-    expect(renderConnectCard(<CallBreakout item={item} />)).toContain("connect.start");
+    const card = renderConnectCard(<CallBreakout item={item} />);
+    expect(card).toContain("connect.start");
+    const exposed = callItem(platformToolName(name), args, refused);
+    expect(renderConnectCard(<CallBreakout item={exposed} />)).toBe(card);
   });
 
   it("withholds them while the call runs", () => {

@@ -10,7 +10,7 @@
 import { BotIcon } from "lucide-react";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { cn } from "@appstrate/ui/cn";
-import type { ChatAgentCommand } from "../commands.ts";
+import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
 import { useKnownAgent, type AgentRef } from "./use-chat-commands.ts";
 
 /** What an agent's tile reads of it. */

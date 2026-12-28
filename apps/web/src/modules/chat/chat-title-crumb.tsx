@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Publishes the chat's place in the shell's trail, like any page: "Chat" on a new conversation,
- * "Chat / <conversation>" inside one (the parent links back to a new conversation). The name
- * is a plain segment; renaming lives in the conversation's « … » menu. Published by the chat page,
+ * Publishes the chat's place in the shell's trail: the open conversation's name, "Chat" on a new
+ * one. The product is not a segment before the name: its tab in the sidebar already says it, as
+ * for Studio's pages. Renaming lives in the conversation's « … » menu. Published by the chat page,
  * mounted on every format (the list is not: a phone's drawer unmounts it while closed).
  *
  * The name is the open conversation's server row (`useActiveSession`): a conversation belongs to
@@ -21,7 +21,6 @@ import { useActiveSession, useSessions } from "@appstrate/module-chat/unread";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useBreadcrumb } from "@/stores/breadcrumb-store";
 import { ShellTrailContent } from "@/components/shell-breadcrumb";
-import { useChatPath } from "@/hooks/use-scope";
 import { chatTrailEntries } from "./chat-crumb-title";
 
 export function ChatTitleCrumb({
@@ -46,14 +45,12 @@ export function ChatTitleCrumb({
   const title = row ? (row.title ?? t("threads.new")) : null;
   const loading = conversationId !== null && !row && (isLoading || reading);
 
-  const chat = t("common:products.chat");
-  const chatPath = useChatPath();
-  useBreadcrumb(chatTrailEntries(chat, title, loading, chatPath()));
+  useBreadcrumb(chatTrailEntries(t("common:products.chat"), title, loading));
 
   if (title === null && loading) {
     return (
       <ShellTrailContent>
-        <Skeleton className="mx-1.5 h-4 w-40" />
+        <Skeleton className="h-4 w-40" />
       </ShellTrailContent>
     );
   }

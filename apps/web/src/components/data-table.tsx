@@ -49,7 +49,7 @@ export interface DataColumn<T> {
   /** Drawn instead of `header` when the head is a control rather than a word. */
   headerNode?: ReactNode;
   /**
-   * A column whose cells say what they are (a status badge) needs no word above
+   * A column whose cells say what they are (a run's status) needs no word above
    * them: the head stays for screen readers and the column menu, but is not drawn.
    */
   hideHeader?: true;
@@ -57,8 +57,7 @@ export interface DataColumn<T> {
   width: number;
   /**
    * Pixels, while the table is narrower than 32rem (`@lg`), for a cell that
-   * collapses there — a compact status badge turns into its icon at that same
-   * width. A width the reader chose applies at every width.
+   * does with less there. A width the reader chose applies at every width.
    */
   narrowWidth?: number;
   /** Takes its share of the room the fixed columns leave. */
@@ -116,7 +115,7 @@ interface DataTableProps<T> extends CollectionState {
   rowState?: (row: T) => unknown;
   /** The row belongs to the one above it: it takes a ground of its own. */
   rowMuted?: (row: T) => boolean;
-  rowBelow?: (row: T) => RowBelow | undefined;
+  rowBelow?: (row: T) => readonly RowBelow[] | undefined;
   /** Pinned above the first row, inside the frame (e.g. a scheduled next run). */
   banner?: ReactNode;
   /** Names the table for screen readers (never drawn). */
@@ -454,7 +453,6 @@ export function DataTable<T>({
                 const href = rowHref?.(row);
                 const action = rowAction && (rowActionable?.(row) ?? true) ? rowAction : undefined;
                 const interactive = Boolean(href || action);
-                const below = rowBelow?.(row);
                 return (
                   <Fragment key={rowKey(row)}>
                     <TableRow
@@ -523,7 +521,9 @@ export function DataTable<T>({
                         );
                       })}
                     </TableRow>
-                    {below && rowsBelow(below)}
+                    {rowBelow?.(row)?.map((each, i) => (
+                      <Fragment key={i}>{rowsBelow(each)}</Fragment>
+                    ))}
                   </Fragment>
                 );
               })}

@@ -24,8 +24,8 @@
  * the AS is first asked for it — alongside the in-process verifier set in
  * `lib/audiences.ts`.
  *
- * External MCP clients connect over OAuth. The first-party chat uses a scoped
- * loopback bearer for platform tool calls.
+ * External MCP clients connect over OAuth. The platform's own runs and the chat's messages
+ * bring the bearer of `lib/run-bearer.ts`.
  */
 
 import type { AppstrateModule } from "@appstrate/core/module";

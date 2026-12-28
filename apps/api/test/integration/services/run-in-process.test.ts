@@ -43,16 +43,14 @@ import {
   type ExecuteAgentInBackgroundInput,
 } from "../../../src/services/run-launcher/execute-background.ts";
 import { warningStep } from "../../../src/services/state/transcript.ts";
+import { readQuotaSetAside } from "../../../src/services/model-providers/quota-set-aside.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   runAgentInProcess,
   type InProcessRunDeps,
 } from "../../../src/services/run-launcher/in-process.ts";
-import {
-  IN_PROCESS_PLATFORM_ORIGIN,
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
+import { inProcessFetch } from "../../../src/services/run-launcher/run-transport.ts";
+import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
 import { badGateway, gone } from "../../../src/lib/errors.ts";
 import { streamRunFile } from "../../../src/services/run-workspace-storage.ts";
@@ -144,7 +142,11 @@ type Turn =
       promptTokens?: number;
     }
   | { hang: true }
-  | { status: number };
+  | {
+      status: number;
+      error?: { message: string; code?: string; type?: string };
+      headers?: Record<string, string>;
+    };
 
 interface ModelServer {
   origin: string;
@@ -182,8 +184,8 @@ function startModelServer(): ModelServer {
       const turn = state.turns.shift() ?? { text: "done" };
       if ("status" in turn) {
         return Response.json(
-          { error: { message: `refused (${turn.status})` } },
-          { status: turn.status },
+          { error: turn.error ?? { message: `refused (${turn.status})` } },
+          { status: turn.status, headers: turn.headers },
         );
       }
       if ("hang" in turn) {
@@ -341,6 +343,20 @@ function buildPlan(overrides: Partial<AppstrateRunPlan> = {}): AppstrateRunPlan 
   };
 }
 
+/** {@link buildPlan} on a member's subscription, called at the scripted endpoint directly. */
+function subscriptionPlan(overrides: Partial<AppstrateRunPlan> = {}): AppstrateRunPlan {
+  const plan = buildPlan(overrides);
+  plan.llmConfig = {
+    ...plan.llmConfig,
+    providerId: TEST_OAUTH_PROVIDER_ID,
+    baseUrl: `${model.origin}/v1`,
+    credentialId: "cred_test",
+    credentialSource: "user",
+    payerUserId: ctx.user.id,
+  };
+  return plan;
+}
+
 let ctx: TestContext;
 let model: ModelServer;
 let restoreEgress: () => void;
@@ -422,35 +438,35 @@ async function seen(predicate: () => boolean, what: string): Promise<void> {
  */
 const STRAY_REQUEST_WINDOW_MS = 300;
 
-/** The test app's transport of in-process runs (`helpers/app.ts`), restored after the file. */
-let appTransport: ReturnType<typeof setInProcessRunTransport>;
+const network = globalThis.fetch;
 
-/** Most suites stand the scripted endpoint in for the run llm-proxy itself. */
-function scriptedTransport() {
-  return {
-    platform: async (request: Request) => {
-      const url = new URL(request.url);
-      return fetch(`${model.origin}${url.pathname}${url.search}`, {
-        method: request.method,
-        headers: request.headers,
-        body: await request.arrayBuffer(),
-        // A caller that goes away closes its request, as over a socket.
-        signal: request.signal,
-      });
-    },
-    provider: (request: Request) => fetch(request),
-  };
-}
+/** The providers of the runs' models: the scripted endpoint answers for them. */
+const PROVIDERS = /^https:\/\/api\.(anthropic|openai)\.test/;
 
 beforeAll(() => {
   registerTestOAuthProvider();
   restoreEgress = allowLoopbackOAuthEgress();
   model = startModelServer();
-  appTransport = setInProcessRunTransport(scriptedTransport());
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
+    network(
+      input instanceof Request ? input : String(input).replace(PROVIDERS, model.origin),
+      init,
+    )) as typeof fetch;
+  // The model of `buildPlan`, as the llm-proxy finds it.
+  initSystemModelProviderKeys([
+    {
+      id: "sys-key",
+      providerId: "test-apikey",
+      baseUrlOverride: "https://api.anthropic.test/v1",
+      apiKey: "sk-system",
+      models: [{ id: "gpt-test", modelId: "gpt-test" }],
+    },
+  ]);
 });
 
 afterAll(() => {
-  setInProcessRunTransport(appTransport);
+  globalThis.fetch = network;
+  initSystemModelProviderKeys([]);
   model.stop();
   restoreEgress();
 });
@@ -485,9 +501,6 @@ describe("in-process run", () => {
     await launch(runId, buildPlan());
 
     expect((await statusOf(runId))?.status).toBe("success");
-    // The model was called through the run llm-proxy mount, with the run token.
-    expect(model.requests[0]!.path).toStartWith("/internal/llm-proxy/");
-    expect(model.requests[0]!.authorization).toBe("Bearer run-token-for-this-run");
     // The prompt lists the skill by URI, never a workspace path.
     const system = JSON.stringify(model.requests[0]!.body);
     expect(system).toContain(`skill://${SKILL}/SKILL.md`);
@@ -639,26 +652,9 @@ describe("in-process run", () => {
     expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
   });
 
-  it("writes no usage row of its own on the proxy route: the llm-proxy is the producer", async () => {
-    const runId = await seedPendingRun({ inferenceRoute: "proxy" });
-    await launch(runId, buildPlan());
-    expect((await statusOf(runId))?.status).toBe("success");
-    const rows = await db.select().from(llmUsage).where(eq(llmUsage.runId, runId));
-    expect(rows).toHaveLength(0);
-  });
-
   it("writes exactly one runner usage row on the subscription route, with the token in memory", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
-    const plan = buildPlan();
-    plan.llmConfig = {
-      ...plan.llmConfig,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      baseUrl: `${model.origin}/v1`,
-      credentialId: "cred_test",
-      credentialSource: "user",
-      payerUserId: ctx.user.id,
-    };
-    await launch(runId, plan);
+    await launch(runId, subscriptionPlan());
 
     expect((await statusOf(runId))?.status).toBe("success");
     expect(model.requests[0]!.path).toBe("/v1/chat/completions");
@@ -781,14 +777,14 @@ describe("a cancel landing between the status read and the flip", () => {
 describe("a hosted run's stop ends its session", () => {
   const ARMS = {
     cancel: {
-      plan: buildPlan,
+      limits: {},
       stop: (runId: string) => abortRun(runId),
       extra: {},
       // The canceller names the terminal; the loop only stops.
       status: "running",
     },
     timeout: {
-      plan: () => buildPlan({ timeout: 1 }),
+      limits: { timeout: 1 },
       // The runner's own budget fires: nothing outside stops the run.
       stop: () => {},
       extra: { timeoutBootGraceMs: 30_000 },
@@ -796,12 +792,13 @@ describe("a hosted run's stop ends its session", () => {
     },
   } as const;
 
-  for (const [arm, { plan, stop, extra, status }] of Object.entries(ARMS)) {
+  for (const [arm, { limits, stop, extra, status }] of Object.entries(ARMS)) {
+    // On a subscription, which no llm-proxy stands before: the provider sees the abort.
     it(`${arm} during a model call aborts that call, and no other follows`, async () => {
-      const runId = await seedPendingRun();
+      const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
       model.turns.push({ hang: true });
 
-      const done = launch(runId, plan(), extra);
+      const done = launch(runId, subscriptionPlan(limits), extra);
       await seen(() => model.requests.length === 1, "the model call");
       stop(runId);
       await done;
@@ -869,7 +866,7 @@ describe("a hosted run's stop ends its session", () => {
         const done = launch(
           runId,
           {
-            ...plan(),
+            ...buildPlan(limits),
             bundle: buildBundle(manifest),
             integrations: [
               {
@@ -968,12 +965,29 @@ describe("a user's cancel of a hosted run", () => {
     let metering = false;
     let closing = false;
     let aborted = false;
-    const scripted = scriptedTransport();
-    const previous = setInProcessRunTransport({
-      ...scripted,
-      platform: async (request: Request) =>
+    class ObservedFinalize extends PiRunner {
+      override run(options: Parameters<PiRunner["run"]>[0]) {
+        options.signal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        return super.run({
+          ...options,
+          eventSink: {
+            ...options.eventSink,
+            finalize: (result) => {
+              closing = true;
+              return options.eventSink.finalize(result);
+            },
+          },
+        });
+      }
+    }
+    /** What `dispatch` answers, metered a second time by a ledger that `hold` keeps waiting. */
+    const metered =
+      (dispatch: typeof fetch) =>
+      async (...call: Parameters<typeof fetch>) =>
         forwardMeteredResponse(
-          await scripted.platform(request),
+          await dispatch(...call),
           openaiCompletionsAdapter,
           {
             principal: { kind: "run", orgId: ctx.orgId },
@@ -993,27 +1007,15 @@ describe("a user's cancel of a hosted run", () => {
               await hold;
             },
           },
-        ),
-    });
-    class ObservedFinalize extends PiRunner {
-      override run(options: Parameters<PiRunner["run"]>[0]) {
-        options.signal?.addEventListener("abort", () => {
-          aborted = true;
-        });
-        return super.run({
-          ...options,
-          eventSink: {
-            ...options.eventSink,
-            finalize: (result) => {
-              closing = true;
-              return options.eventSink.finalize(result);
-            },
-          },
-        });
-      }
-    }
+        );
     const done = launch(runId, buildPlan(), {
-      deps: { createRunner: (options) => new ObservedFinalize(options) },
+      deps: {
+        createRunner: (options) =>
+          new ObservedFinalize({
+            ...options,
+            modelRequests: { fetch: metered(options.modelRequests!.fetch!) as typeof fetch },
+          }),
+      },
     });
     try {
       await seen(() => closing && metering, "the runner finalizing with usage still pending");
@@ -1039,25 +1041,11 @@ describe("a user's cancel of a hosted run", () => {
     } finally {
       release();
       await done;
-      setInProcessRunTransport(previous);
     }
   });
 });
 
 describe("a subscription model", () => {
-  function subscriptionPlan(): AppstrateRunPlan {
-    const plan = buildPlan();
-    plan.llmConfig = {
-      ...plan.llmConfig,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      baseUrl: `${model.origin}/v1`,
-      credentialId: "cred_test",
-      credentialSource: "user",
-      payerUserId: ctx.user.id,
-    };
-    return plan;
-  }
-
   it("asks for the container's model transport", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
     let options: PiRunnerOptions | undefined;
@@ -1192,6 +1180,29 @@ describe("a subscription model", () => {
     expect(model.requests.map((r) => r.authorization)).toEqual(["Bearer tok-1"]);
   });
 
+  it("sets its connection aside when the provider's quota is exhausted", async () => {
+    const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
+    model.turns.push({
+      status: 429,
+      error: { type: "usage_limit_reached", message: "The usage limit has been reached" },
+      headers: { "retry-after": "7200" },
+    });
+    const { id: credentialId } = await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      ownerUserId: ctx.user.id,
+      accessToken: LONG_LIVED().accessToken,
+    });
+    const plan = subscriptionPlan();
+    plan.llmConfig = { ...plan.llmConfig, credentialId };
+    await launch(runId, plan, {
+      deps: { createRunner: (given) => new PiRunner({ ...given, modelRetry: false }) },
+    });
+
+    expect((await statusOf(runId))?.status).toBe("failed");
+    const { models } = await readQuotaSetAside({ orgId: ctx.orgId, credentialId });
+    expect(Object.keys(models)).toEqual([plan.llmConfig.modelId]);
+  });
+
   it("ends the run once, with the resolver's error, on a dead credential", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
     let calls = 0;
@@ -1260,7 +1271,7 @@ describe("the run's input files", () => {
     const system = JSON.stringify(model.requests[0]!.body);
     expect(system).toContain("appstrate://run-input/notes.txt");
     expect(system).toContain("photo.png");
-    expect(system).toContain("not readable without a sandbox");
+    expect(system).toContain("no tool reads it without a sandbox");
     expect(system).not.toContain("appstrate://run-input/photo.png");
     expect(JSON.stringify(model.requests[1]!.body)).toContain(text);
     const declared = (
@@ -1270,44 +1281,21 @@ describe("the run's input files", () => {
   });
 });
 
-describe("through the test app's run llm-proxy, handed over as the composition does", () => {
+describe("a model of the organization, through the llm-proxy", () => {
   const UPSTREAM = "https://api.openai.test/v1";
   const REAL = "upstream-SECRET-model";
-  let outerFetch: typeof fetch;
-  /** Every request this process sent over the network meanwhile. */
-  let sent: Array<{ url: string; authorization: string | null }>;
-
-  beforeEach(() => {
-    // The test app, re-entered in process (`helpers/app.ts`, as `index.ts` hands the platform
-    // app). The provider behind the proxy is the scripted endpoint.
-    setInProcessRunTransport(appTransport);
-    sent = [];
-    outerFetch = globalThis.fetch;
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-      const url = input instanceof Request ? input.url : String(input);
-      sent.push({
-        url,
-        authorization: new Headers(input instanceof Request ? input.headers : init?.headers).get(
-          "authorization",
-        ),
-      });
-      return url.startsWith(`${UPSTREAM}/`)
-        ? outerFetch(url.replace("https://api.openai.test", model.origin), init)
-        : outerFetch(input, init);
-    }) as typeof fetch;
-  });
-
-  afterEach(() => {
-    globalThis.fetch = outerFetch;
-    setInProcessRunTransport(scriptedTransport());
-  });
-
-  /** A run on an aliased org model, served by the run llm-proxy from the scripted endpoint. */
+  /** A run on an org model, an alias by default, served by the llm-proxy from the scripted endpoint. */
   async function proxiedRun({
     providerId,
     apiShape = "openai-completions",
     baseUrl = UPSTREAM,
-  }: { providerId?: string; apiShape?: ModelApiShape; baseUrl?: string } = {}) {
+    aliased = true,
+  }: {
+    providerId?: string;
+    apiShape?: ModelApiShape;
+    baseUrl?: string;
+    aliased?: boolean;
+  } = {}) {
     const providerKey = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
       label: "Upstream",
@@ -1322,20 +1310,20 @@ describe("through the test app's run llm-proxy, handed over as the composition d
       label: "House model",
       modelId: REAL,
       enabled: true,
-      aliased: true,
+      aliased,
       cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
     });
     const runId = await seedPendingRun({ inferenceRoute: "proxy", modelId: preset.id });
-    const plan = buildPlan({ runToken: signRunToken(runId) });
+    const plan = buildPlan();
     plan.llmConfig = {
       ...plan.llmConfig,
       apiShape,
       baseUrl,
       modelId: REAL,
-      aliased: true,
+      aliased,
       aliasId: preset.id,
     };
-    return { runId, plan, preset };
+    return { runId, plan, preset, configId: providerKey.configId! };
   }
 
   it("meters one proxy row on the run and keeps an alias's backing out of what the run records", async () => {
@@ -1362,12 +1350,6 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     expect(rows[0]!.model).toBe(preset.id);
     expect(rows[0]!.realModel).toBe(REAL);
 
-    // The loop's own request never left the process: no socket an HTTP proxy of the
-    // environment could relay saw the run token, only the proxy's call to the provider.
-    expect(sent.map((request) => request.url)).toEqual([`${UPSTREAM}/chat/completions`]);
-    expect(sent.some((request) => request.url.startsWith(IN_PROCESS_PLATFORM_ORIGIN))).toBe(false);
-    expect(sent.some((request) => request.authorization?.includes(plan.runToken))).toBe(false);
-
     // What the run keeps names the alias, never the backing id the provider echoed.
     const logs = await runTranscript(runId);
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
@@ -1375,9 +1357,43 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     expect(JSON.stringify(row)).not.toContain(`"${REAL}"`);
   });
 
+  it("succeeds on the organization's next key when the first one's quota is exhausted", async () => {
+    // Under an alias, Pi is told nothing of the provider's text.
+    const { runId, plan, configId } = await proxiedRun({ aliased: false });
+    await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      configId,
+      label: "Upstream 2",
+      apiShape: "openai-completions",
+      baseUrl: UPSTREAM,
+      apiKey: "sk-upstream-key-2",
+      createdAt: new Date("2099-01-01"),
+    });
+    // Pi retries no error of this text: the call that meets it must be the one that is answered.
+    model.turns.push(
+      {
+        status: 429,
+        error: {
+          message: "You exceeded your current quota, please check your plan and billing details.",
+          code: "insufficient_quota",
+        },
+      },
+      { text: "done" },
+    );
+
+    await launch(runId, plan);
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(model.requests.map((request) => request.authorization)).toEqual([
+      "Bearer sk-upstream-key",
+      "Bearer sk-upstream-key-2",
+    ]);
+  });
+
   // Gemini's URL names the model, so the loop requests the backing itself.
   it("keeps an alias's Gemini backing out of what the run records, a failed call included", async () => {
     const gateway = "https://api.example.com/v1beta";
+    const scripted = globalThis.fetch;
     registerShapeGateway("test-gateway-google", "google-generative-ai");
     try {
       const { runId, plan, preset } = await proxiedRun({
@@ -1418,6 +1434,7 @@ describe("through the test app's run llm-proxy, handed over as the composition d
       expect(JSON.stringify(transcript)).toContain(`"model":"${preset.id}"`);
       expect(JSON.stringify([row, transcript])).not.toContain(REAL);
     } finally {
+      globalThis.fetch = scripted;
       seedTestModelProviders();
     }
   });
@@ -1432,16 +1449,23 @@ describe("through the test app's run llm-proxy, handed over as the composition d
       model.turns.push({ text: "A long answer.", held, at });
       // Counts the dispatches the proxy answered, to know which side of the answer the cancel lands.
       let answered = 0;
-      setInProcessRunTransport({
-        platform: async (request) => {
-          const response = await appTransport.platform(request);
+      const counted =
+        (dispatch: typeof fetch) =>
+        async (...call: Parameters<typeof fetch>) => {
+          const response = await dispatch(...call);
           answered++;
           return response;
-        },
-        provider: appTransport.provider,
-      });
+        };
 
-      const done = launch(runId, plan);
+      const done = launch(runId, plan, {
+        deps: {
+          createRunner: (options) =>
+            new PiRunner({
+              ...options,
+              modelRequests: { fetch: counted(options.modelRequests!.fetch!) as typeof fetch },
+            }),
+        },
+      });
       await seen(() => model.requests.length === 1, "the proxy's call to the provider");
       if (at === "body") await seen(() => answered === 1, "the proxy's answer");
       abortRun(runId);
@@ -1661,30 +1685,22 @@ describe("a required integration that fails to start", () => {
   });
 });
 
-describe("the platform transport of in-process runs", () => {
-  afterEach(() => setInProcessRunTransport(scriptedTransport()));
+describe("a dispatch into this process", () => {
+  const ADDRESS = "http://platform.invalid/x";
 
   it("lets its caller go the moment it aborts, as a closed socket would", async () => {
     const dispatched: Request[] = [];
-    setInProcessRunTransport({
-      // A handler that never answers, whatever its request's signal says.
-      platform: (request) => {
-        dispatched.push(request);
-        return new Promise<Response>(() => {});
-      },
-      provider: (request) => fetch(request),
+    // A handler that never answers, whatever its request's signal says.
+    const send = inProcessFetch((request) => {
+      dispatched.push(request);
+      return new Promise<Response>(() => {});
     });
-    const { platform } = inProcessRunTransport();
 
     const caller = new AbortController();
-    const pending = platform(`${IN_PROCESS_PLATFORM_ORIGIN}/internal/llm-proxy/x`, {
-      method: "POST",
-      body: "{}",
-      signal: caller.signal,
-    });
+    const pending = send(ADDRESS, { method: "POST", body: "{}", signal: caller.signal });
     await seen(() => dispatched.length === 1, "the dispatch");
     caller.abort(new Error("run stopped"));
-    // Bounded, so a transport that keeps waiting on the handler fails here instead of hanging.
+    // Bounded, so a dispatch that keeps waiting on the handler fails here instead of hanging.
     const outcome = await Promise.race([
       pending.then(
         () => "answered",
@@ -1697,9 +1713,7 @@ describe("the platform transport of in-process runs", () => {
     expect(dispatched[0]!.signal.aborted).toBe(true);
 
     // An aborted caller dispatches nothing.
-    await expect(
-      platform(`${IN_PROCESS_PLATFORM_ORIGIN}/internal/llm-proxy/x`, { signal: caller.signal }),
-    ).rejects.toThrow("run stopped");
+    await expect(send(ADDRESS, { signal: caller.signal })).rejects.toThrow("run stopped");
     expect(dispatched).toHaveLength(1);
   });
 
@@ -1720,14 +1734,9 @@ describe("the platform transport of in-process runs", () => {
   it("cancels the body of an answer that arrives after its caller aborted", async () => {
     const body = recordedBody();
     let answer!: (response: Response) => void;
-    setInProcessRunTransport({
-      platform: () => new Promise<Response>((resolve) => (answer = resolve)),
-      provider: (request) => fetch(request),
-    });
+    const send = inProcessFetch(() => new Promise<Response>((resolve) => (answer = resolve)));
     const caller = new AbortController();
-    const pending = inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}/x`, {
-      signal: caller.signal,
-    });
+    const pending = send(ADDRESS, { signal: caller.signal });
     pending.catch(() => {});
     await seen(() => answer !== undefined, "the dispatch");
     caller.abort(new Error("run stopped"));
@@ -1737,14 +1746,9 @@ describe("the platform transport of in-process runs", () => {
 
   it("cancels the body its caller was reading when it aborts", async () => {
     const body = recordedBody();
-    setInProcessRunTransport({
-      platform: async () => new Response(body.stream),
-      provider: (request) => fetch(request),
-    });
+    const send = inProcessFetch(async () => new Response(body.stream));
     const caller = new AbortController();
-    const response = await inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}/x`, {
-      signal: caller.signal,
-    });
+    const response = await send(ADDRESS, { signal: caller.signal });
     const reader = response.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toBe("first");
     const next = reader.read();
@@ -2059,7 +2063,7 @@ describe("a run whose plan holds a local source", () => {
       .set({ draftManifest: manifest })
       .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
     const runId = await seedPendingRun(options.subscription ? { inferenceRoute: "sidecar" } : {});
-    const plan = buildPlan({
+    const plan = (options.subscription ? subscriptionPlan : buildPlan)({
       bundle: buildBundle(manifest, [integration]),
       ...(options.timeout ? { timeout: options.timeout } : {}),
       integrations: [
@@ -2074,16 +2078,6 @@ describe("a run whose plan holds a local source", () => {
         },
       ],
     });
-    if (options.subscription) {
-      plan.llmConfig = {
-        ...plan.llmConfig,
-        providerId: TEST_OAUTH_PROVIDER_ID,
-        baseUrl: `${model.origin}/v1`,
-        credentialId: "cred_test",
-        credentialSource: "user",
-        payerUserId: ctx.user.id,
-      };
-    }
     const done = launch(runId, plan, {
       ...(options.timeoutBootGraceMs !== undefined
         ? { timeoutBootGraceMs: options.timeoutBootGraceMs }
@@ -2476,6 +2470,40 @@ describe("a run whose plan holds a local source", () => {
       expectReleased(runId);
     });
 
+    it("counts for no failure once the run has ended without it", async () => {
+      model.turns.push({ text: "done" });
+      let over = false;
+      class Lingering extends PiRunner {
+        override async run(...args: Parameters<PiRunner["run"]>) {
+          await super.run(...args);
+          // The terminal is written, the teardown is not begun: time to ask the sandbox again.
+          over = true;
+          await Bun.sleep(600);
+        }
+      }
+      const warn = spyOn(logger, "warn");
+      try {
+        const { runId, done } = await launchLocal({
+          required: false,
+          declaredTools,
+          tools: {
+            tools: { [LOCAL]: [{ name: "exec" }] },
+            definitions: listed,
+            state: () => (over ? { state: "failed", error: "cut" } : { state: "starting" }),
+          },
+          deps: { createRunner: (options) => new Lingering(options) },
+        });
+        await done;
+        expect((await statusOf(runId))?.status).toBe("success");
+        expect(warn.mock.calls.map(([message]) => message)).not.toContain(
+          "integration tool source failed to start",
+        );
+        expectReleased(runId);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     /** A runner that tells when its loop has ended and the run's closing has begun. */
     function closingRunner() {
       let finalizing = false;
@@ -2841,7 +2869,7 @@ describe("a run whose plan holds a local source", () => {
       deps: {
         startHeartbeat: () => {
           order.push("beat");
-          return { stop: () => void order.push("stop") };
+          return { stop: async () => void order.push("stop") };
         },
       },
     });

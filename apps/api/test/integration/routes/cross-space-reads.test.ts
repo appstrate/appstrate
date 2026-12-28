@@ -18,7 +18,7 @@
  * | API key pinned to Un, the list's read scope  | Un only; another organization's path → 403     |
  * | API key without the list's read scope        | — 403 (ceiling guard)                          |
  * | API key + `Appstrate-User` (end-user)        | — 403, unknown query parameter included        |
- * | chat loopback bearer carrying every read     | the member session's reach (Un, Default)       |
+ * | message bearer carrying every read     | the member session's reach (Un, Default)       |
  * | member session, unknown query parameter      | — 400                                          |
  * | any                                          | another organization → 403                     |
  *
@@ -50,7 +50,7 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
+import { enteringSpace, messageHeaders } from "../../helpers/message-headers.ts";
 import { createConnectionNotice } from "../../../src/services/state/notifications.ts";
 import { addMemory } from "../../../src/services/state/package-persistence.ts";
 
@@ -228,11 +228,12 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
     rowsIn: Map<string, string[]>,
     pathOf: (id: string) => string,
     headers: Record<string, string>,
+    env?: object,
   ): Promise<string[]> {
     const found: string[] = [];
     for (const [spaceId, ids] of rowsIn) {
       for (const id of ids) {
-        const status = (await app.request(pathOf(id), { headers })).status;
+        const status = (await app.request(pathOf(id), { headers }, env)).status;
         expect([200, 404], `${pathOf(id)} → ${status}`).toContain(status);
         if (status === 200) found.push(spaceId);
       }
@@ -241,26 +242,30 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
   }
 
   /** The spaces the seeded rows of `read` come from (system packages left out). */
-  async function spacesOf(read: string, headers: Record<string, string>): Promise<string[]> {
+  async function spacesOf(
+    read: string,
+    headers: Record<string, string>,
+    env?: object,
+  ): Promise<string[]> {
     const org = `/api/orgs/${owner.orgId}`;
     if (read === "runs/{id}") {
       const rows = new Map([...runIn].map(([spaceId, id]) => [spaceId, [id]]));
-      return spacesFound(rows, (id) => `${org}/runs/${id}`, headers);
+      return spacesFound(rows, (id) => `${org}/runs/${id}`, headers, env);
     }
     if (read === "runs/summary") {
       const counted: string[] = [];
       for (const spaceId of runIn.keys()) {
-        const res = await app.request(path(read, `?spaceId=${spaceId}`), { headers });
+        const res = await app.request(path(read, `?spaceId=${spaceId}`), { headers }, env);
         expect(res.status, await res.clone().text()).toBe(200);
         if (((await res.json()) as { total: number }).total > 0) counted.push(spaceId);
       }
       return counted.sort();
     }
     if (read === "notifications/{id}") {
-      return spacesFound(notificationsIn, (id) => `${org}/notifications/${id}`, headers);
+      return spacesFound(notificationsIn, (id) => `${org}/notifications/${id}`, headers, env);
     }
     if (read.endsWith("/persistence")) {
-      const res = await app.request(path(read), { headers });
+      const res = await app.request(path(read), { headers }, env);
       // No space read places the agent: 404, never an empty body.
       if (res.status === 404) return [];
       expect(res.status, await res.clone().text()).toBe(200);
@@ -268,7 +273,7 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
       expect(body.object).toBe("agent_persistence");
       return [...new Set(body.memories.map((row) => row.spaceId))].sort();
     }
-    const res = await app.request(path(read), { headers });
+    const res = await app.request(path(read), { headers }, env);
     expect(res.status, await res.clone().text()).toBe(200);
     const body = (await res.json()) as {
       object: string;
@@ -319,14 +324,13 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
         expect((await app.request(path(list, "?bogus=1"), { headers })).status).toBe(403);
       });
 
-      it("reaches with the chat's loopback bearer what the member's session reaches", async () => {
+      it("reaches, for a chat message, the one space its call enters", async () => {
         const viaSession = await spacesOf(list, session(member));
         expect(viaSession).toContain(un);
         expect(viaSession).not.toContain(ferme);
-        expect(viaSession).not.toContain(prive);
-        expect(
-          await spacesOf(list, memberLoopbackHeaders(member, owner.orgId, EVERY_READ)),
-        ).toEqual(viaSession);
+        const message = messageHeaders(member, owner.orgId, { permissions: EVERY_READ });
+        expect(await spacesOf(list, message)).toEqual([]);
+        expect(await spacesOf(list, message, enteringSpace(un))).toEqual([un]);
       });
 
       it("refuses an unknown query parameter", async () => {

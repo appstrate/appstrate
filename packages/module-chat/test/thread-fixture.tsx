@@ -9,6 +9,7 @@
 import type * as React from "react";
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from "@assistant-ui/react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { AskedQuestion, QuestionOutcome } from "@appstrate/core/question";
 import {
   convertChatMessage,
   createChatThread,
@@ -102,6 +103,23 @@ export function stepEntry(
 /** The `turn_end` step closing a reply; `data` is merged over a plain `stop`. */
 export function turnEndEntry(id: string, data: Record<string, unknown> = {}): Entry {
   return stepEntry(id, "turn_end", { finish_reason: "stop", ...data });
+}
+
+/** `entries` as those of the message `turnId`. */
+export function inTurn(turnId: string, ...entries: Entry[]): Entry[] {
+  return entries.map((entry) => ({ ...entry, turn_id: turnId }));
+}
+
+/** The assistant's question to the person, as the call `id`. */
+export function questionPart(id: string, ...questions: AskedQuestion[]): AssistantPartFixture {
+  const part = { type: "tool_call" as const, id, name: "ask_user", arguments: { questions } };
+  return Object.assign(part, { question: true as const });
+}
+
+/** The entry that answers the question `callId`. */
+export function answerEntry(id: string, callId: string, outcome: QuestionOutcome): Entry {
+  const response = { content: [{ type: "text", text: "FOR THE MODEL" }], ...outcome };
+  return toolEntry(id, [toolResponsePart(callId, response, { name: "ask_user" })]);
 }
 
 /** The thread messages `entries` group into, as the chat builds them. */

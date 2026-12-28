@@ -3,15 +3,15 @@
 /** The composer's `/` menu: what it lists, how a query ranks it, and when it opens. */
 
 import { describe, expect, it } from "bun:test";
-import type { ChatCommands } from "../src/commands.ts";
-import { serializeDirective } from "../src/directives.ts";
+import type { ChatCommands } from "@appstrate/shared-types/chat/commands";
+import { serializeDirective } from "@appstrate/shared-types/chat/directives";
 import {
   commandList,
   noCommandMatch,
   searchCommands,
   slashMatch,
 } from "../src/ui/composer-commands.ts";
-import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "../src/skills.ts";
+import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { citedSkillIds, effectiveSkills, type StoredSkills } from "../src/ui/chat-skills.ts";
 
 const commands: ChatCommands = {

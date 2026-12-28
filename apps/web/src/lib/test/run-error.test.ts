@@ -96,6 +96,26 @@ describe("runErrorText", () => {
   });
 });
 
+describe("an exhausted quota", () => {
+  const run = (category: "rate_limited" | "credential_unavailable" | "unknown") => ({
+    status: "failed",
+    error: "raw",
+    model_error: {
+      category,
+      retryable: category !== "credential_unavailable",
+      status: 429,
+      message: "No.",
+      reason: "quota_exhausted" as const,
+    },
+  });
+
+  it("is told by its own sentence, whatever its category", () => {
+    for (const category of ["rate_limited", "credential_unavailable", "unknown"] as const) {
+      expect(runErrorText(run(category), t)).toBe("agents:run.error.quotaExhausted");
+    }
+  });
+});
+
 describe("findRunErrorReason", () => {
   const errorStep = (data: Record<string, unknown>, id = "9"): PublicTranscriptEntry => ({
     id,

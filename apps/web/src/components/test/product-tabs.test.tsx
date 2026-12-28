@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
+import type { StudioRest } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -24,15 +25,26 @@ function productTabs(
   {
     overview = false,
     chat = true,
+    rest,
     seed,
-  }: { overview?: boolean; chat?: boolean; seed?: (queryClient: QueryClient) => void } = {},
+  }: {
+    overview?: boolean;
+    chat?: boolean;
+    rest?: StudioRest;
+    seed?: (queryClient: QueryClient) => void;
+  } = {},
 ): string {
   const config = window.__APP_CONFIG__;
   window.__APP_CONFIG__ = { ...config, features: { ...config.features, chat } };
   const queryClient = memberSpaceClient(spaces);
   seed?.(queryClient);
   try {
-    return renderInSpace(<ProductTabs />, { queryClient, spanning: overview, readSpace: false });
+    return renderInSpace(<ProductTabs />, {
+      queryClient,
+      spanning: overview,
+      readSpace: false,
+      rest,
+    });
   } finally {
     window.__APP_CONFIG__ = config;
   }
@@ -102,6 +114,14 @@ describe("the products toggle", () => {
     const outOfMode = tabs(false, chatter, true);
     expect(outOfMode).toContain('aria-label="1 conversation non lue"');
     expect(outOfMode).not.toContain("3 conversations non lues");
+  });
+
+  it("marks the Studio on « Mon assistant », and the chat on a conversation", () => {
+    const spaces = [space("spc_a", ["runs:read", "chat:read", "chat:write", "mcp:read"])];
+    const marked = (rest: StudioRest) =>
+      productTabs(spaces, { rest }).match(/<a[^>]*aria-current="page"[^>]*>/g);
+    expect(marked("assistant")).toEqual([expect.stringContaining("/s/spc_a/dashboard")]);
+    expect(marked("chat")).toEqual([expect.stringContaining("/s/spc_a/chat")]);
   });
 
   it("is not drawn for a role without the Studio: the chat is its one product", () => {

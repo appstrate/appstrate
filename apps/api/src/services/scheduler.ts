@@ -24,6 +24,7 @@ import {
   orgOrSystemFilter,
 } from "../lib/package-helpers.ts";
 import { assertScheduleAgentActive } from "./space-packages.ts";
+import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 import { getPackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
@@ -41,7 +42,7 @@ import { getPackage, packageExists } from "./package-catalog.ts";
 import { resolveAgentRunVersion, versionRefOf } from "./agent-version-resolver.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { ApiError, conflict, internalError } from "../lib/errors.ts";
-import { scopedWhere, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import { inTransaction, scopedWhere, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { computeNextRun } from "../lib/cron.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { runReadCondition } from "../lib/run-visibility.ts";
@@ -49,6 +50,7 @@ import type { SpaceGrant } from "../lib/permissions.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { setQueueDepthSource } from "@appstrate/core/telemetry";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { assertAssistantActor } from "./assistant/launch.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -67,7 +69,7 @@ interface ScheduleJobData {
  * fields (createdAt, *Id, userId) stay camelCase; domain-specific fields
  * use snake_case.
  */
-function toSchedule(row: typeof schedules.$inferSelect): ScheduleWireDto {
+export function toSchedule(row: typeof schedules.$inferSelect): ScheduleWireDto {
   return {
     id: row.id,
     packageId: row.packageId,
@@ -931,78 +933,99 @@ async function enrichSchedule(
   return enriched!;
 }
 
+type ScheduleRow = typeof schedules.$inferSelect;
+
+export interface NewSchedule {
+  name?: string;
+  cronExpression: string;
+  timezone?: string;
+  input?: Record<string, unknown>;
+  modelIdOverride?: string | null;
+  generationConfigOverride?: ModelGenerationSettings | null;
+  versionOverride?: string | null;
+  connectionOverrides?: ConnectionOverrides | null;
+  dependencyOverrides?: Record<string, string> | null;
+  /** The governance the write was judged under: a created schedule is armed, so required. */
+  judgedGovernance?: ScheduleGovernance;
+}
+
+/** The queue follows a committed row: armed while it is enabled, gone otherwise. */
+export async function syncScheduleJob(row: ScheduleRow): Promise<void> {
+  if (row.enabled) await upsertScheduleJob(row);
+  else await removeScheduleJob(row.id);
+}
+
 export async function createSchedule(
+  writer: AgentWriter,
   scope: SpaceScope,
   packageId: string,
   actor: Actor,
-  data: {
-    name?: string;
-    cronExpression: string;
-    timezone?: string;
-    input?: Record<string, unknown>;
-    modelIdOverride?: string | null;
-    generationConfigOverride?: ModelGenerationSettings | null;
-    versionOverride?: string | null;
-    connectionOverrides?: ConnectionOverrides | null;
-    dependencyOverrides?: Record<string, string> | null;
-    /** The governance the write was judged under: a created schedule is armed, so required. */
-    judgedGovernance?: ScheduleGovernance;
-  },
+  data: NewSchedule,
 ): Promise<EnrichedSchedule> {
+  const row = await db.transaction((tx) =>
+    insertSchedule(tx, writer, scope, packageId, actor, data),
+  );
+  await syncScheduleJob(row);
+
+  // Same EnrichedSchedule serializer as listSchedules, so the
+  // create response matches the GET detail shape (actor_name/actor_type).
+  // Neither a viewer nor a visibility predicate is needed here: the schedule
+  // was just created, so it has no runs and every counter is zero for anyone.
+  return enrichSchedule(toSchedule(row), null, undefined);
+}
+
+/** {@link createSchedule}'s write on `tx`: the caller arms the row once committed ({@link syncScheduleJob}). */
+export async function insertSchedule(
+  tx: Tx,
+  writer: AgentWriter,
+  scope: SpaceScope,
+  packageId: string,
+  actor: Actor,
+  data: NewSchedule,
+): Promise<ScheduleRow> {
+  await assertAssistantWrite(writer, packageId, tx);
+  await assertAssistantActor(packageId, actor, tx);
   const id = prefixedId("sched");
   const tz = data.timezone || "UTC";
 
   // Compute next run (cron parsing only)
   const nextRun = computeNextRun(data.cronExpression, tz);
 
-  const insert = (executor: DbOrTx) =>
-    executor
-      .insert(schedules)
-      .values({
-        id,
-        packageId,
-        userId: actor.type === "user" ? actor.id : null,
-        endUserId: actor.type === "end_user" ? actor.id : null,
-        orgId: scope.orgId,
-        spaceId: scope.spaceId,
-        name: data.name ?? null,
-        enabled: true,
-        cronExpression: data.cronExpression,
-        timezone: tz,
-        input: data.input ?? null,
-        modelIdOverride: data.modelIdOverride ?? null,
-        generationConfigOverride: data.generationConfigOverride ?? null,
-        versionOverride: data.versionOverride ?? null,
-        connectionOverrides: data.connectionOverrides ?? null,
-        dependencyOverrides: data.dependencyOverrides ?? null,
-        nextRunAt: nextRun ?? null,
-      })
-      .returning();
-  const [row] = await db.transaction(async (tx) => {
-    await assertScheduleAgentActive(tx, scope, packageId);
-    await assertScheduleGovernanceUnchanged(
-      tx,
-      scope.spaceId,
+  await assertScheduleAgentActive(tx, scope, packageId);
+  await assertScheduleGovernanceUnchanged(
+    tx,
+    scope.spaceId,
+    packageId,
+    actor,
+    data.judgedGovernance,
+    data.connectionOverrides ?? null,
+  );
+  const [row] = await tx
+    .insert(schedules)
+    .values({
+      id,
       packageId,
-      actor,
-      data.judgedGovernance,
-      data.connectionOverrides ?? null,
-    );
-    return insert(tx);
-  });
-
+      userId: actor.type === "user" ? actor.id : null,
+      endUserId: actor.type === "end_user" ? actor.id : null,
+      orgId: scope.orgId,
+      spaceId: scope.spaceId,
+      name: data.name ?? null,
+      enabled: true,
+      cronExpression: data.cronExpression,
+      timezone: tz,
+      input: data.input ?? null,
+      modelIdOverride: data.modelIdOverride ?? null,
+      generationConfigOverride: data.generationConfigOverride ?? null,
+      versionOverride: data.versionOverride ?? null,
+      connectionOverrides: data.connectionOverrides ?? null,
+      dependencyOverrides: data.dependencyOverrides ?? null,
+      nextRunAt: nextRun ?? null,
+    })
+    .returning();
   if (!row) {
     throw internalError();
   }
-  const schedule = toSchedule(row);
-
-  await upsertScheduleJob(row);
-
-  // Same EnrichedSchedule serializer as listSchedules, so the
-  // create response matches the GET detail shape (actor_name/actor_type).
-  // Neither a viewer nor a visibility predicate is needed here: the schedule
-  // was just created, so it has no runs and every counter is zero for anyone.
-  return enrichSchedule(schedule, null, undefined);
+  return row;
 }
 
 /** The caller's read of the row a write is judged against: the `updatedAt` token + fallbacks. */
@@ -1019,40 +1042,61 @@ export type ScheduleWriteSnapshot = Pick<
   | "connection_overrides"
 >;
 
-/**
- * Merge-update a schedule as a compare-and-set on `expected.updatedAt` (409 otherwise) — not a
- * held lock, which PGlite's single connection would deadlock the caller's `db` checks on. A patch
- * leaving the schedule armed also re-checks, in the same transaction, the governance it was judged
- * under (409 `schedule_governance_changed`, `assertScheduleGovernanceUnchanged`); one leaving it
- * disabled needs none: it fires nothing, and arming it later is judged then.
- */
+export interface SchedulePatch {
+  name?: string;
+  cronExpression?: string;
+  timezone?: string;
+  input?: Record<string, unknown>;
+  enabled?: boolean;
+  modelIdOverride?: string | null;
+  generationConfigOverride?: ModelGenerationSettings | null;
+  versionOverride?: string | null;
+  connectionOverrides?: ConnectionOverrides | null;
+  dependencyOverrides?: Record<string, string> | null;
+  /** The governance the write was judged under: required when it leaves the schedule armed. */
+  judgedGovernance?: ScheduleGovernance;
+  // Re-point the schedule's execution identity. When set, overwrites
+  // both `userId` and `endUserId` (one non-null, mirroring create). Never
+  // clears the actor — the non-null type preserves the invariant that a
+  // schedule always has an execution identity.
+  actor?: Actor;
+}
+
 export async function updateSchedule(
+  writer: AgentWriter,
   scope: SpaceScope,
   expected: ScheduleWriteSnapshot,
-  data: {
-    name?: string;
-    cronExpression?: string;
-    timezone?: string;
-    input?: Record<string, unknown>;
-    enabled?: boolean;
-    modelIdOverride?: string | null;
-    generationConfigOverride?: ModelGenerationSettings | null;
-    versionOverride?: string | null;
-    connectionOverrides?: ConnectionOverrides | null;
-    dependencyOverrides?: Record<string, string> | null;
-    /** The governance the write was judged under: required when it leaves the schedule armed. */
-    judgedGovernance?: ScheduleGovernance;
-    // Re-point the schedule's execution identity. When set, overwrites
-    // both `userId` and `endUserId` (one non-null, mirroring create). Never
-    // clears the actor — the non-null type preserves the invariant that a
-    // schedule always has an execution identity.
-    actor?: Actor;
-  },
+  data: SchedulePatch,
   /** Actor the response is rendered for — scopes `unread_count` only. */
   viewer: Actor | null,
   /** Caller's run-read predicate — scopes the run counters of the echoed row. */
   visibility: SQL | undefined,
 ): Promise<EnrichedSchedule> {
+  const row = await writeSchedulePatch(db, writer, scope, expected, data);
+  await syncScheduleJob(row);
+
+  // Same EnrichedSchedule serializer as listSchedules, so the
+  // update response matches the GET detail shape (actor/run counters).
+  return enrichSchedule(toSchedule(row), viewer, visibility);
+}
+
+/**
+ * Merge-update a schedule as a compare-and-set on `expected.updatedAt` (409 otherwise) — not a
+ * held lock, which PGlite's single connection would deadlock the caller's `db` checks on. A patch
+ * leaving the schedule armed also re-checks, in the same transaction, the governance it was judged
+ * under (409 `schedule_governance_changed`, `assertScheduleGovernanceUnchanged`); one leaving it
+ * disabled needs none: it fires nothing, and arming it later is judged then. The caller moves the
+ * job once committed ({@link syncScheduleJob}).
+ */
+export async function writeSchedulePatch(
+  executor: DbOrTx,
+  writer: AgentWriter,
+  scope: SpaceScope,
+  expected: ScheduleWriteSnapshot,
+  data: SchedulePatch,
+): Promise<ScheduleRow> {
+  await assertAssistantWrite(writer, expected.packageId, executor);
+  if (data.actor) await assertAssistantActor(expected.packageId, data.actor, executor);
   const cronExpr = data.cronExpression ?? expected.cron_expression;
   const tz = data.timezone ?? expected.timezone;
   const enabled = data.enabled ?? expected.enabled;
@@ -1084,8 +1128,8 @@ export async function updateSchedule(
     payload.endUserId = data.actor.type === "end_user" ? data.actor.id : null;
   }
 
-  const update = (executor: DbOrTx) =>
-    executor
+  const update = (handle: DbOrTx) =>
+    handle
       .update(schedules)
       .set(payload)
       .where(
@@ -1097,8 +1141,8 @@ export async function updateSchedule(
       )
       .returning();
   const [row] = !enabled
-    ? await update(db)
-    : await db.transaction(async (tx) => {
+    ? await update(executor)
+    : await inTransaction(executor, async (tx) => {
         if (!expected.enabled) await assertScheduleAgentActive(tx, scope, expected.packageId);
         await assertScheduleGovernanceUnchanged(
           tx,
@@ -1120,14 +1164,7 @@ export async function updateSchedule(
       "The schedule changed while this request was being handled. Reload it and retry.",
     );
   }
-  const schedule = toSchedule(row);
-
-  if (row.enabled) await upsertScheduleJob(row);
-  else await removeScheduleJob(row.id);
-
-  // Same EnrichedSchedule serializer as listSchedules, so the
-  // update response matches the GET detail shape (actor/run counters).
-  return enrichSchedule(schedule, viewer, visibility);
+  return row;
 }
 
 /**
@@ -1171,18 +1208,38 @@ export async function dropLockedFieldsFromSchedules(
   }
 }
 
-export async function deleteSchedule(scope: SpaceScope, id: string): Promise<boolean> {
-  await removeScheduleJob(id);
+export async function deleteSchedule(
+  writer: AgentWriter,
+  scope: SpaceScope,
+  id: string,
+): Promise<boolean> {
+  const deleted = await deleteScheduleRow(db, writer, scope, id);
+  await removeScheduleJobs([id]);
+  return deleted;
+}
 
-  const deleted = await db
-    .delete(schedules)
-    .where(
-      scopedWhere(schedules, {
-        orgId: scope.orgId,
-        spaceId: scope.spaceId,
-        extra: [eq(schedules.id, id)],
-      }),
-    )
-    .returning({ id: schedules.id });
+/**
+ * {@link deleteSchedule}'s write on `executor`: the caller removes the job once committed. A tick
+ * landing in between finds no row and launches nothing.
+ */
+export async function deleteScheduleRow(
+  executor: DbOrTx,
+  writer: AgentWriter,
+  scope: SpaceScope,
+  id: string,
+): Promise<boolean> {
+  const schedule = scopedWhere(schedules, {
+    orgId: scope.orgId,
+    spaceId: scope.spaceId,
+    extra: [eq(schedules.id, id)],
+  });
+  const [row] = await executor
+    .select({ packageId: schedules.packageId })
+    .from(schedules)
+    .where(schedule)
+    .limit(1);
+  if (!row) return false;
+  await assertAssistantWrite(writer, row.packageId, executor);
+  const deleted = await executor.delete(schedules).where(schedule).returning({ id: schedules.id });
   return deleted.length > 0;
 }

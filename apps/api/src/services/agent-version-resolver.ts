@@ -19,6 +19,8 @@
  *                     author last published unless the caller asks for
  *                     something else.
  *
+ * A personal assistant is the exception: omitted runs its draft, and naming a version is a 409.
+ *
  * AUTHORITY is not decided here. `"draft"` is honoured as written, because the
  * draft is the author's working copy and every HTTP entry point has already
  * asked the one predicate that says who owns it
@@ -52,6 +54,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { packageDistTags, packages, packageVersions } from "@appstrate/db/schema";
 import { ApiError, notFound } from "../lib/errors.ts";
+import { assistantHasNoVersion, assistantOwner } from "./assistant/lock.ts";
 import {
   getLatestVersionInfo,
   getVersionManifests,
@@ -162,6 +165,12 @@ async function selectRunVersion(
   const sel = selector?.trim() || undefined;
 
   if (sel === VERSION_SELECTOR_DRAFT) return null;
+
+  // A personal assistant is what its owner last saved: nothing is published for anyone else to run.
+  if ((await assistantOwner(agent.id, executor)) !== null) {
+    if (sel === undefined) return null;
+    throw assistantHasNoVersion();
+  }
 
   if (sel === undefined || sel === VERSION_SELECTOR_PUBLISHED) {
     const latest = await getLatestVersionInfo(agent.id, executor).catch(() => null);

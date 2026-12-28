@@ -73,7 +73,7 @@ export function toolOutputOf(result: unknown): unknown {
 /**
  * The output field of a tool result whose payload the turn kept out of the model's context, behind
  * a link: what {@link outcomePayloadOf} reads in place of its text, the link notice. Neither the
- * model (pi-ai serializes `content` alone) nor the replay (`transcript-session.ts`) reads it.
+ * model (pi-ai serializes `content` alone) nor the replay (`buildTranscriptHistory`) reads it.
  */
 export const LINKED_SUMMARY_FIELD = "linkedSummary";
 

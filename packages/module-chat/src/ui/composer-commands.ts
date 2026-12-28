@@ -3,8 +3,8 @@
 // The composer's `/` menu as pure rules; `composer-popover.tsx` only draws it.
 
 import type { TriggerItem } from "@assistant-ui/core";
-import type { ChatCommands } from "../commands.ts";
-import { AGENT_DIRECTIVE, SKILL_DIRECTIVE } from "../directives.ts";
+import type { ChatCommands } from "@appstrate/shared-types/chat/commands";
+import { AGENT_DIRECTIVE, SKILL_DIRECTIVE } from "@appstrate/shared-types/chat/directives";
 import {
   exceedsBudget,
   pinIds,

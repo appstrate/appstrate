@@ -8,7 +8,7 @@
  * machinery that backs the sidecar's `/internal/integration-credentials/*`
  * surface — `integration_connections` rows + the manifest's `delivery.http`
  * plan — and synthesises a {@link ProxyCredentialsPayload} that
- * {@link proxyCall} consumes verbatim (header injection +
+ * {@link proxyCall} consumes verbatim (credential injection +
  * `{{var}}` substitution + `authorized_uris` allowlist).
  *
  * `X-Integration-Id` carries the integration package id (`@scope/name`); which
@@ -48,6 +48,7 @@ import { requireCallerRun } from "./access.ts";
 import type { McpEndpoint } from "./mcp-endpoint.ts";
 import {
   assertIntegrationActive,
+  assertPlacedInOwnSpace,
   connectionParam,
   listReachableConnections,
   proxyConnectionVerdicts,
@@ -152,10 +153,18 @@ export function platformRunSelection(input: {
  * the one caller is the server sync of a draft (`integration-server-sync.ts`), whose route
  * requires write authority on the package's home, the authority a run launched with the
  * integration's draft (`dependency_overrides`, `403 draft_not_writable`) requires.
+ *
+ * `beforeActivation` is internal-only too, and no tool call sets it: the listing a person's
+ * assistant makes before proposing an integration that is off ({@link assertPlacedInOwnSpace}).
  */
 export type ProxyCallPath =
-  | { run: ProxyRunSelection; reach?: never; version?: never }
-  | { reach: ProxyReach; run?: never; version?: ResolvedIntegrationVersion };
+  | { run: ProxyRunSelection; reach?: never; version?: never; beforeActivation?: never }
+  | {
+      reach: ProxyReach;
+      run?: never;
+      version?: ResolvedIntegrationVersion;
+      beforeActivation?: boolean;
+    };
 
 /** Errors mapped by the route to 404 (credential not found). */
 export class IntegrationCredentialNotFoundError extends Error {
@@ -211,7 +220,9 @@ export async function resolveIntegrationProxyCredentials(
   input: ResolveIntegrationProxyInput,
 ): Promise<ResolvedIntegrationProxyCredentials> {
   const manifest = await loadManifest(input);
-  await assertIntegrationActive(input.integrationId, input.spaceId);
+  await (input.beforeActivation
+    ? assertPlacedInOwnSpace(input.integrationId, input)
+    : assertIntegrationActive(input.integrationId, input.spaceId));
 
   if (isUnauthenticatedIntegration(manifest)) {
     throw new IntegrationCredentialNotFoundError(

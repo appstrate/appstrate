@@ -392,6 +392,13 @@ export const envSchema = z
     // of schedules cannot starve the chat.
     RUN_LOOP_MAX_CONCURRENCY: z.coerce.number().int().positive().default(100),
 
+    // Ceiling on the chat messages one platform process answers at once; one more is refused with
+    // `chat_capacity`. Unset, it is a conservative default the boot warns about.
+    CHAT_PI_MAX_CONCURRENCY: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.coerce.number().int().positive().optional(),
+    ),
+
     // Integration connection refresh-failure escalation. When an OAuth token
     // refresh fails *transiently* (not `invalid_grant`) this many times in a
     // row AND the token is already expired past the grace window below, the

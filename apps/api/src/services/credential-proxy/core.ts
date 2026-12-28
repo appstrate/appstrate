@@ -24,11 +24,6 @@
  * (spaceId, integrationId) and focuses purely on the mechanics.
  */
 
-import { applyInjectedCredentialHeaderToHeaders } from "@appstrate/connect";
-import {
-  buildInjectedCredentialHeader,
-  credentialCarryingHeader,
-} from "@appstrate/connect/proxy-primitives";
 import {
   apiMethodAllowed,
   apiOverrideHeader,
@@ -41,6 +36,7 @@ import {
   cookieScope,
   credentialUnusableMessage,
   mayHaveReachedUpstream,
+  relayableStatus,
   runApiCall,
   templateHost,
   templateTarget,
@@ -114,7 +110,7 @@ type ProxyCallInput = {
   target: string;
   /**
    * Headers forwarded to upstream. Each `{{field}}` takes its credential field,
-   * encoded for its place; the proxy adds the credential header (e.g.
+   * encoded for its place; the proxy adds the credential (e.g.
    * `Authorization`) server-side.
    */
   headers?: Record<string, string>;
@@ -144,7 +140,7 @@ type ProxyCallInput = {
   upstreamProxy?: UpstreamProxy | null;
   substituteBody?: boolean;
   /**
-   * Headers go as written, no `{{field}}` substituted (the credential header is still injected).
+   * Headers go as written, no `{{field}}` substituted (the credential is still injected).
    * For a caller relaying another party's values, such as a protocol client echoing what the
    * upstream sent it, which must never name a credential field.
    */
@@ -189,7 +185,10 @@ interface ProxyCallResult {
   connectionId: string;
   /** The target's host as its template names it: what a message about the upstream echoes. */
   redactedHost: string;
+  /** What an HTTP response relays it with: `receivedStatus`, or 502 for one it cannot carry. */
   status: number;
+  /** The status the upstream sent. */
+  receivedStatus: number;
   headers: Headers;
   body: ReadableStream<Uint8Array> | null;
   /** True when the proxy had to truncate the response body. */
@@ -280,7 +279,11 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     ...(input.upload ? { upload: true as const } : {}),
     ...(input.run
       ? { run: input.run }
-      : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
+      : {
+          reach: input.reach,
+          ...(input.version ? { version: input.version } : {}),
+          beforeActivation: input.beforeActivation,
+        }),
   };
   let resolved;
   let declaredUris: readonly string[];
@@ -350,25 +353,17 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       body: typeof input.body === "string" && input.substituteBody ? input.body : null,
       declaredUris,
       credentials: resolved,
-      injectsCredential: (_request, set) => buildInjectedCredentialHeader(set) !== undefined,
-      attempt: (request, set) => {
-        const headers = new Headers(literal ? input.headers : request.headers);
-        const injection = applyInjectedCredentialHeaderToHeaders(headers, set);
-        const carrier = credentialCarryingHeader(injection);
+      attempt: (request) => {
         const init: BunFetchRequestInit & { duplex?: string } = {
           method: input.method,
-          headers,
+          headers: literal ? input.headers : request.headers,
           body: request.body ?? input.body ?? undefined,
           ...(input.signal ? { signal: input.signal } : {}),
           ...(upstreamProxy ? { proxy: bunFetchProxy(upstreamProxy) } : {}),
         };
         // fetch spec: streaming body requires `duplex: "half"`.
         if (isStreamBody) init.duplex = "half";
-        return {
-          init,
-          ...(carrier ? { credentialHeader: carrier } : {}),
-          injection: injection.kind,
-        };
+        return init;
       },
       cookies: async (allowlist) => {
         literalAllowlist = allowlist;
@@ -517,10 +512,17 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   const res = answer.response;
-  const credentialInjection = answer.attempt.injection;
+  const relayed = {
+    connectionId,
+    redactedHost,
+    status: relayableStatus(answer.receivedStatus),
+    receivedStatus: answer.receivedStatus,
+    headers: res.headers,
+  };
+  const credentialInjected = answer.injection.kind === "inject";
   const credentialForwarded = answer.credentialsForwarded;
 
-  if (res.ok && credentialInjection === "inject" && credentialForwarded && rejectionStreak > 0) {
+  if (res.ok && credentialInjected && credentialForwarded && rejectionStreak > 0) {
     clearUpstreamRejections(connectionId, input.integrationId, selection).catch((err: unknown) =>
       logger.warn("credential-proxy: could not clear the connection's rejection streak", {
         connectionId,
@@ -530,7 +532,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   // A 403 `insufficient_scope` naming scopes: the connection's demand, offered to its owner.
-  if (res.status === 403 && credentialInjection === "inject" && credentialForwarded) {
+  if (res.status === 403 && credentialInjected && credentialForwarded) {
     const asked = requiredScopesFromChallenge(res.status, res.headers.get("www-authenticate"));
     if (asked) {
       recordRequestedScopes(
@@ -554,7 +556,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   // can signal the client to retry itself with a fresh body stream. Only
   // when the refresh served a credential to retry with: on a verdict it
   // alone is relayed, a retry would meet the same 401.
-  if (res.status === 401 && isStreamBody && credentialInjection === "inject") {
+  if (res.status === 401 && isStreamBody && credentialInjected) {
     try {
       forced = await forceRefreshIntegrationProxyCredentials(refreshSelection, credentialRevision);
     } catch (err) {
@@ -562,10 +564,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       logRefreshFault(err, input.integrationId, connectionId);
     }
     return {
-      connectionId,
-      redactedHost,
-      status: res.status,
-      headers: res.headers,
+      ...relayed,
       body: res.body,
       ...(forced?.kind === "replay" ? { authRefreshed: true } : {}),
       ...credentialOf(forced),
@@ -579,10 +578,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     // forward it as a live getter — snapshotting it here (the old
     // `const { truncated } = …`) always captured the initial `false`.
     return {
-      connectionId,
-      redactedHost,
-      status: res.status,
-      headers: res.headers,
+      ...relayed,
       body: capped.body,
       ...credentialOf(forced),
       get truncated() {
@@ -591,14 +587,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     };
   }
 
-  return {
-    connectionId,
-    redactedHost,
-    status: res.status,
-    headers: res.headers,
-    body: res.body,
-    ...credentialOf(forced),
-  };
+  return { ...relayed, body: res.body, ...credentialOf(forced) };
 }
 
 function unusableCredential(

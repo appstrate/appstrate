@@ -28,7 +28,7 @@ const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name
 /** The open menu listing a space's pages. */
 const pagesMenu = (page: Page) => page.getByRole("menu").filter({ has: menuItem(page, "Général") });
 
-/** The sidebar's groups are Activité, Construire and Réglages: `space`'s entry, the organization's. */
+/** The last group of the sidebar: the assistant's entry, `space`'s, the organization's. */
 async function expectSettingsGroupLast(page: Page, space: Locator) {
   await expect(sidebar(page).locator('[data-sidebar="group-label"]')).toHaveText([
     "Activité",
@@ -41,8 +41,8 @@ async function expectSettingsGroupLast(page: Page, space: Locator) {
       has: page.locator('[data-sidebar="group-label"]').getByText("Réglages", { exact: true }),
     });
   const entries = group.locator('[data-sidebar="menu-button"]');
-  await expect(entries).toHaveText(["Espace", "Organisation"]);
-  await expect(entries.first().and(space)).toHaveCount(1);
+  await expect(entries).toHaveText(["Mon assistant", "Espace", "Organisation"]);
+  await expect(entries.nth(1).and(space)).toHaveCount(1);
   await expect(entries.last().and(organizationEntry(page))).toHaveCount(1);
 }
 

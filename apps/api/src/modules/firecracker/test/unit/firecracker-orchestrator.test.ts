@@ -10,7 +10,8 @@
  * (scripts/dev/smoke.ts).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import * as fsPromises from "node:fs/promises";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -901,11 +902,63 @@ describe("MMDS credential broker (FIRECRACKER_CREDENTIAL_BROKER)", () => {
     const { orch, running, vm, streams } = await startedSandbox("run_console_cap", 600, true);
     await mkdir(dirname(vm.consolePath), { recursive: true });
     await writeFile(vm.consolePath, "x".repeat(100));
+    const cut = new Promise((resolve) => streams.addEventListener("abort", resolve));
     watchConsole(orch, vm, 10);
+    await cut;
     await Bun.sleep(100);
     expect(running.kills).toEqual(["SIGKILL"]);
     expect(streams.aborted).toBe(true);
     await orch.stopSandbox("run_console_cap");
+    await orch.shutdown();
+  });
+
+  /**
+   * Parks every watchdog pass on its `stat` of a console past the cap, until
+   * `release()`, which returns once the parked passes have run to their end.
+   */
+  function holdConsoleStat(consolePath: string) {
+    const { stat } = fsPromises;
+    const gate = Promise.withResolvers<void>();
+    const overlap = Promise.withResolvers<void>();
+    let parked = 0;
+    const spy = spyOn(fsPromises, "stat").mockImplementation((async (path: string) => {
+      if (path !== consolePath) return stat(path);
+      if (++parked === 2) overlap.resolve();
+      await gate.promise;
+      return { size: 100 };
+    }) as never);
+    return {
+      /** Settles once two passes are parked. */
+      overlap: overlap.promise,
+      async release() {
+        gate.resolve();
+        await Bun.sleep(0);
+      },
+      [Symbol.dispose]: () => spy.mockRestore(),
+    };
+  }
+
+  it("kills a runaway console's VMM once when two watchdog passes overlap", async () => {
+    const { orch, running, vm } = await startedSandbox("run_console_overlap", 600, true);
+    using held = holdConsoleStat(vm.consolePath);
+    watchConsole(orch, vm, 10);
+    await held.overlap;
+    expect(running.kills).toEqual([]);
+    await held.release();
+    expect(running.kills).toEqual(["SIGKILL"]);
+    await orch.stopSandbox("run_console_overlap");
+    await orch.shutdown();
+  });
+
+  it("ignores a watchdog pass that ends after the teardown disarmed the watch", async () => {
+    const { orch, running, vm } = await startedSandbox("run_console_late", 600, true);
+    using held = holdConsoleStat(vm.consolePath);
+    watchConsole(orch, vm, 10);
+    await held.overlap;
+    await orch.stopSandbox("run_console_late");
+    expect(running.kills).toEqual(["SIGKILL"]); // The teardown's own.
+    await held.release();
+    expect(running.kills).toEqual(["SIGKILL"]);
     await orch.shutdown();
   });
 

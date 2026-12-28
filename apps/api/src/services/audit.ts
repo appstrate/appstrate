@@ -114,8 +114,7 @@ export function auditDiff(
  * a remote catalog's listing left running for the next request).
  * A caller that must not wait for the insert on its response path (the MCP router, through which
  * every chat tool call goes) hands the promise to `trackAudit` instead of awaiting it; graceful
- * shutdown then `drainAudits` so a process recycle still flushes the trail. Same shape as
- * `packages/module-chat/src/inflight.ts` for chat turns.
+ * shutdown then `drainAudits` so a process recycle still flushes the trail.
  */
 const inFlightAudits = createInFlightRegistry();
 

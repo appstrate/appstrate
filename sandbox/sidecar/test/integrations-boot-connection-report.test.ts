@@ -40,8 +40,9 @@ const CREDENTIALS_WIRE = {
   ],
   delivery_plans: {
     primary: {
-      header_name: "Authorization",
-      header_prefix: "Bearer ",
+      in: "header",
+      name: "Authorization",
+      prefix: "Bearer ",
       value: "primary-token",
       allow_server_override: false,
     },

@@ -79,8 +79,8 @@ import { createUploadsRouter, createUploadContentRouter } from "../../src/routes
 import { createFilesRouter, createFilePreviewRouter } from "../../src/routes/files.ts";
 import { createAdminStorageDeletionRouter } from "../../src/routes/admin-storage-deletion.ts";
 import { createCredentialProxyRouter } from "../../src/routes/credential-proxy.ts";
-import { createLlmProxyRouter, createRunLlmProxyRouter } from "../../src/routes/llm-proxy.ts";
-import { LLM_PROXY_MOUNT, RUN_LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
+import { createLlmProxyRouter } from "../../src/routes/llm-proxy.ts";
+import { LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
 import { getDiscoveredModules } from "./test-modules.ts";
 import healthRouter from "../../src/routes/health.ts";
 import { createIntegrationsRouter } from "../../src/routes/integrations.ts";
@@ -88,6 +88,7 @@ import { createOrgIntegrationsRouter } from "../../src/routes/org-integrations.t
 import { createOrgPackagesRouter } from "../../src/routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "../../src/routes/connection-requests.ts";
 import { createCrossSpaceReadsRouter } from "../../src/routes/cross-space-reads.ts";
+import { createAssistantRouter } from "../../src/routes/assistant.ts";
 import orgsRouter from "../../src/routes/organizations.ts";
 import { ORG_PATH_MIDDLEWARE } from "../../src/middleware/org-path-context.ts";
 import meRouter from "../../src/routes/me.ts";
@@ -95,10 +96,6 @@ import profileRouter from "../../src/routes/profile.ts";
 import invitationsRouter from "../../src/routes/invitations.ts";
 import { createOAuthClientMetadataRouter } from "../../src/routes/oauth-client-metadata.ts";
 import welcomeRouter from "../../src/routes/welcome.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../src/services/run-launcher/run-transport.ts";
 import { SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS } from "./test-oauth-provider.ts";
 
 import type { AppstrateModule } from "@appstrate/core/module";
@@ -118,33 +115,23 @@ interface GetTestAppOptions {
 
 let cachedApp: Hono<AppEnv> | null = null;
 
-/** The transport this helper last handed in-process runs; `null` before the first app. */
-let composedTransport: ReturnType<typeof inProcessRunTransport> | null = null;
-
 /**
- * What an in-process run of this test process travels on, as production composes it: its run
- * llm-proxy is the test app, re-entered through `app.fetch`. A synthetic subscription provider
- * answers a refusal the model client does not retry, so the run ends at once, as it would on a
- * subscription that serves no such model; any other provider is the network.
- *
- * The transport is one per process, so each `getTestApp()` call hands it the app it returns: a
- * run launched through an app built for an explicit module list re-enters that app, whichever
- * file ran before in the same process. A transport a test set itself is left in place.
+ * A synthetic subscription provider answers a refusal the model client does not retry, so that a
+ * run on it ends at once, as it would on a subscription that serves no such model.
  */
-function composeInProcessRuns(app: Hono<AppEnv>): void {
-  if (composedTransport !== null && inProcessRunTransport() !== composedTransport) return;
-  setInProcessRunTransport({
-    platform: async (request) => app.fetch(request),
-    provider: async (request) =>
-      SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS.some((base) => request.url.startsWith(`${base}/`))
-        ? Response.json(
-            { error: { message: "a synthetic test provider serves no model" } },
-            { status: 404 },
-          )
-        : fetch(request),
-  });
-  composedTransport = inProcessRunTransport();
-}
+const network = globalThis.fetch;
+globalThis.fetch = Object.assign(
+  async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    return SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS.some((base) => url.startsWith(`${base}/`))
+      ? Response.json(
+          { error: { message: "a synthetic test provider serves no model" } },
+          { status: 404 },
+        )
+      : network(input, init);
+  },
+  { preconnect: network.preconnect },
+);
 
 // Initialize boot-time singletons that core routes depend on.
 initSystemIntegrations(); // SYSTEM_INTEGRATIONS — empty array in test; tests seed via initSystemIntegrations([...])
@@ -199,7 +186,6 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   setPrincipalPermissionsProviders(collectPrincipalPermissions(extraModules));
 
   if (!explicit && cachedApp) {
-    composeInProcessRuns(cachedApp);
     return cachedApp;
   }
 
@@ -325,6 +311,7 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
 
   app.route("/api/orgs", orgsRouter);
   app.route("/api/orgs", createCrossSpaceReadsRouter());
+  app.route("/api/orgs", createAssistantRouter());
   // The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
   app.route("/api/orgs", createOrgRealtimeRouter());
   app.route("/api/me", meRouter);
@@ -381,7 +368,6 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   app.route("/oauth", createOAuthClientMetadataRouter());
   app.route("/api", welcomeRouter);
   app.route("/internal", createInternalRouter());
-  app.route(RUN_LLM_PROXY_MOUNT, createRunLlmProxyRouter());
 
   // Mirrors production: unknown /api/* → 404 problem+json (no SPA fallback in tests).
   app.all(
@@ -393,6 +379,5 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   );
 
   if (!explicit) cachedApp = app;
-  composeInProcessRuns(app);
   return app;
 }

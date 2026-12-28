@@ -174,7 +174,8 @@ echo '{"connection_overrides": {"@acme/gmail": ["<connection-id>"]}}' \
 # false`). An entry with `call_permission_required` or `needs_reconnection` set
 # would still be refused. The list holds no credential value: where an
 # `authorized_uris` entry reads `{$credential.<field>}`, write `{{<field>}}` at
-# that place in X-Target and the platform fills it in.
+# that place in X-Target and the platform fills it in. A `{{<field>}}` works
+# anywhere in X-Target, for an API that wants its key in the URL path.
 appstrate api GET /api/credential-proxy/connections \
   | jq '.data[] | {integration_package_id, connection_id, label, owned_by_actor, authorized_uris, call_permission_required}'
 

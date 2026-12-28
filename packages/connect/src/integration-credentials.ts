@@ -70,21 +70,13 @@ export interface IntegrationCredentialsWire {
 }
 
 /**
- * Synthetic credential field holding the rendered injection token. Named
- * defensively so it can't collide with a real manifest credential field
- * (which must match `/^[a-z][a-z0-9_]*$/`). The payload self-describes the
- * field name via `credentialFieldName`, so this value is opaque to consumers.
- */
-const PROXY_INJECTED_FIELD = "__appstrate_credential_proxy_token__";
-
-/**
  * Synthesise the {@link ProxyCredentialsPayload} that `proxyCall` consumes
  * (`apps/api` credential proxy), from an auth's decrypted `fields` and its
  * resolved {@link HttpDeliveryPlan}.
  *
- * `plan === null` (e.g. `custom` auth with no `delivery.http`, or a plan
- * whose `headerName` is empty) means no server-side header injection — the
- * agent supplies its own auth via `{{var}}` substitution against `credentials`.
+ * `plan === null` (e.g. `custom` auth with no `delivery.http`) means no
+ * server-side injection: the agent supplies its own auth via `{{var}}`
+ * substitution against `credentials`.
  */
 export function buildProxyCredentialsPayload(opts: {
   fields: Readonly<Record<string, string>>;
@@ -93,19 +85,10 @@ export function buildProxyCredentialsPayload(opts: {
   allowAllUris?: boolean;
 }): ProxyCredentialsPayload {
   const { fields, plan, authorizedUris, allowAllUris = false } = opts;
-  const credentials: Record<string, string> = { ...fields };
-  if (plan) credentials[PROXY_INJECTED_FIELD] = plan.value;
   return {
-    credentials,
+    credentials: { ...fields },
     authorizedUris: [...authorizedUris],
     allowAllUris,
-    ...(plan && plan.headerName
-      ? {
-          credentialHeaderName: plan.headerName,
-          credentialHeaderPrefix: plan.headerPrefix,
-          credentialAllowServerOverride: plan.allowServerOverride === true,
-        }
-      : {}),
-    credentialFieldName: PROXY_INJECTED_FIELD,
+    delivery: plan,
   };
 }

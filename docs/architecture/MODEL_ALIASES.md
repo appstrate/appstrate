@@ -46,16 +46,15 @@ Both are written out under
 
 ## The run path
 
-An aliased run's loop (`apps/api/src/services/run-launcher/in-process.ts`)
-builds its Pi model in the backing's own protocol and dialect, under the **alias
-id**, and sends every inference call, in process, to the run mount of the
-platform LLM proxy (`/internal/llm-proxy/*`, `createRunLlmProxyRouter` in
-`apps/api/src/routes/llm-proxy.ts`). That mount answers only a request this
-process dispatched (`isInProcessDispatch`): the same path over a socket is a
-`404`, run token or not. It serves the model recorded on the run
-(`runs.model_id`, the alias) through the same core as the public gateway
-(`services/llm-proxy/core.ts`), so the alias is swapped exactly as described
-below for the gateway, and the call is metered there. The loop holds the
+The loop of an aliased run or chat message is given a Pi model in the backing's
+own protocol and dialect, under the **alias id** (`bindLoopModel`,
+`apps/api/src/services/run-loop/loop-model.ts`), and sends every inference call
+to the platform LLM proxy in process (`inProcessLlmProxy`,
+`apps/api/src/services/llm-proxy/call.ts`): no route serves a loop, and no
+credential buys inference in its name. The proxy serves the alias the loop was
+launched on, whatever the request names, through the same core as the public
+gateway (`services/llm-proxy/core.ts`), so the alias is swapped exactly as
+described below for the gateway, and the call is metered there. The loop holds the
 backing's dialect in memory only; it is handed to no tool and to no sandbox.
 
 On `google-generative-ai`, whose URL names the model, the Pi model carries the
@@ -79,12 +78,11 @@ the alias never reaches upstream. Two layers hide the backing from users:
    backing's (its set fingerprints the family — DeepSeek V4 takes
    `off/low/high/max`): a reasoning alias always offers Pi's default set
    `off, minimal, low, medium, high`, and that is what every surface validates
-   against (`/api/models`, the loopback listing, `resolveModel`). The run
-   clamps the chosen level to the backing's nearest with Pi's
-   `clampThinkingLevel` (`clampToBackingLevel`, applied to the plan only — the
-   run row keeps the requested level); the chat's Pi session clamps against
-   the backing record it is given. A backing Pi keeps no record of (a gateway model) takes no
-   `minimal` (`buildPiModel`), so both send it `low`. Nor is `reasoning.off`
+   against (`/api/models`, `resolveModel`). An agent
+   run and a chat message send the backing's nearest to the chosen level, found
+   with Pi's `clampThinkingLevel` (`clampToBackingLevel`); the run row keeps the
+   requested level. A backing Pi keeps no record of (a gateway model) takes no
+   `minimal` (`buildPiModel`), so it is sent `low`. Nor is `reasoning.off`
    (what level `off` puts on the wire) projected: like the level set, it would
    fingerprint the backing. The temperature/reasoning support bits still narrow
    the set of possible backing models, an accepted limitation of making aliases
@@ -92,7 +90,7 @@ the alias never reaches upstream. Two layers hide the backing from users:
    `POST /api/models` keeps the full shape.
 2. **Inference-path handling** (`@appstrate/core/model-swap`) — one path. The
    platform **LLM gateway** PROXIES — its caller, an API caller of
-   `/api/llm-proxy/*` or a run's loop on `/internal/llm-proxy/*`, already speaks
+   `/api/llm-proxy/*` or a loop of this process, already speaks
    the backing's protocol — so it calls the real model, named in the request body
    or in the upstream URL as the protocol has it, and rewrites real→alias on every
    response branch, including the cached body.
@@ -112,7 +110,8 @@ configuration holds the connections
 model has no connection of its own.
 
 1. a built-in model: the platform key (`billed_to: system`);
-2. an organization model: the first live connection of its configuration, in the order
+2. an organization model: the first live connection of its configuration that is not
+   [set aside for its quota](#when-a-quota-is-exhausted), in the order
    `rankCandidates` gives (`services/model-providers/credential-chain.ts`): a
    subscription before an API key, then the oldest, then the lowest id (`compareServingOrder`,
    `apps/api/src/services/model-providers/credential-chain.ts`). A configuration is provided by
@@ -153,7 +152,7 @@ principal pays: `requestPayerUserId(c)` returns the caller's user id when
 `isUserPrincipal(c)` holds (`apps/api/src/lib/principal.ts`), `null` otherwise. Each
 door computes it once per request and passes it down.
 
-- a session, CLI, MCP instance token or chat loopback: that user;
+- a session, CLI, MCP instance token, or a run that acts for them (a chat message is one): that user;
 - an API key, a third-party OAuth token, an end user or an OIDC end-user token: nobody;
 - a schedule: nobody, whoever wrote it or is its actor, so it is served by an
   organization connection or refused;
@@ -193,7 +192,7 @@ to 30 seconds (`OAUTH_TOKEN_REREAD_MS`, `@appstrate/runner-pi`), as for a revoca
 A run resolves its model once, before the `beforeUsage` gate, and its context
 reuses that resolution. What a call costs the organization (`credential_source`)
 cannot change between admission and spend: a model's payer follows from the model
-itself, and a chat turn's proxy calls are resolved for the same session user.
+itself, and a chat message's proxy calls are resolved for the same user.
 
 `llm_usage.credential_id` (uuid, no foreign key) records the credential that
 served a call as a run pins it (NULL for a platform key or an alias); a written
@@ -204,6 +203,45 @@ values, `MODEL_PAYERS` in `@appstrate/core/model-payer`: `system` (the platform'
 not recorded) name the member whose credential paid: set exactly when
 `credential_source` is `user`. Rows written before a payer was recorded keep NULL,
 and nothing backfills them.
+
+### When a quota is exhausted
+
+A connection whose provider reports an exhausted quota, credit or spend limit is **set aside**
+(`services/model-providers/quota-set-aside.ts`): it yields to the next candidate until its time comes
+(`pickServing`, `services/org-models.ts`). Only the order changes. The candidates stay those of the
+configuration's side, so the payer never does, and when every one is set aside the first still
+serves: a set-aside alone refuses no call.
+
+- **What reports it**: a `402`, or a `429` that names a quota code or announces a wait of more than a
+  minute (`readExhaustedQuota`, `@appstrate/core/model-quota`). Any other `429` is a throttle. On the
+  LLM proxy, also an error that names one inside a `200` reply (OpenAI Responses' `response.failed`
+  and `error` events).
+- **What does not**: a refusal of a credential that was replaced since the call was sent, and a limit
+  told in prose alone, such as Anthropic's `400` for the spend limit an organization sets itself in its
+  console: no other connection takes over from it.
+- **Scope**: the whole connection, or the called model alone when the provider's limit may be that
+  model's.
+- **Duration**: the wait the provider announces, 7 days at most; one hour when it announces none.
+- **What lifts it before**: a call that succeeds on the connection, for the model called and for the
+  whole connection (its other models stay set aside). On the LLM proxy its reply must end without an
+  error; on a subscription its status is enough. Reconnecting the connection, giving it a new key,
+  resuming it after a suspension or deleting it forgets everything.
+- **Where it is kept**: the platform cache only (Redis, or the process's memory without it), never the
+  database. An entry that is lost is learned again from one refused call. When the time comes, a
+  model already resolved keeps the other connection until it leaves the resolved-model cache (30 s).
+
+The call that meets the refusal depends on the door:
+
+- **the LLM proxy** (`proxyLlmCall`) resolves the preset again and sends the same call to the
+  connection that serves now, before any byte is relayed: the caller sees one reply. Each connection is
+  called at most once, unless its key is replaced meanwhile, and only one of the `credential_source`
+  the call was admitted for. When none is left, the last refusal is relayed. An error inside a `200`
+  reply is relayed too, and only the next call changes connection;
+- **a run pinned to its connection**, a subscription or a member's API key, never changes connection.
+  It ends with `model_error.reason` `quota_exhausted`, and the next launch is served by the next
+  connection;
+- **a chat turn on a subscription** ends the same way, and the next message is served by the next
+  connection.
 
 ## Error surfaces: synthesize, never scrub
 
@@ -238,11 +276,15 @@ disclosed — see the status table below.)
 This is a whitelist by construction — a scrub would be a blacklist where every
 forgotten surface is a new leak.
 
-On the **gateway** (`/api/llm-proxy/*`, and a run's `/internal/llm-proxy/*`),
+On the **gateway** (`/api/llm-proxy/*`, and the loops of this process),
 which proxies a real upstream response:
 
-- **Non-2xx upstream bodies** → envelope at the upstream status; the original
-  body goes to server logs (truncated).
+- **Non-2xx upstream bodies** → envelope at the upstream status, projected by
+  `projectAliasUpstreamStatus`; the original body goes to server logs (truncated).
+- **`Proxy-Status`** → `received-status` repeats the response's own status, so a
+  provider's `529` reads `502` in both. A `2xx` the gateway answers as a `502` (a
+  body that is not JSON, or that carries an error) reads `502` there too. The
+  status the provider sent goes to server logs.
 - **Mid-stream SSE error frames** (Anthropic `type:"error"`, OpenAI-family
   and Google standalone top-level `error`, OpenAI Responses `response.failed`/
   `response.incomplete` with a nested `response.error`) → replaced in-stream,
@@ -295,10 +337,8 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
 - **API-key credentials only.** A subscription run's loop calls the provider
   itself with the token and nothing rewrites its body, so an alias on an oauth-subscription credential is **rejected**
   at creation and at update (`oauth_provider` violation — the `POST` and `PATCH`
-  handlers of `/api/models` share the same invariant check), fail-closed at run launch
-  (`assertOauthRunNotAliased`), and refused by the subscription chat resolver
-  (such a row falls to the LLM gateway, which rejects
-  oauth-subscription models with an alias-safe message).
+  handlers of `/api/models` share the same invariant check), and fail-closed when an agent
+  run or a chat message is bound to its model (`assertOauthRunNotAliased`).
 - **Explicit label required.** An alias must carry a label — the auto-derived
   label would name the backing model and survive the projection.
 
@@ -394,6 +434,7 @@ otherwise appear in an Appstrate surface for free:
 | protocol family on the DTO | `projectAliasedModel` nulls `apiShape` (but see the oracle below)                                  |
 | provider error prose       | replaced wholesale by `syntheticAliasErrorBody` — never forwarded                                  |
 | vendor response headers    | reduced to `LLM_PASSTHROUGH_RESPONSE_HEADERS`                                                      |
+| vendor status codes        | projected by `projectAliasUpstreamStatus`, in the response and in its `Proxy-Status`               |
 
 Two routes on `/api/models`, both reachable with `models:write` (an
 admin/owner grant, or an API key minted with the scope), keep the same promise:
@@ -556,8 +597,8 @@ becomes a refusal test).
   no signal to difference.
 - **Breaks**: aliased models stop working through `/api/llm-proxy/*` entirely —
   the direct API path, `appstrate run` against a remote instance, and the
-  GitHub Action. A run's loop is served by the same core on
-  `/internal/llm-proxy/*`, so the check has to leave that mount out or runs lose
+  GitHub Action. A loop of this process is served by the same core
+  (`inProcessLlmProxy`), so the check has to leave it out or runs lose
   aliases too. That is a capability removal, not a hardening.
 
 **Option 2 — serve one closed client dialect on the gateway.** Mount a single

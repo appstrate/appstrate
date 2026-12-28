@@ -5,12 +5,16 @@
 import { readKnownContext } from "@appstrate/afps-runtime/bundle";
 import { platformToolName } from "@appstrate/core/integration";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
-import { resolveSummaryCheckpoint, type PiRunnerOptions } from "@appstrate/runner-pi";
+import {
+  resolveSummaryCheckpoint,
+  type PiRunnerOptions,
+  type TranscriptHost,
+} from "@appstrate/runner-pi";
 import type { OrgScope } from "../../lib/scope.ts";
-import type { ConversationTurn, RunContinuation } from "../run-continuation.ts";
+import type { ResolvedModel } from "../org-models.ts";
+import { opensTurn, type ConversationTurn, type RunContinuation } from "../run-continuation.ts";
 import { listConversationEntries } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
-import type { AppstrateRunPlan } from "./types.ts";
 
 /**
  * What a run holds of its conversation at most, in stored bytes: more than any model's window. A
@@ -43,26 +47,22 @@ const conversationTooLong = () =>
  * kept, or all of them without a summary, then those its launch opened its own transcript on. A
  * turn older than the summary may be gone.
  */
-async function readEntries(
+async function readConversationEntries(
   scope: OrgScope,
   runId: string,
-  turns: RunContinuation["turns"],
+  { turns }: RunContinuation,
 ): Promise<TranscriptEntry[]> {
   const runIds = turns.map((turn) => turn.runId);
   const { entries, complete } = await listConversationEntries(
     scope,
-    [...runIds, runId],
+    { runIds: [...runIds, runId] },
     HISTORY_BYTE_LIMIT,
   );
   if (!complete) throw conversationTooLong();
-  const tasks = new Set(
-    entries.flatMap((entry) =>
-      entry.kind === "message" && entry.role === "user" ? [entry.turn_id] : [],
-    ),
-  );
+  const opened = new Set(entries.flatMap((entry) => (opensTurn(entry) ? [entry.turn_id] : [])));
   const summarized = resolveSummaryCheckpoint(entries) !== undefined;
   const first = summarized ? runIds.indexOf(entries[0]!.turn_id) + 1 : 0;
-  const gone = runIds.slice(first).find((turn) => !tasks.has(turn));
+  const gone = runIds.slice(first).find((turn) => !opened.has(turn));
   if (gone) throw transcriptGone(gone);
   return entries;
 }
@@ -73,30 +73,40 @@ function unfinished({ status }: ConversationTurn) {
 }
 
 /**
- * The history `continuation` gives the run `runId` on `model`, and what its message has to say of it. A
- * turn's reasoning goes back to the model that wrote it alone, under the connection it was served
- * by: a provider refuses another account's. An alias hides what serves it, so it is given none.
+ * Whether `model` wrote a message of `turns`, for its reasoning goes back to the model that wrote
+ * it alone, under the connection the run is pinned to: a provider refuses another account's. An
+ * alias hides what serves it, so it is given none.
+ */
+export function writtenBy(
+  model: Pick<ResolvedModel, "aliased" | "aliasId" | "modelId" | "credentialId">,
+  turns: readonly Pick<ConversationTurn, "runId" | "modelId" | "modelCredentialId">[],
+): TranscriptHost["byRunningModel"] {
+  const own = new Set(
+    turns.flatMap(({ runId, modelId, modelCredentialId }) =>
+      !model.aliased &&
+      modelId === model.aliasId &&
+      modelCredentialId === (model.credentialId ?? null)
+        ? [runId]
+        : [],
+    ),
+  );
+  return (entry) => entry.model === model.modelId && own.has(entry.turn_id);
+}
+
+/**
+ * The history `continuation` gives the run `runId` on `model`, and what its message has to say of it.
  */
 export async function loadRunHistory(
   scope: OrgScope,
   runId: string,
-  { turns }: RunContinuation,
-  model: AppstrateRunPlan["llmConfig"],
+  continuation: RunContinuation,
+  model: ResolvedModel,
 ): Promise<{
   history: NonNullable<PiRunnerOptions["history"]>;
   continues: NonNullable<PlatformPromptFacts["continues"]>;
 }> {
-  const entries = await readEntries(scope, runId, turns);
-  const sameModel = new Set(
-    turns
-      .filter(
-        ({ modelId, modelCredentialId }) =>
-          !model.aliased &&
-          modelId === model.aliasId &&
-          modelCredentialId === (model.credentialId ?? null),
-      )
-      .map((turn) => turn.runId),
-  );
+  const { turns } = continuation;
+  const entries = await readConversationEntries(scope, runId, continuation);
   const answered = entries.some(
     (entry) => entry.turn_id === runId && entry.kind === "message" && entry.role === "tool",
   );
@@ -104,9 +114,7 @@ export async function loadRunHistory(
   return {
     history: {
       entries,
-      host: {
-        byRunningModel: (entry) => entry.model === model.modelId && sameModel.has(entry.turn_id),
-      },
+      host: { byRunningModel: writtenBy(model, turns) },
     },
     continues: {
       known: readKnownContext(entries, platformToolName("pin")),

@@ -8,11 +8,11 @@
  * the metered run.
  *
  * Every read is an in-process dispatch with the caller's credentials into the
- * prompt's space, so the routes' own guards decide. `prompts/list` reads only
- * `GET /api/agents`, once per space: its `published` rows are the prompts (an
- * agent with no published version has none). `prompts/get` reads that list to
- * resolve the name, then the requested agent's detail at its latest published
- * version for its input contract.
+ * prompt's space, so the routes' own guards decide. A prompt launches what the
+ * dashboard's « Lancer » does: the draft for who may write the agent, else its
+ * latest published version. `prompts/list` reads only `GET /api/agents`, once
+ * per space ({@link launchable}). `prompts/get` reads that list to resolve the
+ * name, then the requested agent's detail for its input contract.
  */
 
 import {
@@ -35,13 +35,15 @@ import {
   type AgentLaunchView,
 } from "./agent-prompt-render.ts";
 import type { Dispatch, McpSurface } from "./tools.ts";
-import { dispatchGet, listAgents, readSpaces } from "./discovery.ts";
+import { dispatchGet, listAgents, readSpaces, type AgentHit } from "./discovery.ts";
 
 /** A space the connection reaches, as the prompts need it. */
 export interface PromptSpace {
   id: string;
   name: string;
   surface: Pick<McpSurface, "runs">;
+  /** The caller's grants there. */
+  permissions: ReadonlySet<string>;
 }
 
 export interface AgentPromptContext {
@@ -54,7 +56,7 @@ export interface AgentPromptContext {
   namesSpace: boolean;
 }
 
-/** A published agent of a space, with the prompt name it gets. */
+/** A launchable agent of a space, with the prompt name it gets. */
 interface NamedAgent {
   packageId: string;
   title: string;
@@ -81,7 +83,15 @@ const readingIn = (ctx: AgentPromptContext, spaceId: string) => ({
 });
 
 /**
- * Names in space order, then package id order, over published agents only. The
+ * Whether the caller has a definition of `agent` to launch in `space`. A credential bound to its
+ * spaces (the chat's) acts confined to the one it enters, where a draft is writable in the
+ * agent's home only: an agent without a published version is named there alone.
+ */
+const launchable = (agent: AgentHit, space: PromptSpace): boolean =>
+  agent.published || (agent.home_space_id === space.id && space.permissions.has("agents:write"));
+
+/**
+ * Names in space order, then package id order, over launchable agents only. The
  * first claimant of `run-<name>` keeps it; the same agent in a later space
  * takes `run-<space>-<name>`, another agent with the same name
  * `run-<scope>-<name>`.
@@ -94,10 +104,10 @@ async function nameAgents(ctx: AgentPromptContext): Promise<NamedAgent[]> {
   const taken = new Set<string>();
   const named: NamedAgent[] = [];
   for (const { space, value } of answered) {
-    const published = value.agents
-      .filter((agent) => agent.published)
+    const agents = value.agents
+      .filter((agent) => launchable(agent, space))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    for (const { id, display_name: title, description, icon, color, integrations } of published) {
+    for (const { id, display_name: title, description, icon, color, integrations } of agents) {
       const segment = parseScopedName(id)!.name;
       const preferred = agentPromptName(segment);
       const name = !taken.has(preferred)
@@ -122,8 +132,9 @@ async function nameAgents(ctx: AgentPromptContext): Promise<NamedAgent[]> {
 }
 
 /**
- * The agent's launch contract at its latest published version, or `null` when it has none or the
- * route refuses it (4xx); a 5xx or a failed dispatch throws an `InternalError`.
+ * The agent's launch contract at the definition the route gives the caller who names none
+ * (`defaultDefinitionSelector`), or `null` when the route refuses it (4xx); a 5xx or a failed
+ * dispatch throws an `InternalError`.
  */
 async function resolveAgent(
   ctx: AgentPromptContext,
@@ -133,7 +144,7 @@ async function resolveAgent(
   try {
     response = await dispatchGet(
       readingIn(ctx, agent.spaceId),
-      `/api/packages/agents/${encodePackageIdPath(agent.packageId)}?version=latest`,
+      `/api/packages/agents/${encodePackageIdPath(agent.packageId)}`,
     );
   } catch (err) {
     throw new ProtocolError(
@@ -157,16 +168,18 @@ async function resolveAgent(
     display_name?: unknown;
     description?: unknown;
     version?: unknown;
+    definition?: unknown;
     input?: AgentLaunchView["input"];
   };
   const input = body.input;
-  if (typeof body.version !== "string" || !input || !Array.isArray(input.locked_fields)) {
+  const version = body.definition === "draft" ? "draft" : body.version;
+  if (typeof version !== "string" || !input || !Array.isArray(input.locked_fields)) {
     return null;
   }
   return {
     packageId: agent.packageId,
     ...(ctx.namesSpace ? { spaceId: agent.spaceId } : {}),
-    version: body.version,
+    version,
     title:
       typeof body.display_name === "string" && body.display_name.trim()
         ? body.display_name

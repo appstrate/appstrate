@@ -49,11 +49,8 @@ import {
   SYSTEM_STORAGE_NAMESPACE,
   packageItemKey,
 } from "../../../src/services/package-items/config.ts";
-// By path, as `mcp-read-skill.test.ts` does: the minting secret is process-local
-// to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
-import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
+import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -479,16 +476,10 @@ describe("skills/get on a draft", () => {
   });
 
   it("serves an author the drafts of each space a credential bound to a set reaches", async () => {
-    const token = mintMcpLoopbackToken({
-      userId: owner.user.id,
-      email: owner.user.email,
-      name: owner.user.name,
-      orgId: owner.orgId,
-      orgRole: "owner",
-      permissions: [...new Set([...orgPermissions("owner"), ...presetPermissions("admin")])],
+    const bound = messageHeaders(owner, owner.orgId, {
+      permissions: everyPermission(),
       spaceIds: [owner.defaultSpaceId, teamB.id],
     });
-    const bound = { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
     // The write authority deciding the draft is judged in the space the URI names, as the read.
     for (const uri of [draftUri(), `skill://${teamB.id}/skillsext/team@draft/team/SKILL.md`]) {
       const read = await call(bound, "resources/read", { uri });
@@ -780,31 +771,28 @@ describe("skills/get and resources/read in a chat turn", () => {
   const draftUri = () => `skill://${owner.defaultSpaceId}/skillsext/tone@draft/tone/SKILL.md`;
 
   /**
-   * The chat turn's MCP bearer, minted by the real loopback strategy: no
+   * What a chat message showing `skills` calls with: no
    * `skills:*` unless `permissions` grants them.
    */
   function turnHeaders(
     skills: Record<string, DistributiveOmit<InjectedSkills["skills"][string], "spaceId">>,
     permissions = ["mcp:read", "chat:write"],
   ): Record<string, string> {
-    const token = mintMcpLoopbackToken({
-      userId: owner.user.id,
-      email: owner.user.email,
-      name: owner.user.name,
-      orgId: owner.orgId,
-      orgRole: "owner",
+    // The chat reaches the platform on the organization's endpoint, never a space URL.
+    return messageHeaders(owner, owner.orgId, {
       permissions,
-      injectedSkills: {
-        skills: Object.fromEntries(
-          Object.entries(skills).map(([id, served]) => [
-            id,
-            { ...served, spaceId: owner.defaultSpaceId },
-          ]),
-        ) as InjectedSkills["skills"],
+      run: {
+        id: "run_shown",
+        injectedSkills: {
+          skills: Object.fromEntries(
+            Object.entries(skills).map(([id, served]) => [
+              id,
+              { ...served, spaceId: owner.defaultSpaceId },
+            ]),
+          ) as InjectedSkills["skills"],
+        },
       },
     });
-    // The chat reaches the platform on the organization's endpoint, never a space URL.
-    return { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
   }
 
   async function readText(headers: Record<string, string>, uri: string): Promise<string> {
@@ -1035,16 +1023,10 @@ describe("search across spaces", () => {
   });
 
   it("covers only the spaces a credential bound to a set reaches", async () => {
-    const token = mintMcpLoopbackToken({
-      userId: owner.user.id,
-      email: owner.user.email,
-      name: owner.user.name,
-      orgId: owner.orgId,
-      orgRole: "owner",
-      permissions: [...new Set([...orgPermissions("owner"), ...presetPermissions("admin")])],
+    const bound = messageHeaders(owner, owner.orgId, {
+      permissions: everyPermission(),
       spaceIds: [owner.defaultSpaceId, teamB.id],
     });
-    const bound = { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
     const all = await search(bound, { kinds: ["agent", "skill"] });
     expect(Object.keys(grantedIn(all.data, "agents")).sort()).toEqual([AGENT_A, AGENT_B]);
     expect(Object.values(grantedIn(all.data, "skills")).flat().sort()).toEqual(

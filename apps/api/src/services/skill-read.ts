@@ -3,15 +3,9 @@
 // `skill://` reads: the file explorer's readers, with their own access rule.
 
 import type { Context } from "hono";
-import {
-  CHAT_LOOPBACK_AUTH_METHOD,
-  INJECTED_SKILLS_AUTH_EXTRA,
-  injectedSkillsSchema,
-  type InjectedSkills,
-} from "@appstrate/core/chat-contract";
-import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { conflict, notFound } from "../lib/errors.ts";
+import { issuingRun } from "../lib/run-bearer.ts";
 import type { AppEnv } from "../types/index.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import {
@@ -21,12 +15,12 @@ import {
   type FileExplorerPackage,
 } from "./package-file-explorer.ts";
 import {
+  readDraftSnapshot,
   readPackageSnapshot,
   publishedFileValidator,
   resolvePackageFileValidator,
   type PackageFileSnapshot,
 } from "./package-files.ts";
-import { withPackageDraftLock } from "./package-locks.ts";
 import { isPackageReadableInSpace } from "./package-placement.ts";
 import { assertPackageContentRead } from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
@@ -48,28 +42,21 @@ export interface SkillReadSpace extends SpaceScope {
 }
 
 /**
- * The entry of `packageId` in the skills this request's chat turn injected, or `null`. The claim
- * is a chat-turn grant: each skill of it holds in its own space only, the space of its URI (the
- * one the read enters, so a skill entered in another space is an ordinary read), and lapses with
- * the caller's LIVE `chat:write` there — revoking chat access revokes it (see
- * `resolveSkillReadAccess`). A malformed claim is ignored.
- *
- * This IS a hard-coded auth method, the chat module's: core names it (in
- * `@appstrate/core/chat-contract`) because a claim any loaded strategy could
- * carry would not be a boundary. Trusting another minter of this claim is
- * therefore a deliberate core change, not a module capability — the same
- * stance as the bearer allowlist in `lib/bearer-only.ts`.
+ * The entry of `packageId` in the skills the prompt of this request's message shows, or `null`. It
+ * is a grant of the conversation: each skill of it holds in its own space only, the space of its
+ * URI (the one the read enters, so a skill entered in another space is an ordinary read), and
+ * lapses with the caller's LIVE `chat:write` there: revoking chat access revokes it (see
+ * `resolveSkillReadAccess`).
  */
 function claimedHere(
   c: Context<AppEnv>,
   space: SkillReadSpace,
   packageId: string,
 ): InjectedSkills["skills"][string] | null {
-  if (c.get("authMethod") !== CHAT_LOOPBACK_AUTH_METHOD) return null;
-  if (!space.permissions.has(CHAT_TURN)) return null;
-  const claim = injectedSkillsSchema.safeParse(c.get("authExtra")?.[INJECTED_SKILLS_AUTH_EXTRA]);
-  if (!claim.success || !Object.hasOwn(claim.data.skills, packageId)) return null;
-  const served = claim.data.skills[packageId]!;
+  const skills = issuingRun(c)?.message?.injectedSkills.skills;
+  if (!skills || !space.permissions.has(CHAT_TURN) || !Object.hasOwn(skills, packageId))
+    return null;
+  const served = skills[packageId]!;
   return served.spaceId === space.spaceId ? served : null;
 }
 
@@ -131,34 +118,15 @@ async function resolveSkillReadAccess(
   return { pkg, spec: await resolveFileExplorerVersion(c, pkg, explicit, space.spaceId) };
 }
 
-/**
- * The draft with the `lock_version` it is read at; 409 when `pinned` names
- * another. Read under the draft lock a save holds across its row write, upload
- * and commit — the one publication reads under — so the version returned and
- * the files read are the same draft.
- */
+/** The draft with the `lock_version` it is read at; 409 when `pinned` names another. */
 function readDraft(pkg: FileExplorerPackage, pinned: number | undefined): Promise<SkillFiles> {
-  return withPackageDraftLock(pkg.id, async (tx) => {
-    const [row] = await tx
-      .select({
-        draftManifest: packages.draftManifest,
-        draftContent: packages.draftContent,
-        lockVersion: packages.lockVersion,
-      })
-      .from(packages)
-      .where(eq(packages.id, pkg.id))
-      .limit(1);
-    if (!row) throw notFound(`Package '${pkg.id}' not found`);
-    if (pinned !== undefined && row.lockVersion !== pinned) {
-      throw conflict(
-        "injected_draft_changed",
-        `The draft of '${pkg.id}' changed since this conversation turn injected it, so its ` +
-          `files no longer match the SKILL.md you hold. The next turn injects the current draft.`,
-      );
-    }
-    const draft = { ...pkg, ...row };
-    const snapshot = await readPackageSnapshot(draft, await resolvePackageFileValidator(draft));
-    return { ...snapshot, lockVersion: row.lockVersion };
+  return readDraftSnapshot(pkg, (current) => {
+    if (pinned === undefined || current === pinned) return;
+    throw conflict(
+      "injected_draft_changed",
+      `The draft of '${pkg.id}' changed since this conversation turn injected it, so its ` +
+        `files no longer match the SKILL.md you hold. The next turn injects the current draft.`,
+    );
   });
 }
 

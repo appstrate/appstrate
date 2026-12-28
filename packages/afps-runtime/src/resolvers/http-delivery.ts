@@ -14,7 +14,7 @@
  *
  * The resolver is credential-source agnostic: it takes the auth type, the
  * decrypted credential fields, and the manifest's `delivery.http` block, and
- * returns the header name + rendered value the proxy injects (or `null` when
+ * returns the plan of what the proxy injects (or `null` when
  * nothing should be injected).
  */
 
@@ -25,39 +25,44 @@ import { renderCredentialTemplate } from "@appstrate/afps-shared/credential-temp
 // consumers importing from `@appstrate/afps-runtime/resolvers` keep their path.
 export type { HttpDeliveryConfig } from "@appstrate/afps-shared/delivery-http";
 import {
+  assertHttpFieldValue,
   AUTH_TYPE_HTTP_DEFAULTS,
+  httpDeliveryTarget,
+  overridesQueryParameter,
   type HttpDeliveryConfig,
+  type HttpDeliveryPlacement,
 } from "@appstrate/afps-shared/delivery-http";
 
 /**
  * Plan returned by {@link resolveHttpDelivery}. The proxy uses this to decide
- * whether to inject a header and what value to set; `allowServerOverride`
- * mirrors the manifest setting (default `false` → the proxy strips any
- * caller-supplied header of the same name before injection).
+ * whether to inject the credential, where, and with what value;
+ * `allowServerOverride` mirrors the manifest setting (default `false` → the
+ * proxy replaces whatever the caller wrote under the same name).
  */
 export interface HttpDeliveryPlan {
-  headerName: string;
-  headerPrefix: string;
-  /** Rendered, post-encoding value ready to be sent as the header value. */
+  in: HttpDeliveryPlacement;
+  name: string;
+  prefix: string;
+  /** Rendered, post-encoding value, `prefix` not included. */
   value: string;
   /** Mirrors manifest; default `false` means the proxy MUST strip caller overrides. */
   allowServerOverride: boolean;
 }
 
 /**
- * Credential-header decision shared by every HTTP delivery topology.
+ * Credential-injection decision shared by every HTTP delivery topology.
  *
  * `caller_override` is distinct from `none`: callers use it to preserve the
- * manifest-authorised header while avoiding a refresh / reconnection verdict
+ * manifest-authorised value while avoiding a refresh / reconnection verdict
  * for a 401 that did not use the platform credential.
  */
 export type HttpDeliveryInjectionDecision =
   | { kind: "none" }
-  | { kind: "caller_override"; headerName: string }
-  | { kind: "inject"; header: { name: string; value: string } };
+  | { kind: "caller_override"; in: HttpDeliveryPlacement; name: string }
+  | { kind: "inject"; in: HttpDeliveryPlacement; name: string; value: string };
 
 /**
- * Plan the observable credential-header mutation for one outgoing request.
+ * Plan the observable credential mutation of one outgoing request.
  *
  * This is the single rendering + override-policy seam for remote MCP, MITM,
  * credential-proxy, and portable `api_call` callers. It never inspects or
@@ -73,33 +78,50 @@ export type HttpDeliveryInjectionDecision =
  * (`@appstrate/afps-shared/delivery-http:isBareAuthSchemePrefix`): a manifest
  * at install time (`@appstrate/core/integration`), a local creds file when it
  * is read ({@link ./integration-api-call.ts}). Nothing repairs it here.
+ *
+ * What the caller wrote is looked up where the plan writes: parameter names are
+ * case-sensitive (RFC 3986 §6.2.2.1), header names are not. A `query` decision
+ * is never applied to the URL the call is judged by, only to the request as it
+ * leaves (`guardedFetchChain`'s `queryCredential`, the MITM listener's send).
  */
 export function planHttpDeliveryInjection(
-  plan: Pick<HttpDeliveryPlan, "headerName" | "headerPrefix" | "value" | "allowServerOverride">,
-  callerHeaderNames: readonly string[],
+  plan: HttpDeliveryPlan | null | undefined,
+  request: { url: string; headerNames: readonly string[] },
 ): HttpDeliveryInjectionDecision {
-  if (plan.headerName.length === 0) return { kind: "none" };
+  if (!plan || plan.name.length === 0) return { kind: "none" };
+  const { name } = plan;
 
-  const callerSetHeader = callerHeaderNames.some(
-    (name) => name.toLowerCase() === plan.headerName.toLowerCase(),
-  );
-  if (plan.allowServerOverride && callerSetHeader) {
-    return { kind: "caller_override", headerName: plan.headerName };
+  const callerWroteIt =
+    plan.in === "query"
+      ? overridesQueryParameter(request.url, name)
+      : request.headerNames.some((h) => h.toLowerCase() === name.toLowerCase());
+  if (plan.allowServerOverride && callerWroteIt) {
+    return { kind: "caller_override", in: plan.in, name };
   }
   if (plan.value.length === 0) return { kind: "none" };
 
-  return {
-    kind: "inject",
-    header: {
-      name: plan.headerName,
-      value: `${plan.headerPrefix}${plan.value}`,
-    },
-  };
+  return { kind: "inject", in: plan.in, name, value: `${plan.prefix}${plan.value}` };
 }
 
 /**
- * Resolve a `delivery.http` plan for a single auth. Returns `null` when no
- * header can be injected (e.g. `custom` auth without explicit `delivery.http`)
+ * {@link planHttpDeliveryInjection}, a header credential written on `headers` in place. One that is
+ * no HTTP field value throws `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`).
+ */
+export function applyHttpDelivery(
+  plan: HttpDeliveryPlan | null,
+  { url, headers }: { url: string; headers: Headers },
+): HttpDeliveryInjectionDecision {
+  const decision = planHttpDeliveryInjection(plan, { url, headerNames: [...headers.keys()] });
+  if (decision.kind === "inject" && decision.in === "header") {
+    assertHttpFieldValue(decision.name, decision.value);
+    headers.set(decision.name, decision.value);
+  }
+  return decision;
+}
+
+/**
+ * Resolve a `delivery.http` plan for a single auth. Returns `null` when
+ * nothing can be injected (e.g. `custom` auth without explicit `delivery.http`)
  * — callers treat that as "the proxy injects nothing for this auth".
  *
  * Defaults are derived from the auth type per AFPS spec §4.1.4 — `oauth2` sends
@@ -114,17 +136,15 @@ export function resolveHttpDelivery(
   http: HttpDeliveryConfig | undefined,
   variables: Readonly<Record<string, string>> = {},
 ): HttpDeliveryPlan | null {
-  const defaults = AUTH_TYPE_HTTP_DEFAULTS[authType];
-  const headerName = http?.headerName ?? defaults?.headerName ?? "";
-  if (!headerName) return null;
+  const target = httpDeliveryTarget(authType, http);
+  if (!target) return null;
 
-  const valueFrom = http?.valueFrom ?? defaults?.valueFrom;
+  const valueFrom = http?.valueFrom ?? AUTH_TYPE_HTTP_DEFAULTS[authType]?.valueFrom;
   let value = valueFrom ? renderCredentialTemplate(valueFrom.template, fields, { variables }) : "";
   if (valueFrom?.encoding === "base64") value = Buffer.from(value, "utf8").toString("base64");
 
   return {
-    headerName,
-    headerPrefix: http?.headerPrefix ?? defaults?.headerPrefix ?? "",
+    ...target,
     value,
     allowServerOverride: http?.allowServerOverride === true,
   };

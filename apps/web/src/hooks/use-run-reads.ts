@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { markAllReadIn } from "../lib/mark-all-read";
+import { scopeHeader } from "../lib/scoping-headers";
 import type { RunSpaceScope } from "../lib/space-filter";
 import { useFirstRunsPage } from "./use-paginated-runs";
-import { agentsKeys, paginatedRunsKeys, runKeys, scheduleKeys } from "../lib/query-keys";
+import {
+  agentsKeys,
+  paginatedRunsKeys,
+  runConversationKeys,
+  runKeys,
+  scheduleKeys,
+} from "../lib/query-keys";
 
 /**
  * Run read state, per recipient: `unread` on a run, `unread_count` on an agent
@@ -16,7 +26,7 @@ import { agentsKeys, paginatedRunsKeys, runKeys, scheduleKeys } from "../lib/que
  */
 
 /**
- * The caller's unread runs in the space — the Runs badge; `enabled: false` where it is not shown.
+ * The caller's unread lines of the runs list in the space, a conversation being one — the Runs badge; `enabled: false` where it is not shown.
  * `spanning`: in every space the reader reaches instead, narrowed to `spaces` when given (the
  * runs page; the sidebar badge passes none and counts every space).
  */
@@ -43,6 +53,7 @@ function invalidateRunReadState(qc: QueryClient) {
   for (const queryKey of [
     runKeys.all,
     paginatedRunsKeys.all,
+    runConversationKeys.all,
     agentsKeys.all,
     scheduleKeys.listAll,
     scheduleKeys.detailAll,
@@ -53,7 +64,7 @@ function invalidateRunReadState(qc: QueryClient) {
   }
 }
 
-/** Mark one run read — the run-detail page, on opening a finished run. */
+/** Mark one run read. Exported for its test. */
 export function useMarkRunRead() {
   const qc = useQueryClient();
   return $api.useMutation("put", "/api/runs/{id}/read", {
@@ -61,6 +72,24 @@ export function useMarkRunRead() {
     meta: { errorHandledByCaller: true },
     onSuccess: () => invalidateRunReadState(qc),
   });
+}
+
+/**
+ * Showing a run that is over reads it and the messages before it, once it ends when it is shown
+ * going. This write alone reads a failure's notice: a later message leaves it.
+ */
+export function useReadShownRun(run: EnrichedRun | undefined) {
+  const markRead = useMarkRunRead();
+  const failedMessage = !!run?.conversation && isFailedRunStatus(run.status);
+  const readOwed =
+    isTerminalRunStatus(run?.status) && (run?.unread || run?.conversation?.unread || failedMessage);
+  useEffect(() => {
+    if (run && readOwed) {
+      markRead.mutate({
+        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
+      });
+    }
+  }, [run?.id, readOwed]); // oxlint-disable-line react/exhaustive-deps
 }
 
 /**

@@ -107,6 +107,7 @@ const baseConfig: AppConfig = {
     signupDisabled: false,
     bootstrapTokenPending: false,
     localIntegrations: false,
+    modelCompaction: true,
   },
   trustedOrigins: [],
 };

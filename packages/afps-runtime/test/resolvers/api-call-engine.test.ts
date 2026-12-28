@@ -129,6 +129,83 @@ describe("fetchApiCall — a transport error", () => {
   });
 });
 
+describe("fetchApiCall — the body it returns", () => {
+  const FIELD = "SeCrEt-path-7";
+  const KEY = "SeCrEt-key-9";
+
+  /** The response to a call whose upstream answers with `body`. */
+  const answerOf = async (
+    body: ReadableStream<Uint8Array>,
+    opts: Pick<Partial<FetchApiCallOptions>, "credentialFields" | "queryCredential">,
+  ) => {
+    const { response } = await fetchApiCall({
+      url: `https://api.example.com/${FIELD}/send`,
+      init: { method: "GET" },
+      authorizedUris: ["https://api.example.com/**"],
+      declaredUris: ["https://api.example.com/**"],
+      allowAllUris: false,
+      credentialHeaders: [],
+      internalHost: () => false,
+      integrationId: "i",
+      fetchFn: (async () => new Response(body)) as unknown as typeof fetch,
+      resolveHost: publicResolver,
+      targetHost: "api.example.com",
+      credentialFields: {},
+      ...opts,
+    });
+    return response;
+  };
+
+  /** Bun's error on a body cut mid-read: the request URL on `path`. */
+  const cut = () =>
+    Object.assign(new Error(`reset ${FIELD} ${KEY}`), {
+      code: "ECONNRESET",
+      path: `https://api.example.com/${FIELD}/send?key=${KEY}`,
+    });
+  const cutBody = (err: Error) =>
+    new ReadableStream<Uint8Array>({ pull: (controller) => controller.error(err) });
+
+  const fields = { credentialFields: { device_key: FIELD } };
+  const query = { queryCredential: { name: "key", value: KEY } };
+
+  it.each([
+    ["a substituted field", fields, `reset {{device_key}} ${KEY}`],
+    ["a query credential", query, `reset ${FIELD} {{injected credential}}`],
+    ["both", { ...fields, ...query }, "reset {{device_key}} {{injected credential}}"],
+  ])("fails a cut read without the URL, scrubbed of %s", async (_label, opts, message) => {
+    const err = await (await answerOf(cutBody(cut()), opts)).text().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ message, code: "ECONNRESET" });
+    expect((err as { path?: unknown }).path).toBeUndefined();
+  });
+
+  it("relays the error of a call that carries neither untouched", async () => {
+    const err = cut();
+    const response = await answerOf(cutBody(err), {});
+    expect(
+      await response.text().then(
+        () => null,
+        (e: unknown) => e,
+      ),
+    ).toBe(err);
+  });
+
+  it.each([
+    ["a substituted field", fields],
+    ["a query credential", query],
+  ])("cancels the upstream body with it, on %s", async (_label, opts) => {
+    const cancelled: unknown[] = [];
+    const upstream = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.enqueue(new Uint8Array(1)),
+      cancel: (reason) => void cancelled.push(reason),
+    });
+    await (await answerOf(upstream, opts)).body!.cancel("enough");
+    expect(cancelled).toEqual(["enough"]);
+  });
+});
+
 describe("redirect loop error", () => {
   it("names the redacted host, never the substituted URL", async () => {
     const secret = "SeCrEt-loop-42";

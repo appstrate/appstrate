@@ -13,10 +13,11 @@ import { CONFIG_BY_TYPE } from "../services/package-items/config.ts";
 import {
   getVersionCount,
   getLatestVersionCreatedAt,
+  getLatestVersionId,
   computeHasUnpublishedChanges,
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
-import { isPackageActiveHere } from "../services/space-packages.ts";
+import { isPackageActiveHere, isPublished } from "../services/space-packages.ts";
 import {
   emptySettingLevels,
   inputInForce,
@@ -29,7 +30,7 @@ import { parseScopedName } from "@appstrate/core/naming";
 import { getItemId, sendPackageDetail, type PackageDetail } from "./packages.ts";
 import { notFound } from "../lib/errors.ts";
 import { getSpaceScope } from "../lib/scope.ts";
-import { readAgentAppearance } from "@appstrate/core/validation";
+import { readAgentAppearance, readAgentInteractionMode } from "@appstrate/core/validation";
 import {
   agentReadIsSummary,
   draftNotWritable,
@@ -158,13 +159,15 @@ export async function buildAgentDetailDto(
   // `agents:read` THERE, whatever the content read found elsewhere.
   const lockedValuesHidden = summaryOnly || agentReadIsSummary(c);
 
-  const [agent, rawItem, versionCount, latestVersionDate, accessible] = await Promise.all([
-    getPackage(itemId, orgId),
-    getOrgItem(orgId, itemId, CONFIG_BY_TYPE.agent),
-    getVersionCount(itemId),
-    getLatestVersionCreatedAt(itemId),
-    packageAccessSpaces(c),
-  ]);
+  const [agent, rawItem, versionCount, latestVersionDate, latestVersionId, accessible] =
+    await Promise.all([
+      getPackage(itemId, orgId),
+      getOrgItem(orgId, itemId, CONFIG_BY_TYPE.agent),
+      getVersionCount(itemId),
+      getLatestVersionCreatedAt(itemId),
+      getLatestVersionId(itemId),
+      packageAccessSpaces(c),
+    ]);
 
   if (!agent) {
     return null;
@@ -233,7 +236,7 @@ export async function buildAgentDetailDto(
   ]);
 
   const parsed = parseScopedName(m.name);
-  // The agent's identity is its draft's for every reader, as the index names it (`getPackageIcon`);
+  // The agent's identity and mark are its draft's for every reader, as the index names it (`getPackageIcon`);
   // everything else below is projected from `m`, the definition this page renders.
   const appearance = readAgentAppearance(agent.manifest as Record<string, unknown>);
 
@@ -248,6 +251,7 @@ export async function buildAgentDetailDto(
   const body = {
     id: agent.id,
     ...appearance,
+    interaction_mode: readAgentInteractionMode(agent.manifest as Record<string, unknown>),
     display_name: agent.manifest.display_name,
     description: m.description,
     source: agent.source,
@@ -263,6 +267,7 @@ export async function buildAgentDetailDto(
     // "never published — you are seeing the author's work in progress" with
     // Launch disabled.
     definition,
+    published: isPublished({ source: agent.source, latestVersionId }),
     dependencies,
     // The agent's ONE parameter schema, plus the per-space layers the
     // launch form needs: `values` are the editor's stored defaults and

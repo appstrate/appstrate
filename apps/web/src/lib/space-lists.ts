@@ -105,7 +105,7 @@ export type ListSurface = "studio" | "chat";
 export const listAdmitsOn = (list: SpaceList, surface: ListSurface): SpaceAdmits =>
   surface === "chat" ? listAdmits(list) : routeAdmits(LIST_ROUTE[list]);
 
-interface ListedSpace {
+export interface ListedSpace {
   id: string;
   access: string;
   permissions: readonly string[];
@@ -162,9 +162,11 @@ export function allSpacesOffered(spaces: readonly ListedSpace[] | undefined): bo
 
 const listOf = (path: RoutePath) => SPACE_LISTS.find((list) => LIST_ROUTE[list] === path);
 
-/** A list's route followed by a parameter (`…/schedules/:id`); `…/integrations/new/mcp` is none. */
+const ROW_ROOTS = [...Object.values(LIST_ROUTE), `${LIST_ROUTE.runs}/conversations` as const];
+
+/** What a list's line opens (`…/schedules/:id`); `…/integrations/new/mcp` is none. */
 export function isListRow(path: RoutePath | undefined): boolean {
-  return path !== undefined && SPACE_LISTS.some((list) => path.startsWith(`${LIST_ROUTE[list]}/:`));
+  return path !== undefined && ROW_ROOTS.some((root) => path.startsWith(`${root}/:`));
 }
 
 const ofList = (path: RoutePath) => listOf(path) !== undefined || isListRow(path);
@@ -173,7 +175,7 @@ const spansSpaces = (path: RoutePath) => accessOf(path).spansSpaces === true;
 
 /**
  * In « Tous les espaces » a route spanning spaces (the chat, a list, a row) opens where some space
- * admits it; a package's page (`readsAcrossSpaces`) does in a space too. `undefined` elsewhere and
+ * admits it; a page the same from every space (`readsAcrossSpaces`) does in a space too. `undefined` elsewhere and
  * before the listing answers: the working space decides.
  */
 export function spanningRouteVerdict(
@@ -210,7 +212,7 @@ export function connectionRowConfigures(
 
 /**
  * For a page whose address names no organization: judged by that organization's listing alone, in
- * any of its spaces for a package's page (`readsAcrossSpaces`).
+ * any of its spaces for a page the same from every one (`readsAcrossSpaces`).
  */
 export function opensInScope(
   path: RoutePath,

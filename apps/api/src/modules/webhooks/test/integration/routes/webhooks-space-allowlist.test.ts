@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A credential bound to a SET of spaces (`AuthResolution.spaceIds`, here the chat's MCP loopback
+ * A credential bound to a SET of spaces (`AuthResolution.spaceIds`, here a message's
  * bearer) that asks for a space webhook outside its set is told what a nonexistent id is told:
  * the same 404, naming no space. An org-level webhook fires for every space, so such a credential
  * neither creates, lists nor reaches one, whatever its org permissions.
@@ -12,7 +12,7 @@ import { getTestApp } from "../../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../../../../test/helpers/auth.ts";
 import { seedSpace } from "../../../../../../test/helpers/seed.ts";
-import { loopbackHeaders } from "../../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../../test/helpers/message-headers.ts";
 import { orgPermissions, presetPermissions } from "../../../../../lib/permissions.ts";
 import { seedWebhook } from "../../helpers/seed.ts";
 
@@ -34,8 +34,7 @@ beforeEach(async () => {
 
 /** The org owner's bearer allowlisting the default space: its org permissions span every space. */
 const allowlisted = () =>
-  loopbackHeaders(ctx, ctx.orgId, {
-    orgRole: "owner",
+  messageHeaders(ctx, ctx.orgId, {
     permissions: [...orgPermissions("owner"), ...presetPermissions("admin")],
     spaceIds: [ctx.defaultSpaceId],
   });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Ban, CheckCircle2, Clock, XCircle } from "lucide-react";
+import { Ban, CheckCircle2, CircleDashed, Clock, XCircle } from "lucide-react";
 import { cn } from "../cn.ts";
 import { Spinner } from "./spinner.tsx";
 
@@ -13,7 +13,8 @@ const TONE = {
   cancelled: "text-muted-foreground",
 };
 
-const ENDED_ICON = {
+const STILL_ICON = {
+  pending: CircleDashed,
   success: CheckCircle2,
   failed: XCircle,
   timeout: Clock,
@@ -22,14 +23,15 @@ const ENDED_ICON = {
 
 /**
  * The glyph of a run status, in the theme's semantic tone: a spinner while the
- * run is going, a distinct icon per way it ended. Nothing for an unknown status.
+ * run is going, a distinct still icon before it starts and per way it ended, so
+ * that no two differ by their tone alone. Nothing for an unknown status.
  */
 export function RunStatusIcon({ status, className }: { status: string; className?: string }) {
   const tone = TONE[status as keyof typeof TONE];
   if (!tone) return null;
-  if (status === "running" || status === "pending") {
+  if (status === "running") {
     return <Spinner className={cn(tone, className)} />;
   }
-  const Icon = ENDED_ICON[status as keyof typeof ENDED_ICON];
+  const Icon = STILL_ICON[status as keyof typeof STILL_ICON];
   return <Icon className={cn(tone, className)} />;
 }

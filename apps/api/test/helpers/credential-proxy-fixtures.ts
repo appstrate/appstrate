@@ -11,24 +11,27 @@ import { seedPackage, seedPublishedVersion } from "./seed.ts";
 
 /**
  * Seed a local integration, publish its manifest as `latest` (the version the proxy reads), and
- * switch it on in the context's default space. The OFFER is the PLACEMENT: a `space_packages` row
+ * switch it on, or off when not `enabled`, in the space it is at home in: `homeSpaceId`, the
+ * context's default one unless given. The OFFER is the PLACEMENT: a `space_packages` row
  * only speaks for a space the package is placed in, so both writes are needed for it to be active.
  */
 export async function seedProxyIntegration(
   ctx: TestContext,
   manifest: IntegrationManifest,
+  { homeSpaceId = ctx.defaultSpaceId, enabled = true } = {},
 ): Promise<void> {
   await seedPackage({
     id: manifest.name,
     orgId: ctx.orgId,
     type: "integration",
     source: "local",
+    homeSpaceId,
     draftManifest: manifest,
   });
   await seedPublishedVersion(manifest.name, manifest.version);
   await db
     .insert(spacePackages)
-    .values({ enabled: true, spaceId: ctx.defaultSpaceId, packageId: manifest.name });
+    .values({ enabled, spaceId: homeSpaceId, packageId: manifest.name });
 }
 
 /** Add a connection owned by the context user on `authKey`, labelled `accountId`; returns its id. */

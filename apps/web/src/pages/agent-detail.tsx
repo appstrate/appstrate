@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { Suspense } from "react";
 import { useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
+import { useAssistantAccess } from "../hooks/use-assistant";
+import { useIsAssistant } from "../hooks/use-library";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { usePackageDetail } from "../hooks/use-packages";
@@ -30,7 +33,8 @@ import {
 } from "../components/package-detail/package-detail-bar";
 import { AgentConfigurationRail } from "../components/agent-detail/agent-configuration-rail";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
-import { AgentRunButton } from "../components/package-detail/agent-run-button";
+import { ConversationBadge } from "../components/conversation-badge";
+import { AgentPageButton } from "../components/package-detail/agent-page-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -61,6 +65,12 @@ export function AgentDetailPage() {
   return <AgentDetailBody key={`${scope}/${name}`} packageId={`${scope}/${name}`} />;
 }
 
+/** Switched off, the reader's assistant still answers them. */
+function AssistantOffNote() {
+  const { t } = useTranslation("chat");
+  return t("assistant.offHere");
+}
+
 function AgentDetailBody({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
 
@@ -89,6 +99,8 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     { spanning },
   );
 
+  const assistant = useIsAssistant(packageId);
+  const answersInChat = useAssistantAccess() === "granted" && assistant;
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
@@ -135,12 +147,17 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     <DetailTabs value={tab} onChange={setTab}>
       <PackageDetailBar
         detail={bar}
-        status={availabilityBadge}
+        status={
+          <>
+            {availabilityBadge}
+            <ConversationBadge mode={detail.interaction_mode} />
+          </>
+        }
         tabs={tabs}
         actions={
           <>
-            {/* The page's one launch verdict, shared with the empty runs list. */}
-            <AgentRunButton
+            {/* The page's one main button, shared with the empty runs list. */}
+            <AgentPageButton
               packageId={packageId}
               variant="outline"
               size="sm"
@@ -155,7 +172,13 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
       {/* Placed here, switched off. The page renders in full — reading and configuring an agent is
           not running it — and says the one thing that would otherwise turn a click into a 404. */}
-      <PackageOffHereAlert packageId={packageId} off={off} />
+      <PackageOffHereAlert packageId={packageId} off={off}>
+        {answersInChat && (
+          <Suspense fallback={null}>
+            <AssistantOffNote />
+          </Suspense>
+        )}
+      </PackageOffHereAlert>
 
       {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
       <PackageOwnershipNotice

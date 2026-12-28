@@ -34,7 +34,6 @@ import { invalidRequest } from "../../lib/errors.ts";
 import {
   asRecord,
   extractUsageObject,
-  parseSseDataFrame,
   refuseLongCacheTtl,
   refuseUnmeteredFields,
   tokenCount,
@@ -80,10 +79,9 @@ export const anthropicMessagesAdapter: LlmProxyAdapter = {
     // Anthropic emits usage across two frames: `message_start` seeds
     // input + cache counts, `message_delta` seeds output. We merge.
     let aggregate: UpstreamUsage | null = null;
-    for (const raw of events) {
-      const frame = parseSseDataFrame(raw);
-      if (!frame || typeof frame !== "object") continue;
-      const obj = frame as Record<string, unknown>;
+    for (const event of events) {
+      const obj = asRecord(event);
+      if (!obj) continue;
       // `message_start` → obj.message.usage
       if (obj["type"] === "message_start") {
         const message = obj["message"];

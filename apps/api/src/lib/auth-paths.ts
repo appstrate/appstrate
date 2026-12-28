@@ -71,9 +71,7 @@ const RUN_SINK_PATH_PATTERN = /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbe
 
 /**
  * Is `path` one of the surfaces a run calls — the sink of a remote run above,
- * or `/internal/*` (what a sandbox's sidecar reports, and a run's metered
- * inference at `/internal/llm-proxy`, which a loop this process hosts reaches
- * by re-entering the app)? Every route behind them authenticates
+ * or `/internal/*` (what a sandbox's sidecar reports)? Every route behind them authenticates
  * the RUN at the route layer — sink signature or run token — never a user, so
  * the path says who may be calling without saying that the call is authentic.
  *

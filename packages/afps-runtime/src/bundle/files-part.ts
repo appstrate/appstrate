@@ -35,7 +35,7 @@ function formatFileSize(bytes: number): string {
 }
 
 function fileLine({ name, type, size, path, unreadable, givenBack }: PromptViewUpload): string {
-  const where = unreadable ? "not readable without a sandbox" : `→ \`${path}\``;
+  const where = unreadable ? "no tool reads it without a sandbox" : `→ \`${path}\``;
   return `- **${name}** (${type || "unknown"}, ${formatFileSize(size)}) ${where}${givenBack ? GIVEN_BACK : ""}`;
 }
 

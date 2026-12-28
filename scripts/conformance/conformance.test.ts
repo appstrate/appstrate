@@ -5,12 +5,7 @@ import { classify } from "./load.ts";
 import { declaredTools, serverEntryPoint, diffTools } from "./mcp-local-parity.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveToken, resolveAccessToken, credentialedCount, _resetCredsCache } from "./creds.ts";
-import {
-  remoteUrl,
-  toolsPolicyKeys,
-  allowsUndeclared,
-  credentialHeaders,
-} from "./remote-parity.ts";
+import { remoteUrl, toolsPolicyKeys, allowsUndeclared, authedEndpoint } from "./remote-parity.ts";
 import { applyAuth, checkAuthLiveness, requiredCredentialFields } from "./auth-live.ts";
 import { checkAuthRejection } from "./auth-reject.ts";
 import { checkIdentityClaimKeys, checkIdentitySource } from "./identity-source.ts";
@@ -41,6 +36,16 @@ import {
 } from "./variables.ts";
 import type { Finding } from "./types.ts";
 import type { SystemPackageEntry } from "@appstrate/core/system-packages";
+
+/** An api_key delivered as `?key=`. */
+const queryManifest = {
+  auths: {
+    primary: {
+      type: "api_key",
+      delivery: { http: { in: "query", name: "key", value: "{$credential.api_key}" } },
+    },
+  },
+};
 
 function entry(partial: Partial<SystemPackageEntry>): SystemPackageEntry {
   return {
@@ -346,7 +351,9 @@ describe("remote manifest accessors", () => {
   });
 });
 
-describe("credentialHeaders", () => {
+describe("authedEndpoint", () => {
+  const URL_ = "https://mcp.example.com/mcp";
+
   it("delivers an api_key in the manifest's header, bare, with no Authorization", () => {
     // The browser-use shape.
     const manifest = {
@@ -360,7 +367,11 @@ describe("credentialHeaders", () => {
         },
       },
     };
-    expect(credentialHeaders(manifest, "tok")).toEqual({ "X-Browser-Use-API-Key": "tok" });
+    expect(authedEndpoint(URL_, manifest, "tok")).toMatchObject({
+      url: URL_,
+      headers: { "X-Browser-Use-API-Key": "tok" },
+    });
+    expect(authedEndpoint(URL_, manifest, undefined)).toMatchObject({ url: URL_, headers: {} });
   });
 
   it("still sends an OAuth credential as Authorization: Bearer", () => {
@@ -372,7 +383,14 @@ describe("credentialHeaders", () => {
         },
       },
     };
-    expect(credentialHeaders(manifest, "tok")).toEqual({ Authorization: "Bearer tok" });
+    expect(authedEndpoint(URL_, manifest, "tok").headers).toEqual({ Authorization: "Bearer tok" });
+  });
+
+  it("puts a query key on the URL alone, and out of a message quoting it", () => {
+    const { url, headers, redact } = authedEndpoint(URL_, queryManifest, "t/k");
+    expect(url).toBe(`${URL_}?key=t%2Fk`);
+    expect(headers).toEqual({});
+    expect(redact(`cannot reach ${url}`)).toBe(`cannot reach ${URL_}?key=REDACTED`);
   });
 });
 
@@ -452,7 +470,14 @@ describe("applyAuth", () => {
     );
   });
 
-  it("returns null when the auth delivers no HTTP header", () => {
+  it("delivers a query key on the URL, the bare request without it", () => {
+    const request = applyAuth("https://api/x?a=1", queryManifest, "tok", "primary")!;
+    expect(request.url).toBe("https://api/x?a=1&key=tok");
+    expect(request.bare.url).toBe("https://api/x?a=1");
+    expect(JSON.stringify([request.headers, request.bare])).not.toContain("tok");
+  });
+
+  it("returns null when the auth delivers no HTTP credential", () => {
     expect(applyAuth("https://api/x", {}, "tok", "primary")).toBeNull();
     const envOnly = {
       auths: { primary: { type: "custom", delivery: { env: { TOKEN: { value: "x" } } } } },
@@ -509,7 +534,7 @@ describe("checkAuthRejection", () => {
   it("INFO with delivery and path both verified", async () => {
     const f = await checkAuthRejection(brevo, { fetchImpl: provider({}) });
     expect(f.map((x) => x.severity)).toEqual(["info"]);
-    expect(f[0]!.message).toContain("`api-key` read by the provider");
+    expect(f[0]!.message).toContain("`api-key` header read by the provider");
     expect(f[0]!.message).toContain("path verified");
   });
 
@@ -587,6 +612,22 @@ describe("checkAuthRejection", () => {
     expect(seen.filter((h) => h.get("api-key") === INVALID_BEARER)).toHaveLength(2);
     expect(seen.filter((h) => !h.has("api-key"))).toHaveLength(1);
     expect(seen.some((h) => h.has("authorization"))).toBe(false);
+  });
+
+  it("probes a query key on the URL, against the same URL without it", async () => {
+    const seen: string[] = [];
+    const byQuery = (async (url: string) => {
+      seen.push(url);
+      if (url.includes("canary")) return new Response(null, { status: 404 });
+      return new Response(url.includes("key=") ? "bad key" : "no key", { status: 401 });
+    }) as unknown as typeof fetch;
+    const f = await checkAuthRejection(
+      entry({ packageId: "@appstrate/brevo", manifest: queryManifest }),
+      { fetchImpl: byQuery },
+    );
+    expect(f[0]!.message).toContain("`key` query parameter read by the provider");
+    expect(seen).toContain(PROBE);
+    expect(seen).toContain(`${PROBE}?key=${encodeURIComponent(INVALID_BEARER)}`);
   });
 
   it("skips a probe marked rejectsInvalid:false, and an unprobed package", async () => {
@@ -781,6 +822,21 @@ describe("checkAuthLiveness", () => {
     const f = await checkAuthLiveness(ghEntry, { fetchImpl: okFetch(401) });
     expect(f[0]!.severity).toBe("fail");
     expect(f[0]!.message).toContain("401");
+  });
+
+  it("reports a transport error without the query key its message quotes", async () => {
+    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/github": "s3cret" });
+    _resetCredsCache();
+    const f = await checkAuthLiveness(
+      entry({ packageId: "@appstrate/github", manifest: queryManifest }),
+      {
+        fetchImpl: (async (url: string) => {
+          throw new Error(`cannot reach ${url}`);
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(f[0]!.message).toContain("key=REDACTED");
+    expect(f[0]!.message).not.toContain("s3cret");
   });
 
   it("WARNs instead of probing an auth that needs several credential fields", async () => {

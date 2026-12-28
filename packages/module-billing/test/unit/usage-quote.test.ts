@@ -199,7 +199,7 @@ describe("quoteUsage", () => {
         {
           orgId,
           context: "chat",
-          sessionId: null,
+          sessionId: "chs_1",
           credentialSource: "org",
           executionPlane: "platform",
         },

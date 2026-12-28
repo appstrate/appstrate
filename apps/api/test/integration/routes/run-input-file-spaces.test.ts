@@ -24,7 +24,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedApiKey, seedSpace, seedSpaceGrant } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import {
   auditEvents,
   chatSessions,
@@ -246,8 +246,7 @@ describe("run inputs across spaces", () => {
     // A credential bound to [A, B] (the chat's bearer, as `start_run` launches with it in B)
     // acts in the one space a request entered: a file of A is a missing one from B, its own
     // conversation's upload is read wherever it launches.
-    const bound = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const bound = messageHeaders(ctx, ctx.orgId, {
       permissions: [...LAUNCHES_HERE, "models:read", "mcp:read", "mcp:invoke"],
       spaceIds: [ctx.defaultSpaceId, teamB],
       chatSessionId: sessionId,
@@ -357,8 +356,7 @@ describe("run inputs across spaces", () => {
     const otherConversation = await chatUpload(ctx.user.id, `chs_${crypto.randomUUID()}`);
     // The bearer of a turn limited to B: its allowlist does not hold the personal space.
     const bearer = (chatSessionId?: string) =>
-      loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      messageHeaders(ctx, ctx.orgId, {
         permissions: [...LAUNCHES_HERE, "models:read"],
         spaceIds: [teamB],
         chatSessionId,
@@ -368,8 +366,7 @@ describe("run inputs across spaces", () => {
     expect((await launch(bearer(sessionId), teamB, [otherConversation])).status).toBe(404);
     expect((await launch(bearer(), teamB, [own])).status).toBe(404);
     // The ceiling still caps it: a bearer without files:read reads none of them.
-    const noFiles = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const noFiles = messageHeaders(ctx, ctx.orgId, {
       permissions: [...LAUNCHES_HERE.filter((p) => p !== "files:read"), "models:read"],
       spaceIds: [teamB],
       chatSessionId: sessionId,
@@ -381,16 +378,11 @@ describe("run inputs across spaces", () => {
     const inTeam = await chatUpload(ctx.user.id, sessionId, ctx.defaultSpaceId);
     expect((await launch(bearer(sessionId), teamB, [inTeam])).status).toBe(404);
     // Never under a role preview.
-    const previewing = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const previewing = messageHeaders(ctx, ctx.orgId, {
       permissions: [...LAUNCHES_HERE, "models:read"],
       spaceIds: [teamB],
       chatSessionId: sessionId,
-      viewAs: {
-        orgId: ctx.orgId,
-        orgRole: "member",
-        space: { spaceId: teamB, role: { kind: "preset", preset: "admin" } },
-      },
+      viewAs: `org_role=member; space=${teamB}; role=preset:admin`,
     });
     expect((await launch(previewing, teamB, [own])).status).toBe(404);
     await launchedRunId(await launch(previewing, teamB, [await runOutput(teamB, ctx.user.id)]));
@@ -401,8 +393,7 @@ describe("run inputs across spaces", () => {
     const uri = await chatUpload(ctx.user.id, sessionId);
     const fileId = uri.replace("appfile://", "");
     const bearer = {
-      ...loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      ...messageHeaders(ctx, ctx.orgId, {
         permissions: [...LAUNCHES_HERE, "models:read", "files:delete"],
         spaceIds: [teamB],
         chatSessionId: sessionId,
@@ -439,8 +430,7 @@ describe("run inputs across spaces", () => {
     const sessionId = `chs_${crypto.randomUUID()}`;
     const fileId = (await chatUpload(ctx.user.id, sessionId)).replace("appfile://", "");
     const bearer = (chatSessionId?: string) =>
-      loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      messageHeaders(ctx, ctx.orgId, {
         permissions: [...LAUNCHES_HERE, "models:read"],
         spaceIds: [teamB],
         chatSessionId,

@@ -2,10 +2,10 @@
 
 /**
  * A run a tool call names, drawn as that run wherever the call is: folded, what its row says
- * ({@link runSummary}); open, what it did, live, drawn as the transcript holding it is and in its
- * flow. Its system instructions and user-role messages are its page's. Nothing is read before the
- * first opening, and a folded panel is unmounted: a long run stays light. For a reader who follows
- * the work (`activity-auto-open.ts`) it reads open while it is known to run.
+ * ({@link runSummary}); open, what it did ({@link RunWork}), drawn as the transcript holding it is
+ * and in its flow. Nothing is read before the first opening, and a folded panel is unmounted: a
+ * long run stays light. For a reader who follows the work (`activity-auto-open.ts`) it reads open
+ * while it is known to run.
  */
 
 import * as React from "react";
@@ -16,8 +16,6 @@ import {
   ACTIVITY_BLOCK_CLASS,
   ACTIVITY_CONTENT_CLASS,
   ActivityChevron,
-  ActivityLabel,
-  ActivityLine,
   ActivityRail,
   ActivityTrigger,
   FailedGlyph,
@@ -33,21 +31,13 @@ import {
   runSummary,
   type RunCall,
 } from "./run-call.ts";
-import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
+import { NestedRunHostContext } from "./nested-run-host.ts";
 import { RUN_HEAD_ROW_CLASS, RUN_HEAD_STACK_CLASS, RunHead } from "./run-head.tsx";
-import { useNestedRunReading } from "./nested-run-reading.ts";
-import { usePublishedFiles } from "./published-files.ts";
+import { RunWork } from "./run-work.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
-import { nestedRunItems, transcriptBlocks, type ToolCallItem } from "./transcript-rows.ts";
+import type { ToolCallItem } from "./transcript-rows.ts";
+import { useRunWork } from "./use-run-work.ts";
 import { useTranscriptText } from "./transcript-text.ts";
-import { TranscriptBlocks } from "./transcript-view.tsx";
-
-/** Marks `runId` open around `children`: a page showing a run's transcript wraps it in this. */
-export function OpenRunScope({ runId, children }: { runId: string; children: React.ReactNode }) {
-  const open = React.useContext(OpenRunsContext);
-  const value = React.useMemo(() => [...open, runId], [open, runId]);
-  return <OpenRunsContext value={value}>{children}</OpenRunsContext>;
-}
 
 /** What a host says of a run besides what its call says. */
 export interface NestedRunSlot {
@@ -99,15 +89,6 @@ export function RunPageLink({ href }: { href: string }) {
   );
 }
 
-function RetryReadButton({ onRetry }: { onRetry: () => void }) {
-  const { t } = useTranscriptText();
-  return (
-    <button type="button" className="shrink-0 text-xs underline" onClick={onRetry}>
-      {t("transcript.retry")}
-    </button>
-  );
-}
-
 /** Beside the name or under it (`run-head.tsx`), breaking between two figures only. */
 function RunFigures({ figures, failedBelow }: { figures: string[]; failedBelow: number }) {
   const { t } = useTranscriptText();
@@ -145,18 +126,12 @@ export function NestedRunBlock({
   const text = useTranscriptText();
   const { t } = text;
   const host = React.useContext(NestedRunHostContext);
-  const ancestors = React.useContext(OpenRunsContext);
   const { runId, launchFailed } = call;
   const spaceId = call.spaceId ?? host?.spaceId ?? null;
-  // A run launched inside this one is read in this run's space by default.
-  const innerHost = React.useMemo(() => (host ? { ...host, spaceId } : null), [host, spaceId]);
-  const looping = runId !== null && ancestors.includes(runId);
-  const [innerOpen, setInnerOpen] = React.useState<Record<string, boolean>>({});
 
   const facts = runId ? host?.runs?.get(runId) : undefined;
   const status = runCallStatus(item, call, facts);
   const terminal = isTerminalRunStatus(status);
-  const succeeded = status === "success";
   const launchEnd = launchEndKey(item, call);
   const launching = runId === null && launchEnd === null;
   const unreadable = slot?.unreadable === true;
@@ -177,19 +152,15 @@ export function NestedRunBlock({
   // Read from its first opening on: folded again, it is not read anew when reopened.
   const [opened, setOpened] = React.useState(shown);
   if (shown && !opened) setOpened(true);
-  const { reading, ended, inFlight } = useNestedRunReading({
-    runId: opened && !looping ? runId : null,
+  const work = useRunWork({
+    runId,
     spaceId,
-    host,
+    read: opened,
+    status,
     goes,
+    onFilesPublished: slot?.onFilesPublished,
   });
-  usePublishedFiles(reading, slot?.onFilesPublished, { firstReadIsNews: true });
-  const items = React.useMemo(
-    () => nestedRunItems(reading.entries, reading.live, { running: inFlight, succeeded }),
-    [reading.entries, reading.live, inFlight, succeeded],
-  );
-  const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
-  const read = reading.status === "ready" || blocks.length > 0;
+  const { inFlight } = work;
 
   const title =
     slot?.title ??
@@ -205,11 +176,11 @@ export function NestedRunBlock({
           launching,
           running: inFlight,
           waiting: facts?.status === "pending",
-          ended,
+          ended: work.ended,
           facts,
           heldTools:
-            shown && reading.status === "ready"
-              ? items.filter((held) => held.kind === "tool").length
+            shown && work.reading.status === "ready"
+              ? work.items.filter((held) => held.kind === "tool").length
               : undefined,
         });
   const failedBelow = facts?.subRuns?.failed ?? 0;
@@ -247,39 +218,6 @@ export function NestedRunBlock({
     ) : null;
   const canOpen = runId !== null && host !== null && spaceId !== null && !unreadable;
 
-  // A part of the run's lines held is no reading of it: the failure is said under them, with a retry.
-  const readFailed = reading.status === "error";
-  // What the rail says in place of the run's lines.
-  const note = looping
-    ? t("transcript.run.alreadyOpen")
-    : reading.status === "missing"
-      ? t("run.noAccess")
-      : readFailed && blocks.length === 0
-        ? t("transcript.run.unreadable")
-        : !read
-          ? t("transcript.run.loading")
-          : blocks.length === 0
-            ? t("transcript.run.empty")
-            : null;
-
-  const content = (
-    <>
-      <TranscriptBlocks
-        blocks={blocks}
-        open={innerOpen}
-        onOpenChange={(id, next) => setInnerOpen((prev) => ({ ...prev, [id]: next }))}
-        running={inFlight}
-        agentGlyph={agentGlyph}
-      />
-      {readFailed ? (
-        <ActivityLine lead={null} className="text-destructive">
-          <ActivityLabel>{t("transcript.run.partial")}</ActivityLabel>
-          <RetryReadButton onRetry={reading.retry} />
-        </ActivityLine>
-      ) : null}
-    </>
-  );
-
   return (
     <div
       {...slot?.root}
@@ -300,18 +238,7 @@ export function NestedRunBlock({
           </RunHead>
           <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
             <ActivityRail>
-              {note !== null ? (
-                <ActivityLine lead={null} className={readFailed ? "text-destructive" : undefined}>
-                  <ActivityLabel>{note}</ActivityLabel>
-                  {readFailed ? <RetryReadButton onRetry={reading.retry} /> : null}
-                </ActivityLine>
-              ) : (
-                <OpenRunScope runId={runId}>
-                  <NestedRunHostContext value={innerHost}>
-                    {slot?.around ? slot.around(content) : content}
-                  </NestedRunHostContext>
-                </OpenRunScope>
-              )}
+              <RunWork work={work} agentGlyph={agentGlyph} around={slot?.around} />
             </ActivityRail>
           </CollapsibleContent>
         </Collapsible>

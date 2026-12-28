@@ -20,11 +20,7 @@ describe("moduleEnvSchemas over this repository", () => {
   });
 
   it("finds every module env.ts structured — none reads process.env by hand", () => {
-    expect(discovered.schemas.map((s) => s.id)).toEqual(["billing", "chat", "observability"]);
-    expect(Object.keys(discovered.schemas.find((s) => s.id === "chat")!.shape)).toEqual([
-      "CHAT_PI_MAX_CONCURRENCY",
-      "CHAT_SELF_ORIGIN",
-    ]);
+    expect(discovered.schemas.map((s) => s.id)).toEqual(["billing", "observability"]);
     expect(discovered.unstructured).toEqual([]);
   });
 

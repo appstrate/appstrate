@@ -13,7 +13,8 @@ import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
 
 /**
- * The address's scoping headers + the UI language (server defaults to fr without it). Built from
+ * The address's scoping headers, the UI language (server defaults to fr without it) and the
+ * browser's time zone. Built from
  * the page's organization, space and persona, so the callback's identity moves with them: the
  * module's streams read their URL once and would keep the old authority.
  */
@@ -26,6 +27,7 @@ function useChatGetHeaders() {
     () => ({
       ...scopingHeadersOf({ orgId, spaceId }, viewAs),
       "X-Chat-Locale": i18n.language,
+      "X-Chat-Time-Zone": Intl.DateTimeFormat().resolvedOptions().timeZone,
     }),
     [i18n, orgId, spaceId, viewAs],
   );
@@ -53,12 +55,12 @@ function useTransportOver(getHeaders: () => Record<string, string>) {
   );
 }
 
-/** The shell's own transport (nav badge, outside a chat page): scoping headers only, no chat locale. */
+/** The shell's own transport (nav badge, outside a chat page): scoping headers only. */
 export function useShellChatTransport() {
   return useTransportOver(buildScopingHeaders);
 }
 
-/** {@link chatTransport} over the page's headers (scoping and chat locale). */
+/** {@link chatTransport} over the page's headers. */
 export function useChatTransport() {
   return useTransportOver(useChatGetHeaders());
 }

@@ -43,8 +43,9 @@ import { discoverRemoteIntegration } from "../../../src/services/integration-dis
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { CHAT_LOOPBACK_AUTH_METHOD } from "@appstrate/core/chat-contract";
+import { assistantOf } from "../../helpers/assistant.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
 import { until } from "../../helpers/credential-death-spy.ts";
@@ -420,6 +421,7 @@ describe("the typed tools of a remote MCP integration", () => {
         apiKeyId: null,
         authMethod: "api_key",
         requestId: "req_journal",
+        runId: null,
         chatSessionId: null,
       },
       deadline: AbortSignal.timeout(5_000),
@@ -926,16 +928,21 @@ describe("the typed tools of a remote MCP integration", () => {
     });
   });
 
-  it("journals a tools/call issued by a chat conversation with that conversation", async () => {
+  it("journals a synchronization issued by a chat message with it and its conversation", async () => {
     await seedProxyIntegration(ctx, remote());
     const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
-    const bearer = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
-      permissions: ["credential-proxy:call-own"],
-      chatSessionId: "chat_journal",
-    }).Authorization!.slice("Bearer ".length);
-
-    const res = await post("call", { integration_package_id: ID, name: "search" }, bearer);
+    const chatSessionId = await seedConversation(ctx);
+    const { packageId } = await assistantOf(ctx);
+    const { id } = await seedMessage(ctx, packageId, chatSessionId, { entries: [] });
+    const headers = messageHeaders(ctx, ctx.orgId, {
+      permissions: ["credential-proxy:call-own", "integrations:read", "integrations:write"],
+      chatSessionId,
+      run: { id, injectedSkills: { skills: {} } },
+    });
+    const res = await getTestApp().request(`/api/integrations/${ID}/discover`, {
+      method: "POST",
+      headers: { ...headers, "X-Space-Id": ctx.defaultSpaceId },
+    });
     expect(res.status).toBe(200);
     await drainAudits(5_000);
     const rows = await db
@@ -943,7 +950,7 @@ describe("the typed tools of a remote MCP integration", () => {
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, connectionId));
     expect(rows.map((row) => [row.authMethod, row.runId, row.chatSessionId])).toEqual([
-      [CHAT_LOOPBACK_AUTH_METHOD, null, "chat_journal"],
+      ["run-tools", id, chatSessionId],
     ]);
   });
 
@@ -1168,6 +1175,7 @@ describe("the typed tools of a remote MCP integration", () => {
           apiKeyId: null,
           authMethod: "api_key",
           requestId: "req_deadline",
+          runId: null,
           chatSessionId: null,
         },
         signal: new AbortController().signal,
@@ -1951,6 +1959,7 @@ describe("the typed tools of a remote MCP integration", () => {
             apiKeyId: null,
             authMethod: "api_key",
             requestId: "req_wait",
+            runId: null,
             chatSessionId: null,
           },
           signal: new AbortController().signal,

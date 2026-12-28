@@ -109,8 +109,9 @@ const fetchFn = (async (input: string | URL | Request) => {
         ],
         delivery_plans: {
           main: {
-            header_name: "Authorization",
-            header_prefix: "Bearer ",
+            in: "header",
+            name: "Authorization",
+            prefix: "Bearer ",
             value: "t",
             allow_server_override: false,
           },

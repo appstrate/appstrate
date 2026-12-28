@@ -68,6 +68,14 @@ function inService(
   return !connection.needs_reconnection && !connection.suspended;
 }
 
+/** The exhausted quota a connection still waits on: read against `now`, as its time may pass on screen. */
+export function pendingQuota(
+  { quota_exhausted: quota }: Pick<ModelProviderCredentialInfo, "quota_exhausted">,
+  now: number,
+): ModelProviderCredentialInfo["quota_exhausted"] {
+  return quota && Date.parse(quota.until) > now ? quota : null;
+}
+
 /**
  * The place of each connection in service among its owner's, from 1: the one that serves, then
  * the ones tried when it stops: the server's `serving_rank`. An owner with a single connection in
@@ -349,7 +357,8 @@ export function providedByRefusalOf(
 /**
  * What Moi ici › Mes clés de modèles says of a configuration for the caller: provided by the organization
  * (its state, and the caller's leftover personal connections there, `unused`), by the caller's
- * own connection (a live one first, a subscription before a key, as the server serves), or none.
+ * own connection (a live one first, with quota left when one has some, a subscription before a
+ * key, as the server serves), or none.
  */
 type PersonalServing =
   | { by: "org"; state: ConfigState; unused: ModelProviderCredentialInfo[] }
@@ -363,12 +372,18 @@ type PersonalServing =
 export function personalServing(
   config: Pick<ModelConfigInfo, "id" | "provided_by" | "org_connection">,
   own: readonly ModelProviderCredentialInfo[],
+  now: number,
 ): PersonalServing {
   const mine = own.filter((c) => c.config_id === config.id);
   if (config.provided_by === "organization") {
     return { by: "org", state: orgState(config), unused: mine };
   }
-  const live = preferSubscription(mine.filter(inService), (c) => c.authMode === "oauth2");
+  const inOrder = mine.filter(inService);
+  const withQuota = inOrder.filter((c) => pendingQuota(c, now)?.scope !== "connection");
+  const live = preferSubscription(
+    withQuota.length > 0 ? withQuota : inOrder,
+    (c) => c.authMode === "oauth2",
+  );
   if (live) return { by: "mine", connection: live, state: "active" };
   const dead = mine.find((c) => !c.suspended);
   if (dead) return { by: "mine", connection: dead, state: "reconnect" };

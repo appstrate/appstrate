@@ -13,6 +13,7 @@ import { renderPlatformPrompt, type Bundle } from "@appstrate/afps-runtime/bundl
 import type { IntegrationApiCallResolver } from "@appstrate/afps-runtime/resolvers";
 import { parseLaunchItems } from "../src/commands/run/launch-warnings.ts";
 import { localRunIntegrations } from "../src/commands/run/report.ts";
+import { unsupportedIntegrations } from "../src/commands/run/required-integrations.ts";
 import {
   buildIntegrationTools,
   cliPromptInputs,
@@ -121,7 +122,11 @@ describe("local run — an integration that gives the run its workspace", () => 
     });
     await built.remoteMcp.close();
 
-    const lines = unavailableIntegrationLines(built.remoteMcp.unavailable);
+    const lines = unavailableIntegrationLines(
+      [...unsupportedIntegrations(bundle), ...built.remoteMcp.unavailable],
+      built.apiCall.integrationIds,
+    );
+    expect(lines).toContain(LOCAL_TOOL);
     expect(lines).not.toContain(SANDBOX);
 
     const prompt = renderPlatformPrompt(

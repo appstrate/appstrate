@@ -7,7 +7,7 @@
  */
 
 import { createIsolatedResourceLoader } from "./isolated-resource-loader.ts";
-import { piChatModelRuntimeOptions } from "./model-binding.ts";
+import { piModelRuntimeOptions } from "./model-binding.ts";
 import type {
   Api,
   ExtensionFactory,
@@ -20,6 +20,7 @@ import { replayWithoutStaleThinking } from "./stale-thinking.ts";
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import type { TokenBudget } from "./large-result/token-budget.ts";
+import { tellingExhaustedQuota } from "./model-requests.ts";
 import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
@@ -107,7 +108,7 @@ interface PiSessionOptions<S> {
   systemPrompt: string;
   /**
    * Where Pi keeps credentials: `memory` is a fresh store per session that no host login can
-   * outrank (`piChatModelRuntimeOptions`); `authPath` is a file.
+   * outrank (`piModelRuntimeOptions`); `authPath` is a file.
    */
   credentials: "memory" | { authPath: string };
   /** Registered under `model.provider`. Absent: none is registered. */
@@ -158,10 +159,12 @@ export async function createPiSession<S = PiAgentSession>(
     "modelRuntime",
     sdk.ModelRuntime.create(
       options.credentials === "memory"
-        ? piChatModelRuntimeOptions()
+        ? piModelRuntimeOptions()
         : { authPath: options.credentials.authPath, modelsPath: null, allowModelNetwork: false },
     ),
   );
+  // Under the routing, whose own failures (a timeout, a dead credential) are not the provider's.
+  modelRuntime.streamSimple = tellingExhaustedQuota(modelRuntime.streamSimple.bind(modelRuntime));
   options.onModelRuntime?.(modelRuntime);
   replayWithoutStaleThinking(modelRuntime);
   options.requestMeter.install(modelRuntime);

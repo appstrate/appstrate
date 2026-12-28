@@ -15,8 +15,14 @@ import { useRunAgentName } from "./use-run-agent-name";
 import { useRunOfOrg } from "./use-run-of-org";
 import { runsBelow, useRunTree, type RunsBelow } from "./use-run-tree";
 
+/** What a run's row says of its place in its tree. */
+export type LaunchingRun = Pick<
+  EnrichedRun,
+  "id" | "spaceId" | "root_run_id" | "status" | "sub_runs"
+>;
+
 /** Its own row does not follow the runs it launches: while it goes, its transcript says it did. */
-const expectsBelow = (run: EnrichedRun, launches: RunLaunches | null) =>
+const expectsBelow = (run: LaunchingRun, launches: RunLaunches | null) =>
   run.sub_runs != null || (isInFlight(run) && (launches?.subRuns ?? 0) > 0);
 
 /** Its row names its parent, but nothing above it. */
@@ -24,7 +30,7 @@ const rowNamesAncestors = (run: EnrichedRun) =>
   run.root_run_id === null || run.origin_run?.id === run.root_run_id;
 
 /** The tree `run` is in. */
-const useTreeOf = (run: EnrichedRun | undefined, enabled: boolean) =>
+const useTreeOf = (run: LaunchingRun | undefined, enabled: boolean) =>
   useRunTree(run ? (run.root_run_id ?? run.id) : "", { enabled });
 
 export interface RunInTree {
@@ -73,7 +79,7 @@ const NO_RUNS: never[] = [];
  * read them.
  */
 export function useLaunchedRunFacts(
-  run: EnrichedRun,
+  run: LaunchingRun,
   entries: readonly PublicTranscriptEntry[],
 ): ReadonlyMap<string, RunFacts> {
   const launches = useMemo(() => runLaunches(entries), [entries]);

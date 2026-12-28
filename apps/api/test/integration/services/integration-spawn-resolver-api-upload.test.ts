@@ -34,7 +34,11 @@ const INTEG = "@orga/driveish";
 const PROTOCOLS = ["google-resumable"];
 
 /** `@appstrate/google-drive`'s shape: serverless, one auth, one upload protocol. */
-function integManifest(opts: { uploadProtocols?: string[]; defaultTools?: string[] }) {
+function integManifest(opts: {
+  uploadProtocols?: string[];
+  defaultTools?: string[];
+  authorizedUris?: string[];
+}) {
   return apiIntegrationManifest({
     name: INTEG,
     version: "1.0.0",
@@ -46,7 +50,7 @@ function integManifest(opts: { uploadProtocols?: string[]; defaultTools?: string
     auths: {
       primary: {
         type: "api_key",
-        authorizedUris: ["https://api.example.com/**"],
+        authorizedUris: opts.authorizedUris ?? ["https://api.example.com/**"],
         credentialFields: ["api_key"],
         delivery: { env: { TOKEN: { value: "{$credential.api_key}" } } },
       },
@@ -124,6 +128,27 @@ describe("resolveIntegrationSpawns — api_upload companion (#881)", () => {
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "orga" });
+  });
+
+  it("gives, of the addresses an api_call may reach, those that name a host", async () => {
+    await seedPackage({
+      id: INTEG,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: integManifest({
+        authorizedUris: ["https://**", "https://*/files/**", "https://api.example.com/**"],
+      }),
+    });
+    await seedSpacePackage(ctx.defaultSpaceId, INTEG);
+    await seedConnection(ctx);
+    const { apiAddresses } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: agentManifest(["api_call"]),
+      resolvedConnections: await bindAllConnections(INTEG),
+    });
+    expect(apiAddresses).toEqual(new Map([[INTEG, ["https://api.example.com/**"]]]));
   });
 
   it("freezes the agent's api_call limit on the spec", async () => {

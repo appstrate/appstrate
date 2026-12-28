@@ -11,12 +11,13 @@ import {
   childScopeRefusal,
   specApiAccess,
   specTools,
+  type ParentScope,
   type RunTreeLaunch,
 } from "./run-tree.ts";
 import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
@@ -34,6 +35,7 @@ import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { warningStep } from "./state/transcript.ts";
+import { assistantOwner } from "./assistant/lock.ts";
 import { synthesiseFinalize } from "./run-event-ingestion.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
@@ -70,8 +72,14 @@ import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
-import type { FileReference } from "./run-launcher/types.ts";
+import type { AppstrateRunPlan, FileReference } from "./run-launcher/types.ts";
 import type { RunContinuation } from "./run-continuation.ts";
+import {
+  APPSTRATE_TOOLS_NOT_GIVEN,
+  launchPlatformCeiling,
+  selectedAppstrateTools,
+  type LaunchedFrom,
+} from "./platform-ceiling.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
 import { bundledSkillsFillContextWarnings, hostedLaunchWarnings } from "./skill-launch-warnings.ts";
 import type { RunSize } from "@appstrate/db/schema";
@@ -139,18 +147,24 @@ export interface RunPipelineParams {
   apiKeyId?: string;
   /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
   launchOrigin?: LaunchOrigin;
+  /** What launched the run, for whether it holds Appstrate's own tools; absent: it does not. */
+  launchedFrom?: LaunchedFrom;
   /**
    * The run is a child its parent launched with `start_run` (`run-tree-launch.ts`): it joins the
    * parent's tree, ends before the parent's deadline and, for an inline child (`parentScope`), its
    * scope is judged against the parent's.
    */
   runTree?: RunTreeLaunch;
+  /** For an inline run a request of a loop launches: what its scope is judged against. */
+  launcherScope?: ParentScope | null;
   /** The conversation the run joins (`previous_response_id`), as `resolveRunContinuation` judged it. */
   continuation?: RunContinuation | undefined;
   /** Who the run's result goes to, for a door its row does not tell (`AppstrateRunPlan.launchedBy`). */
   launchedBy?: RunLauncher | undefined;
   /** The calling application's tools, for this run alone: no child run is given them. */
   clientTools?: readonly ClientTool[] | undefined;
+  /** How far its loop goes, for a door inside the platform: no public API field sets it. */
+  loopLimits?: Pick<AppstrateRunPlan, "maxModelCalls" | "onDeadline"> | undefined;
   /** What the run's transcript opens on: the application's results of the calls handed over to it. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
   /**
@@ -531,21 +545,22 @@ export async function prepareAndExecuteRun(
     throw err;
   }
 
-  // --- Step 3b: A child run's scope, sandbox and deadline, against its parent's ---
+  // --- Step 3b: An inline run's scope against its launcher's, a child's sandbox and deadline ---
+  const parentScope = params.runTree?.parentScope ?? params.launcherScope;
+  const refusal =
+    parentScope &&
+    childScopeRefusal(parentScope, {
+      integrationVersions: resolvedIntegrationVersions,
+      tools: specTools(plan.integrations ?? []),
+      apiAccess: specApiAccess(plan.integrations ?? []),
+      skills: bundleSkills(plan.bundle),
+      connections: resolvedConnections,
+    });
+  if (refusal) throw refusal;
   let sharedSandbox: SharedSandbox | undefined;
   let deadlineAt: number | undefined;
   if (params.runTree) {
-    const { parentScope, parentDeadlineAt, workspace } = params.runTree;
-    const refusal =
-      parentScope &&
-      childScopeRefusal(parentScope, {
-        integrationVersions: resolvedIntegrationVersions,
-        tools: specTools(plan.integrations ?? []),
-        apiAccess: specApiAccess(plan.integrations ?? []),
-        skills: bundleSkills(plan.bundle),
-        connections: resolvedConnections,
-      });
-    if (refusal) throw refusal;
+    const { parentDeadlineAt, workspace } = params.runTree;
     if (workspace.mode === "shared") {
       const { sandbox } = workspace;
       const specs = localSpecs(plan);
@@ -565,6 +580,19 @@ export async function prepareAndExecuteRun(
     }
     deadlineAt = childDeadline(parentDeadlineAt);
   }
+
+  const appstrateTools = selectedAppstrateTools(plan.integrations ?? []);
+  const platformCeiling =
+    appstrateTools.length > 0
+      ? await launchPlatformCeiling({
+          orgId,
+          spaceId,
+          packageId: agent.id,
+          actor,
+          selected: appstrateTools,
+          launchedFrom: params.launchedFrom ?? { byLoop: false, ceiling: null },
+        })
+      : null;
 
   // --- Step 4: Create run record ---
   const agentDenorm = extractRunAgentDenorm(agent);
@@ -597,6 +625,7 @@ export async function prepareAndExecuteRun(
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
         launchOrigin: params.runTree?.origin ?? params.launchOrigin,
+        platformCeiling,
         treeParentRunId: params.runTree?.origin.runId,
         continuation: params.continuation,
         clientTools: params.clientTools,
@@ -685,10 +714,11 @@ export async function prepareAndExecuteRun(
   });
 
   // Degradation markers — one `warning` step per integration the agent declared but the run
-  // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
-  // model refuses, for a model pin that no longer loads, and for loaded skills that fill the
-  // context. Without them a degraded run is indistinguishable from a healthy one. The loop stores
-  // them right after the message that launches the run, so its transcript opens on that message.
+  // starts without (`warn`; `info` for an absence somebody chose), per stored generation setting the
+  // model refuses, for a model pin that no longer loads, for loaded skills that fill the context,
+  // and for the Appstrate tools an agent selects and this run does not hold. Without them a
+  // degraded run is indistinguishable from a healthy one. The loop stores them right after the
+  // message that launches the run, so its transcript opens on that message.
   const skillsWarnings = bundledSkillsFillContextWarnings(
     plan.bundle,
     plan.llmConfig.contextWindow,
@@ -698,6 +728,17 @@ export async function prepareAndExecuteRun(
     ...droppedGenerationSettingSteps(modelLabel, droppedGenerationSettings),
     ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
     ...skillsWarnings.map(({ code, message }) => warningStep(code, message)),
+    ...(appstrateTools.length > 0 && !platformCeiling
+      ? [
+          warningStep(
+            "appstrate_tools_not_given",
+            APPSTRATE_TOOLS_NOT_GIVEN,
+            {},
+            // An assistant selects them for its conversations: a run without them is as it should be.
+            (await assistantOwner(agent.id)) === null ? "warn" : "info",
+          ),
+        ]
+      : []),
   ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
 
@@ -710,6 +751,7 @@ export async function prepareAndExecuteRun(
     context,
     plan: {
       ...plan,
+      ...params.loopLimits,
       ...(params.launchedBy ? { launchedBy: params.launchedBy } : {}),
       ...(params.clientTools?.length ? { clientTools: params.clientTools } : {}),
     },

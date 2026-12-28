@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useTranslation } from "react-i18next";
+import { usePackageDetail } from "../../hooks/use-packages";
+import { useAgentRunBlocker } from "../../hooks/use-agent-readiness";
+import type { AgentLaunch } from "../../hooks/use-agent-run";
+import { useAgentConnectionReadiness } from "../../hooks/use-integrations";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
+import { readinessRefusal } from "../../lib/run-launch";
+
+/** « Lancer » as the agent's page knows it, for its main button and its Actions menu: what blocks it, what it warns of. */
+export function useAgentPageLaunch(packageId: string): AgentLaunch {
+  const { t } = useTranslation("agents");
+  const { data: detail } = usePackageDetail("agent", packageId);
+  // In « Tous les espaces » the run is judged in the space the reader picks: the detail's own
+  // space is hidden, so only what holds in every space blocks, and the launch answers the rest.
+  const spanning = useSpansSpaces();
+  const blocker = useAgentRunBlocker(packageId, detail, { spanning });
+  // Same resolver as the launch's 409, for the agent's default version.
+  const { data: connections } = useAgentConnectionReadiness(spanning ? undefined : packageId);
+  return {
+    packageId,
+    detail,
+    spaceIds: detail?.space_ids,
+    displayName: detail?.display_name ?? packageId,
+    ownerSpaceId: detail?.home_space_id,
+    disabled: blocker !== null,
+    disabledTitle: blocker ? t(blocker) : undefined,
+    // A connection gap warns, it does not block: the click opens its 409 modal before posting.
+    knownRefusal: blocker === null ? readinessRefusal(connections, undefined) : null,
+  };
+}

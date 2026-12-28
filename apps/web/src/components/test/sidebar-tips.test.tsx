@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { QueryClient } from "@tanstack/react-query";
 import type { StudioRest } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -31,12 +32,19 @@ function tips(
     userId = "u_1",
     rest = "dashboard",
     product = "studio",
-  }: { userId?: string; rest?: StudioRest; product?: "studio" | "chat" } = {},
+    seed,
+  }: {
+    userId?: string;
+    rest?: StudioRest;
+    product?: "studio" | "chat";
+    seed?: (queryClient: QueryClient) => void;
+  } = {},
 ) {
   // The tips store follows the auth store: signing the user in binds their dismissed cards.
   authStore.setState({ user: { id: userId, email: "u@example.test", emailVerified: true } });
   const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   queryClient.setQueryData(["get", "/api/me/connections", {}], { object: "list", data: [] });
+  seed?.(queryClient);
   return renderInSpace(<SidebarTips product={product} />, {
     spanning: false,
     queryClient,
@@ -82,7 +90,24 @@ describe("SidebarTips", () => {
       return Number(hiddenUpTo) + 1;
     };
     expect(shownFrom("chat")).toBe(760);
-    expect(shownFrom("studio")).toBe(880);
+    expect(shownFrom("studio")).toBe(916);
+  });
+
+  it("speaks of scheduling to who has an agent, their assistant aside", () => {
+    const cards = (isAssistant: boolean) =>
+      stack(
+        tips(["agents:read", "schedules:read", "schedules:write"], {
+          seed: (queryClient) => {
+            queryClient.setQueryData(
+              ["agents", "org_1", "spc_a"],
+              [{ id: "@acme/a", is_assistant: isAssistant }],
+            );
+            queryClient.setQueryData(["schedules", "org_1", "spc_a"], []);
+          },
+        }),
+      );
+    expect(cards(false)).toEqual(["schedule:0"]);
+    expect(cards(true)).toEqual([]);
   });
 
   it("leaves out a card the person dismissed", () => {

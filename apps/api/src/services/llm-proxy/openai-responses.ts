@@ -34,7 +34,6 @@ import { invalidRequest } from "../../lib/errors.ts";
 import {
   asRecord,
   extractUsageObject,
-  parseSseDataFrame,
   refuseLongCacheTtl,
   refuseNonStandardServiceTier,
   refuseUnmeteredFields,
@@ -86,7 +85,7 @@ export const openaiResponsesAdapter: LlmProxyAdapter = {
   parseSseUsage(events) {
     // Newest first: only the terminal event carries a non-null usage.
     for (let i = events.length - 1; i >= 0; i--) {
-      const response = asRecord(parseSseDataFrame(events[i]!))?.["response"];
+      const response = asRecord(events[i])?.["response"];
       const parsed = openaiResponsesAdapter.parseJsonUsage(response);
       if (parsed) return parsed;
     }

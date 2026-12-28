@@ -77,17 +77,39 @@ Use a remote run when the agent has to act on the machine that runs the CLI (the
 A remote run can use these integrations:
 
 - Integrations that only make `api_call` requests, with no MCP server of their own.
-- Remote MCP integrations without authentication (`source.kind: "remote"` without `auths`, Streamable HTTP). The CLI connects to the server itself and exposes the tools the agent selects, minus `hidden_tools`. If the server cannot be reached, the run starts without it and the agent is told.
-- The [platform tools](/features/tools#platform-tools) of `@appstrate/platform`, when the run reports to an instance. The CLI reaches the run's MCP server there, each request signed with the run secret. A run that reports to no instance starts without them.
+- Remote MCP integrations without authentication (`source.kind: "remote"` without `auths`, Streamable HTTP). The CLI connects to the server itself and exposes the tools the agent selects, minus `hidden_tools`. If the server cannot be reached, the run starts without it and the agent is told, unless the agent [requires it](#an-integration-the-agent-requires).
+- The [platform tools](/features/tools#platform-tools) of `@appstrate/platform`, when the run reports to an instance. The CLI reaches the run's MCP server there, each request signed with the run secret. A run that reports to no instance starts without them, unless the agent requires the integration.
 
-Authenticated remote MCP integrations and `local` MCP servers are skipped. `--integrations none` wires no integration at all.
+The CLI never serves the tools of a `local` MCP server, nor those of a remote one that takes a connection, even an optional one. When the agent selects such a tool and does not [require the integration](#an-integration-the-agent-requires), the run starts without it. The command warns on stderr, and the agent is told:
+
+```text
+warn: integration @acme/docs unavailable: its local server cannot run
+  the CLI starts no local MCP server; run the agent on the instance with --remote
+```
+
+If the agent also selects the integration's `api_call`, that tool still works. The warning then says `partly unavailable, only its api_call works`, and the agent is told that the other tools are missing.
+
+An integration that gives the run its workspace, such as `@appstrate/sandbox`, is not concerned: the CLI serves it with its own tools.
+
+### An integration the agent requires
+
+When the agent marks an integration `required: true` in `integrations_configuration` and the run cannot use it, the command stops with exit code `1` before it calls the model, as a platform run fails:
+
+```text
+Required integration '@acme/docs' failed to start: its local server cannot run
+```
+
+- **The CLI never serves it** (a `local` server, or a remote one that needs a credential, with a tool of that server selected): the command stops before it registers a run. Run the agent on the instance with `--remote`.
+- **It did not start** (its server is unreachable or lists none of the selected tools, or it needs an instance the run does not report to): the run registered on the instance ends as `failed`, with the same message.
+
+`--integrations none` is the way to run the agent anyway. It resolves no credential, so no `api_call` works, and `required` is not enforced. The command does not warn about the integrations this leaves out, since running without them is your choice; the agent is still told about each of them. Remote MCP servers without authentication need no credential and stay available.
 
 On an instance with `SANDBOX_EGRESS=closed`, the instance refuses to register a remote run of an agent that declares a sandbox integration (`@appstrate/sandbox` among them): `409 sandbox_egress_unenforceable`. The platform cannot close your machine's network. Run that agent as a platform run ([network policy](/features/sandbox-and-sidecar#network-policy)).
 
 ## Flags of a remote run
 
 - `--model-source env|preset`: your own provider key, or the instance's model presets through the LLM proxy. The automatic choice is `preset` for a package id with `--integrations remote`, and `env` otherwise. With `env`, `--model` and `--model-api` name the model and its protocol. The key comes from `--llm-api-key` or from the variable of that protocol's provider: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MISTRAL_API_KEY` or, with `--model-api google-generative-ai`, `GEMINI_API_KEY` (Preview).
-- `--integrations remote|local|none`: through the credential proxy (the default), from a `--creds-file`, or none.
+- `--integrations remote|local|none`: through the credential proxy (the default), from a `--creds-file`, or none. With `none`, the run starts even without an integration the agent [requires](#an-integration-the-agent-requires).
 - `--report auto|true|false`: whether the run is registered on the instance. Without registration, integration calls are made outside a run, which a space with direct connection access turned off refuses (`403 credential_proxy_closed`).
 - `--sink-ttl <seconds>`: how long the run may keep reporting, for a run that outlives the default (see [Run liveness](/features/run-liveness)).
 - `--run-id <id>`: a platform run sends it as its [`Idempotency-Key`](/api/idempotency), so repeating the command replays the first launch instead of starting a second run.
@@ -103,7 +125,7 @@ When you run a package id with `--local`, the CLI also reads the space's run con
 A remote run's loop runs on your machine, so the CLI reaches the organization's models and the space's connections through two routes of the instance. The GitHub Action uses the same ones. They exist for remote runs and are not an API to build on.
 
 - With `--integrations remote`, every `api_call` of an integration goes through the **credential proxy**. It adds the connection's credential on the platform and checks the target against the integration's `authorized_uris`.
-- With `--model-source preset`, model calls go through the **LLM proxy**. It resolves the organization's model preset, adds the provider key and meters the usage. With `--model-source env`, the CLI calls your provider directly.
+- With `--model-source preset`, model calls go through the **LLM proxy**. It resolves the organization's model preset, adds the provider key and meters the usage. When the [quota of that key is exhausted](/integrations/llm-models#when-a-quota-is-exhausted), it sends the call to the next one (Preview). With `--model-source env`, the CLI calls your provider directly.
 
 A remote run addresses one connection per integration. When the space binds several connections to one integration, the run is refused with `remote_binds_one_connection`: name one with `--connection`, or run the agent on the platform.
 

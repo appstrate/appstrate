@@ -45,6 +45,8 @@ export function maySwitchSomewhere(
 }
 
 export function catalogueDeeds(pkg: LibraryPackageItem, ctx: CatalogueDeedContext): CatalogueDeeds {
+  // It has no « Accès »: its owner and its space never change.
+  if (pkg.is_assistant) return NO_CATALOGUE_DEEDS;
   return {
     audience:
       mayOpenAudience(pkg, ctx.audienceSpaces) ||

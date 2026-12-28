@@ -78,7 +78,7 @@ const PART_BYTE_LIMIT = 64 * 1024;
 /** The conversation id the chat API accepts (`SESSION_ID_PATTERN`, `packages/module-chat/src/session-id.ts`). */
 const SESSION_ID_PATTERN = /^chs_[0-9a-f]{32}$/;
 
-/** `runNoticeTurnId`'s prefix (`packages/module-chat/src/persistence.ts`), the old message id's too. */
+/** `runNoticeTurnId`'s prefix (`apps/api/src/services/chat-messages/conversation.ts`), the old message id's too. */
 const NOTICE_PREFIX = "run_notice_";
 
 type Json = Record<string, unknown>;
@@ -339,7 +339,7 @@ function turnFinishReason(turn: Json): "error" | "length" | "content_filter" | u
     : undefined;
 }
 
-/** The `turn_end` step's data (`pi-chat/engine.ts`) from the old `metadata.appstrate.turn`. */
+/** The `turn_end` step's data (`services/chat-messages/answer.ts`) from the old `metadata.appstrate.turn`. */
 function turnEndData(turn: Json): Json {
   const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const num = (value: unknown) =>

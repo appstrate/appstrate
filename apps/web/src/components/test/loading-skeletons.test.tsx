@@ -21,6 +21,7 @@ import {
   SettingsSkeleton,
   SettingsTableSkeleton,
   TextSkeleton,
+  WorkScopeSkeleton,
 } from "../loading-skeletons.tsx";
 import { render } from "../../test/render.tsx";
 import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skeleton";
@@ -55,6 +56,16 @@ function ViewAs({ list, view }: { list: string; view: ListView }) {
 }
 
 describe("loading skeletons", () => {
+  it("wait for a Work scope in the shape of the page its address names", () => {
+    const at = (rest: string) =>
+      render(<WorkScopeSkeleton />, { initialEntries: [`/o/acme/s/all/${rest}`] });
+    const drawn = ["assistant", "dashboard", "chat", "chat/chs_1"].map(at);
+    expect(new Set(drawn).size).toBe(4);
+    // My assistant's instructions, and the shell's own scroll.
+    expect(drawn[0]).toContain("h-44");
+    expect(drawn[0]).not.toContain("overflow-y-auto");
+  });
+
   it("announce one status and hide their blocks from assistive technology", () => {
     for (const node of [
       <TextSkeleton />,
@@ -316,8 +327,6 @@ describe("integration and run results skeletons", () => {
     const calls = at("?view=calls#usage");
     expect(calls).not.toContain(figures);
     expect(calls).toContain("Appels par jour");
-    expect(calls).not.toContain("filter-row-skeleton");
-    expect(at("?view=calls&failed=true#usage")).toContain("filter-row-skeleton");
   });
 
   it("draws a run's Résultats tab as the frame the results view draws while it loads", () => {

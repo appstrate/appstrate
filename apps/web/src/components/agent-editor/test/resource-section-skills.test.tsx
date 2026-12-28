@@ -62,7 +62,7 @@ const section = (entries: ResourceEntry[]) => (
     emptyLabel="—"
     selectedEntries={entries}
     onChange={() => {}}
-    toolPolicySpaceId={null}
+    homeSpaceId={null}
   />
 );
 const html = (entries: ResourceEntry[], queryClient: QueryClient) =>

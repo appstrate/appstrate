@@ -76,3 +76,5 @@ export const submittedChatMessageSchema = messageShape.superRefine((message, ctx
   validateMessage(message, issue);
   withByteCap(CHAT_MESSAGE_MAX_BYTES)(message, ctx);
 });
+
+export type SubmittedChatMessage = z.infer<typeof submittedChatMessageSchema>;

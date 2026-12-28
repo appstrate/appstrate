@@ -21,14 +21,17 @@ import {
 import { describeApiAccess, type ApiAccess } from "@appstrate/core/api-access";
 import {
   API_META_KEY,
+  APPSTRATE_TOOL_NAMES,
   PLATFORM_INTEGRATION_ID,
+  platformToolName,
   type ResolvedConnectionMap,
 } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
-import type { LaunchOrigin } from "@appstrate/core/module";
+import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
@@ -40,30 +43,45 @@ import { apiToolNames } from "./run-loop/tool-sources/exposure.ts";
 import type { launchChildRun } from "./run-tree-launch.ts";
 import type { RunTreeWatch } from "./run-tree-watch.ts";
 
-/** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
-type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
+/**
+ * A run's tools of one integration: the names it may call, or every tool served but those withheld
+ * from it (`specTools`).
+ */
+type HeldTools = ReadonlySet<string> | { withheld: ReadonlySet<string> };
+type ToolHoldings = ReadonlyMap<string, HeldTools>;
 
 /** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
 type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
 
+/** What an inline run and its launcher are compared on. */
+export interface RunTreeScope {
+  integrationVersions: ResolvedIntegrationVersionMap;
+  tools: ToolHoldings;
+  apiAccess: ApiAccessHoldings;
+  /** Every skill identity of its bundle: a skill may be there at several versions. */
+  skills: ReadonlySet<string>;
+  connections: ResolvedConnectionMap | null;
+}
+
+/** What a loop this process hosts, a run's or a chat message's, holds. */
+interface LoopHoldings extends RunTreeScope {
+  /** Its manifest's `integrations_configuration`, whose `scopes` a child takes too; a message gives none. */
+  configuration?: Record<string, unknown>;
+}
+
 /** What a hosted run gives a child, held in memory while its loop runs. */
-export interface HostedRunTreeScope {
+export interface HostedRunTreeScope extends LoopHoldings {
   /** Epoch milliseconds at which the run's loop started. */
   launchedAt: number;
   /** Epoch milliseconds at which the run's own loop times out. */
   deadlineAt: number;
   /** Its launch's payer, its children's too; the row names one only when their connection serves. */
   payerUserId: string | null;
-  /** Every skill identity of its bundle: a skill may be there at several versions. */
-  skills: ReadonlySet<string>;
   /**
    * The skills its system prompt gives its agent, whole (`loaded`) or by name. By package id, at
    * the version it uses.
    */
   agentSkills: ReadonlyMap<string, { version: string; loaded: boolean }>;
-  tools: ToolHoldings;
-  apiAccess: ApiAccessHoldings;
-  /** Its manifest's `integrations_configuration`. */
   configuration: Record<string, unknown>;
   /** Its seat at the run gate, given back while a `start_run` call waits. */
   seat: Pick<RunSeat, "whileWaiting" | "heldSince">;
@@ -74,15 +92,23 @@ export interface HostedRunTreeScope {
   sandbox?: SharedSandbox;
 }
 
-export function holdsTool(held: ToolHoldings, integrationId: string, tool: string): boolean {
-  const tools = held.get(integrationId);
-  return tools === "*" || tools?.has(tool) === true;
+function holds(tools: HeldTools, tool: string): boolean {
+  return "withheld" in tools ? !tools.withheld.has(tool) : tools.has(tool);
 }
 
-const hostedScopes = new Map<string, HostedRunTreeScope>();
+export function holdsTool(held: ToolHoldings, integrationId: string, tool: string): boolean {
+  const tools = held.get(integrationId);
+  return tools !== undefined && holds(tools, tool);
+}
+
+const hostedScopes = new Map<string, HostedRunTreeScope | LoopHoldings>();
 const hostedListeners = new Map<string, () => void>();
 
-export function holdRunTreeScope(runId: string, scope: HostedRunTreeScope): () => void {
+/** Holds what the loop of `runId` has until the returned release. */
+export function holdRunTreeScope(
+  runId: string,
+  scope: HostedRunTreeScope | LoopHoldings,
+): () => void {
   hostedScopes.set(runId, scope);
   hostedListeners.get(runId)?.();
   return () => {
@@ -90,14 +116,29 @@ export function holdRunTreeScope(runId: string, scope: HostedRunTreeScope): () =
   };
 }
 
-/** The scope of a run whose loop this process hosts; any other run launches no child. */
-export function hostedRunTreeScope(runId: string): HostedRunTreeScope {
+function treeScope(runId: string): HostedRunTreeScope | undefined {
   const scope = hostedScopes.get(runId);
-  if (scope) return scope;
-  throw conflict(
+  return scope && "launchChild" in scope ? scope : undefined;
+}
+
+const notHosted = (): ApiError =>
+  conflict(
     "run_tree_parent_not_hosted",
     "Only a run the platform executes launches child runs; this run executes elsewhere.",
   );
+
+/** The scope of a run whose loop this process hosts; any other run launches no child. */
+export function hostedRunTreeScope(runId: string): HostedRunTreeScope {
+  const scope = treeScope(runId);
+  if (scope) return scope;
+  throw notHosted();
+}
+
+/** What the loop of `runId` holds, a message's too; refused for one this process does not host. */
+export function loopHoldings(runId: string): LoopHoldings {
+  const held = hostedScopes.get(runId);
+  if (held) return held;
+  throw notHosted();
 }
 
 /**
@@ -112,11 +153,11 @@ export function onRunHosted(runId: string, listener: () => void): () => void {
 
 /** Since when `runId` holds its slot; `undefined` while it holds none, or is not hosted here. */
 export const slotHeldSince = (runId: string): number | undefined =>
-  hostedScopes.get(runId)?.seat.heldSince();
+  treeScope(runId)?.seat.heldSince();
 
 /** The seconds a run has left; `undefined` when this process does not host it. */
 export function hostedSecondsLeft(runId: string): number | undefined {
-  const scope = hostedScopes.get(runId);
+  const scope = treeScope(runId);
   return scope && secondsLeft(Infinity, scope.deadlineAt);
 }
 
@@ -138,21 +179,24 @@ export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
   return skills;
 }
 
+/** The tools held through `a` or `b`: only what both withhold is withheld. */
+function eitherTools(a: HeldTools, b: HeldTools): HeldTools {
+  if ("withheld" in a) {
+    return { withheld: new Set([...a.withheld].filter((name) => !holds(b, name))) };
+  }
+  return "withheld" in b ? eitherTools(b, a) : new Set([...a, ...b]);
+}
+
 /**
  * The tools a run's specs expose: those listed, less those the space blocks or the manifest hides,
  * those with no approved definition, and the platform's own (`api_call`). No allowlist exposes
- * every tool.
+ * every tool but those. An integration has one spec per connection, each serving the `api_call` of
+ * its own auth alone: the run holds what any of them exposes.
  */
 export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings {
-  const tools = new Map<string, Set<string> | "*">();
+  const tools = new Map<string, HeldTools>();
   for (const spec of specs) {
-    const held = tools.get(spec.integrationId);
-    if (held === "*") continue;
-    if (spec.toolAllowlist === undefined) {
-      tools.set(spec.integrationId, "*");
-      continue;
-    }
-    const names = held ?? new Set<string>();
+    const served = apiToolNames(spec);
     const withheld = new Set([
       ...(spec.blockedTools ?? []),
       ...(spec.hiddenTools ?? []),
@@ -160,9 +204,11 @@ export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings 
         approved.length === 0 ? [name] : [],
       ),
     ]);
-    for (const name of spec.toolAllowlist) if (!withheld.has(name)) names.add(name);
-    for (const name of apiToolNames(spec)) names.add(name);
-    tools.set(spec.integrationId, names);
+    const exposed: HeldTools = spec.toolAllowlist
+      ? new Set([...spec.toolAllowlist.filter((name) => !withheld.has(name)), ...served])
+      : { withheld: new Set([...withheld].filter((name) => !served.includes(name))) };
+    const held = tools.get(spec.integrationId);
+    tools.set(spec.integrationId, held ? eitherTools(held, exposed) : exposed);
   }
   return tools;
 }
@@ -175,21 +221,21 @@ export function specApiAccess(specs: readonly IntegrationSpawnSpec[]): ApiAccess
   );
 }
 
-/** Everything an inline child's scope is judged on, the parent's and the child's alike. */
-export interface RunTreeScope {
-  integrationVersions: ResolvedIntegrationVersionMap;
-  tools: ToolHoldings;
-  apiAccess: ApiAccessHoldings;
-  skills: ReadonlySet<string>;
-  connections: ResolvedConnectionMap | null;
+/** The scope an inline run is judged against: its launcher's. */
+export interface ParentScope extends RunTreeScope {
+  /**
+   * Set for an inline run that is no child in its parent's own space: its skills and versions are
+   * then its own, and so are these integrations (the platform's, the sandbox).
+   */
+  apart?: ReadonlySet<string>;
 }
 
 export interface RunTreeLaunch {
   /** The parent, and the `start_run` call. */
-  origin: Extract<LaunchOrigin, { runId: string }>;
+  origin: LaunchOrigin;
   parentDeadlineAt: number;
-  /** What an inline child is judged against; null for a named agent, which has its own scope. */
-  parentScope: RunTreeScope | null;
+  /** What an inline child is judged against; null when it has nothing to judge, as a named agent. */
+  parentScope: ParentScope | null;
   /** `shared`: in `sandbox`, null when the parent has none to share; `separate`: in its own. */
   workspace: { mode: "shared"; sandbox: SharedSandbox | null } | { mode: "separate" };
 }
@@ -199,6 +245,14 @@ function sameVersion(
   b: ResolvedIntegrationVersionMap[string],
 ): boolean {
   return a.source === b.source && a.version === b.version;
+}
+
+/** A tool of an integration the child holds and its parent does not: `"*"` for every tool. */
+function missingTool(held: HeldTools | undefined, tools: HeldTools): string | undefined {
+  if (!held) return "*";
+  if (!("withheld" in tools)) return [...tools].find((name) => !holds(held, name));
+  if (!("withheld" in held)) return "*";
+  return [...held.withheld].find((name) => !tools.withheld.has(name));
 }
 
 function packageIdOf(identity: string): string {
@@ -216,13 +270,21 @@ function namesNoDependency(dependencies: unknown): boolean {
   );
 }
 
-/** The platform tools a child holds only when its manifest selects them. */
-const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
+/**
+ * The platform tools a child holds only when its manifest selects them; an inline run never holds
+ * those that act in Appstrate (`platformCeilingFor`).
+ */
+const SELECTED_ONLY: ReadonlySet<string> = new Set([
+  "start_run",
+  "cancel_run",
+  ASK_USER_TOOL_NAME,
+  ...APPSTRATE_TOOL_NAMES,
+]);
 
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
  * their tools, the skills it is told of); one that names any holds those only. Either way it uses
- * an integration as its parent does: it takes its tools, except `start_run` and `cancel_run`, and
+ * an integration as its parent does: it takes its tools, except those of {@link SELECTED_ONLY}, and
  * the rest of its `integrations_configuration` (`scopes`, not `required`: what the parent cannot
  * run without, its child may), where a field its own sets wins: such a child selects `start_run`
  * there. A skill it inherits that its parent does not load whole is `on_demand`, unless its own
@@ -247,7 +309,7 @@ export function inheritDependencies(
   for (const [id, held] of parent.tools) {
     if (!inheritsAll && !Object.hasOwn(named, id)) continue;
     const tools =
-      held === "*"
+      "withheld" in held
         ? TOOLS_WILDCARD
         : [...held].filter((name) => id !== PLATFORM_INTEGRATION_ID || !SELECTED_ONLY.has(name));
     if (inheritsAll && tools.length === 0 && !Object.hasOwn(own, id)) continue;
@@ -273,22 +335,33 @@ export function inheritDependencies(
   };
 }
 
+/** What a launcher does for work that needs more than it holds; one in its parent's space only drops it. */
+const remedy = ({ apart }: Pick<ParentScope, "apart">): string =>
+  apart
+    ? ` If the work needs it, propose it with \`${platformToolName("propose_settings")}\` if you ` +
+      "hold that tool, otherwise say so in your answer."
+    : "";
+
 export function undeclaredByParent(
-  parent: Pick<RunTreeScope, "integrationVersions" | "skills">,
+  parent: Pick<ParentScope, "integrationVersions" | "skills" | "apart">,
   integrations: readonly string[],
   skills: readonly string[],
 ): ApiError | null {
-  const integration = integrations.find((id) => !parent.integrationVersions[id]);
+  const integration = integrations.find(
+    (id) => !parent.integrationVersions[id] && !parent.apart?.has(id),
+  );
   if (integration !== undefined) {
     return new ApiError({
       status: 403,
       code: "run_tree_integration_not_held",
       title: "Forbidden",
       detail:
-        `The child run declares the integration '${integration}', which this run does not: a child ` +
-        "run holds only what its parent holds. Remove it from `manifest.dependencies.integrations`.",
+        `The run declares the integration '${integration}', which you do not have: an inline run ` +
+        "holds only what its launcher holds. Remove it from `manifest.dependencies.integrations`." +
+        remedy(parent),
     });
   }
+  if (parent.apart) return null;
   const held = new Set([...parent.skills].map(packageIdOf));
   const skill = skills.find((id) => !held.has(id));
   if (skill !== undefined) {
@@ -315,20 +388,24 @@ export function undeclaredByParent(
  * | starts with I, its tools T (or every tool) | starts without I                   | tool        |
  * | starts with every tool of I                | holds a list of I's tools          | tool        |
  * | holds tool t of I                          | does not hold t                    | tool        |
+ * | does not withhold tool t of I              | holds every tool of I but t        | tool        |
  * | calls I's API by any method/uri, or by v   | lists methods/uris without v       | api access  |
  * | is bound to connection C for I             | is not bound to C for I            | connection  |
  * | has skill S at version V                   | has S at another version           | version     |
  *
  * Anything else passes: an integration the child declares and starts without gives it nothing.
+ *
+ * `parent.apart` drops the skill and version rows, and every row for the integrations it names.
  */
-export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): ApiError | null {
+export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): ApiError | null {
+  const { apart } = parent;
   const undeclared = undeclaredByParent(
     parent,
     Object.keys(child.integrationVersions),
     [...child.skills].map(packageIdOf),
   );
   if (undeclared) return undeclared;
-  for (const [id, resolved] of Object.entries(child.integrationVersions)) {
+  for (const [id, resolved] of apart ? [] : Object.entries(child.integrationVersions)) {
     const held = parent.integrationVersions[id]!;
     if (!sameVersion(held, resolved)) {
       return new ApiError({
@@ -343,15 +420,9 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
     }
   }
   for (const [id, tools] of child.tools) {
+    if (apart?.has(id)) continue;
     const held = parent.tools.get(id);
-    const missing =
-      held === undefined
-        ? ((tools === "*" ? "*" : [...tools][0]) ?? "*")
-        : held === "*"
-          ? undefined
-          : tools === "*"
-            ? "*"
-            : [...tools].find((name) => !held.has(name));
+    const missing = missingTool(held, tools);
     if (missing !== undefined) {
       const key = `\`manifest.integrations_configuration["${id}"].tools\``;
       return new ApiError({
@@ -360,14 +431,21 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
         title: "Forbidden",
         detail:
           held === undefined
-            ? `The child run uses the integration '${id}', which this run started without: a child run holds only what its parent holds. Remove it from \`manifest.dependencies.integrations\`.`
+            ? `The run uses the integration '${id}', which you started without: an inline run holds only what its launcher holds. Remove it from \`manifest.dependencies.integrations\`.`
             : missing === "*"
-              ? `The child run selects every tool of '${id}', which this run does not hold. List in ${key} only tools this run holds.`
-              : `The child run selects the tool '${missing}' of '${id}', which this run does not hold: a child run holds only its parent's tools. Remove it from ${key}, or leave ${key} out to give the child this run's tools.`,
+              ? `The run selects every tool of '${id}', which you do not hold. List in ${key} only tools you hold.` +
+                remedy(parent)
+              : (tools instanceof Set
+                  ? `The run selects the tool '${missing}' of '${id}', which you do not hold: an inline run holds only its launcher's tools. Remove it from ${key}${
+                      held instanceof Set ? `, or leave ${key} out to give the run your tools` : ""
+                    }.`
+                  : `The run holds every tool of '${id}', '${missing}' among them, which is withheld from you and not in its space: an inline run holds only its launcher's tools. List in ${key} the tools the run needs, without that one.`) +
+                remedy(parent),
       });
     }
   }
   for (const [id, access] of child.apiAccess) {
+    if (apart?.has(id)) continue;
     const held = parent.apiAccess.get(id);
     const wider = (["methods", "uris"] as const).find((axis) => {
       const allowed: readonly string[] | undefined = held ? held[axis] : [];
@@ -378,20 +456,22 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
       const key = `manifest.integrations_configuration["${id}"]`;
       const narrowed = held?.[wider]?.length
         ? `In \`${key}._meta["${API_META_KEY}"]\`, give only \`${wider}\` listed here, written the ` +
-          `same, or leave \`${wider}\` out to take this run's. Otherwise select`
+          `same, or leave \`${wider}\` out to take yours. Otherwise select`
         : "Select";
       return new ApiError({
         status: 403,
         code: "run_tree_api_access_not_held",
         title: "Forbidden",
         detail:
-          `The child run's \`api_call\` of '${id}' goes past this run's on \`${wider}\`: this run's ` +
+          `The run's \`api_call\` of '${id}' goes past yours on \`${wider}\`: yours ` +
           `${held ? describeApiAccess(held) : "does not exist"}. ${narrowed} no \`api_call\` or ` +
-          `\`api_upload\` in \`${key}.tools\`.`,
+          `\`api_upload\` in \`${key}.tools\`.` +
+          remedy(parent),
       });
     }
   }
   for (const [id, bound] of Object.entries(child.connections ?? {})) {
+    if (apart?.has(id)) continue;
     const held = new Set((parent.connections?.[id] ?? []).map((c) => c.connectionId));
     const foreign = bound.find((c) => !held.has(c.connectionId));
     if (foreign) {
@@ -400,12 +480,17 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
         code: "run_tree_connection_not_held",
         title: "Forbidden",
         detail:
-          `The child run is bound to the connection '${foreign.label}' of '${id}', which this run ` +
-          "is not: a child run uses its parent's connections. Remove it from " +
-          `\`connection_overrides["${id}"]\`.`,
+          `The run is bound to the connection '${foreign.label}' of '${id}', which you are not: ` +
+          "an inline run uses its launcher's connections. Remove it from " +
+          `\`connection_overrides["${id}"]\`.` +
+          (apart
+            ? " If you did not name it there, its space binds it to every run: launch it in " +
+              "another space."
+            : ""),
       });
     }
   }
+  if (apart) return null;
   const parentSkillIds = new Map([...parent.skills].map((s) => [packageIdOf(s), s]));
   const skill = [...child.skills].find((identity) => !parent.skills.has(identity));
   if (skill !== undefined) {
@@ -447,8 +532,8 @@ const DEADLINE_ROUNDING_MS = 2_000;
  * gives any child, of which the parent needs no telling, or when either is not hosted here.
  */
 export function childDeadlineAlertAt(childId: string, parentId: string): number | undefined {
-  const child = hostedScopes.get(childId);
-  const parent = hostedScopes.get(parentId);
+  const child = treeScope(childId);
+  const parent = treeScope(parentId);
   if (!child || !parent) return undefined;
   const given = parent.deadlineAt - PARENT_CONCLUSION_MS;
   if (child.deadlineAt > given - DEADLINE_ROUNDING_MS) return undefined;

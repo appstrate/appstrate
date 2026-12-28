@@ -551,7 +551,7 @@ const L4_EMPTY_SCRIPT: ConformanceCase = {
 // re-implementing the same validators).
 //
 // L1.7 — integration `delivery.http` mutually exclusive with `delivery.env`
-// (AFPS §7.6). The proxy injects the credential header on the way out
+// (AFPS §7.6). The proxy injects the credential on the way out
 // (`http`) OR the integration server reads it from env / file (`env`/`files`);
 // declaring both on the same auth is contradictory.
 const L1_INTEGRATION_MUTUAL_EXCLUSION: ConformanceCase = {

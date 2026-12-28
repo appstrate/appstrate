@@ -35,7 +35,7 @@ export function acceptsScope(path: RoutePath, space: StudioSpace | null): boolea
   return scopes.includes(space === ALL_SPACES ? "all" : "space");
 }
 
-/** A package's page, opened where some space reads its content (`readsAcrossSpaces`). */
+/** A page the same from every space, opened where some space admits it (`readsAcrossSpaces`). */
 export function readsAcrossSpaces(path: RoutePath): boolean {
   return (ROUTE_ACCESS[path] as RouteAccess).readsAcrossSpaces === true;
 }

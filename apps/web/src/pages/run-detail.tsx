@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useEffect, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
+import { useReplyToRun } from "../hooks/use-reply-to-run";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
@@ -23,12 +24,11 @@ import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
-import { useMarkRunRead } from "../hooks/use-run-reads";
+import { useReadShownRun } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
 import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { searchOf } from "../lib/url-search";
-import { scopeHeader } from "../lib/scoping-headers";
 import { replayLaunch } from "../lib/run-launch";
 import { turnReplayRefusal } from "../lib/run-turns";
 import { launchedOnResultsAlone } from "../lib/run-external-tools";
@@ -48,8 +48,7 @@ import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
 import { SubRunsPill } from "../components/sub-runs-pill";
 import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
-import { NextTurnLinks } from "../components/run-detail/next-turn-links";
-import { PreviousTurnLine } from "../components/previous-turn-line";
+import { RunConversationLink } from "../components/run-conversation-link";
 import {
   transcriptCounts,
   transcriptItems,
@@ -82,10 +81,10 @@ export function RunDetailPage() {
 
 function RunDetailBody() {
   const { t } = useTranslation(["agents", "common"]);
-  const listCrumb = usePackageListCrumb("agent");
   const studio = useStudioPath();
   const { scope, name, runId } = useParams<{ scope: string; name: string; runId: string }>();
   const packageId = `${scope}/${name}`;
+  const listCrumb = usePackageListCrumb("agent", packageId);
   // Skip the agent detail fetch for inline shadow packages — the shadow is
   // filtered from catalog endpoints so the query would 404 on every view.
   const isInlinePath = packageId.startsWith("@inline/");
@@ -125,29 +124,18 @@ function RunDetailBody() {
   const status = run?.status;
   const isRunning = !!status && (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
 
-  const transcript = useRunTranscriptIn(runId, spaceId);
+  const transcript = useRunTranscriptIn(run);
   const transcriptLoading = transcript.status === "loading";
   useRefreshOnPublishedFiles(transcript, runId, spaceId);
 
   const qc = useQueryClient();
 
-  const markRead = useMarkRunRead();
-
-  // Mark the run read when viewing it terminal. A run that finalizes while the page is open is
-  // refetched on its terminal frame, which brings `unread`; a run already read writes nothing.
-  const unread = run?.unread;
-  useEffect(() => {
-    const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
-    if (run && runId && terminal && unread) {
-      markRead.mutate({
-        params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
-      });
-    }
-  }, [status, runId, unread]); // oxlint-disable-line react/exhaustive-deps
+  useReadShownRun(run);
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
+  const reply = useReplyToRun();
   const [rerunRequested, setRerunRequested] = useState(false);
   const resultsAlone = !!run && launchedOnResultsAlone(run, canReadAgent);
   const facts = useMemo(() => {
@@ -160,8 +148,12 @@ function RunDetailBody() {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(items),
-      handedOver: items.some((item) => item.kind === "tool" && item.state === "handed_over"),
-      externalResults: items.filter((item) => item.kind === "client_result"),
+      handedOver: items.some(
+        (item) => item.kind === "tool" && item.client && item.state === "handed_over",
+      ),
+      externalResults: items.flatMap((item) =>
+        item.kind === "client_result" && !item.answer ? [item] : [],
+      ),
       launches: runLaunches(transcript.entries),
     };
   }, [transcript.entries, isRunning, status, resultsAlone]);
@@ -197,8 +189,8 @@ function RunDetailBody() {
   // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
-  // cache key. Terminal-status refetch is also already triggered
-  // globally via `invalidateRunAndNotificationQueries`.
+  // cache key and re-reads what the end of a run settles. A message's
+  // frames reach this stream alone, which then does both.
   useRunRealtime(isRunning ? runId : null, {
     onMetric: useCallback(
       (metric: RunMetricEvent) => {
@@ -254,7 +246,10 @@ function RunDetailBody() {
   const identity = isInlinePath ? undefined : (agent ?? knownAgent);
   const date = run.started_at ? formatDateField(run.started_at) : "";
   const isInline = enrichedRun.package_ephemeral;
-  const canRerun = !isRunning && !isInline && !!agent && permissionsReady && can("agents:run");
+  // A message is sent again from its conversation.
+  const conversationId = run.message_session_id;
+  const canRerun =
+    !isRunning && !isInline && !conversationId && !!agent && permissionsReady && can("agents:run");
   const rerunOpen = rerunRequested && canRerun && !rerunRefusal;
   const inlineName = inlineRunDisplayName(enrichedRun.agent_name, t("runs.inlineBadge"));
 
@@ -329,12 +324,13 @@ function RunDetailBody() {
             ) : (
               <RunOriginLink run={enrichedRun} />
             )}
-            <PreviousTurnLine run={enrichedRun} />
-            <NextTurnLinks run={enrichedRun} />
+            <RunConversationLink run={enrichedRun} />
           </>
         }
         actions={
           <RunHeaderActions
+            onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
+            replyPending={reply.isPending}
             canRerun={canRerun}
             rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
             // Hidden for remote-origin runs: the process runs on the caller's

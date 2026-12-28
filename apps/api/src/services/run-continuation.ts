@@ -3,14 +3,17 @@
 /**
  * Which run a launch may continue (`previous_response_id`), and the conversation it then joins. The
  * one judgment of every door: the launch route, a run's own `start_run`, a replayed continuation.
+ * A message of a chat conversation is continued by the chat alone (`chat-messages/launch.ts`).
  */
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { runNamed } from "../lib/db-helpers.ts";
 import { conflict, notFound } from "../lib/errors.ts";
+import type { JudgedRun } from "../lib/run-visibility.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
@@ -22,14 +25,11 @@ const launcherColumns = {
   userId: runs.userId,
   endUserId: runs.endUserId,
   originRunId: runs.originRunId,
+  messageSessionId: runs.messageSessionId,
 };
 
 /** Whether the caller of a launch may continue a run of its space (`continuesRun`). */
-type MayContinue = (run: {
-  userId: string | null;
-  endUserId: string | null;
-  originRunId: string | null;
-}) => boolean;
+type MayContinue = (run: JudgedRun & { originRunId: string | null }) => boolean;
 
 /** One finished run of the conversation, as the run that continues it needs it. */
 export interface ConversationTurn {
@@ -47,6 +47,17 @@ export interface RunContinuation {
   /** From the run that opened the conversation to the one continued, never empty. */
   turns: readonly [ConversationTurn, ...ConversationTurn[]];
 }
+
+/** Whether `entry` is what a run outside the chat opens on: its task. */
+export function opensTurn(entry: TranscriptEntryBody): boolean {
+  return entry.kind === "message" && entry.role === "user";
+}
+
+/** {@link opensTurn} on the stored entries. */
+const OPENING: SQL = and(
+  eq(transcriptEntries.kind, "message"),
+  sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
+)!;
 
 export function continuedRunId({ turns }: RunContinuation): string {
   return turns[turns.length - 1]!.runId;
@@ -175,16 +186,11 @@ async function readTurns(
       runOrigin: runs.runOrigin,
       launcher: launcherColumns,
       // Not an EXISTS: the planner may answer that one with a scan of every run's entries.
-      taskStored: sql<boolean | null>`(${db
+      opened: sql<boolean | null>`(${db
         .select({ stored: sql`true` })
         .from(transcriptEntries)
         .where(
-          and(
-            eq(transcriptEntries.runId, runs.id),
-            eq(transcriptEntries.orgId, orgId),
-            eq(transcriptEntries.kind, "message"),
-            sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
-          ),
+          and(eq(transcriptEntries.runId, runs.id), eq(transcriptEntries.orgId, orgId), OPENING),
         )
         .limit(1)})`,
     })
@@ -195,7 +201,7 @@ async function readTurns(
   const turns: ConversationTurn[] = [];
   for (let next: string | null = runId; next !== null;) {
     const row = byId.get(next);
-    if (!row || row.runOrigin !== "platform" || !row.taskStored || !mayContinue(row.launcher)) {
+    if (!row || row.runOrigin !== "platform" || !row.opened || !mayContinue(row.launcher)) {
       return null;
     }
     turns.push(row.turn);

@@ -13,17 +13,19 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
+import type { ChatPath } from "@appstrate/core/chat-contract";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
-import type { SkillSettingsPatch, PinnedSkill } from "../skills.ts";
+import type { SkillSettingsPatch, PinnedSkill } from "@appstrate/shared-types/chat/skills";
 import type { StoredSkills } from "./chat-skills.ts";
+import type { ModelChoice, ModelChoiceChange } from "./model-choice.ts";
 import { errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts";
 import { chatPath } from "./chat-route.ts";
 
 /** Fresh session id, minted client-side (`chs_` shape) — re-exported from the shared module. */
 export { mintSessionId } from "../session-id.ts";
 
-export interface SessionSummary {
+export interface SessionSummary extends ModelChoice {
   id: string;
   title: string | null;
   /** True while a turn is generating — drives the poll cadence + unread badge. */
@@ -121,6 +123,22 @@ export function patchSessionsCache(
   return { ...prev, pages: prev.pages.map((p, i) => ({ ...p, data: fn(p.data, i === 0) })) };
 }
 
+/** Writes what changed in conversation `id` on its own reading and on its row in every cached list. */
+export function patchSession(
+  queryClient: QueryClient,
+  orgId: string | undefined,
+  id: string,
+  update: <T extends SessionSummary>(row: T) => T,
+): void {
+  queryClient.setQueryData<SessionHistory | null>(
+    sessionQueryKey(orgId, id),
+    (row) => row && update(row),
+  );
+  queryClient.setQueriesData<SessionsCache>({ queryKey: orgSessionsQueryKey(orgId) }, (prev) =>
+    patchSessionsCache(prev, (rows) => rows.map((row) => (row.id === id ? update(row) : row))),
+  );
+}
+
 /**
  * One filtered list as a turn of conversation `id` starts: its row marked generating and moved to
  * the head. A conversation created by this turn (`created`: its origin and limit) is not listed
@@ -131,7 +149,7 @@ export function startTurnRow(
   prev: SessionsCache | undefined,
   turn: {
     id: string;
-    created: { originSpaceId: string | null; restricted: boolean } | null;
+    created: { originSpaceId: string | null; restricted: boolean; model: ModelChoice } | null;
     now: string;
   },
 ): SessionsCache | undefined {
@@ -148,6 +166,7 @@ export function startTurnRow(
       active_runs: 0,
       spaceId: created.originSpaceId,
       restricted: created.restricted,
+      ...created.model,
       space_ids: created.originSpaceId ? [created.originSpaceId] : [],
     });
   if (!base) return prev;
@@ -202,6 +221,15 @@ export async function setSessionLimit(
   await transport.request(chatPath(transport, `/sessions/${id}`), jsonInit("PATCH", limit));
 }
 
+/** The model the next messages of the conversation go to; one already running keeps its own. */
+export async function setSessionModel(
+  transport: ChatTransport,
+  id: string,
+  change: ModelChoiceChange,
+): Promise<void> {
+  await transport.request(chatPath(transport, `/sessions/${id}`), jsonInit("PATCH", change));
+}
+
 export async function deleteSession(transport: ChatTransport, id: string): Promise<void> {
   await transport.request(chatPath(transport, `/sessions/${id}`), { method: "DELETE" });
 }
@@ -214,6 +242,19 @@ export async function markSessionRead(transport: ChatTransport, id: string): Pro
 /** Explicitly stop the server-side producer for an active conversation. */
 export async function stopSession(transport: ChatTransport, id: string): Promise<void> {
   await transport.request(chatPath(transport, `/sessions/${id}/stop`), { method: "POST" });
+}
+
+/** Shows another version of a message, with what followed it. `headTurnId`: the last message on screen. */
+export async function showVersion(
+  transport: ChatTransport,
+  id: string,
+  { turnId, headTurnId }: { turnId: string; headTurnId: string | null },
+): Promise<ChatPath> {
+  const res = await transport.request(
+    chatPath(transport, `/sessions/${id}/head`),
+    jsonInit("PUT", { turn_id: turnId, head_turn_id: headTurnId }),
+  );
+  return (await res.json()) as ChatPath;
 }
 
 /** The session's skills as a session DTO carries them. */
@@ -235,7 +276,7 @@ export async function updateSessionSkills(
 }
 
 /** What the detail route adds to a conversation's row as is. */
-interface SessionDetail extends SessionSummary {
+interface SessionDetail extends SessionSummary, ChatPath {
   createdAt: string;
   /** Tokens of every model call metered for the conversation's turns, not for the runs it launched. */
   usage: TokenUsage;

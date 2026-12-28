@@ -25,7 +25,7 @@ import { useMyConnections } from "../hooks/use-me-connections";
 import { useOrgDetail } from "../hooks/use-org";
 import { useSpaceReadScope } from "../hooks/use-org-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
-import { useAgents } from "../hooks/use-packages";
+import { listedAgents, useAgents } from "../hooks/use-packages";
 import { usePermissions } from "../hooks/use-permissions";
 import { useAllSchedules } from "../hooks/use-schedules";
 import { isUnder } from "../lib/route-access";
@@ -48,7 +48,7 @@ type Product = "studio" | "chat";
  * their stack raised under the pointer included, while the chat's list scrolls by design.
  */
 const SHORT_WINDOW_CLASS: Record<Product, string> = {
-  studio: "[@media(max-height:879px)]:hidden",
+  studio: "[@media(max-height:915px)]:hidden",
   chat: "[@media(max-height:759px)]:hidden",
 };
 
@@ -131,7 +131,7 @@ function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
       0,
     ),
     conversations: conversations.data?.data.length,
-    agents: agents.data?.length,
+    agents: agents.data && listedAgents(agents.data).length,
     schedules: schedules.data?.length,
     people: org.data?.members
       ? org.data.members.length + (org.data.invitations?.length ?? 0)

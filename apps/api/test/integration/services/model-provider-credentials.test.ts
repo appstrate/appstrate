@@ -35,6 +35,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
   createTestContext,
+  type TestContext,
   createTestUser,
   createTestOrg,
   memberContext,
@@ -61,6 +62,11 @@ import {
   updateModelProviderCredential,
   updateOAuthCredentialTokens,
 } from "../../../src/services/model-providers/credentials.ts";
+import {
+  isSetAside,
+  readQuotaSetAside,
+  recordQuotaSetAside,
+} from "../../../src/services/model-providers/quota-set-aside.ts";
 import { importOAuthModelProviderConnection } from "../../../src/services/model-providers/oauth-flow.ts";
 import { updateModelConfig } from "../../../src/services/model-configs.ts";
 import {
@@ -545,6 +551,76 @@ describe("model-provider-credentials service — the columns the refresh sweep r
     });
     expect(await columnsOf(id)).toMatchObject({ expiresAt: new Date(3_000_000) });
     expect((await columnsOf(id)).visitedAt).not.toBeNull();
+  });
+});
+
+describe("model-provider-credentials service — a connection set aside for its quota", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "mpc-quota" });
+  });
+
+  /** Whether `act` left the connection set aside. */
+  async function staysSetAside(id: string, act: () => Promise<unknown>): Promise<boolean> {
+    const ref = { orgId: ctx.orgId, credentialId: id };
+    await recordQuotaSetAside(ref, "m", { until: Date.now() + 3_600_000, scope: "connection" });
+    await act();
+    return isSetAside(await readQuotaSetAside(ref), "m");
+  }
+
+  it("serves again once its key is replaced, it is resumed or it is deleted, not renamed or suspended", async () => {
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      ownerUserId: null,
+      label: "Key",
+      providerId: "openai",
+      apiKey: "sk-old",
+    });
+    const admin = orgAdmin(ctx.orgId);
+    const after = (patch: Parameters<typeof updateModelProviderCredential>[2]) =>
+      staysSetAside(id, () => updateModelProviderCredential(admin, id, patch));
+
+    expect(await after({ label: "Renamed" })).toBe(true);
+    // Not suspended: nothing is resumed.
+    expect(await after({ label: "Renamed again", suspended: false })).toBe(true);
+    expect(await after({ suspended: true })).toBe(true);
+    expect(await after({ suspended: false })).toBe(false);
+    expect(await after({ apiKey: "sk-new" })).toBe(false);
+    expect(await staysSetAside(id, () => deleteModelProviderCredential(admin, id))).toBe(false);
+  });
+
+  it("serves again once a subscription is reconnected, not when its token is refreshed", async () => {
+    const id = await createOAuthCredential({
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      ownerUserId: ctx.user.id,
+      label: "Subscription",
+      providerId: "test-oauth",
+      accessToken: "a1",
+      refreshToken: "r1",
+    });
+    const tokens = { accessToken: "a2", refreshToken: "r2", expiresAt: Date.now() + 3_600_000 };
+
+    expect(await staysSetAside(id, () => updateOAuthCredentialTokens(ctx.orgId, id, tokens))).toBe(
+      true,
+    );
+    const reconnect = (providerId: string) =>
+      staysSetAside(id, () =>
+        reconnectOAuthCredential({
+          id,
+          providerId,
+          orgId: ctx.orgId,
+          userId: ctx.user.id,
+          ...tokens,
+        }),
+      );
+    // Refused: another provider's pairing changes nothing.
+    expect(await reconnect("openai")).toBe(true);
+    expect(await reconnect("test-oauth")).toBe(false);
   });
 });
 

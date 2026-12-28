@@ -9,22 +9,19 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq, isNotNull } from "drizzle-orm";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { runs, spacePackages } from "@appstrate/db/schema";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { runGateStats } from "../../../src/services/run-loop/run-gate.ts";
 import { childRunResult } from "../../../src/services/run-tree-tools.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import {
   hang,
   launchInlineRun,
   runEnded,
+  scriptedRuns,
   scriptModel,
   seedScriptedModel,
 } from "../../helpers/scripted-model.ts";
@@ -49,7 +46,6 @@ type Model = (request: {
 describe("a run tree, both loops in this process", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
-  let appTransport: ReturnType<typeof setInProcessRunTransport>;
   let timers: ReturnType<typeof holdTimers>;
   const maxConcurrency = process.env.RUN_LOOP_MAX_CONCURRENCY;
 
@@ -58,14 +54,11 @@ describe("a run tree, both loops in this process", () => {
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "treeprocess" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    appTransport = inProcessRunTransport();
     timers = holdTimers();
   });
 
-  afterEach(async () => {
-    timers.restore();
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(appTransport);
+  afterEach(() => timers.restore());
+  scriptedRuns(() => {
     restoreSystemPackages();
     if (maxConcurrency === undefined) delete process.env.RUN_LOOP_MAX_CONCURRENCY;
     else process.env.RUN_LOOP_MAX_CONCURRENCY = maxConcurrency;
