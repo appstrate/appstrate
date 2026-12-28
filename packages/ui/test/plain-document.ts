@@ -159,7 +159,9 @@ export function installPlainDocument(): () => HTMLElement {
       Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     }
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // What React had posted as the last test ended still reads `window`.
+    await new Promise(setImmediate);
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
