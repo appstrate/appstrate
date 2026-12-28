@@ -19,9 +19,8 @@
  *      no value for a required slot AND the CLI didn't forward one in the
  *      body, the platform rejects with 400.
  *   3. `loadInferenceCredentials` returns the persisted identity slots
- *      alongside `providerId`, `apiShape`, `baseUrl`, `forceStream`, and
- *      `forceStore` — exactly what the sidecar / proxy needs without
- *      having to re-resolve the provider definition on the hot path.
+ *      alongside `providerId`, `apiShape` and `baseUrl`, so a caller does
+ *      not resolve the provider definition again on the hot path.
  *
  * Each module that registers an `extractTokenIdentity` hook also ships
  * its own unit test for the hook's claim-vocabulary mapping (e.g. the

@@ -16,6 +16,7 @@
 
 import { z } from "zod";
 import { withByteCap } from "@appstrate/core/safe-json";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 
 const KB = 1024;
 
@@ -36,6 +37,7 @@ const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
  */
 export const inputValuesSchema = z
   .record(z.string(), jsonValueSchema)
+  .overwrite(toPgSafe)
   .superRefine(withByteCap(16 * KB));
 
 /**

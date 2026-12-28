@@ -5,6 +5,7 @@ import type { Context } from "hono";
 import { eq, and } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, packageVersions } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { parseBearer } from "@appstrate/core/bearer";
@@ -394,7 +395,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   // connections, whose calls this process journals itself.
   router.post("/integration-calls", async (c) => {
     const { runId, run } = await verifyRunToken(c);
-    const { calls } = await readJsonBody(c, integrationCallsBodySchema);
+    const { calls } = await readJsonBody(c, integrationCallsBodySchema.overwrite(toPgSafe));
     const local = new Map<string, boolean>();
     for (const [i, call] of calls.entries()) {
       const id = call.integration_id;

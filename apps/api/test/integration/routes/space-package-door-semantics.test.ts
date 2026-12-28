@@ -460,7 +460,7 @@ describe("activating an agent names its integrations left off, and activates non
     const expected = `Integration '${REMOTE_OFF}' is not active in this space — activate it with POST /api/spaces/${ctx.defaultSpaceId}/packages {"packageId":"${REMOTE_OFF}"}; a launch of this agent here is refused until then.`;
     for (const [path, prefix] of [
       ["/api/packages/import", ""],
-      ["/api/packages/import-bundle?force=true", `${id}@0.1.0: `],
+      ["/api/packages/import-bundle", `${id}@0.1.0: `],
     ] as const) {
       const form = new FormData();
       form.append("file", new File([new Uint8Array(afps)], "imported.afps"));

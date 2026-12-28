@@ -2,14 +2,14 @@
 
 /**
  * What a conversation is owed of the runs it launched, the notices that tell it with no turn to
- * answer them, and the run of an agent it may continue (`run-reconcile.ts`). The turn those ends wake is `run-wake.test.ts`; the write's
- * guard is `notice-single-writer.test.ts`.
+ * answer them, and the run of an agent, saved or inline, it may continue (`run-reconcile.ts`). The
+ * turn those ends wake is `run-wake.test.ts`; the write's guard is `notice-single-writer.test.ts`.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
+import { chatSessions, files, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
@@ -241,16 +241,110 @@ describe("runs owed to a conversation", () => {
     expect(found.map(({ id }) => id)).toEqual([its, ours]);
   });
 
-  it("finds no inline run, and none of another conversation or organization", async () => {
+  describe("inline runs", () => {
+    let sessionId: string;
+    let minute: number;
+
+    beforeEach(async () => {
+      sessionId = await createSession();
+      minute = 0;
+    });
+
+    /** An inline run, each with a package of its own, later than the ones before it. */
+    async function inlineRun(
+      display_name: string,
+      { previous, ...over }: Partial<RunRow> & { previous?: string } = {},
+    ) {
+      const { id } = await seedPackage({
+        orgId: ctx.orgId,
+        id: `@inline/r-${crypto.randomUUID()}`,
+        ephemeral: true,
+        draftManifest: { display_name },
+      });
+      const opening = previous
+        ? (await db.select().from(runs).where(eq(runs.id, previous)))[0]!
+        : undefined;
+      return createRun(sessionId, {
+        packageId: id,
+        agentName: display_name,
+        startedAt: new Date(Date.UTC(2026, 0, 1, 12, ++minute)),
+        ...(opening && {
+          previousRunId: opening.id,
+          conversationId: opening.conversationId ?? opening.id,
+        }),
+        ...over,
+      });
+    }
+    const last = (agent: string) => lastAgentRuns({ orgId: ctx.orgId, sessionId }, agent);
+    const packageOf = async (id: string) =>
+      (await db.select().from(runs).where(eq(runs.id, id)))[0]!.packageId!;
+
+    it("finds one by its name, with what it was composed of", async () => {
+      const id = await inlineRun("Relevé de juin", {
+        modelId: "model_a",
+        generationConfigOverride: { reasoning_level: "high" },
+        connectionOverrides: { "@acme/gmail": ["conn_1"] },
+      });
+      for (const name of ["Relevé de juin", "relevé de juin", await packageOf(id)]) {
+        expect(await last(name)).toEqual([
+          {
+            id,
+            packageId: await packageOf(id),
+            spaceId: ctx.defaultSpaceId,
+            versionRef: "draft",
+            status: "success",
+            inline: {
+              manifest: { display_name: "Relevé de juin" },
+              modelId: "model_a",
+              generation: { reasoning_level: "high" },
+              connectionOverrides: { "@acme/gmail": ["conn_1"] },
+            },
+          },
+        ]);
+      }
+      for (const unknown of ["Relevé", (await packageOf(id)).split("/")[1]!, "writer"]) {
+        expect(await last(unknown)).toEqual([]);
+      }
+    });
+
+    it("takes the runs of one name that continue one another for one agent", async () => {
+      const opening = await inlineRun("Report");
+      const second = await inlineRun("Report", { previous: opening });
+      const third = await inlineRun("report", { previous: second });
+      const renamed = await inlineRun("Summary", { previous: third });
+      expect(await last("Report")).toMatchObject([{ id: third }]);
+      expect(await last("Summary")).toMatchObject([{ id: renamed }]);
+      // An older run of it names it too.
+      expect(await last(await packageOf(opening))).toMatchObject([{ id: third }]);
+    });
+
+    it("gives each agent of one name, inline and saved alike", async () => {
+      const [first, second] = [await inlineRun("Writer"), await inlineRun("Writer")];
+      const saved = await createRun(sessionId);
+      const found = await last("writer");
+      expect(found.map(({ id }) => id).toSorted()).toEqual([first, second, saved].toSorted());
+      expect(found.find(({ id }) => id === saved)).not.toHaveProperty("inline");
+      expect(await last(await packageOf(first))).toMatchObject([{ id: first }]);
+    });
+
+    it("finds none of another conversation, and says when its details were purged", async () => {
+      const id = await inlineRun("Report");
+      const elsewhere = await createSession();
+      expect(await lastAgentRuns({ orgId: ctx.orgId, sessionId: elsewhere }, "Report")).toEqual([]);
+      await db
+        .update(packages)
+        .set({ draftManifest: {} })
+        .where(eq(packages.id, await packageOf(id)));
+      expect(await last("Report")).toMatchObject([{ id, inline: { manifest: {} } }]);
+    });
+  });
+
+  it("finds no run of another conversation or organization", async () => {
     const sessionId = await createSession();
-    const inline = await seedPackage({ orgId: ctx.orgId, id: "@inline/r-1234" });
-    await createRun(sessionId, { packageId: inline.id });
     await createRun(await createSession());
     await createRun(null);
     const conversation = { orgId: ctx.orgId, sessionId };
-    for (const agent of ["r-1234", inline.id, "writer"]) {
-      expect(await lastAgentRuns(conversation, agent)).toEqual([]);
-    }
+    expect(await lastAgentRuns(conversation, "writer")).toEqual([]);
     await createRun(sessionId);
     expect(await lastAgentRuns(conversation, "writer")).toHaveLength(1);
     const elsewhere = { orgId: "00000000-0000-0000-0000-000000000000", sessionId };

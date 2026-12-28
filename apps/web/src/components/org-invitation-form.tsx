@@ -45,9 +45,9 @@ export interface OrgInvitationFormHandle {
 
 /**
  * The same invitation flow in onboarding and organization settings. Remount on
- * org change. `allowGuest` offers the guest role on a NEW invitation (spaces
- * then required); onboarding leaves it off, an org has no shared spaces yet.
- * Editing always offers every role.
+ * org change. `allowGuest` offers the guest role on a NEW invitation;
+ * onboarding leaves it off, an org has no shared spaces yet. Editing always
+ * offers every role.
  */
 export function OrgInvitationForm({
   orgId,

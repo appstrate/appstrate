@@ -63,7 +63,7 @@ It starts after the position you give: the `Last-Event-ID` header a reconnecting
 
 A run's stream ends: once the run reaches a terminal status, it sends the entries stored since the last one sent, then `end`, then closes, and it closes at once after them when the run was already over. Do not reconnect after `end`: an `EventSource` reconnects a closed stream on its own, so close it on that frame. A conversation's stream never ends.
 
-An `entry` that carries a `message` key retires the message in progress of that key, so you drop its pieces without waiting for `settled`. Only `entry` frames carry an id. A reasoning part never carries the provider's signature. An `entry` holds the whole text the agent wrote, and the arguments and result of a run's tool call cut at 2 KiB (Preview). A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
+An `entry` that carries a `message` key retires the message in progress of that key, so you drop its pieces without waiting for `settled`. Only `entry` frames carry an id. No part ever carries its provider's signature. An `entry` holds the whole text the agent wrote, and the arguments and result of a run's tool call cut at 2 KiB (Preview). A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
 
 ### Organization stream
 
@@ -130,7 +130,7 @@ event: ping
 data:
 ```
 
-- `run_update`: `status` is one of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. `rootRunId` is the root of the [run tree](/features/tools#child-runs) the run belongs to, `null` for a run that is in none or is its root (Preview). The frame carries no `result`.
+- `run_update`: `status` is one of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. `rootRunId` is the root of the [run tree](/features/child-runs) the run belongs to, `null` for a run that is in none or is its root (Preview). The frame carries no `result`.
 - `run_metric`: `costPricingStatus` can be `null`, which must not be read as `priced`. See [Run cost](/features/run-cost).
 - `connection_update`: `operation` (`INSERT`, `UPDATE`, `DELETE`), `id`, `integrationPackageId`, `authKey`, `userId`, `endUserId`, `spaceId`, `needsReconnection`, `deleted`.
 - `chat_session_update`: `sessionId`, `orgId`, `userId`. It is a change signal: refetch the session list.

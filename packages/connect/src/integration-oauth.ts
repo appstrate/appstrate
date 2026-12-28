@@ -28,6 +28,7 @@
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
+import { normalizeHttpUrl } from "@appstrate/core/url";
 import type { Actor, OAuthClientResolver, OAuthStateRecord, OAuthStateStore } from "./types.ts";
 import { servesClient } from "./client-server.ts";
 import { OAuthCallbackError } from "./oauth.ts";
@@ -222,6 +223,14 @@ export async function initiateIntegrationOAuth(
       integrationSubjectIdSentinel(input.packageId, input.authKey),
     );
   }
+  const authorizationEndpoint = normalizeHttpUrl(endpoints.authorizationEndpoint);
+  if (!authorizationEndpoint) {
+    throw new OAuthCallbackError(
+      "The authorization_endpoint is not an http(s) URL",
+      "misconfigured",
+      integrationSubjectIdSentinel(input.packageId, input.authKey),
+    );
+  }
 
   // PKCE-method precedence (AFPS §7.3 + RFC 8414 §2):
   //   1. Manifest-declared `code_challenge_methods_supported` (authoritative).
@@ -299,7 +308,7 @@ export async function initiateIntegrationOAuth(
     params.set(key, key === "prompt" ? mergePromptValues(text, params.get("prompt")) : text);
   }
 
-  const authUrl = `${endpoints.authorizationEndpoint}${endpoints.authorizationEndpoint.includes("?") ? "&" : "?"}${params.toString()}`;
+  const authUrl = `${authorizationEndpoint}${authorizationEndpoint.includes("?") ? "&" : "?"}${params.toString()}`;
   return { authUrl, state };
 }
 

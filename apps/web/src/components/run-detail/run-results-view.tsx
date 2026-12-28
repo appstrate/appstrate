@@ -35,6 +35,8 @@ interface RunResultsProps {
   output: Record<string, unknown> | null;
   hasRunMemory: boolean;
   isRunning: boolean;
+  /** The run ended on the call of an external tool. */
+  handedOver: boolean;
   /** The journal (the structured output rides in it) is still being read. */
   outputLoading: boolean;
   /** The run's memory rows are still being read. */
@@ -86,6 +88,7 @@ export function RunResultsContent({
   output,
   hasRunMemory,
   isRunning,
+  handedOver,
   outputLoading,
   memoryLoading,
   files,
@@ -189,13 +192,14 @@ export function RunResultsContent({
   }
 
   if (!hasProduction && !isLoading) {
+    const [message, hint] = isRunning
+      ? [t("run.resultsPending"), t("run.resultsPendingHint")]
+      : handedOver
+        ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
+        : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
     return (
       <div className="p-6">
-        <EmptyState
-          icon={isRunning ? LoaderCircle : FileOutput}
-          message={isRunning ? t("run.resultsPending") : t("run.resultsEmpty")}
-          hint={isRunning ? t("run.resultsPendingHint") : t("run.resultsEmptyHint")}
-        />
+        <EmptyState icon={isRunning ? LoaderCircle : FileOutput} message={message} hint={hint} />
       </div>
     );
   }

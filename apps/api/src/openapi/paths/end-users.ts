@@ -368,7 +368,8 @@ export const endUsersPaths = {
       operationId: "deleteEndUser",
       tags: ["End Users"],
       summary: "Delete an end-user",
-      description: "Permanently delete an end-user.",
+      description:
+        "Permanently delete an end-user, with its connections, schedules, uploads, notifications and files. A file another run still depends on is kept and detached. Its runs are kept, with `endUserId` set to null.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

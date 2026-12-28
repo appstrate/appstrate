@@ -103,6 +103,7 @@ import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-pu
 import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
+import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
 
@@ -363,7 +364,8 @@ async function bindModel(
   const binding = createPiProxyModelBinding({
     model: {
       ...listed,
-      id: llmConfig.aliased ? llmConfig.aliasId : llmConfig.modelId,
+      id: publicModelName(llmConfig),
+      modelId: llmConfig.modelId,
       apiShape: llmConfig.apiShape,
       ...(llmConfig.generation ? { generation: llmConfig.generation } : {}),
       input: llmConfig.input ?? null,
@@ -386,6 +388,11 @@ async function bindModel(
     extensions: [binding.authExtension],
     modelRequests: { fetch: binding.dispatch },
   };
+}
+
+/** The name a run's readers know its model by: an alias never shows its backing. */
+function publicModelName(llmConfig: AppstrateRunPlan["llmConfig"]): string {
+  return llmConfig.aliased ? llmConfig.aliasId : llmConfig.modelId;
 }
 
 function rootManifest({ bundle }: AppstrateRunPlan): Record<string, unknown> {
@@ -559,7 +566,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // Before anything starts for the run: one whose conversation is gone fails here.
     const [{ host, startedAt, runSize, launchedBy }, conversation] = await Promise.all([
       loadRunHost(input),
-      input.continuation && loadRunHistory({ orgId }, input.continuation, plan.llmConfig),
+      input.continuation && loadRunHistory({ orgId }, runId, input.continuation, plan.llmConfig),
     ]);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
@@ -730,12 +737,20 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
-      ...(conversation ? { continues: conversation.continues } : {}),
+      ...(conversation
+        ? {
+            continues: {
+              ...conversation.continues,
+              promptIsRequest: isInlineShadowPackageId(host?.packageId ?? null),
+            },
+          }
+        : {}),
     });
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
     const options: PiRunnerOptions = {
       model: bound.model,
+      modelName: publicModelName(plan.llmConfig),
       apiKey: bound.apiKey,
       ...(plan.llmConfig.cost ? {} : { unpriced: true }),
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
@@ -747,6 +762,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),
+      ...(plan.clientTools ? { clientTools: plan.clientTools } : {}),
       transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),

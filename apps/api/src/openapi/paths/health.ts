@@ -11,7 +11,8 @@ export const healthPaths = {
       security: [],
       responses: {
         "200": {
-          description: "Platform healthy or degraded",
+          description:
+            "`healthy`, or `degraded` while the instance cannot launch runs yet (`checks.agents`).",
           content: {
             "application/json": {
               schema: {
@@ -72,7 +73,7 @@ export const healthPaths = {
         },
         "503": {
           description:
-            "Not ready to take traffic. `unhealthy`: the database or a critical service is down (with `uptime_ms` and `checks`). `starting`: the process is listening but its boot has not finished. `draining`: shutdown has begun; in-flight runs still finish here, but new writes are refused (`503 shutting_down`), so a load balancer should route elsewhere. `starting` and `draining` carry `status` and `version` only, with `Retry-After`.",
+            "Not ready to take traffic. `unhealthy`: the database is unreachable (with `uptime_ms` and `checks`). `starting`: the process is listening but its boot has not finished. `draining`: shutdown has begun; in-flight runs still finish here, but new writes are refused (`503 shutting_down`), so a load balancer should route elsewhere. `starting` and `draining` carry `status` and `version` only, with `Retry-After`.",
           headers: {
             "Retry-After": {
               description: "Seconds before asking again; sent with `starting` and `draining`.",

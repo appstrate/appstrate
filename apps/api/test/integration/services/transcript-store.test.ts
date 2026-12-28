@@ -79,6 +79,22 @@ describe("transcript store", () => {
     );
   });
 
+  it("gives a tool call's arguments back in the key order the model wrote them", async () => {
+    const written = { question: "?", options: [{ label: "a", id: 1 }], a: { zz: 1, b: 2 } };
+    await appendTranscriptEntry(
+      { orgId: ctx.orgId },
+      { runId },
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "call_1", name: "ask", arguments: written }],
+      },
+    );
+    const [stored] = await listTranscriptEntries({ orgId: ctx.orgId }, { runId }, { limit: 1 });
+    const [call] = (stored as { parts: { arguments: unknown }[] }).parts;
+    expect(JSON.stringify(call!.arguments)).toBe(JSON.stringify(written));
+  });
+
   it("stores a run's system instructions, and refuses them on a conversation", async () => {
     const system: TranscriptEntryBody = {
       kind: "message",

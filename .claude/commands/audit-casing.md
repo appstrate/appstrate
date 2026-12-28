@@ -35,12 +35,13 @@ The audit references `docs/CASING_CONVENTIONS.md` as authoritative. It verifies:
    - Logger fields (4l)
    - Audit log payloads, `AuditPayload` (4m)
    - Headless-platform DTO fields (4n)
-   - Chat message metadata (4o)
+   - Chat resume metadata and connect offers (4o)
    - Agent tool arguments (4p)
    - AFPS bundle container (4q)
    - `ExecutionContext` (4r)
    - Firecracker runner-daemon protocol (4s)
    - Sidecar boot contract (4t)
+   - Live model catalog file (4u)
 5. **Zone 5 — Documented asymmetries**: env-vars JSON split (5a), SSE vs REST (5b), model/credential ids, name-based (5c), Better Auth plugin management surfaces (5d)
 
 ## Automated gates (run these first)
@@ -69,7 +70,7 @@ When invoked, this skill:
    - **Agent B — Wire DTO layer**: shared-types + OpenAPI components + path examples + route projection sites. Discovery mode: finds every camelCase wire name and checks it against the doc's carve-out lists and the gate allowlist.
    - **Agent C — Drizzle TS schema**: every `pgTable()` in `packages/db/src/schema/*.ts` and `packages/module-billing/drizzle/schema.ts`. Confirms the schema casing tests cover what the doc says.
    - **Agent D — Consumers**: `apps/web/src/`, `packages/ui/src/`, `packages/module-chat/src/`, `apps/cli/src/` reads of wire DTOs. Confirms no camelCase reads on snake_case fields (undefined at runtime) and vice-versa.
-   - **Agent E — Carve-outs**: every carve-out 4a–4t and asymmetry 5a–5d.
+   - **Agent E — Carve-outs**: every carve-out 4a–4u and asymmetry 5a–5d.
    - **Agent F — Cross-repo + tests**: sibling repos (on `origin/main`) + test fixtures + e2e helpers.
 
 Each sub-agent produces a structured report classified by severity:
@@ -89,19 +90,11 @@ Each sub-agent produces a structured report classified by severity:
    - 🟡 **Minor drift** — documentation cleanup recommended (low priority)
    - 🔴 **Bugs found** — list with file + symbol + suggested fix; ask user whether to dispatch fix agents
 
-## Implementation notes (for the executing assistant)
+## Rules for the executing assistant
 
-When you (Claude) execute this skill:
-
-1. Read `docs/CASING_CONVENTIONS.md` to get the latest authoritative rules
-2. Run `git status` + `git log --oneline -5` to record starting state
-3. Run the automated gates and keep their output for the report
-4. Dispatch the 6 sub-agents IN PARALLEL via the Agent tool (all in one message with 6 tool_uses)
-5. Each sub-agent should be opus model
-6. Each sub-agent gets a focused prompt referencing this convention doc as authority, plus the gate results
-7. Wait for all 6 to complete
-8. Consolidate findings into the unified report
-9. Ask the user whether to fix any bugs found
+- Dispatch the 6 sub-agents with the Agent tool, all in one message, each on the opus model.
+- Give each a focused prompt that names the convention doc as authority, plus the gate results.
+- Wait for all 6 before consolidating.
 
 ### Sub-agent prompt template (per agent)
 
@@ -140,10 +133,6 @@ The sub-agents are **read-only**. They never modify files. After consolidation, 
 - **Every** OpenAPI component and path in `apps/api/src/openapi/`, `apps/api/src/modules/*/openapi*` and `packages/module-*/src/openapi.ts` is verified
 - **Every** module under `apps/api/src/modules/` and `packages/module-*` is included
 - Cross-repo: docs, website, connect-helper, afps-spec, github-action — each on `origin/main`
-
-### Performance
-
-Parallelized to ~3-5 min wall-clock total. Each opus agent: 5-15 min. Six agents in parallel = bounded by the slowest.
 
 ### Output format
 
@@ -206,7 +195,7 @@ Parallelized to ~3-5 min wall-clock total. Each opus agent: 5-15 min. Six agents
 
 ## Sub-agent dispatch prompts
 
-Each agent receives a focused prompt. Below are the canonical prompts to dispatch (the orchestrator should fill in working directory, HEAD commit and the gate results).
+Fill in the working directory, the HEAD commit and the gate results. Paths are relative to the repository root; a path starting with `../` is a sibling clone.
 
 ### Agent A — Schema layer
 
@@ -214,13 +203,13 @@ Each agent receives a focused prompt. Below are the canonical prompts to dispatc
 Mission: verify canonical AFPS schemas are 100% snake_case. Read `docs/CASING_CONVENTIONS.md` Zone 1 + the manifest catalog first.
 
 Verify files:
-- afps-spec/packages/schema/src/schemas.ts (Zod source — read origin/main of the afps-spec repo)
-- afps-spec/packages/schema/v0/*.schema.json (generated JSON Schema)
-- appstrate/packages/core/src/validation.ts
-- appstrate/packages/core/src/integration.ts (incl. `findNonSnakeCaseIdentityClaimKeys` on identity_claims keys and identity_outputs — a WRITE-path policy wired through `CONFIG_BY_TYPE.integration.checkManifest` in apps/api/src/services/package-items/config.ts, deliberately NOT in `integrationManifestSchema`)
-- appstrate/packages/core/src/mcp-server.ts
-- appstrate/packages/core/src/form.ts (reads snake_case wrappers only; RJSF vendor keys are the documented exception)
-- appstrate/packages/core/schema/*.schema.json
+- ../afps-spec/packages/schema/src/schemas.ts (Zod source — read origin/main of the afps-spec repo)
+- ../afps-spec/packages/schema/v0/*.schema.json (generated JSON Schema)
+- packages/core/src/validation.ts
+- packages/core/src/integration.ts (incl. `findNonSnakeCaseIdentityClaimKeys` on identity_claims keys and identity_outputs — a WRITE-path policy wired through `CONFIG_BY_TYPE.integration.checkManifest` in apps/api/src/services/package-items/config.ts, deliberately NOT in `integrationManifestSchema`)
+- packages/core/src/mcp-server.ts
+- packages/core/src/form.ts (reads snake_case wrappers only; RJSF vendor keys are the documented exception)
+- packages/core/schema/*.schema.json
 - system-packages/*.afps manifests: every identity_claims key snake_case
 
 For each Zod object, every field name MUST be snake_case. Cross-check the doc's manifest catalog against the Zod source in both directions (a field in one and not the other is DRIFT).
@@ -297,7 +286,7 @@ Output: bug list with file + symbol and the actual variable type; report which s
 ### Agent E — Carve-outs
 
 ```
-Mission: verify every carve-out (4a–4t) and asymmetry (5a–5d) is correctly applied AND correctly documented. Read `docs/CASING_CONVENTIONS.md` Zone 4 and Zone 5 in full.
+Mission: verify every carve-out (4a–4u) and asymmetry (5a–5d) is correctly applied AND correctly documented. Read `docs/CASING_CONVENTIONS.md` Zone 4 and Zone 5 in full.
 
 For each carve-out:
 4a. Better Auth + plugin tables (packages/db/src/schema/{auth,oidc}.ts): all camelCase TS; the platform tables in oidc.ts (oidcEndUserProfiles, spaceSmtpConfigs, spaceSocialProviders) have snake_case wire DTOs
@@ -306,7 +295,7 @@ For each carve-out:
 4d. Module hook contracts (packages/core/src/module.ts): the doc's type list matches the file
 4e. Model-provider names: name-based — only the listed names camelCase in credential, org-model, pairing and registry objects; the per-object table matches the routes (apps/api/src/routes/model-provider-credentials.ts, model-providers-oauth.ts, models.ts, internal.ts)
 4f. Connect-helper internal types camelCase; its redeem body spelled per 4e
-4g. JSONB contracts — the boundary rule: for each jsonb() column, is it returned/accepted verbatim? Platform-written + verbatim → interior snake_case (check the writers: notifications payloads, runs.metadata, spaces.settings.branding, run_logs.data markers, generation settings); client/agent-supplied → opaque; never verbatim → producer casing. The doc's three tables must list every jsonb() column.
+4g. JSONB contracts — the boundary rule: for each jsonb() column, is it returned/accepted verbatim? Platform-written + verbatim → interior snake_case (check the writers: notifications payloads, runs.metadata, spaces.settings.branding, transcript_entries.entry, generation settings); client/agent-supplied → opaque; never verbatim → producer casing. The doc's three tables must list every jsonb() column.
 4h. SSE: `snakeToCamel` in apps/api/src/services/realtime.ts; the channel list matches packages/shared-types/src/realtime-events.ts
 4i. Run events: packages/afps-runtime/src/runner/event-builders.ts + types/run-result.ts camelCase; `file.published` carries `fileId`
 4j. Webhooks: delivery envelope + payload camelCase end-to-end
@@ -314,12 +303,13 @@ For each carve-out:
 4l. Logger fields: spot-check pino calls
 4m. Audit log: every `before`/`after` typed `AuditPayload`; no cast hiding a snake_case key
 4n. Headless-platform fields: the listed names only; every list goes through `listResponse`
-4o. Chat metadata camelCase: `appstrate.turn` and tool-part `providerMetadata.appstrate` (`lookup`, `spaceId`, `durationMs`, `actedSpaceIds`); nested `presentation` stays snake_case (MCP wire object)
+4o. Chat resume metadata and connect offers camelCase: `metadata.appstrate.resume` (packages/core/src/chat-turn-metadata.ts) and `connectOffers` (packages/module-chat/src/connect-offer.ts)
 4p. Agent tool arguments (sandbox/sidecar/mcp.ts, packages/afps-runtime/src/resolvers/): the listed names; the platform MCP server's tool args (apps/api/src/modules/mcp/tools.ts) snake_case
 4q. AFPS bundle container (packages/afps-runtime/src/bundle/)
 4r. ExecutionContext (packages/afps-runtime/src/types/execution-context.ts)
 4s. Firecracker runner protocol (apps/api/src/modules/firecracker/runner/protocol.ts)
 4t. Sidecar boot contract (packages/core/src/sidecar-types.ts: SidecarConfig, SidecarLaunchSpec, IntegrationSpawnSpec; apps/api/src/services/orchestrator/sidecar-env.ts); the /internal/* HTTP endpoints are Zone 1
+4u. Live model catalog file (apps/api/src/services/model-catalog-overlay.ts, scripts/build-model-catalog.ts): snake_case envelope, records in Pi's spelling
 5a–5d. Each asymmetry still exists exactly on the surfaces the doc names, and nowhere else
 
 Output: per-carve-out ✅/🔴 verdict + any violation found + any place the doc and the code disagree.
@@ -332,7 +322,7 @@ Mission: verify cross-repo coherence + test fixtures.
 
 Repos (audit `origin/main` of each: `git fetch`, then `git grep … origin/main` — a local clone may be stale):
 - docs (sibling repo), website, connect-helper, afps-spec
-- github-action — the clone lives at /Users/pierrecabriere/Dev/_appstrate_dev/github-action; audit its origin/main, not the checked-out branch
+- github-action — audit its origin/main, not the checked-out branch; if no clone is found, report "absent, not swept"
 
 Not in this list, and do not add them back: `module-claude-code` and `cloud` (moved in-tree as `packages/module-claude-code` and `packages/module-billing` — already covered by the in-tree `packages/` scope), `registry` and `portal` (retired products, same reason they left the core lockstep gate in #1033).
 
@@ -345,7 +335,7 @@ Test fixtures inside appstrate:
 - e2e/helpers/seed.ts
 - apps/api/test/**/seed*.ts and helpers
 - system-packages/ manifest.json files
-- local-test-packages/ manifest.json files
+- local-test-packages/ manifest.json files (git-ignored: only if the directory exists)
 
 Verify all test fixtures use canonical snake_case AFPS + camelCase carve-out names where applicable; a fixture that mirrors a bug (camelCase key for a snake_case wire field) is a BUG.
 

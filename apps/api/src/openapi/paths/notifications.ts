@@ -386,7 +386,7 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "List notifications",
       description:
-        'Keyset-paginated list of the current recipient\'s notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`.',
+        'Keyset-paginated list of the current recipient\'s notifications, newest first. Follow the `Link: rel="next"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`. No role permission is asked; an API key or other delegated credential needs `runs:read`.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -402,7 +402,7 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "List notifications across the organization's spaces",
       description:
-        "The current recipient's notifications in every space of the organization where they hold a role, in one keyset-paginated page, newest first. The rule of `GET /api/notifications` holds in each space: the caller's own notifications, no role grant asked. Each item carries its `spaceId`: read one with `GET /api/notifications/{id}` and mark it read with `PUT /api/notifications/{id}/read`, both in that space; `PUT /api/notifications/read-all` reads one space's feed. Takes the query of `GET /api/notifications`. " +
+        "The current recipient's notifications in every space of the organization where they hold a role, in one keyset-paginated page, newest first. The rule of `GET /api/notifications` holds in each space: the caller's own notifications, no role grant asked. Each item carries its `spaceId`: read one with `GET /api/notifications/{id}` and mark it read with `PUT /api/notifications/{id}/read`, both in that space; `PUT /api/notifications/read-all` reads one space's feed. Takes the query of `GET /api/notifications`.\n\n" +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -418,7 +418,7 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "Get unread notification count across the organization's spaces",
       description:
-        "The number of unread notifications of the current recipient in every space of the organization where they hold a role — the spaces `GET /api/orgs/{orgId}/notifications` lists. " +
+        "The number of unread notifications of the current recipient in every space of the organization where they hold a role — the spaces `GET /api/orgs/{orgId}/notifications` lists.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }],
       responses: unreadCountResponse,
@@ -463,7 +463,7 @@ export const notificationsPaths = {
       tags: ["Notifications"],
       summary: "Get a notification in any space of the organization",
       description:
-        "One notification of the current recipient, in whichever space of the organization they hold a role in — `GET /api/notifications/{id}` without naming the space. The item carries its `spaceId`, where its page opens and where `PUT /api/notifications/{id}/read` marks it read. 404, the same as for an unknown id, when it is another recipient's or lies in a space the caller does not reach. " +
+        "One notification of the current recipient, in whichever space of the organization they hold a role in — `GET /api/notifications/{id}` without naming the space. The item carries its `spaceId`, where its page opens and where `PUT /api/notifications/{id}/read` marks it read. 404, the same as for an unknown id, when it is another recipient's or lies in a space the caller does not reach.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, notificationIdParameter],
       responses: notificationResponse,

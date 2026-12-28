@@ -50,7 +50,7 @@ export function renameRunAndWaitCalls(entry: TranscriptEntryBody): {
 /** Assistant entries holding a call named exactly `run_and_wait`: what the script rewrites. */
 const CANDIDATE = and(
   eq(transcriptEntries.kind, "message"),
-  sql`${transcriptEntries.entry} @> ${JSON.stringify({
+  sql`${transcriptEntries.entry}::jsonb @> ${JSON.stringify({
     role: "assistant",
     parts: [{ type: "tool_call", name: RETIRED_NAME }],
   })}::jsonb`,
@@ -58,7 +58,7 @@ const CANDIDATE = and(
 
 /** Entries calling a namespaced `<ns>__run_and_wait`: an integration's tool, never rewritten. */
 const NAMESPACED = sql`${transcriptEntries.kind} = 'message' AND jsonb_path_exists(
-  ${transcriptEntries.entry},
+  ${transcriptEntries.entry}::jsonb,
   '$.parts[*] ? (@.type == "tool_call" && @.name like_regex "^.+__run_and_wait$")'
 )`;
 

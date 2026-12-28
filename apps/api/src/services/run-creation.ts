@@ -9,7 +9,7 @@
  *
  * Platform-origin runs (the platform hosts the agent loop) do NOT
  * pass through here — they go straight to {@link prepareAndExecuteRun}
- * from `runs.ts` / `scheduler.ts` / `inline-run.ts`. Both paths share the
+ * from `run-launch.ts` / `scheduler.ts`. Both paths share the
  * same building blocks: `runPreflightGates` (rate/concurrency/timeout +
  * `beforeUsage` hook), the connection-cascade resolver, the state-layer
  * `createRun` insert, and the `onRunStatusChange` event.

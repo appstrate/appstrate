@@ -753,6 +753,17 @@ describe("the typed tools of a remote MCP integration", () => {
     });
   });
 
+  it("relays the arguments as sent, a character PostgreSQL cannot store included", async () => {
+    await seedProxyIntegration(ctx, remote());
+    await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+    const args = { q: "a\u0000b" };
+    const res = await post("call", { integration_package_id: ID, name: "search", arguments: args });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      result: { content: [{ type: "text", text: JSON.stringify(args) }] },
+    });
+  });
+
   it("calls a tool with the connection's credential and journals one row per tools/call", async () => {
     await seedProxyIntegration(ctx, remote());
     const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });

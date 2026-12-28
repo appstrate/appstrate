@@ -8,9 +8,10 @@
  * model cannot both succeed.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { afterEach, describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { orgModels, organizations } from "@appstrate/db/schema";
+import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { setDefaultModel, updateOrgModel } from "../../../src/services/org-models.ts";
 // Imported for its module-level boot: `setDefaultModel` and `listOrgModels`
 // read the model and provider registries only the app helper initialises.
@@ -44,6 +45,8 @@ describe("org-models — the default model is never disabled", () => {
     });
     modelId = model.id;
   });
+
+  afterEach(() => initSystemModelProviderKeys());
 
   async function readState(): Promise<{ defaultModelId: string | null; enabled: boolean }> {
     const [org] = await db
@@ -81,6 +84,22 @@ describe("org-models — the default model is never disabled", () => {
 
     expectModelDisabled(err);
     expect(await readState()).toEqual({ defaultModelId: null, enabled: false });
+  });
+
+  it("refuses to set a system model the operator disabled as default", async () => {
+    initSystemModelProviderKeys([
+      {
+        id: "sys-openai",
+        providerId: "openai",
+        apiKey: "sk-system",
+        models: [{ id: "sys-off", modelId: "gpt-4o", enabled: false }],
+      },
+    ]);
+
+    const err = await setDefaultModel(ctx.orgId, "sys-off").catch((e: unknown) => e);
+
+    expectModelDisabled(err);
+    expect((await readState()).defaultModelId).toBeNull();
   });
 
   // Two transactions waiting on one row lock need two DB sessions — external

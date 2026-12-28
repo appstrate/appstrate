@@ -17,14 +17,15 @@
  * until ok" promise.
  */
 
-import { describe, it, expect, beforeEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../../helpers/db.ts";
 import { packages, runs } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedRun } from "../../helpers/seed.ts";
+import { seedInlineAgent, seedPackage, seedRun } from "../../helpers/seed.ts";
 import {
+  buildShadowLoadedPackage,
   insertShadowPackage,
   deleteOrphanShadowPackage,
 } from "../../../src/services/inline-shadow-package.ts";
@@ -43,15 +44,10 @@ describe("insertShadowPackage", () => {
   it("names an id collision instead of surfacing the driver error", async () => {
     await truncateAll();
     const ctx = await createTestContext({ orgSlug: "shadowcollision" });
-    const params = { orgId: ctx.orgId, createdBy: ctx.user.id, manifest, prompt: "x" };
-    const uuid = "00000000-0000-4000-8000-000000000001";
-    const spy = spyOn(crypto, "randomUUID").mockReturnValue(uuid);
-    try {
-      expect(await insertShadowPackage(params)).toBe(`@inline/r-${uuid}`);
-      await expect(insertShadowPackage(params)).rejects.toThrow("Shadow package id collision");
-    } finally {
-      spy.mockRestore();
-    }
+    const agent = buildShadowLoadedPackage(manifest, "x");
+    const params = { orgId: ctx.orgId, createdBy: ctx.user.id, agent };
+    await insertShadowPackage(params);
+    await expect(insertShadowPackage(params)).rejects.toThrow("Shadow package id collision");
   });
 });
 
@@ -64,7 +60,7 @@ describe("deleteOrphanShadowPackage", () => {
   });
 
   it("purges a shadow with no referencing runs row", async () => {
-    const shadowId = await insertShadowPackage({
+    const shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -78,7 +74,7 @@ describe("deleteOrphanShadowPackage", () => {
   });
 
   it("refuses to delete a shadow once a runs row references it — preserves history", async () => {
-    const shadowId = await insertShadowPackage({
+    const shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,

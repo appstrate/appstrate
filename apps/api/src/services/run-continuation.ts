@@ -14,6 +14,7 @@ import { conflict, notFound } from "../lib/errors.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
+import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 
 /** What of a run says who may continue it. */
@@ -57,25 +58,32 @@ export function previousContextUnavailable(runId: string) {
     "previous_run_context_unavailable",
     `The context of run '${runId}' is no longer whole: it, or a run it continues, was deleted, has ` +
       "no stored transcript, was executed outside the platform, or is not yours to continue. Launch " +
-      "the agent without `previous_response_id`, or continue an earlier run.",
+      "without `previous_response_id`, or continue an earlier run.",
   );
 }
 
+/** The saved agent a launch resolved, and the published version it runs (absent: the draft). */
+export interface SavedAgentLaunch {
+  agent: LoadedPackage;
+  overrideVersionLabel: string | undefined;
+}
+
 /**
- * The conversation a launch of `agent` joins by continuing `previousRunId`. Throws the refusal of the
- * first rule the run breaks, a run the caller may not continue being a missing one; writes nothing.
+ * The conversation a launch joins by continuing `previousRunId`: a launch of `saved` a run of that
+ * agent at that version, an inline launch any inline run, since each states its own definition.
+ * Throws the refusal of the first rule the run breaks, a run the caller may not continue being a
+ * missing one; writes nothing.
  */
 export async function resolveRunContinuation(
   scope: SpaceScope,
   launch: {
-    /** The agent the launch resolved, and the published version it runs (absent: the draft). */
-    agent: LoadedPackage;
-    overrideVersionLabel: string | undefined;
+    /** Absent for an inline launch. */
+    saved?: SavedAgentLaunch | undefined;
     previousRunId: string;
     mayContinue: MayContinue;
   },
 ): Promise<RunContinuation> {
-  const { agent, previousRunId, mayContinue } = launch;
+  const { saved, previousRunId, mayContinue } = launch;
   const [previous] = await db
     .select({
       status: runs.status,
@@ -88,10 +96,14 @@ export async function resolveRunContinuation(
     .where(runNamed(scope, previousRunId))
     .limit(1);
   if (!previous || !mayContinue(previous)) throw notFound("Run not found");
-  if (previous.packageId !== agent.id) {
+  if (
+    saved ? previous.packageId !== saved.agent.id : !isInlineShadowPackageId(previous.packageId)
+  ) {
     throw conflict(
       "previous_run_agent_mismatch",
-      `Run '${previousRunId}' is not a run of '${agent.id}': an agent continues its own runs only`,
+      saved
+        ? `Run '${previousRunId}' is not a run of '${saved.agent.id}': an agent continues its own runs only`
+        : `Run '${previousRunId}' is not an inline run: an inline run continues inline runs only`,
     );
   }
   if (!TERMINAL_RUN_STATUSES.has(previous.status)) {
@@ -100,10 +112,10 @@ export async function resolveRunContinuation(
       `Run '${previousRunId}' has not finished (${previous.status}): it can be continued once it has ended`,
     );
   }
-  if (!(await launchesVersion(agent, launch.overrideVersionLabel, previous.versionRef))) {
+  if (saved && !(await launchesVersion(saved, previous.versionRef))) {
     throw conflict(
       "previous_run_version_mismatch",
-      `Run '${previousRunId}' ran another version of '${agent.id}' than this launch: launch it with ` +
+      `Run '${previousRunId}' ran another version of '${saved.agent.id}' than this launch: launch it with ` +
         `version=${previous.versionRef} to continue that run`,
     );
   }
@@ -121,8 +133,7 @@ export async function resolveRunContinuation(
  * draft matches both.
  */
 async function launchesVersion(
-  agent: LoadedPackage,
-  overrideVersionLabel: string | undefined,
+  { agent, overrideVersionLabel }: SavedAgentLaunch,
   versionRef: string,
 ): Promise<boolean> {
   if (versionRefOf(overrideVersionLabel) === versionRef) return true;

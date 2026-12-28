@@ -1,0 +1,113 @@
+---
+title: Connecting Accounts
+description: Connect an account to an integration, renew or delete it, and ask colleagues to connect theirs.
+---
+
+A **connection** is one account on one auth method of an integration: a Gmail login, a Stripe key. It belongs to the person who made it, and stays private until [shared](/integrations/which-connection#share-a-connection). Connecting needs the `integrations:connect` permission.
+
+## Where to connect
+
+Connect from the agent you want to run: its connections section, or the prompt shown when a run cannot start. The platform then asks only for the OAuth scopes the agent's tools need. The **Connections** tab of an integration's page also has a connect button, and lists the accounts already connected.
+
+Over the API there are three routes, under `/api/integrations/{scope}/{name}/auths/{authKey}`.
+
+| Route                      | Use it when                                        | What it returns                                        |
+| -------------------------- | -------------------------------------------------- | ------------------------------------------------------ |
+| `POST .../connect/session` | A person completes the connection. Agents and UIs. | A single-use `connect_url` for the hosted Connect page |
+| `POST .../connect/fields`  | Your backend already holds the credential.         | The connection, from `{ "credentials": { ... } }`      |
+| `POST .../connect/oauth2`  | You drive the OAuth redirect yourself.             | An `auth_url`                                          |
+
+The `connect_url` is valid for ten minutes by default (`CONNECT_SESSION_TTL_MS`). Opening it sends the person to the provider's sign-in screen, or to a hosted form for keys and custom fields. The secret is typed on the platform's page and never passes through the caller, the model or a chat transcript.
+
+```bash
+appstrate api POST /api/integrations/@appstrate/stripe/auths/primary/connect/session
+# { "connect_url": "https://.../api/integrations/connect/start?token=...", "expiresAt": "..." }
+```
+
+To connect an account for a user of your own product, act as an [end-user](/features/end-users).
+
+## Connection variables
+
+Some integrations, such as GitLab, Twenty, Coolify, Browserless and Playwright MCP, first ask where the service lives: the URL of your instance. The hosted form collects these values before anything else, even for OAuth. The programmatic routes take them as `variables`.
+
+Variables are not secrets. They are stored in plaintext, shown on the connection, and changed only by reconnecting. Each URL built from them must pass the egress rules: a private address is refused unless the operator lists its host in `EGRESS_ALLOW_INTERNAL_HOSTS`.
+
+When the OAuth server depends on that URL, the platform discovers it and creates a client there by itself. That server answers on its own redirect URI, under `/api/integrations/callback/`.
+
+## Where a connection works
+
+A connection is never wider than the OAuth client that made it.
+
+| Connection                                                     | Where its owner can use it                                                                  |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Made by a member with their own session                        | Every space they reach, within the reach of the [OAuth client](/integrations/oauth-clients) |
+| Made with no OAuth client (API key, custom fields, login)      | Every space they reach                                                                      |
+| Made by an end-user, or with a credential limited to one space | That space only                                                                             |
+
+A client the platform creates by itself for an MCP server reaches every space.
+
+## Renew or replace a connection
+
+**Reconnect** renews a connection in place, for the same account. Signing in with another account is refused with `identity_mismatch`: create a new connection for it.
+
+Some connections cannot be renewed. The menu then keeps **Reconnect** greyed out and says why (Preview): the service named no account when it was connected, or no space of yours lets you reconnect it. **Create a replacement connection** starts a new one. Shares, pins and schedules stay on the old connection.
+
+## Delete a connection
+
+List your connections with `GET /api/me/connections`, and delete one with `DELETE /api/me/connections/{connectionId}`. The delete removes the connection everywhere. It is refused with `409 connection_pinned` while an admin pin or an organization default names it.
+
+The delete also updates what named the connection:
+
+- your own member pins drop it, and a pin left empty is removed;
+- your own schedule overrides drop it, and a schedule left with no account for an integration is disabled;
+- other people's enabled schedules naming it are disabled (`disabled_reason: connection_deleted`);
+- other members' pins keep it, and their runs fail with `pinned_connection_unavailable` until they pick again.
+
+`GET /api/me/connections/{connectionId}/delete-impact` previews this. It lists your pins and schedules, and counts other people's schedules without naming them. The dashboard shows the preview before you confirm.
+
+## Permission sets
+
+A **permission set** is a named list of an auth's OAuth scopes that an organization defines. Manage them in the integration's configuration, under the auth's OAuth clients, with `org-integrations:configure`. The API is under `/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets` and `/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}`.
+
+A set belongs to one `oauth2` auth that declares a `scope_catalog`. It holds at least one scope of that catalog, and its name is unique for the auth (`409 scope_set_name_taken`). An auth holds at most 50 sets (`409 scope_sets_limit`).
+
+A set is a suggestion, never a ceiling. The connect dialog lists the sets first. Ticking one ticks its scopes, and the person can still change any of them before consenting. A set changes nothing for a connect that sends no `scopes`, nor for what an agent requires.
+
+When a later version of the integration drops a scope, the set keeps it and reports it in `unknown_scopes`. That scope is no longer offered or expected.
+
+## Connection requests
+
+A space admin or builder can ask members to connect an integration with a permission set. Use **Request a connection** on the integration's **Connections** tab, or `POST /api/connection-requests`.
+
+| Field                    | Meaning                  |
+| ------------------------ | ------------------------ |
+| `integration_package_id` | The integration          |
+| `auth_key`               | Its auth method          |
+| `scope_set_id`           | The permission set asked |
+| `recipient_user_ids`     | Up to 50 members         |
+| `message`                | Optional text            |
+
+Every recipient must hold `integrations:connect` in the space (`400 recipient_cannot_connect` otherwise). `GET /api/connection-requests/recipients` lists who can be asked. Each recipient who has not already connected gets a notification that opens the connect dialog with the set ticked. They can connect or decline.
+
+`GET /api/connection-requests` lists the space's requests, with a `status` per recipient:
+
+| `status`      | Meaning                                                                                |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `fulfilled`   | They own a usable connection that grants the set's scopes and the auth's required ones |
+| `declined`    | They declined, and have no such connection                                             |
+| `unavailable` | They can no longer connect in the space                                                |
+| `pending`     | Anything else                                                                          |
+
+`fulfilled` stays recorded even if the connection later dies, until someone changes the set's scopes. That change judges every recipient again and notifies those left uncovered.
+
+Cancel a request with `DELETE /api/connection-requests/{id}`. A set that a request still waits on cannot be deleted (`409 scope_set_in_use`).
+
+Creating and cancelling work only from a dashboard session: any other credential gets `403 dashboard_session_required`. A recipient lists their pending requests with `GET /api/connection-requests/received` and declines with `POST /api/connection-requests/{id}/decline`.
+
+## When a server asks for more scopes
+
+An integration created from a URL does not say which scopes each tool needs, so the server's answer does. A server may refuse a call with `403 insufficient_scope` and name scopes the connection does not hold. The platform then records them on the connection, in `requested_scopes` (at most 20, shown only to its owner).
+
+The owner gets a notification. The connection shows **Additional permissions requested**, and **Reconnect with these permissions** grants them while keeping the ones it already holds. Nothing reconnects without the owner. A run that hit the refusal lists it in `metadata.scope_requests`.
+
+Over the API, reconnect with `POST .../connect/oauth2` or `.../connect/session`, with `connection_id` and `scopes`. A scope outside the auth's `scope_catalog` is refused with `scope_not_in_catalog`. An agent in the chat or over MCP does the same once the user agrees.

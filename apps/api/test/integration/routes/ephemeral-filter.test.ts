@@ -11,8 +11,7 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedPackageShare } from "../../helpers/seed.ts";
-import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
+import { seedInlineAgent, seedPackage, seedPackageShare } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
@@ -48,7 +47,7 @@ describe("ephemeral filter — catalog endpoints hide inline shadows", () => {
     );
 
     // Seed a shadow package that MUST be invisible.
-    await insertShadowPackage({
+    await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest: shadowManifest,

@@ -669,8 +669,8 @@ _appstrate_bootstrap() {
         err "  → Alpine:  apk add minisign"
         err "  → Other:   https://jedisct1.github.io/minisign/"
         err ""
-        err "To override (NOT recommended, only for CI debug), re-run with"
-        err "  APPSTRATE_SKIP_VERIFY=1 curl -fsSL https://get.appstrate.dev | bash"
+        err "To debug this script in CI only, without verification:"
+        err "  curl -fsSL https://get.appstrate.dev | CI=true APPSTRATE_VERSION=vX.Y.Z APPSTRATE_SKIP_VERIFY=1 bash"
         exit 1
       fi
     fi

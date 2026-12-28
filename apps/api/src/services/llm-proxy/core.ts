@@ -4,17 +4,17 @@
  * Protocol-agnostic core of `/api/llm-proxy/*`.
  *
  * Pipeline:
- *   1. Parse the JSON body, extract `model` (the preset id), reject
+ *   1. Parse the JSON body, extract the preset id (`model`, or a URL segment), reject
  *      anything that doesn't look like a chat/messages payload.
  *   2. Resolve the preset against `org_models` + `model_provider_credentials`
  *      via `loadModel()`. Fail closed on protocol mismatch.
- *   3. Substitute `model` → real upstream id, forward to the adapter's
+ *   3. Substitute the preset id → real upstream id, forward to the adapter's
  *      upstream base URL with adapter-specific headers.
  *   4. Stream the response through to the caller verbatim; tap the
  *      bytes in parallel (via `tee()`) to parse usage for accounting.
  *   5. Insert one `llm_usage` row (source="proxy") with cost = Σ(tokens × cost/1e6).
  *
- * Zero retries, zero body rewrites beyond `model`. Anthropic prompt
+ * Zero retries, zero body rewrites beyond `model` and `prepareRequest`. Anthropic prompt
  * caching blocks, extended-thinking, tool use — all pass untouched.
  */
 
@@ -34,7 +34,9 @@ import {
   parseProxyRequest,
 } from "./helpers.ts";
 import { DEFAULT_MAX_REQUEST_BYTES, forwardMeteredResponse, usageFrameBound } from "./metering.ts";
+import { refusesApiKey } from "../model-providers/refused-key.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal } from "./types.ts";
+import { llmProxyUpstreamPath, type ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { checkEgressUrl, egressGuardedFetch } from "../../lib/egress-host-guard.ts";
 import { SsrfBlockedError } from "@appstrate/core/ssrf";
@@ -64,14 +66,12 @@ interface ProxyCallInputs {
    */
   chatSessionId: string | null;
   /**
-   * The preset this call is bound to, when the caller is: a run's own inference
-   * serves the run's model, so the body's `model` then selects nothing.
+   * The preset this call is bound to, whatever the body's `model` names: the
+   * run's for its own inference, else the one in the URL.
    */
   presetId?: string;
   /** Platform `Request-Id`, for the upstream-error log. */
   requestId: string;
-  /** Request URL path *after* the route prefix, e.g. `/v1/chat/completions`. */
-  upstreamPath: string;
   incomingHeaders: Headers;
   rawBody: Uint8Array;
   /**
@@ -155,8 +155,11 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     throw invalidRequest(`Request body exceeds LLM_PROXY_LIMITS.max_request_bytes (${maxBytes})`);
   }
 
-  const request = parseProxyRequest(inputs.rawBody);
+  const request = parseProxyRequest(inputs.rawBody, inputs.adapter.apiShape);
   const presetId = inputs.presetId ?? request.presetId;
+  if (presetId === undefined) {
+    throw new Error("llm-proxy: a shape whose URL names the model needs its preset from the URL");
+  }
   const resolved = await resolvePresetForOrg(presetId, inputs, inputs.adapter.apiShape);
 
   // No fingerprint forging: an OAuth-subscription provider has no path through
@@ -177,8 +180,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   // upstream echoes the REAL id in its response `model` field (and may name it
   // in error prose). Rewrite it back to the alias on every response branch, so
   // a caller of `/api/llm-proxy/*` (incl. a dashboard `jwt_user`) never sees
-  // the backing. The request `model` was already rewritten alias→real by
-  // `request.rewriteModel` above (`@appstrate/core/model-swap`).
+  // the backing (`@appstrate/core/model-swap`).
   // The caller already speaks the backing's protocol, so nothing else is translated.
   const swap: ModelSwap | null = resolved.aliased
     ? { alias: presetId, real: resolved.modelId }
@@ -192,7 +194,10 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   // `credentialSource` and the module decides).
   await inputs.beforeUpstream?.(resolved, presetId);
 
-  const upstreamUrl = joinUpstreamUrl(resolved.baseUrl, inputs.upstreamPath);
+  const upstreamUrl = joinUpstreamUrl(
+    resolved.baseUrl,
+    llmProxyUpstreamPath(inputs.adapter.apiShape, resolved.modelId),
+  );
 
   // SSRF pre-flight: an openai-compatible provider lets an org configure an
   // arbitrary baseUrl. `checkEgressUrl` gives the richer non-throwing decision
@@ -297,8 +302,8 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
   }
 
   // Only an org's own credential can be revoked from under it; the headers
-  // that could forge a 401 are never forwarded (`forwardedLlmRequestHeaders`).
-  if (upstream.status === 401 && resolved.credentialId) {
+  // that could forge a refusal are never forwarded (`forwardedLlmRequestHeaders`).
+  if (resolved.credentialId && (await refusesApiKey(upstream))) {
     await recordModelCredentialRejection(
       inputs.principal.orgId,
       resolved.credentialId,
@@ -355,7 +360,7 @@ function unreachableUpstream(presetId: string, code: UpstreamFailureCode): ApiEr
 async function resolvePresetForOrg(
   presetId: string,
   inputs: ProxyCallInputs,
-  expectedApi: string,
+  expectedApi: ProxiedApiShape,
 ): Promise<BoundModel> {
   const orgId = inputs.principal.orgId;
   let loaded: Awaited<ReturnType<typeof loadModel>>;

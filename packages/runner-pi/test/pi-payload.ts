@@ -5,7 +5,7 @@
  * full HTTP request Pi sends, for the runner-pi and api tests.
  */
 
-import type { ThinkingLevel } from "@earendil-works/pi-ai";
+import type { ThinkingLevel, Usage } from "@earendil-works/pi-ai";
 import { unsafe } from "@earendil-works/pi-schema";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { getBuiltinModel } from "@earendil-works/pi-ai/providers/all";
@@ -17,6 +17,18 @@ type Payload = Record<string, unknown>;
 /** Pi's own registry record, untouched: what the vendor natively receives. */
 export function nativeModel(provider: string, modelId: string): Model<Api> | undefined {
   return (getBuiltinModel as (p: string, m: string) => Model<Api> | undefined)(provider, modelId);
+}
+
+/** The usage Pi reads, and prices, in a provider's `response` to one request. */
+export async function usageOf(model: Model<Api>, response: Response): Promise<Usage> {
+  const answer: typeof fetch = Object.assign(async () => response, { preconnect() {} });
+  const { usage, errorMessage } = await streamSimple(
+    { ...model, baseUrl: "http://127.0.0.1:1" },
+    { systemPrompt: "sys", messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+    { apiKey: PAYLOAD_API_KEY, fetch: answer },
+  ).result();
+  if (errorMessage) throw new Error(`${model.provider}/${model.id}: ${errorMessage}`);
+  return usage;
 }
 
 /**

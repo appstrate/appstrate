@@ -34,6 +34,7 @@
  * identical persisted usage whether the proxy or the run loop counts it.
  */
 
+import type { ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
 import type { LlmProxyAdapter, UpstreamUsage } from "./types.ts";
 import { invalidRequest } from "../../lib/errors.ts";
 import {
@@ -109,7 +110,7 @@ export function bearerUpstreamHeaders(incoming: Headers, apiKey: string): Header
 }
 
 /** `apiShape` must match the route's. */
-export function createOpenAICompatibleAdapter(apiShape: string): LlmProxyAdapter {
+export function createOpenAICompatibleAdapter(apiShape: ProxiedApiShape): LlmProxyAdapter {
   const adapter: LlmProxyAdapter = {
     apiShape,
 

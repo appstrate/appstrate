@@ -57,6 +57,7 @@ import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState, ErrorState } from "../page-states";
 import { TranscriptReadError } from "../transcript-read-error";
+import { useExternalToolFacts } from "./use-external-tool-facts";
 
 const ENTRY_COMPANIONS = [ACTION_PARAM];
 
@@ -94,17 +95,21 @@ function RunTranscriptScope({
 export function RunExecutionView({
   run,
   transcript,
+  resultsAlone = false,
   headerActions,
   initialFilter,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
+  /** `launchedOnResultsAlone`. */
+  resultsAlone?: boolean;
   headerActions?: ReactNode;
   initialFilter?: TranscriptFilter | undefined;
 }) {
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
+  const succeeded = run.status === "success";
   const entryParam = useUrlModal(ENTRY_PARAM, ENTRY_COMPANIONS);
   const actionId = useSearchParams()[0].get(ACTION_PARAM);
   const navigation = useNavigationType();
@@ -118,11 +123,13 @@ export function RunExecutionView({
   const cardRef = useRef<HTMLDivElement>(null);
   const fillHeight = useFillHeight(cardRef);
   const { copied, copy } = useCopyToClipboard();
+  const externalTool = useExternalToolFacts(run);
 
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language);
   const items = useMemo(
-    () => transcriptItems(transcript.entries, transcript.live, { running }),
-    [transcript.entries, transcript.live, running],
+    () =>
+      transcriptItems(transcript.entries, transcript.live, { running, succeeded, resultsAlone }),
+    [transcript.entries, transcript.live, running, succeeded, resultsAlone],
   );
   const shown = useMemo(
     () =>
@@ -223,6 +230,7 @@ export function RunExecutionView({
         followTail={followTail}
         onFollowTailChange={setFollowTail}
         itemActions={itemActions}
+        externalTool={externalTool}
         aria-label={t("log.listLabel")}
         className="flex-1 py-2"
       />

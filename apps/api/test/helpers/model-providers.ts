@@ -27,7 +27,9 @@
  * `isOAuthModelProvider()` / `getModelProvider()`.
  */
 
+import type { ModelProviderDefinition } from "@appstrate/core/module";
 import {
+  registerModelProvider,
   registerModelProviders,
   resetModelProviders,
 } from "../../src/services/model-providers/registry.ts";
@@ -61,4 +63,22 @@ export function seedTestModelProviders(): void {
       .flat()
       .map((p) => ({ ...p, baseUrlOverridable: GATEWAY_PROVIDER_IDS.has(p.providerId) })),
   );
+}
+
+/** A gateway of one wire format, its endpoint chosen per configuration; undone by {@link seedTestModelProviders}. */
+export function registerShapeGateway(
+  providerId: string,
+  apiShape: ModelProviderDefinition["apiShape"],
+): void {
+  registerModelProvider({
+    providerId,
+    displayName: providerId,
+    iconUrl: "openai",
+    description: "Synthetic gateway for the llm-proxy wire-shape tests.",
+    apiShape,
+    defaultBaseUrl: "https://gateway.example.test/v1",
+    baseUrlOverridable: true,
+    authMode: "api_key",
+    featuredModels: [],
+  });
 }

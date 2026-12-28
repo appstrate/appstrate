@@ -33,5 +33,6 @@ export const CHAT_USABLE_FAMILIES = new Set([
   "openai-responses",
   "anthropic-messages",
   "mistral-conversations",
+  "google-generative-ai",
   "openai-codex-responses",
 ]);

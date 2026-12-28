@@ -75,7 +75,7 @@ export function pickModel(models: OrgModel[], modelId?: string): OrgModel {
   const usable = models.filter((m) => m.enabled !== false && CHAT_USABLE_FAMILIES.has(m.apiShape));
   if (usable.length === 0 && models.some((m) => m.enabled !== false)) {
     throw invalidRequest(
-      "No chat-usable model is configured. Connect an API-key model (Anthropic, OpenAI, Mistral) or a Claude Code subscription in Settings › Organization settings › Models.",
+      "No chat-usable model is configured. Connect an API-key model (Anthropic, OpenAI, Mistral, Google) or a Claude Code subscription in Settings › Organization settings › Models.",
     );
   }
   // Liveness is the second gate, on top of enabled + chat-usable family:

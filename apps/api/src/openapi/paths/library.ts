@@ -153,19 +153,11 @@ const organizationLibraryPaths = {
       tags: ["Library"],
       summary: "Organization library — the placement map, graded by caller",
       description:
-        "Returns every package the organization can see (org-owned + system), grouped by type, each carrying its " +
-        "`placements`: one entry per space the package is placed in and the caller reads, saying WHY it is there " +
-        "(`via`: system, home, shared, organization) and whether that space runs it (`state`: active, inactive, none). " +
-        "Graded by the caller: the spaces list and the placements include only the spaces whose own library " +
-        "(`GET /api/spaces/{id}/library`) the caller reads — spaces it can enter and holds `spaces:read` in — " +
-        "and each package type also requires that type's read permission in the space. So the response is the union " +
-        "of those per-space libraries: an owner's or admin's whole map, a member's or guest's own spaces. A package " +
-        "with no placement the caller reads is listed, with empty `placements`, when its home grants the caller " +
-        "`<type>:share` and a team space read here could receive it. Delegated credentials (API keys, pinned to one " +
-        "space) receive 403. Ephemeral packages are excluded. " +
-        "Acting on the map is the same pair of doors as anywhere else: `POST /api/spaces/{id}/packages` " +
-        "activates a package in a space — placing it there when the caller holds `<type>:share` " +
-        "in its home — and `DELETE /api/spaces/{id}/packages/{scope}/{name}` deactivates it there.",
+        "Maps the packages of the organization and the system packages to the spaces that have them, grouped by package type. Each package carries its `placements`, one per space:\n\n" +
+        "- `via`: why the space has it. `system`, `home`, `shared` with this space, or `organization`: offered to every team space, or, in a personal space, had through its owner's teams.\n" +
+        "- `state`: whether the space runs it. `active`, `inactive` when it is switched off there, or `none` when the space has no switch for it and it is not on by default.\n\n" +
+        "**What the caller sees.** The map joins the libraries of the spaces the caller may enter with `spaces:read` (`GET /api/spaces/{id}/library`), and in each space only the package types they may read. A package with an empty `placements` is one the caller may share, and that no space they see has yet. An API key or a third-party application's token is refused with `403`.\n\n" +
+        "**To act on it**, switch a package on in a space with `POST /api/spaces/{id}/packages`, which shares it first when needed, and off with `DELETE /api/spaces/{id}/packages/{scope}/{name}`.",
       parameters: [
         // `/api/library` is org-scoped, not space-scoped — no X-Space-Id.
         { $ref: "#/components/parameters/XOrgId" },
@@ -208,7 +200,10 @@ export const libraryPaths = {
       tags: ["Library"],
       summary: "One space's placements, and what the caller could still place there",
       description:
-        "Accessible to readers of the target space. Every row carries its `placements`, narrowed to this space: a package homed here, holding a `space_packages` row here, or shipped with the platform, with `state` saying whether the space runs it — a placement switched off reads `inactive` and is switched on with `POST /api/spaces/{id}/packages` like any other activation. The rows also include what the caller could still PLACE here, so the listing never proposes a package that door would refuse: for a TEAM destination, a package whose home grants them the type's `share` permission (`allowed_actions` holds `choose_spaces`, since activating then places it); for a PERSONAL destination, nothing beyond what is already placed — placing into somebody's own space is somebody else's act. Such a candidate carries an EMPTY `placements` array. Each package type requires read permission in the target space. Activation remains subject to the target space's permissions, waived in the caller's own personal space. Personal spaces remain private and API keys remain pinned to their space.",
+        "Lists the packages of one space, grouped by package type, with those the caller could still add to it.\n\n" +
+        "- A package the space has carries one entry in `placements`: `via` says why (`system`, `home`, `shared` or `organization`), and `state` whether it is switched on. Switch it on with `POST /api/spaces/{id}/packages`.\n" +
+        "- A package the caller could add has an empty `placements`, and `choose_spaces` in its `allowed_actions`: they may share it from its home. A personal space never lists any, since nothing is shared with one.\n\n" +
+        "The caller needs `spaces:read` in the space, and sees only the package types they may read there. Switching a package on takes the permission to activate its type in the space, except in their own personal space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

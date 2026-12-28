@@ -182,37 +182,15 @@ backfill that genuinely preconditions a constraint is expressible as an
 `UPDATE`. Before it was named the gate caught it only by ACCIDENT — through the
 `UPDATE` behind its `WHEN MATCHED THEN` — and reported the table as `set`.
 
-**A command string is code.** `EXECUTE format('UPDATE t SET x = 1')` writes rows
-at apply time exactly as the bare statement would, and it is written inside a
-string literal — which the gate blanks, because a migration header discussing
-`UPDATE` in prose is the common case here. So the gate also reads the argument of
-every `EXECUTE` and `format(…)` as the SQL it becomes. This is not a hypothetical
-bypass: `EXECUTE format(…)` is already the dominant form here for catalog-guarded
-DDL — a couple of dozen sites, spread across the rename migrations and growing
-with every new one, so it is the form the next author reaches for. Derive the
-figure rather than reading one here, because it has drifted before —
-`grep -o 'EXECUTE format(' packages/db/drizzle/*.sql | wc -l` prints it as one
-number (`grep -c` over the same glob prints one line per file, almost all
-`:0`). That total counts every occurrence, including the handful sitting inside
-`--` comments, so it runs ahead of the number of live statements. What is worth
-re-checking is not the total but the invariant behind it — every site is a `RENAME`, a
-`DROP CONSTRAINT` or a probe, and not one is a write. A write found there is
-reported unconditionally, with no carve-out: the target is typically a `%I`
-filled from a catalog query, so there is no table name a licence could land on.
+**A command string is code.** `EXECUTE format('UPDATE t SET x = 1')` writes rows at apply time exactly as the bare statement would. It is written inside a string literal, which the gate blanks, because a migration header discussing `UPDATE` in prose is the common case here. So the gate also reads the argument of every `EXECUTE` and `format(…)` as the SQL it becomes.
 
-**A `CREATE FUNCTION` body is not.** `CREATE FUNCTION audit_fn() … $$ BEGIN
-INSERT INTO audit …; RETURN NEW; END; $$` writes no row when the migration is
-applied — it writes a `pg_proc` entry, which is schema. The `INSERT` runs later,
-per row, when something touches the table the trigger is on: the application's
-behaviour, not a one-off repair. So a `CREATE [OR REPLACE] FUNCTION` /
-`PROCEDURE` body is read as neither a write nor a licence — as neither, because
-exempting it from the write scan alone would turn a function definition into a
-way to manufacture a licence for a write elsewhere in the file. Every way of
-writing a body is exempt, because "a function body" is what is exempt and no
-spelling is the exception: a dollar quote, the `BEGIN ATOMIC … END` that
-PostgreSQL 14 added for `LANGUAGE sql`, and a plain string — the last needing
-nothing special, since an ordinary literal is blanked in both directions
-anyway.
+This is not a hypothetical bypass: `EXECUTE format(…)` is already the usual form here for catalog-guarded DDL, so it is the form the next author reaches for. A write found there is reported unconditionally, with no carve-out: the target is typically a `%I` filled from a catalog query, so there is no table name a licence could land on.
+
+**A `CREATE FUNCTION` body is not.** `CREATE FUNCTION audit_fn() … $$ BEGIN INSERT INTO audit …; RETURN NEW; END; $$` writes no row when the migration is applied. It writes a `pg_proc` entry, which is schema. The `INSERT` runs later, per row, when something touches the trigger's table: that is application behaviour, not a one-off repair.
+
+So a `CREATE [OR REPLACE] FUNCTION` / `PROCEDURE` body is read as neither a write nor a licence. Exempting it from the write scan alone would turn a function definition into a way to manufacture a licence for a write elsewhere in the file.
+
+Every way of writing a body is exempt: a dollar quote, the `BEGIN ATOMIC … END` of `LANGUAGE sql` (PostgreSQL 14), and a plain string, which is blanked like any literal.
 
 **A `DO` block is the counter-case** and is **not** exempt, _however its code is
 quoted_: it executes at apply time against the rows that exist, which is
@@ -232,6 +210,7 @@ has thirty, all `AT TIME ZONE 'UTC'`. But nothing stops the expression being a
 repair: `USING (CASE WHEN c = 'old' THEN 'new' ELSE c END)` rewrites row
 contents exactly as the `UPDATE` beside it would, and it is the shape `0053`
 deliberately refused to write, so it is the shape the next author reaches for.
+
 It is therefore a sixth verb in the vocabulary, with the table read from the
 `ALTER TABLE` it opens and the same carve-out available: a repair whose
 `USING` lands on the table a `SET NOT NULL`, a `CHECK`, a `VALIDATE` or a
@@ -257,17 +236,11 @@ inside a `DO '…'` body a nested literal is written with doubled quotes
 in a nested VALUE there can read as a statement. That direction is the safe
 one, and the remedy is to reword or to use the dollar quote.
 
-Three limits remain in that dynamic-SQL reading, named for the same reason. A
-command _concatenated_ rather than formatted (`stmt := 'UPDATE ' || t; EXECUTE
-stmt;` — it passes through neither an `EXECUTE` nor a `format(` while it is being
-built), and a verb interpolated rather than written (`format('%s t SET …',
-verb)`), both need to follow a value through PL/pgSQL and are not seen; what is
-closed is the case that reads as ordinary SQL. `stmt := format('UPDATE …');
-EXECUTE stmt;` — the same bypass in two statements — _is_ seen, because a
-`format(…)` is read wherever it appears. And in the other direction, a
-`format(…)` building a MESSAGE rather than a command (`RAISE EXCEPTION '%',
-format('DELETE failed on %I', t)`) reads as a write and is reported; that
-direction is the safe one, and the remedy is to reword the message.
+Three limits remain in that dynamic-SQL reading, named for the same reason:
+
+- A command _concatenated_ rather than formatted is not seen (`stmt := 'UPDATE ' || t; EXECUTE stmt;`): it passes through neither an `EXECUTE` nor a `format(` while it is built.
+- A verb interpolated rather than written is not seen (`format('%s t SET …', verb)`). Both cases would need the gate to follow a value through PL/pgSQL. `stmt := format('UPDATE …'); EXECUTE stmt;` _is_ seen, because a `format(…)` is read wherever it appears.
+- In the other direction, a `format(…)` building a MESSAGE (`RAISE EXCEPTION '%', format('DELETE failed on %I', t)`) reads as a write and is reported. That direction is the safe one; reword the message.
 
 ### 3. No dead transition scaffolding
 
@@ -278,30 +251,13 @@ transition, in the same PR that completes it.
 
 ### 4. No retirement guard outlives its transition
 
-Step 5 below creates a guard: code whose only purpose is to detect and refuse a
-form nothing writes any more. `RETIRED_ENV_RENAMES` (`packages/env`) was the
-model of it — read raw `process.env`, abort boot, name the replacement. It is
-gone now, and its removal is what this section was written from.
+Step 5 below creates a guard: code whose only purpose is to detect and refuse a form nothing writes any more. A table of retired env-var names that aborts boot and names the replacement is the typical one.
 
-**A guard is transitional code too.** It exists only because of a transition, it
-is invisible on a fresh install, and it is subject to §3 like every other piece
-of scaffolding. So it goes when the transition is over, and "over" is not a date
-somebody writes down.
+**A guard is transitional code too.** It exists only because of a transition, it is invisible on a fresh install, and it is subject to §3 like every other piece of scaffolding. So it goes when the transition is over, and "over" is not a date somebody writes down.
 
-This was measured before it was decided. A sweep of the whole family found
-**16 guards: ~257 lines of code, defended by ~517 lines of prose and ~750 lines
-of test** — prose outweighing code 2:1, tests 3:1 — and exactly **one of the
-sixteen** recorded any condition under which it could be removed. That is §1's
-own defect in mirror image: §1 rejects an alias because "nothing records when
-that reason expires", and fifteen guards recorded nothing either. An alias
-silently widens what is legal while a guard only accretes, which makes the guard
-the cheaper failure, not a different one.
+Guards accrete. Each one costs more prose and tests than code, and rarely records the condition under which it can be removed. That is §1's defect in mirror image: an alias silently widens what is legal, a guard only piles up, which makes the guard the cheaper failure, not a different one.
 
-**The remedy is deletion, not an expiry annotation.** Dating every guard was
-considered and rejected: it keeps the code, keeps the prose, keeps the tests,
-and adds a gate to enforce a calendar — paying the full reader cost to defer the
-decision. The codebase describes how the system works now. A fresh instance
-carries no legacy-detection mechanism, so neither does the codebase.
+**The remedy is deletion, not an expiry annotation.** Dating every guard keeps the code, the prose and the tests, and adds a gate to enforce a calendar: the full reader cost, paid to defer the decision. A fresh instance needs no legacy-detection mechanism, so neither does the codebase.
 
 A boot refusal that waits on a one-off data script (§2's `scripts/migration/`) is the one
 guard that has a home: an entry of `PENDING_DATA_SCRIPTS`
@@ -311,54 +267,22 @@ entry goes, with everything that goes with it. It is retired by deleting what th
 nothing else, once the upgrade floor reaches the release that shipped the script ("How to retire",
 step 4).
 
-Two consequences worth stating, because they are where this gets uncomfortable:
+Two consequences are uncomfortable, and worth stating.
 
-- **Deleting a guard can make an old form silent, and that cost is accepted.**
-  Drop `RETIRED_ENV_RENAMES` and Zod strips the unknown key, reverting the
-  setting to its default with no output — issue #513 exactly. It does not
-  license keeping the guard, and it does not license MOVING it either. That
-  second point cost this rule a wrong turn worth recording: the table was first
-  relocated into the installer's upgrade step, justified as "an operational
-  one-off belongs with the operator tooling, like `scripts/migration/`". The
-  analogy is false. What disqualifies a drizzle migration under §2 is that it
-  is _replayed forever_; a `scripts/migration/` script is run ONCE and is then
-  outside that path. The installer's step runs on every upgrade, forever — so the move
-  went from one permanent path to another and changed nothing but the address.
-  A retired env name is the operator's to fix, announced in the release notes.
-  What may legitimately stand in its place is a check that names no old
-  spelling at all — warning on any key the running version does not read covers
-  retired names, typos and every future removal, and never expires. It is
-  implemented as `warnOnUnreadEnvKeys` (`apps/api/src/lib/unread-env-keys.ts`),
-  one boot line over a declared list of platform namespaces (`PLATFORM_ENV_NAMESPACES`, so a removal never shrinks it); its namespace rule and limits are in `docs/ENV.md` § Unread keys.
-- **A guard that is load-bearing for CURRENT data is not a guard.** If deleting
-  it breaks something that works today, it was never transitional and §4 does
-  not reach it. The AFPS retired-key handling is the live example: its "tolerate"
-  mode is what keeps a published, content-addressed artifact installable, so
-  removing it would brick existing packages with no repair path. Name that case
-  and leave it; do not delete on the strength of a legacy-sounding identifier.
+**Deleting a guard can make an old form silent, and that cost is accepted.** Without a rename table, Zod strips the unknown key and the setting reverts to its default with no output. That does not license keeping the guard, and it does not license MOVING it either.
+
+The installer is the tempting destination. It does not work: what disqualifies a drizzle migration under §2 is that it is _replayed forever_, and the installer's upgrade step runs on every upgrade, forever too. A `scripts/migration/` script runs ONCE. A retired env name is the operator's to fix, announced in the release notes.
+
+What may stand in its place is a check that names no old spelling at all: warning on any key the running version does not read covers retired names, typos and future removals, and never expires. It is `warnOnUnreadEnvKeys` (`apps/api/src/lib/unread-env-keys.ts`), one boot line over a declared list of platform namespaces (`PLATFORM_ENV_NAMESPACES`, so a removal never shrinks it). Its namespace rule and limits are in `docs/ENV.md` § "Unread keys".
+
+**A guard that is load-bearing for CURRENT data is not a guard.** If deleting it breaks something that works today, it was never transitional and §4 does not reach it. The AFPS retired-key handling is the live example: its "tolerate" mode keeps a published, content-addressed artifact installable, so removing it would brick existing packages with no repair path. Name that case and leave it. Do not delete on the strength of a legacy-sounding identifier.
 
 ## Why this is written down
 
-Both halves of this rule were broken by the same rename (#1177,
-`documents` → `files`), and each break cost a production incident:
+Both halves of this rule were broken by one rename, `documents` → `files`, and each break cost a production incident.
 
-- **The data half went into drizzle migrations and was then deleted.**
-  `0044_documents_scope_strings` and `0045_documents_scope_delimited_strings`
-  rewrote persisted permission scope strings. Both were deleted when the
-  physical rename took their numbers, on the reasoning that a read-time
-  canonicalization already covered them. The commit that removed that
-  canonicalization cited these migrations as the reason it was redundant. Each
-  argument was sound alone; together they left every database upgraded from
-  `v1.0.0-beta.51` with **neither half**, silently under-granting API-key
-  permissions. `0046_legacy_permission_scope_strings` exists only to restore
-  what was deleted.
-
-- **The id half was never written at all.** `0043` renamed the table and `0044`
-  rewrote `storage_key`; neither touched `files.id`. Production carried 521 rows
-  with a `doc_` id and 0 with `file_`, while `FILE_ID_RE` accepted only `file_`
-  — and `loadFileForPreview` tests it _before_ any SELECT. On
-  `v1.0.0-beta.53` every stored file returned 404 on preview and download at
-  once. The data was moved by a one-off script; the validator was left strict.
+- **The data half went into drizzle migrations and was then deleted.** `0044_documents_scope_strings` and `0045_documents_scope_delimited_strings` rewrote persisted permission scope strings. Both were deleted when the physical rename took their numbers, on the reasoning that a read-time canonicalization covered them. A later commit removed that canonicalization, citing these migrations as the reason it was redundant. Together they left every database upgraded from `v1.0.0-beta.51` with **neither half**, silently under-granting API-key permissions. `0046_legacy_permission_scope_strings` restores what was deleted.
+- **The id half was never written at all.** `0043` renamed the table and `0044` rewrote `storage_key`; neither touched `files.id`. Production carried 521 rows with a `doc_` id and 0 with `file_`, while `FILE_ID_RE` accepted only `file_`, and `loadFileForPreview` tests it _before_ any SELECT. Every stored file returned 404 on preview and download at once. The data was moved by a one-off script; the validator was left strict.
 
 Note what the second incident says about §1: widening the regex would have
 restored service in one line. It was rejected because the line would still be
@@ -372,22 +296,22 @@ why.
    a `WHERE` clause that is exactly the condition it removes.
 3. Rehearse it against a restored copy of production (`pg_dump` → throwaway
    container → apply → verify). Record the row counts.
-4. Run it, verify, and keep it while it is above the upgrade floor, the oldest
-   release an upgrade starts from (`scripts/migration/README.md` states it). A
-   release whose scripts must have run before a later one serves (a boot guard or
-   a drizzle refusal waits on them) is a mandatory stop. The floor is one of them,
-   and it rises to the next stop once two more recent stops exist. The PR that
-   raises it deletes every script below the new floor, with its tests, its README
-   section, its `PENDING_DATA_SCRIPTS` entry and whatever that entry's
-   `removeWhen` names. The release tag that shipped a script is then its record,
-   with its row in the README's Log. The same PR deletes the tests of the drizzle
-   migrations the new floor already contains, since no supported upgrade runs them on
-   data any more. A case that holds a constraint of today's schema moves to that
-   table's test (`apps/api/test/integration/db/`).
+4. Run it, verify, and keep it while it is above the **upgrade floor**, the oldest
+   release an upgrade starts from (`scripts/migration/README.md` states it).
+   - A release whose scripts must have run before a later one serves (a boot guard or
+     a drizzle refusal waits on them) is a mandatory stop. The floor is one of them,
+     and it rises to the next stop once two more recent stops exist.
+   - The PR that raises it deletes every script below the new floor, with its tests, its
+     README section, its `PENDING_DATA_SCRIPTS` entry and whatever that entry's
+     `removeWhen` names. The release tag that shipped a script is then its record,
+     with its row in the README's Log.
+   - The same PR deletes the tests of the drizzle migrations the new floor already
+     contains, since no supported upgrade runs them on data any more. A case that holds
+     a constraint of today's schema moves to that table's test
+     (`apps/api/test/integration/db/`).
 5. If the old form can still arrive from outside (an env var, a stored token, a
-   third-party payload), make it **fail loudly**. Never make it work — unless a
-   tool already stands in that path, in which case have the TOOL rewrite the old
-   form and leave the platform with no knowledge of it (§4).
+   third-party payload), make it **fail loudly** while the transition is live. Never
+   make it work.
 6. Delete the guard with the transition. It is scaffolding like any other (§4),
    and it does not get a date.
 

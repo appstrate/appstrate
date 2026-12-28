@@ -17,9 +17,14 @@ import {
   type ModelErrorCategory,
 } from "@appstrate/core/model-error";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { wireParts, type WireParts } from "../file-input.ts";
-
-type FileKind = "image" | "pdf";
+import {
+  toolResultText,
+  wireParts,
+  withToolResultText,
+  type FileKind,
+  type GeminiToolResult,
+  type WireParts,
+} from "../file-input.ts";
 
 /** Names the kind, so the model does not doubt the files of the other kind it did receive. */
 const WITHHELD: Record<FileKind, string> = {
@@ -27,60 +32,107 @@ const WITHHELD: Record<FileKind, string> = {
   pdf: "[PDF withheld: the provider rejected the request carrying it]",
 };
 
-function partKind(value: object, parts: WireParts): FileKind | undefined {
-  const { type } = value as { type?: unknown };
-  if (type === parts.image) return "image";
-  return parts.pdf !== undefined && type === parts.pdf ? "pdf" : undefined;
-}
+/** pi-ai's text for a tool result of images alone, prefixed by its Mistral adapter on a failure. */
+const IMAGES_ANNOUNCED = /^(\[tool error\] )?\(see attached image\)$/;
 
-/** Walks messages, their content and tool outputs only: a tool call's arguments are the model's. */
+const CONVERSATION_KEYS = ["messages", "input", "contents"];
+/** Messages, their content and tool results only: a tool call's arguments are the model's. */
+const PART_KEYS = ["content", "output", "parts", "functionResponse"];
+
+type Item = Record<string, unknown>;
+
 function collectKinds(value: unknown, parts: WireParts, kinds: Set<FileKind>): void {
   if (Array.isArray(value)) return value.forEach((item) => collectKinds(item, parts, kinds));
   if (!value || typeof value !== "object") return;
-  const kind = partKind(value, parts);
+  const item = value as Item;
+  const kind = parts.fileKindOf(item);
   if (kind) return void kinds.add(kind);
-  const { content, output } = value as Record<string, unknown>;
-  collectKinds(content, parts, kinds);
-  collectKinds(output, parts, kinds);
+  for (const key of PART_KEYS) collectKinds(item[key], parts, kinds);
 }
 
 /** The file kinds a provider payload's conversation (not its tool schemas) carries. */
 function fileKindsIn(payload: unknown, parts: WireParts): Set<FileKind> {
   const kinds = new Set<FileKind>();
   if (payload && typeof payload === "object") {
-    const { messages, input } = payload as Record<string, unknown>;
-    collectKinds(messages, parts, kinds);
-    collectKinds(input, parts, kinds);
+    for (const key of CONVERSATION_KEYS) collectKinds((payload as Item)[key], parts, kinds);
   }
   return kinds;
+}
+
+function rewriteKeys(
+  item: Item,
+  keys: string[],
+  rewrite: (value: unknown, key: string) => unknown,
+): Item {
+  const next = { ...item };
+  for (const key of keys) if (key in next) next[key] = rewrite(next[key], key);
+  return next;
 }
 
 function withhold(value: unknown, kinds: ReadonlySet<FileKind>, parts: WireParts): unknown {
   if (Array.isArray(value)) return value.map((item) => withhold(item, kinds, parts));
   if (!value || typeof value !== "object") return value;
-  const kind = partKind(value, parts);
+  const item = value as Item;
+  const kind = parts.fileKindOf(item);
   if (kind) {
     if (!kinds.has(kind)) return value;
-    const { cache_control } = value as { cache_control?: unknown };
-    return { type: parts.text, text: WITHHELD[kind], ...(cache_control ? { cache_control } : {}) };
+    const { cache_control } = item;
+    return { ...parts.writeText(WITHHELD[kind]), ...(cache_control ? { cache_control } : {}) };
   }
-  const item = value as Record<string, unknown>;
+  const toolResult = item.role === "tool" || item.type === "tool_result";
+  return rewriteKeys(item, PART_KEYS, (held, key) => {
+    if (key === "functionResponse")
+      return withholdFromResult(held as GeminiToolResult, kinds, parts);
+    if (key === "content" && toolResult) return withholdFromToolContent(held, kinds, parts);
+    return withhold(held, kinds, parts);
+  });
+}
+
+/** `pointed`: the images' pointers are in the same result. Else the text cannot be left empty. */
+function withoutAnnouncement(text: string, kinds: ReadonlySet<FileKind>, pointed: boolean): string {
+  if (!kinds.has("image")) return text;
+  return text.replace(IMAGES_ANNOUNCED, (_, failed: string = "") =>
+    pointed ? failed.trimEnd() : failed + WITHHELD.image,
+  );
+}
+
+function withholdFromToolContent(
+  content: unknown,
+  kinds: ReadonlySet<FileKind>,
+  parts: WireParts,
+): unknown {
+  if (typeof content === "string") return withoutAnnouncement(content, kinds, false);
+  if (!Array.isArray(content)) return content;
+  const pointed = content.some((part) => parts.fileKindOf(part) === "image");
+  return content.flatMap((part) => {
+    const text = parts.textOf(part);
+    if (text === undefined) return [withhold(part, kinds, parts)];
+    const kept = withoutAnnouncement(text, kinds, pointed);
+    return kept || !text ? [{ ...part, ...parts.writeText(kept) }] : [];
+  });
+}
+
+/** A Gemini tool result takes no text among its files: the pointers join its text. */
+function withholdFromResult(
+  { parts: files = [], ...result }: GeminiToolResult,
+  kinds: ReadonlySet<FileKind>,
+  parts: WireParts,
+): GeminiToolResult {
+  const swapped = withhold(files, kinds, parts) as Item[];
+  const kept = swapped.filter((part) => parts.textOf(part) === undefined);
+  const pointers = swapped.flatMap((part) => parts.textOf(part) ?? []);
+  const pointed = pointers.includes(WITHHELD.image);
+  const text = withoutAnnouncement(toolResultText(result), kinds, pointed);
   return {
-    ...item,
-    ...("content" in item ? { content: withhold(item.content, kinds, parts) } : {}),
-    ...("output" in item ? { output: withhold(item.output, kinds, parts) } : {}),
+    ...withToolResultText(result, [text, ...pointers].filter(Boolean).join("\n")),
+    ...(kept.length ? { parts: kept } : {}),
   };
 }
 
 /** The payload with every file part of these kinds replaced by a text pointer. */
 function withholdFiles(payload: unknown, kinds: ReadonlySet<FileKind>, parts: WireParts): unknown {
   if (!payload || typeof payload !== "object") return payload;
-  const { messages, input } = payload as Record<string, unknown>;
-  return {
-    ...payload,
-    ...(messages === undefined ? {} : { messages: withhold(messages, kinds, parts) }),
-    ...(input === undefined ? {} : { input: withhold(input, kinds, parts) }),
-  };
+  return rewriteKeys(payload as Item, CONVERSATION_KEYS, (items) => withhold(items, kinds, parts));
 }
 
 type AssistantMessage = Extract<Message, { role: "assistant" }>;

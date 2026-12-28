@@ -119,7 +119,11 @@ export function childRunAlertText(alert: ChildRunAlert, time?: string): string {
   );
 }
 
-export async function outputRefusal(port: ChildRunPort): Promise<string | undefined> {
+/** Why `tool`, whose call ends the run, is refused: the runs still open. */
+export async function openRunsRefusal(
+  port: ChildRunPort,
+  tool: string,
+): Promise<string | undefined> {
   const open = await port.open();
   if (open.length === 0) return undefined;
   const names = open
@@ -128,7 +132,7 @@ export async function outputRefusal(port: ChildRunPort): Promise<string | undefi
     )
     .join(", ");
   return (
-    `${END_TURN} Call \`output\` once none is left. Launched from this run and still running, or ` +
+    `${END_TURN} Call \`${tool}\` once none is left. Launched from this run and still running, or ` +
     `ended with a result you have not received yet: ${names}. Cancel with \`cancel_run\`, if ` +
     "you have it, any you no longer need."
   );
@@ -166,7 +170,7 @@ interface NoticeOptions {
   port: ChildRunPort;
   session: NoticeSession;
   emitStep: (step: TranscriptStepEntry) => Promise<void>;
-  /** The loop is over, by its `output` or by a failure: no further request tells it an end. */
+  /** The loop is over, complete or failed: no further request tells it an end. */
   stop: () => boolean;
 }
 

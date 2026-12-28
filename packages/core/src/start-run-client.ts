@@ -138,13 +138,13 @@ export type StartRunRequest = {
   modelId?: string;
   /** The generation settings the call sets, over the stored ones. */
   generation?: ModelGenerationSettings;
+  /** The run to continue, for the launch to judge. */
+  previousResponseId?: string;
 } & (
   | {
       kind: "agent";
       packageId: string;
       version?: string;
-      /** The run of this agent to continue, for the launch to judge. */
-      previousResponseId?: string;
     }
   | {
       kind: "inline";
@@ -202,13 +202,19 @@ type MaterializedManifest =
 export const CHILD_RUN_CALL =
   '{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}';
 
-/** When to pass `previous_response_id`, told to every model that launches runs. */
-export const CONTINUE_RUN_RULE =
-  "The `id` of a finished run of the same agent to continue. Set it when the request follows up on " +
+/**
+ * When to pass `previous_response_id`, told to every model that launches runs; `inline` to one that
+ * composes some.
+ */
+export const continueRunRule = (inline: boolean): string =>
+  "The `id` of a finished run of the same agent to continue" +
+  (inline ? ", or of an inline run, which another inline run continues" : "") +
+  ". Set it when the request follows up on " +
   "what that run did: a correction, a question about its result, the next step of the same work. " +
   "The new run then knows that run's whole exchange, and the files of the earlier runs come back " +
-  "by themselves, so `input` says only what is new. Leave it out for a new task, even for the " +
-  "same agent.";
+  "by themselves, so `input` says only what is new" +
+  (inline ? " (for an inline run its `prompt`, beside the `manifest` it needs)" : "") +
+  ". Leave it out for a new task, even for the same agent.";
 
 /** What `materializeInlineManifest` does, told to whoever composes an inline run. */
 export const INLINE_MANIFEST_RULE =
@@ -755,6 +761,7 @@ export function shapeStartRun(
     ...(connectionOverrides.overrides
       ? { connectionOverrides: connectionOverrides.overrides }
       : {}),
+    ...(previousResponseId ? { previousResponseId } : {}),
   };
   if (kind === "agent") {
     // `context_files` works by synthesizing an input field on the manifest,
@@ -809,21 +816,11 @@ export function shapeStartRun(
         kind,
         packageId,
         ...(version ? { version } : {}),
-        ...(previousResponseId ? { previousResponseId } : {}),
         ...shared,
       },
     };
   }
   if (kind === "inline") {
-    if (previousResponseId) {
-      return refuseArguments(
-        "invalid_argument",
-        "`previous_response_id` is only supported for kind:'agent': it continues a run of a saved " +
-          "agent. Give an inline run what it needs of an earlier one in its `prompt`, and that " +
-          "run's files in `context_files`.",
-        ["previous_response_id"],
-      );
-    }
     const manifest = asRecordOrUndefined(args.manifest);
     if (!manifest) {
       return refuseUnusable(args, ["manifest"], "`manifest` is required for kind:'inline'.");
@@ -887,7 +884,7 @@ function launchCall(
   request: StartRunRequest,
   inlineRunModel: InlineRunModel | undefined,
 ): { path: string; body: Record<string, unknown> } {
-  const { input, connectionOverrides } = request;
+  const { input, connectionOverrides, previousResponseId } = request;
   const modelId = inlineRunModel?.modelId ?? request.modelId;
   const generation = { ...request.generation, ...inlineRunModel?.generation };
   const shared = {
@@ -895,16 +892,14 @@ function launchCall(
     ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
     ...(modelId ? { modelId } : {}),
     ...(Object.keys(generation).length > 0 ? { generation } : {}),
+    ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
   };
   if (request.kind === "agent") {
-    const { packageId, version, previousResponseId } = request;
+    const { packageId, version } = request;
     const query = version ? `?${new URLSearchParams({ version })}` : "";
     return {
       path: `/api/agents/${encodePackageIdPath(packageId)}/run${query}`,
-      body: {
-        ...shared,
-        ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
-      },
+      body: shared,
     };
   }
   const { manifest, prompt, contextFiles } = request;

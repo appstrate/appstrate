@@ -9,7 +9,7 @@
  * the vendor.
  */
 
-import type { ThinkingLevel } from "@earendil-works/pi-ai";
+import type { Message, ThinkingLevel } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import type { ModelReasoningOff } from "@appstrate/core/model-generation";
 import { piModelDialect } from "./pi-model.ts";
@@ -32,11 +32,12 @@ const CODEX_PAYLOAD_TOKEN = `h.${btoa(
 export async function capturePayload(
   model: Model<Api>,
   reasoning?: ThinkingLevel,
+  messages: Message[] = [{ role: "user", content: "hi", timestamp: 0 }],
 ): Promise<Payload> {
   let payload: unknown;
   const result = await streamSimple(
     model,
-    { systemPrompt: "sys", messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+    { systemPrompt: "sys", messages },
     {
       apiKey: model.api === "openai-codex-responses" ? CODEX_PAYLOAD_TOKEN : PAYLOAD_API_KEY,
       maxTokens: 4_096,

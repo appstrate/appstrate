@@ -57,9 +57,15 @@ import {
   seedSpacePackage,
   seedSpaceRole,
   seedUnreachableSpace,
+  seedUpload,
 } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { integrationConnections, integrationPins, spacePackages } from "@appstrate/db/schema";
+import {
+  integrationConnections,
+  integrationPins,
+  spacePackages,
+  uploads,
+} from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import {
@@ -259,6 +265,56 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
     expect(err.code).toBe("not_connected");
     expect(err.title).toBe("Integration Not Connected");
     expect(err.message).toBeTruthy();
+  });
+
+  it("refuses an unknown model before it judges the connections", async () => {
+    await seedAgent({
+      id: AGENT,
+      homeSpaceId: ctx.defaultSpaceId,
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      draftManifest: buildAgentManifest([INTEGRATION]),
+    });
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
+    await seedIntegration(INTEGRATION);
+
+    const res = await app.request(`/api/agents/${AGENT}/run?version=draft`, {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId: "no-such-model" }),
+    });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("takes no upload from the launch it refuses", async () => {
+    await seedAgent({
+      id: AGENT,
+      homeSpaceId: ctx.defaultSpaceId,
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      draftManifest: {
+        ...buildAgentManifest([INTEGRATION]),
+        input: {
+          schema: {
+            type: "object",
+            properties: { note: { type: "string", format: "uri", contentMediaType: "text/plain" } },
+          },
+        },
+      },
+    });
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
+    await seedIntegration(INTEGRATION);
+    const note = await seedUpload(ctx, { name: "note.txt", text: "note" });
+
+    const res = await app.request(`/api/agents/${AGENT}/run?version=draft`, {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ input: { note } }),
+    });
+    expect(res.status).toBe(409);
+    const [upload] = await db.select({ consumedAt: uploads.consumedAt }).from(uploads);
+    expect(upload).toEqual({ consumedAt: null });
   });
 
   it("names the version it judged, an omitted version being the latest published", async () => {
@@ -1092,7 +1148,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
       await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
       // PUBLISHED, because `launchAs` below launches as members who hold
       // `agents:run` and no `agents:write`: the draft runs for whoever can WRITE the
-      // agent (plan decision 4), so a `?version=draft` launch by them would be
+      // agent, so a `?version=draft` launch by them would be
       // a `403 draft_not_writable` — a refusal about the wrong thing in a suite
       // about `integrations:connect`.
       await seedPublishedVersion(AGENT, "1.0.0");

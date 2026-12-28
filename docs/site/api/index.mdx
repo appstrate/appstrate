@@ -115,11 +115,11 @@ Some also return `total`. The style depends on the resource, and the operation's
 
 | Style    | Parameters               | Used by                                                                                                                                                                                              |
 | -------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Offset   | `limit`, `offset`        | `/api/integrations`                                                                                                                                                                                  |
+| Offset   | `limit`, `offset`        | `/api/integrations`, `/api/connection-requests`                                                                                                                                                      |
 | Cursor   | `limit`, `startingAfter` | `/api/runs`, `/api/agents/{scope}/{name}/runs`, `/api/schedules/{id}/runs`, `/api/end-users`, `/api/files`, `/api/notifications`, `/api/webhooks/{id}/deliveries`, `/api/orgs/{orgId}/chat/sessions` |
-| Sequence | `after`, `limit`         | `/api/runs/{id}/transcript`                                                                                                                                                                          |
+| Sequence | `after`, `limit`         | `/api/runs/{id}/transcript`, `/api/orgs/{orgId}/chat/sessions/{id}/transcript`                                                                                                                       |
 
-`limit` defaults to 20 on most lists (100 for integrations and chat sessions, 200 for a run's transcript) and is capped at 100 (1000 for a run's transcript). A value out of range is a `400` naming the parameter.
+`limit` defaults to 20 on most lists and is capped at 100. Some lists differ: integrations and chat sessions default to 100, and a transcript defaults to 200 and goes up to 1000. Each operation states its own default and cap. A value out of range is a `400` naming the parameter.
 
 When another page follows, the response carries an RFC 8288 `Link` header with `rel="next"`, `/api/files` included (Preview). Offset lists also send `rel="prev"`, `first` and `last` where they apply. A generic client can follow `next` until it disappears, whatever the body shape. Cursor values are resource ids: pass the `id` of the last item you received.
 
@@ -140,4 +140,4 @@ Server-Sent Events streams under `/api/realtime` push run changes without pollin
 
 ## Conditional requests
 
-A resource that supports optimistic concurrency returns a strong `ETag`. Send it back in `If-Match` on the next write. A stale tag is `412 precondition_failed`, and a missing mandatory one is `428 precondition_required`. The package draft save requires it. Other resources are last write wins.
+A resource that supports optimistic concurrency returns a strong `ETag`. Send it back in `If-Match` on the next write. A stale tag is `412 precondition_failed`, and a missing mandatory one is `428 precondition_required`. The package draft save requires it. Publishing a package, restoring a version and updating a schedule accept it. Other resources are last write wins.

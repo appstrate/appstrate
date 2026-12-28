@@ -17,14 +17,21 @@ An upgrade starts from `1.0.0-beta.75` or later, with that release's data script
 
 Open [`CHANGELOG.md`](https://github.com/appstrate/appstrate/blob/main/CHANGELOG.md) and read the **Operators** section of each release between your version and the target, plus every entry marked **BREAKING (operators)**. The `Unreleased` section at the top lists what is already on `main`. Do not rely on a summary: these notes are the contract. They cover things such as:
 
-- Data scripts to run around the deploy, with your platform environment loaded (`DATABASE_URL`, and the encryption keys for scripts that decrypt). Each one is explained in [`scripts/migration/README.md`](https://github.com/appstrate/appstrate/blob/main/scripts/migration/README.md). A typical entry says to stop the app container, take a `pg_dump`, run a script in dry-run mode and then with `--apply`, and deploy. A release can also ask you to keep the app stopped between the migrations and its start, so that the scheduler fires nothing against half-converted data (1.0.0-beta.77 does: its order is in the "Release beta.77" section of the same file, and the commands are in "Upgrading across a release with data scripts" of the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md)). The image ships the scripts: with the tier templates, run the migrations alone with `docker compose run --rm migrate` and a script with `docker compose run --rm --no-deps appstrate bun scripts/migration/<script>.ts` (a dry run, `--apply` to commit). On an embedded database (Tier 0), name it, with the platform stopped: `PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`. `appstrate install` starts the stack, so for such a release run `docker compose stop appstrate` before the scripts.
-- Environment variables that are renamed, removed, newly required or read in a new format. Appstrate does not recognise a renamed variable: the old name is stripped as unknown and the setting falls back to its default. The boot logs one warning naming such a key when its prefix is one the platform reads (see [Unread keys](/self-hosting/environment-variables#unread-keys)). For example, since 1.0.0-beta.66 `BETTER_AUTH_ACTIVE_KID` is no longer read and `BETTER_AUTH_SECRETS` takes Better Auth's `<version>:<secret>` list, so a JSON value refuses boot; if a non-default kid was active, set `BETTER_AUTH_SECRET` to the secret that was active.
-- Behavior changes that need an action first. Examples from recent releases: integrations calling an internal API now need their host in `EGRESS_ALLOW_INTERNAL_HOSTS` (bare hostnames or IPv4 only, a malformed entry refuses boot), an unset `TRUSTED_ORIGINS` trusts no origin beyond `APP_URL` (it used to allow `http://localhost:3000` and `http://localhost:5173`), accounts named by `AUTH_BOOTSTRAP_OWNER_EMAIL` or `AUTH_PLATFORM_ADMIN_EMAILS` are no longer created by the sign-up form, the stored integration manifests must pass a pre-flight check, and a model in `SYSTEM_PROVIDER_KEYS` that the bundled model registry no longer records refuses boot (before the deploy, run `bun run verify:system-models` from the release checkout, with your platform environment loaded). Since 1.0.0-beta.66, the boot also refuses while the database holds a credential encrypted under a key id that no configured key carries.
-- Sessions and links that do not survive the restart. Since 1.0.0-beta.65 (Better Auth 1.7.7), a magic link mailed before the upgrade is refused, and a Google or GitHub sign-in or account link started before it has to be started again. No data is rewritten. Upgrade every replica in the same cutover, and warn users with a pending link to request a new one.
-- Migrations that take an exclusive lock on a large table, so you can pick a quiet window.
-- Images that must move together. Deploy the platform and the runtime images (`appstrate-sidecar`, `appstrate-mcp-runner-pi`, and the other MCP runner images) at the same version. Boot refuses a mismatch between `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI`. With `SANDBOX_ADAPTER=firecracker`, update the `appstrate` CLI to the release, then upgrade the `appstrate-runner` daemon in the same window with `sudo appstrate runner update`: the platform refuses a daemon that speaks another protocol version, or whose artifacts come from another release (see [Firecracker](/self-hosting/firecracker#daemon-variables)); variables you added by hand to `/etc/appstrate-runner/env` move to a systemd drop-in first.
+- **Data scripts**: one-off scripts to run around the deploy, in a given order. See [When a release has data scripts](#when-a-release-has-data-scripts).
+- **Environment variables** that are renamed, removed, newly required or read in a new format. Appstrate does not recognise a renamed variable: the old name is ignored and the setting falls back to its default. In 1.0.0-beta.77 for example, `RUN_ADAPTER` became `SANDBOX_ADAPTER`, which has no default. The boot logs one warning naming such a key when its prefix is one the platform reads (see [Unread keys](/self-hosting/environment-variables#unread-keys)).
+- **Host requirements.** Since 1.0.0-beta.77, `SANDBOX_ADAPTER=docker` needs Docker Engine 29.7.1 or newer.
+- **Behavior changes** that need an action first, such as a value that now refuses boot.
+- **Migrations** that hold a lock on a large table, so that you can pick a quiet window.
 
-The database is on an internal Docker network and its port is not published by default (the root `docker-compose.yml` has a commented `ports:` line). The `docker compose run` form above runs on that network; to run a script from elsewhere, publish the port only for the duration of the window.
+### Images that move together
+
+Deploy the platform and the runtime images (`appstrate-sidecar`, `appstrate-mcp-runner-pi` and the other MCP runner images) at the same version. Boot refuses a mismatch between `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI`. Upgrade every replica of the platform in the same window.
+
+With `SANDBOX_ADAPTER=firecracker`, the runner host is part of the upgrade: the platform refuses a daemon that speaks another protocol version, or whose artifacts come from another release. On that host, in the same window:
+
+1. Move the variables you added by hand to `/etc/appstrate-runner/env` to a systemd drop-in (see [Daemon variables](/self-hosting/firecracker#daemon-variables)).
+2. Update the CLI to the release: `appstrate self-update`.
+3. Update the daemon: `sudo appstrate runner update`.
 
 ## 3. Back up
 
@@ -55,7 +62,12 @@ The path is `PGLITE_DATA_DIR`, relative to the directory the process runs in.
 
 ## 4. Upgrade
 
-Whichever way you upgrade, look at your `docker-compose.yml` first. If its `appstrate` service has no `env_file`, the new file hands the container **every variable of `.env`**, including those your file ignored until now (see [What the platform container receives](/self-hosting/docker-compose#what-the-platform-container-receives)). Read your `.env` line by line and remove what you do not want applied.
+<Callout type="info" title="Preview">
+  Handing the whole `.env` to the platform container is new: the next two paragraphs apply when you
+  upgrade to a release that does it.
+</Callout>
+
+Look at your `docker-compose.yml` first. If its `appstrate` service has no `env_file`, the new file hands the container **every variable of `.env`**, including those your file ignored until now (see [What the platform container receives](/self-hosting/docker-compose#what-the-platform-container-receives)). Read your `.env` line by line and remove what you do not want applied.
 
 One case stops the platform from starting: an install moved from Tier 3 down to Tier 1 or 2 by an earlier CLI still holds `S3_BUCKET=appstrate` and `S3_REGION` in `.env`. They now reach the platform with no endpoint and no credentials, and it refuses to start without its bucket. Remove both lines, unless you set them for a bucket of your own.
 
@@ -70,7 +82,15 @@ appstrate self-update
 appstrate install --dir ~/appstrate
 ```
 
-Re-running `appstrate install` on an existing directory is an upgrade. It leaves the lines of your `.env` as you wrote them (secrets included, so sessions and stored credentials survive), sets `APPSTRATE_VERSION` to the CLI's version, adds the variables the release needs and the file lacks, rewrites `docker-compose.yml`, starts the stack and waits for the health check. It inherits the installed tier, and restores the previous files if a step fails, with one exception: when the new release refuses to start because one of its data scripts has not run, its migrations are already applied, so the installer keeps the new files, stops the `appstrate` service and prints the commands that run each script with the new image (a dry run, then `--apply`) and start the stack again. Take a `pg_dump` before you run them. To move to a specific version, pin it in the install script and let the script run the installer. `APPSTRATE_VERSION` takes the release with or without its `v` (`1.0.0-beta.77` or `v1.0.0-beta.77`). With `--yes`, the script installs and verifies that CLI, then runs `appstrate install --yes` with it, passing on the flags you give after `--`. The installer pins the images to the CLI's own version: the script does not hand `APPSTRATE_VERSION` on to it.
+On an existing directory, `appstrate install` is an upgrade. It:
+
+- keeps your `.env`, secrets included, so sessions and stored credentials survive. It sets `APPSTRATE_VERSION` to the CLI's version and adds the variables the release needs;
+- rewrites `docker-compose.yml`;
+- stays on the installed tier;
+- starts the stack and waits for the health check;
+- restores the previous files if a step fails. The one exception is a [data script that has not run](#when-a-release-has-data-scripts).
+
+To move to a specific version, pin it in the install script. `APPSTRATE_VERSION` takes the release with or without its `v`. With `--yes`, the script installs and verifies that CLI, then runs `appstrate install --yes` with the flags you give after `--`, and the images are pinned to that CLI's version:
 
 ```bash
 curl -fsSL https://get.appstrate.dev | APPSTRATE_VERSION=1.0.0-beta.77 bash -s -- --yes --dir ~/appstrate
@@ -94,7 +114,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Some releases change the Compose file itself, and then bumping `APPSTRATE_VERSION` is not enough: the release notes say so under "Operators" (the release that moved the agent loop out of its container, for one, no longer publishes the agent image an earlier file pulls, and reads `SANDBOX_ADAPTER` and `RUNNER_IMAGE_PI`, which an earlier file does not pass to the container). Replace your file with the release's, or diff it against yours before you replace it: a new release can add services, volumes or environment lines.
+Some releases change the Compose file itself, and bumping `APPSTRATE_VERSION` is then not enough: the operator notes say so. 1.0.0-beta.77 is one, because an earlier file pulls an agent image that is no longer published. Diff the release's file against yours, then replace yours: a new release can add services, volumes or environment lines.
 
 To list the names that change (no value is printed), keep the new file beside yours as `docker-compose.new.yml` and compare the two:
 
@@ -109,7 +129,74 @@ A name marked `>` now reaches the container. A name marked `<` no longer does: a
 
 </Tabs>
 
-Migrations are applied automatically. The tier templates run a one-shot `migrate` service first, so a bad migration fails `docker compose up` before the platform starts, and the platform checks again at boot (with `MIGRATIONS_ON_BOOT=verify`, as in `deploy/docker-compose.yml`, boot applies nothing and refuses to start while a core migration is pending; run `bun packages/db/src/migrate.ts` first). The standalone migrator and boot hold the same advisory lock, so they cannot run at once. Runs that were in flight when the old version stopped are finalized as `failed`, shortly after the API starts answering: launches get `503` `run_capacity_starting` until that is done.
+### What happens to migrations and runs
+
+Migrations are applied automatically. The tier templates run a one-shot `migrate` service first, so a bad migration fails `docker compose up` before the platform starts, and the platform checks again at boot. Both hold the same lock, so they cannot run at once.
+
+With `MIGRATIONS_ON_BOOT=verify`, boot applies nothing and refuses to start while a core migration is pending: run `bun packages/db/src/migrate.ts` first.
+
+Runs in flight when the old version stops get 30 seconds to finish, then end as `failed`. Right after the start, launches answer `503` `run_capacity_starting` for a short while.
+
+### When a release has data scripts
+
+Some releases need a script that rewrites stored data. The operator notes give its place, before or after the migrations, and say whether the platform must stay stopped. What each script changes is in [`scripts/migration/README.md`](https://github.com/appstrate/appstrate/blob/main/scripts/migration/README.md), which also holds the full order for 1.0.0-beta.77.
+
+A script without `--apply` is a dry run that commits nothing. Read its output, then run it again with `--apply`, and stop at the first script that exits with an error.
+
+<Tabs items={['Docker tiers', 'Tier 0 (embedded database)']}>
+
+<Tab value="Docker tiers">
+
+The image ships the scripts. From the install directory:
+
+```bash
+# 1. Stop the platform and back up (the database keeps running)
+docker compose stop appstrate
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc appstrate' > pre-upgrade.dump
+
+# 2. Point the stack at the new version (APPSTRATE_VERSION in .env), then
+docker compose pull
+
+# 3. A script the notes place before the migrations
+docker compose run --rm --no-deps appstrate bun scripts/migration/<script>.ts
+docker compose run --rm --no-deps appstrate bun scripts/migration/<script>.ts --apply
+
+# 4. The migrations alone
+docker compose run --rm migrate
+
+# 5. A script the notes place after the migrations: same two commands as step 3
+
+# 6. Start
+docker compose up -d
+```
+
+A migration that needs a script first refuses to apply and names it: the database is left untouched, so run the script and migrate again. A platform that needs one refuses to boot and names it too.
+
+`appstrate install` starts the stack by itself. If the release refuses to start because a data script has not run, the installer keeps the new files, stops the `appstrate` service and prints the commands to run, in order. Take a `pg_dump` before you run them.
+
+</Tab>
+
+<Tab value="Tier 0 (embedded database)">
+
+There is no `migrate` service: the platform migrates when it starts. Always stop the platform before you run a script, because one process at a time can open the database.
+
+1. Stop the platform and copy its data directory (see [Back up](#3-back-up)).
+2. Run the scripts the notes place before the migrations.
+3. Start the platform once, so that it migrates, then stop it.
+4. Run the scripts the notes place after the migrations, then start it.
+
+```bash
+PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts
+PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts --apply
+```
+
+Use the `PGLITE_DATA_DIR` of your `.env` if it sets one.
+
+</Tab>
+
+</Tabs>
+
+The database of the Docker tiers is on an internal network and its port is not published. The `docker compose run` form runs on that network. To run a script from elsewhere, publish the port for the duration of the window only.
 
 ## 5. Verify
 

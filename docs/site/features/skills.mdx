@@ -5,7 +5,7 @@ description: Reusable instructions, in the Agent Skills format, for agents and t
 
 A skill is a portable unit of instruction. It follows the [Agent Skills](https://agentskills.io/specification) format: a folder with a `SKILL.md` file (YAML frontmatter, then Markdown), plus any supporting files. A skill written for Claude Code or another Agent Skills host works in Appstrate unchanged. Appstrate adds the package layer: versions, a registry, integrity hashes, sharing between spaces.
 
-Skills are one of the four [package types](/features/packages) (`skill`).
+Skills are one of the three [package types](/features/packages) (`skill`).
 
 ## A minimal skill
 
@@ -20,7 +20,7 @@ description: House style for answering support tickets. Use when drafting or rev
 Answer in the customer's language. Keep it under 120 words. Never promise a delivery date.
 ```
 
-Both frontmatter fields are required on every path that writes a skill (editor, publish, restore, ZIP, GitHub and bundle import). A violation is a `400` whose first error code is one of `skill_invalid_frontmatter`, `skill_missing_frontmatter_name`, `skill_invalid_frontmatter_name`, `skill_missing_frontmatter_description`, `skill_invalid_frontmatter_description`.
+Both frontmatter fields are required on every path that writes a skill (editor, publish, restore, ZIP, GitHub and bundle import). A violation is a `400` whose first error code is one of `skill_invalid_frontmatter`, `skill_missing_frontmatter_name`, `skill_invalid_frontmatter_name`, `skill_missing_frontmatter_description`, `skill_invalid_frontmatter_description` (see [field codes](/api/errors#field-codes-of-package-sharing-and-connection-requests)).
 
 | Field         | Rule                                                                                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -107,8 +107,8 @@ Skills are attached in the agent manifest and nowhere else. Excerpt of the agent
 ```
 
 <Callout type="info" title="Preview">
-  Loading the declared skills at launch, and `skills_configuration`, are not yet in the latest
-  release, where every skill is announced by its `description`.
+  Loading the declared skills at launch, `skills_configuration` and the `skills_fill_context`
+  warning are not yet in the latest release, where every skill is announced by its `description`.
 </Callout>
 
 How the agent gets each skill:

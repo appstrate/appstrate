@@ -20,14 +20,17 @@
 // `unsafeSchema` (pi-schema's `unsafe`, an identity function that only brands
 // the type) is used synchronously at tool-registration time to wrap parameter
 // JSON Schemas, so it stays a static export. `InMemoryCredentialStore` backs the
-// in-memory credential store of an in-process loop (`model-binding.ts`).
+// in-memory credential store of an in-process loop (`model-binding.ts`). `compileSchema` with
+// `schemaFormats` judges a call's arguments as Pi does.
 export { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 // The chat tells a refused file from a context overflow or a transient failure with Pi's own
 // verdicts.
 export { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
-export { unsafe as unsafeSchema } from "@earendil-works/pi-schema";
+export { compile as compileSchema, unsafe as unsafeSchema } from "@earendil-works/pi-schema";
+export { formats as schemaFormats } from "@earendil-works/pi-schema/formats";
 // One request, no session: what a side call such as the chat's title takes (`one-shot.ts`).
 export { completeSimple } from "@earendil-works/pi-ai/compat";
+export { clampThinkingLevel } from "@earendil-works/pi-ai";
 // The stream a wrapper of the model runtime hands Pi (`model-requests.ts`).
 export { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 // NOTHING TEST-ONLY BELONGS IN THIS FILE: the `no-restricted-imports` guard
@@ -41,6 +44,7 @@ export type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
+  Context,
   KnownApi,
   Model,
   Transport,

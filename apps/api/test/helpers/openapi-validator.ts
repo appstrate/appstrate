@@ -18,6 +18,8 @@ interface ValidationResult {
 
 interface OpenApiValidator {
   getResponseSchema(path: string, method: string, statusCode: string): unknown;
+  /** `node`, or what it points to when it is a `$ref`. */
+  resolve(node: unknown): unknown;
   dereference(schema: unknown): unknown;
   validateResponse(body: unknown, schema: unknown): ValidationResult;
 }
@@ -37,6 +39,11 @@ export function createOpenApiValidator(spec: unknown): OpenApiValidator {
       }
     }
     return current;
+  }
+
+  function resolve(node: unknown): unknown {
+    const ref = (node as { $ref?: unknown } | null)?.$ref;
+    return typeof ref === "string" ? resolveRef(ref) : node;
   }
 
   function dereferenceSchema(schema: unknown, seen: Set<string> = new Set()): unknown {
@@ -70,12 +77,9 @@ export function createOpenApiValidator(spec: unknown): OpenApiValidator {
     if (!operation) throw new Error(`Method "${method}" not found for path "${path}"`);
 
     const responses = operation.responses as Record<string, unknown> | undefined;
-    let responseObj = responses?.[statusCode] as Record<string, unknown> | undefined;
-    if (!responseObj) throw new Error(`Status ${statusCode} not found for ${method} ${path}`);
-
-    if (typeof responseObj.$ref === "string") {
-      responseObj = resolveRef(responseObj.$ref) as Record<string, unknown>;
-    }
+    const declared = responses?.[statusCode];
+    if (!declared) throw new Error(`Status ${statusCode} not found for ${method} ${path}`);
+    const responseObj = resolve(declared) as Record<string, unknown>;
 
     const content = responseObj.content as Record<string, { schema?: unknown }> | undefined;
     if (!content) return null;
@@ -187,6 +191,7 @@ export function createOpenApiValidator(spec: unknown): OpenApiValidator {
 
   return {
     getResponseSchema,
+    resolve,
     dereference: (schema: unknown) => dereferenceSchema(schema),
     validateResponse,
   };

@@ -20,7 +20,7 @@ export APPSTRATE_URL=http://localhost:3000
 
 ### Create an API key
 
-In the dashboard, select that space in the organization switcher, then open **Space › API Keys** in the Studio sidebar, and click **New API key**. Give it a name such as `dev-local`, leave the scopes at their defaults (every scope you can grant, which is fine for a local try-out; use an explicit list in production), and copy the key. It starts with `apst_` and is shown **once**.
+In the dashboard, select a team space (a personal space takes no API keys). Open that space's settings, then **API Keys**, and click **New API key**. Give it a name such as `dev-local`, leave the scopes at their defaults (every scope you can grant, which is fine for a local try-out; use an explicit list in production), and copy the key. It starts with `apst_` and is shown **once**.
 
 ```bash
 export APPSTRATE_KEY=apst_your_key_here
@@ -159,7 +159,7 @@ curl -X POST "$APPSTRATE_URL/api/agents/@acme/summarizer/run" \
   -d '{ "input": { "text": "..." } }'
 ```
 
-The request body is strict, so an unknown top-level field is rejected, and `input` is validated against the agent's input schema. You get `201` and the run resource, like an inline run. The agent must be active in the key's space and have a published version, and every integration it needs must be connected for the caller.
+The request body is strict, so an unknown top-level field is rejected, and `input` is validated against the agent's input schema. You get `201` and the run resource, like an inline run. The agent must be active in the key's space and have a published version, and every integration the agent marks as required needs a connection for the caller.
 
 </Step>
 
@@ -193,7 +193,7 @@ The run, and the memory and connections it uses, belong to `eu_...`. See [End-us
 
 - An API key bound to one space.
 - A run launched, awaited, and read back, with a structured result.
-- The three ways to follow a run: long-poll, logs, and a stream.
+- The three ways to follow a run: long-poll, transcript, and stream.
 
 ## Next
 

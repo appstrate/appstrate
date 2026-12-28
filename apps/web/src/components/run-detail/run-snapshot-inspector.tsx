@@ -35,9 +35,14 @@ import { runFileDirection } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
+import { launchedOnResultsAlone, runInputWithheld } from "../../lib/run-external-tools";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
 import { OverviewCardAction } from "../overview-card-action";
-import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
+import {
+  externalToolResult,
+  type ClientResultItem,
+  type TranscriptFilter,
+} from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
 import { RunTreeCard } from "./run-tree-card";
@@ -63,6 +68,7 @@ export function RunSnapshotInspector({
   journalCounts,
   below,
   mcpLaunches,
+  externalResults,
   structuredOutput,
   journalLoading,
   memoryChangeCount,
@@ -80,6 +86,8 @@ export function RunSnapshotInspector({
   below: RunsBelow | null;
   /** The runs its transcript says it launched through MCP; `null` when it could not be read. */
   mcpLaunches: readonly string[] | null;
+  /** The results of external tools its transcript opens on. */
+  externalResults: readonly ClientResultItem[];
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
   journalLoading: boolean;
@@ -102,8 +110,6 @@ export function RunSnapshotInspector({
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
   const { can } = usePermissions();
   const filesDenied = !can("files:read");
-  // The API then answers `input: null` for a saved agent's run, given one or not.
-  const inputDenied = !run.package_ephemeral && !can("agents:read");
   const metadata = (run.metadata as Record<string, unknown> | null) ?? null;
   const usage = run.token_usage;
   // One fact per integration, listing every connection it bound, and one per
@@ -375,7 +381,9 @@ export function RunSnapshotInspector({
                 isLoading={filesQuery.isLoading}
                 error={filesQuery.error}
                 filesDenied={filesDenied}
-                inputDenied={inputDenied}
+                canReadAgent={can("agents:read")}
+                results={externalResults}
+                resultsLoading={journalLoading}
               />
             </DetailSectionCard>
 
@@ -497,9 +505,9 @@ function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean
 }
 
 /**
- * The input the run was given: its values, then the files it consumed. Fed an
- * already-resolved file list, so what it says without `files:read`, without
- * `agents:read` or under a capped page is testable without a query harness.
+ * The input the run was given: the results of external tools that opened it, its values, then the
+ * files it consumed. Fed an already-resolved file list, so what it says without `files:read`,
+ * without `agents:read` or under a capped page is testable without a query harness.
  */
 export function RunInputFacts({
   run,
@@ -508,7 +516,9 @@ export function RunInputFacts({
   isLoading,
   error,
   filesDenied,
-  inputDenied,
+  canReadAgent,
+  results,
+  resultsLoading,
 }: {
   run: EnrichedRun;
   /** The run's whole file container; its inputs are read off it here. */
@@ -519,12 +529,16 @@ export function RunInputFacts({
   error: unknown;
   /** The caller may not list files, so none were fetched. */
   filesDenied: boolean;
-  /** The caller may not read the input values, so the run carries none. */
-  inputDenied: boolean;
+  /** Without it, the run carries no input value ({@link runInputWithheld}). */
+  canReadAgent: boolean;
+  results: readonly ClientResultItem[];
+  /** The transcript holding the results is still being read. */
+  resultsLoading: boolean;
 }) {
   const { t } = useTranslation("agents");
   const spaceId = useCurrentSpaceId();
   const filesRefusal = useRoleRefusal(spaceId, FILES_READ, filesDenied);
+  const inputDenied = runInputWithheld(run, canReadAgent);
   const inputRefusal = useRoleRefusal(spaceId, RUN_INPUT_READ, inputDenied);
   const inputDocuments = files.filter((file) => runFileDirection(file, run.id) === "input");
   const input = (run.input as Record<string, unknown> | null) ?? null;
@@ -543,16 +557,38 @@ export function RunInputFacts({
   // The run already says how many input files it consumed: a run with none has no files row to wait for.
   const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
 
-  const showFacts = inputValueEntries.length > 0 || showFiles;
+  const resultsAlone = launchedOnResultsAlone(run, canReadAgent);
+  const awaitsResults = resultsAlone && resultsLoading;
+  const showFacts =
+    results.length > 0 || awaitsResults || inputValueEntries.length > 0 || showFiles;
   const notice = inputDenied
     ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
-    : !showFacts && t("run.snapshotNoInput");
+    : !showFacts && t(resultsAlone ? "run.snapshotResultsUnread" : "run.snapshotNoInput");
 
   return (
     <div className="flex flex-col gap-4">
       {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
       {showFacts && (
         <FactGrid columns={1}>
+          {results.map((result) => (
+            <Fact
+              key={result.id}
+              label={
+                <>
+                  {t("common:externalTool")} · <code>{result.name}</code>
+                </>
+              }
+            >
+              <div className="max-h-80 overflow-y-auto">
+                {snapshotValue(externalToolResult(result))}
+              </div>
+            </Fact>
+          ))}
+          {results.length === 0 && awaitsResults && (
+            <Fact label={t("common:externalTool")}>
+              <SkeletonLine className="w-48" />
+            </Fact>
+          )}
           {inputValueEntries.map(([key, value]) => (
             <Fact key={key} label={humanizeInputKey(key)}>
               {snapshotValue(value)}

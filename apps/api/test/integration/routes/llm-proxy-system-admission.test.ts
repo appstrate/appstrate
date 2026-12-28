@@ -242,6 +242,34 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     ]);
   });
 
+  it("refuses a system preset the operator disabled before any upstream request", async () => {
+    initSystemModelProviderKeys([
+      {
+        id: "system-proxy-key",
+        providerId: "test-apikey",
+        baseUrlOverride: "https://api.openai.test/v1",
+        apiKey: "sk-system-test",
+        models: [{ id: SYSTEM_PRESET, modelId: "upstream-system-model", enabled: false }],
+      },
+    ]);
+    const h = await buildHarness();
+    let upstreamHit = false;
+    globalThis.fetch = (async () => {
+      upstreamHit = true;
+      return completionResponse();
+    }) as unknown as typeof fetch;
+
+    const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
+      method: "POST",
+      headers: headers(h),
+      body: JSON.stringify({ model: SYSTEM_PRESET, messages: [{ role: "user", content: "hi" }] }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("is not enabled for this organization");
+    expect(upstreamHit).toBe(false);
+  });
+
   it("refuses the quota bypass that borrows a live platform run's X-Run-Id", async () => {
     // The bypass: an org past its quota (every new run/turn rejected) stamps
     // `X-Run-Id` of a still-alive platform-origin, system-model run onto raw

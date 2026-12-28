@@ -45,7 +45,7 @@ const PERMISSION_NOTE =
   "Requires `org-integrations:configure`, which is never granted to an API key.";
 
 const ORG_WIDE_NOTE =
-  "Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).";
+  "This setting applies to every space, so writing it needs a user credential that is not limited to spaces. A token pinned to a space, a call through the space-pinned MCP endpoint and a chat token bound to spaces get 403.";
 
 const packageParams = [
   { $ref: "#/components/parameters/XOrgId" },
@@ -55,9 +55,9 @@ const packageParams = [
 
 /** Who decides the organization's tools of an integration. */
 const TOOL_DECIDERS =
-  "Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two)";
+  "Requires `org-integrations:configure`, or `integrations:write` in the space that owns the integration. A delegated credential must be granted one of the two";
 const TOOL_POLICY_READ_NOTE = `${TOOL_DECIDERS}.`;
-const TOOL_POLICY_WRITE_NOTE = `${TOOL_DECIDERS}, and a dashboard session (any other credential: \`403 dashboard_session_required\`). ${ORG_WIDE_NOTE} Rate limited to 30 requests per minute.`;
+const TOOL_POLICY_WRITE_NOTE = `${TOOL_DECIDERS}.\n\nOnly from a dashboard session (otherwise \`403 dashboard_session_required\`). Rate limited to 30 requests per minute.\n\n${ORG_WIDE_NOTE}`;
 const orgToolPolicyWrite403 = {
   description:
     "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
@@ -102,7 +102,7 @@ const approveToolsRequestBody = {
 
 /** The refusals of the organization's tool approval. */
 const approveTools409 = {
-  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions ; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
+  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
   headers: STD_RESPONSE_HEADERS,
   content: problemContent,
 } as const;
@@ -131,7 +131,7 @@ const problem = (description: string) => ({
 });
 
 const ORG_PIN_SCOPE =
-  "The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`) or by `POST …/pins/{agentPackageId}/reset`.";
+  "It applies in every team space that has no admin pin of its own for the agent and integration, never in a personal space. A space goes back to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`) or with `POST …/pins/{agentPackageId}/reset`.";
 
 const jsonBody = (schema: object) => ({
   required: true,
@@ -193,7 +193,7 @@ const orgPinViewSchema = orgLevelViewOf(connectionIdSetJsonSchema, "allow_additi
 const orgDefaultViewSchema = orgLevelViewOf(orgDefaultConnectionIdSetJsonSchema, "enforce");
 
 const ORG_DEFAULT_SCOPE =
-  "The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`.";
+  "It applies in every team space that has no default of its own for the integration, never in a personal space. A space goes back to it by deleting its own default (`DELETE /api/integrations/{packageId}/default`) or with `POST …/default/reset`.";
 
 /** The team spaces blocking a tool on their own, by tool, as « Tous les espaces » shows them. */
 const spaceToolBlocksSchema = {
@@ -271,12 +271,12 @@ const levelAnswerOf = <S extends { required: readonly string[]; properties: obje
 const REMOVAL_COUNT =
   "How many schedules the removal disabled (`disabled_reason: connection_set_unnamed`); 0 when there was nothing to remove.";
 const RESET_COUNT =
-  "How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own.";
+  "How many schedules the reset disabled, all named spaces together; 0 when none of them had a setting of its own.";
 
-/** What the two resets share, refused as `resetOrgPackageSpaceSettings` is. */
-const resetRule = (removal: string) =>
-  `In each space of \`space_ids\`, one transaction for all, behind the governance of every named space: ${removal} A named space holding none of its own is left as is, and audits nothing. ` +
-  "Refused whole, nothing written, as `resetOrgPackageSpaceSettings` is: a space that is not a team space where the caller sees the integration is a 404, one where the caller lacks `integrations:configure` a 403 (the `can_reset` of `overrides`). A credential confined to a space never holds `integrations:configure` (403).";
+/** What the two resets share. */
+const resetRule = (what: string, effects: string) =>
+  `Deletes the own ${what} of each space in \`space_ids\`, which then follows the organization's again. ${effects}\n\n` +
+  "A space with nothing of its own is left unchanged. All or nothing: a space that is not a team space where the caller sees the integration is a 404, and one where the caller lacks `integrations:configure` is a 403 (see `can_reset` in `overrides`). A credential limited to a space never holds that permission.";
 
 export const orgIntegrationsPaths = {
   "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients": {
@@ -286,16 +286,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "List every OAuth client of an integration auth in the organization",
       description:
-        "Returns every client of the organization, oldest first, with its access " +
-        "and the caller's `allowed_actions` on it, judged as on the space list (its integration's governance). `default` names the organization default; a space's " +
-        "own default is never stored for it: it is resolved when read (the space's choice, else the " +
-        "organization default reaching it, else the one client reaching it; see the space list's " +
-        "`default` and `automatic`), and `automatic` is always `null` here. " +
-        "`overrides` names the spaces the caller can see that hold a choice of their own, each " +
-        "with the client it chose. Secrets are never returned. Only oauth2 auths " +
-        "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
-        "client of an auto-provisioned auth is not chosen by an admin; " +
-        `any other auth is a 400. ${PERMISSION_NOTE}`,
+        "Lists every OAuth client the organization registered for this auth, oldest first, with its access and the caller's `allowed_actions`. Secrets are never returned.\n\n" +
+        "- `default` names the organization's default client.\n" +
+        "- `overrides` names the spaces the caller can see that chose a client of their own, with that client.\n" +
+        "- `automatic` is always `null` here: a space without a choice of its own gets its default when read.\n\n" +
+        "Only for oauth2 auths whose clients an administrator registers. An auth whose client the platform registers itself (client metadata document or dynamic client registration), or any other auth, is a 400.\n\n" +
+        `${PERMISSION_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       responses: {
         "200": {
@@ -316,12 +312,10 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the organization default OAuth client of an integration auth",
       description:
-        "Flags a manual client reaching every space (`access.all_team_spaces` true) " +
-        "the organization default, which every space that has not chosen its own default inherits. The " +
-        "default cannot be cleared, and an enforcement of it follows the new default. Any other " +
-        "`client_ref` is a 400. " +
-        "Returns the refreshed client list. " +
-        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Sets the organization's default OAuth client for this auth, used by every space that has not chosen its own.\n\n" +
+        "The client must be a manual one (registered by an administrator) shared with every team space (`access.all_team_spaces`); any other `client_ref` is a 400. The default cannot be cleared. If it is enforced, the enforcement moves to the new default.\n\n" +
+        `Returns the refreshed client list. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(setOrgDefaultClientBodySchema),
       responses: {
@@ -353,17 +347,15 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Enforce or release the organization default OAuth client of an integration auth",
       description:
-        "Enforced, every connect of this auth in any space of the organization goes through the " +
-        "organization default, whatever the space chose: a space chooses no default, a `client_ref` " +
-        "naming another client is refused on the connect doors, and no client short of every team " +
-        "space is registered, each with 409 `oauth_client_enforced`. A connect started before the " +
-        "enforcement through another client stores nothing when it completes. The enforcement " +
-        "follows the default when another client becomes it, and leaves with it when the default " +
-        "is deleted or narrowed. The choices the spaces hold are kept and apply again once " +
-        "released (`overrides` on the client list names them). Connections other clients minted " +
-        "are left as they are and keep refreshing: each client's `connection_count` counts its " +
-        "own. Returns the refreshed client list. " +
-        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Enforces or releases the organization's default OAuth client. While enforced, every connection of this auth, in any space, is made through it.\n\n" +
+        "**Refused with `409 oauth_client_enforced` while enforced:**\n\n" +
+        "- a space choosing its own default;\n" +
+        "- a connect naming another `client_ref`;\n" +
+        "- registering a client that is not shared with every team space.\n\n" +
+        "A connection started through another client before the enforcement is not saved. Existing connections of other clients stay and keep refreshing (`connection_count` counts them).\n\n" +
+        "The enforcement moves to a new default, and ends if the default is deleted or no longer shared with every team space. The spaces' own choices are kept and apply again after release.\n\n" +
+        `Returns the refreshed client list. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(defaultClientEnforcementBodySchema),
       responses: {
@@ -395,14 +387,10 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Return spaces to the organization default OAuth client of an integration auth",
       description:
-        "In each space of `space_ids`, one transaction for all: the space's own choice of a default " +
-        "client for this auth is dropped, as `PUT /api/integrations/{packageId}/auths/{authKey}/default-client` " +
-        "with `client_ref: null` drops it there, and audited as that door audits it. The space then " +
-        "resolves its default when read. A named space holding no choice is left as is, and audits " +
-        "nothing. Allowed while the organization enforces its default. Refused whole, nothing " +
-        "written, as `resetOrgPackageSpaceSettings` is: a space the caller does not see is a 404, " +
-        "one where the caller lacks `integrations:configure` a 403 (the `can_reset` of `overrides`). " +
-        `Returns the refreshed client list. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Drops the OAuth client choice of each space in `space_ids`, which then uses the default again. Allowed while the organization enforces its default. A space with no choice of its own is left unchanged.\n\n" +
+        "All or nothing: a space the caller does not see is a 404, and one where the caller lacks `integrations:configure` is a 403 (see `can_reset` in `overrides`).\n\n" +
+        `Returns the refreshed client list. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: resetRequestBody,
       responses: {
@@ -423,7 +411,7 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "List the scope sets of an integration auth",
-      description: `The organization's named scope lists for this auth, by name. \`unknown_scopes\` lists the scopes the auth's current catalog no longer lists. ${PERMISSION_NOTE}`,
+      description: `Lists the organization's scope sets for this auth (named lists of OAuth scopes), by name. \`unknown_scopes\` holds the scopes that the auth's current catalog no longer offers. ${PERMISSION_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       responses: {
         "200": {
@@ -441,9 +429,13 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Create a scope set for an integration auth",
       description:
-        "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a " +
-        "catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` " +
-        `past 50 sets per auth. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Creates a named list of OAuth scopes for this auth.\n\n" +
+        "**Refusals.**\n\n" +
+        "- 400: the auth is not `oauth2` with a `scope_catalog`, or a scope is not in the catalog.\n" +
+        "- `409 scope_set_name_taken`: the name is taken.\n" +
+        "- `409 scope_sets_limit`: the auth already has 50 sets.\n\n" +
+        `${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(scopeSetCreateBodySchema),
       responses: {
@@ -467,7 +459,10 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Update a scope set",
-      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      description:
+        "Updates the fields sent; an absent field is unchanged and `description: null` clears it. Only a change of `scopes` is checked against the catalog. It also notifies again the recipients of open connection requests that no longer get every scope of the set.\n\n" +
+        `${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, scopeSetIdParam],
       requestBody: jsonBody(scopeSetUpdateBodySchema),
       responses: {
@@ -489,7 +484,10 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Delete a scope set",
-      description: `Refused with a 409 \`scope_set_in_use\` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in \`requests\` (\`id\`, \`spaceId\`). Closed requests are deleted with the set. ${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      description:
+        "Deletes a scope set, with its closed connection requests. Refused with `409 scope_set_in_use` while an open request uses it (a recipient has neither declined nor connected): the body lists them in `requests` (`id`, `spaceId`).\n\n" +
+        `${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, scopeSetIdParam],
       responses: {
         "204": { description: "Scope set deleted", headers: STD_RESPONSE_HEADERS },
@@ -512,8 +510,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read what the organization decided about the integration's tools",
       description:
-        "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), the organization's `approvals` (the only ones: a space never approves) and its own `blocks` (`level: organization`), which hold in every space, and its `tool_admission` rule. " +
-        TOOL_POLICY_READ_NOTE,
+        "Returns what the organization can review about a remote integration's tools.\n\n" +
+        "- `listed`: every distinct tool definition (name and fingerprint) that the server listed for the organization. `definition` is null when it was too large to keep.\n" +
+        "- `approvals`: the tools the organization approved. Only the organization approves.\n" +
+        "- `blocks`: the tools the organization blocks in every space.\n" +
+        "- `tool_admission`: its rule for tools nobody decided on.\n\n" +
+        `${TOOL_POLICY_READ_NOTE}`,
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -533,8 +535,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the organization's rule for the tools nobody decided on yet",
       description:
-        "Replaces the integration's `tool_admission` rule (see the schema). When the rule changed, it is applied at once to the listings the organization already holds, as a new listing would be: what it now admits among the tools waiting is approved automatically (`approved_by: null`, audited as `integration.tool.approved`), the rest stays pending. Audited as `integration.tool_admission.updated`, when the rule changed. " +
-        TOOL_POLICY_WRITE_NOTE,
+        "Sets the integration's `tool_admission` rule (see the schema).\n\n" +
+        "A changed rule applies at once to the tools already listed: those it now admits are approved automatically (`approved_by: null`), the others stay pending. Audited as `integration.tool_admission.updated`, and `integration.tool.approved` for each approval.\n\n" +
+        `${TOOL_POLICY_WRITE_NOTE}`,
       parameters: [...packageParams],
       requestBody: {
         required: true,
@@ -578,10 +581,10 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools for the whole organization",
       description:
-        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved, and an undeclared tool of a closed catalog runs at all; a space may still block it. Another fingerprint already approved for the same tool stays approved; at most " +
-        MAX_APPROVED_FINGERPRINTS_PER_TOOL +
-        " definitions of one tool are approved (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
-        TOOL_POLICY_WRITE_NOTE,
+        "Approves tool definitions for the whole organization. Each `{ name, fingerprint }` must be what the server last listed. A tool can be approved whether or not the integration declares it, unless the platform hides it.\n\n" +
+        "An approved tool then runs only at an approved definition, in every space; a space may still block it. The approval also lets an undeclared tool run when the integration otherwise allows only declared ones (a closed catalog).\n\n" +
+        `Definitions approved earlier stay approved, up to ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} per tool (\`409 tool_approvals_limit\`). Audited as \`integration.tool.approved\` (\`level: organization\`), once per tool.\n\n` +
+        `${TOOL_POLICY_WRITE_NOTE}`,
       parameters: [...packageParams],
       requestBody: approveToolsRequestBody,
       responses: {
@@ -601,10 +604,10 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every organization approval of a tool",
       description:
-        "Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. " +
-        REVOKE_DECLARED_NOTE +
-        " Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
-        TOOL_POLICY_WRITE_NOTE,
+        "Withdraws every approval of a tool, manual and automatic. Answers 204 whether or not there was one.\n\n" +
+        `${REVOKE_DECLARED_NOTE}\n\n` +
+        "Audited as `integration.tool.approval_revoked` (`level: organization`), once per approval removed.\n\n" +
+        `${TOOL_POLICY_WRITE_NOTE}`,
       parameters: [...packageParams, toolNameParam],
       responses: {
         "204": {
@@ -626,10 +629,10 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw the organization's approval of one definition of a tool",
       description:
-        "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. " +
-        REVOKE_DECLARED_NOTE +
-        " Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. " +
-        TOOL_POLICY_WRITE_NOTE,
+        "Withdraws the approval of one definition of a tool; its other approved definitions stay. Answers 204 whether or not there was one.\n\n" +
+        `${REVOKE_DECLARED_NOTE}\n\n` +
+        "Audited as `integration.tool.approval_revoked` (`level: organization`), when a definition was removed.\n\n" +
+        `${TOOL_POLICY_WRITE_NOTE}`,
       parameters: [...packageParams, toolNameParam, toolFingerprintParam],
       responses: {
         "204": { description: "Definition no longer approved", headers: STD_RESPONSE_HEADERS },
@@ -648,10 +651,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Block tools of the integration in every space of the organization",
       description:
-        "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most " +
-        OBSERVED_TOOLS_MAX_COUNT +
-        " tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. " +
-        TOOL_POLICY_WRITE_NOTE,
+        "Blocks tools in every space, whether or not the integration declares them. No space can lift this block. A name already blocked is ignored.\n\n" +
+        `A space has at most ${OBSERVED_TOOLS_MAX_COUNT} blocked tools per integration, its own and the organization's together (\`409 tool_blocks_limit\`). Audited as \`integration.tool.blocked\` (\`level: organization\`), once per tool.\n\n` +
+        `${TOOL_POLICY_WRITE_NOTE}`,
       parameters: [...packageParams],
       requestBody: blockToolsRequestBody,
       responses: {
@@ -671,8 +673,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Lift the organization's block on a tool",
       description:
-        "Lifts the organization's block; a space's own block of the tool stays. Answers 204 whether or not the organization blocked it (the audit event `integration.tool.unblocked`, `level: organization`, is recorded only when a block was lifted). " +
-        TOOL_POLICY_WRITE_NOTE,
+        "Lifts the organization's block on a tool. A space's own block stays. Answers 204 whether or not the organization blocked it. Audited as `integration.tool.unblocked` (`level: organization`) when a block was lifted.\n\n" +
+        `${TOOL_POLICY_WRITE_NOTE}`,
       parameters: [...packageParams, toolNameParam],
       responses: {
         "204": {
@@ -693,8 +695,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "List the tools team spaces block on their own",
       description:
-        "Each tool of the integration that a team space blocks on its own (a space block, `POST /api/integrations/{packageId}/tool-policy/blocks`), with those spaces, beside the organization's status of each tool. " +
-        "Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an integration the caller does not read, as for an unknown one.",
+        "Lists the tools that team spaces block on their own (`POST /api/integrations/{packageId}/tool-policy/blocks`), with those spaces.\n\n" +
+        "Needs `integrations:read` in a team space where the integration is readable; 404 for an integration the caller cannot read.",
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -714,8 +716,10 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Lift team spaces' own block on a tool",
       description:
-        "In each space of `space_ids`, the space's own block of the tool is lifted, as `DELETE /api/integrations/{packageId}/tool-policy/blocks/{toolName}` lifts it there, in one statement, and audited as that door audits it (`integration.tool.unblocked`, `level: space`), with that space's id; the organization's block, if any, stays. A named space blocking nothing of its own is left as is, and audits nothing. " +
-        "Refused whole, nothing written, as `resetOrgPackageSpaceSettings` is: a space that is not a team space where the caller sees the integration is a 404, one where the caller lacks `integrations:configure` a 403 (its `can_reset` in `GET …/tool-policy/space-blocks`). Requires a dashboard session (`403 dashboard_session_required`); rate limited to 30 requests per minute.",
+        "Lifts the space's own block of the tool in each space of `space_ids`. The organization's block, if any, stays. A space that blocks nothing of its own is left unchanged.\n\n" +
+        "All or nothing: a space that is not a team space where the caller sees the integration is a 404, and one where the caller lacks `integrations:configure` is a 403 (see `can_reset` in `GET …/tool-policy/space-blocks`).\n\n" +
+        "Audited per space as `integration.tool.unblocked` (`level: space`).\n\n" +
+        "Only from a dashboard session (`403 dashboard_session_required`). Rate limited to 30 requests per minute.",
       parameters: [...packageParams, toolNameParam],
       requestBody: resetRequestBody,
       responses: {
@@ -739,8 +743,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read the organization's admin pin of an agent for an integration",
       description:
-        `${ORG_PIN_SCOPE} \`connection_ids\` is \`null\` when the organization pins none. Unlike a space's read of its own setting (\`GET /api/integrations/{packageId}/default\` answers 204 when none is in force), an unset organization setting still answers 200: \`overrides\` and \`connections\` stand whether or not it is set. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding an admin pin of their own for the agent, whether or not the organization pins it, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
-        "Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an agent the caller does not read, as for an unknown one.",
+        "Returns the organization's pin: the connections it imposes on one agent for one integration.\n\n" +
+        `${ORG_PIN_SCOPE}\n\n` +
+        "Answers 200 even with no pin (`connection_ids: null`), because these two lists are always given:\n\n" +
+        "- `overrides`: the team spaces the caller sees (with `integrations:read`) that hold an admin pin of their own. `can_reset` is true where the caller may configure integrations.\n" +
+        "- `connections`: the connections the pin may name (see `upsertOrgIntegrationPin`).\n\n" +
+        "Needs `integrations:read` in a team space where the integration is readable; 404 for an agent the caller cannot read.",
       parameters: [...packageParams, agentPackageIdParam],
       responses: {
         "200": {
@@ -763,11 +771,14 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Pin a set of connections to an agent for every team space",
       description:
-        `${ORG_PIN_SCOPE} Each connection must be of the organization, of this integration, shared with every team space (\`all_team_spaces\`) and, when minted through a registered OAuth client, minted by one reaching every team space (its team axis). ` +
-        "While the organization's pin or default names a connection, it cannot be deleted nor stop being shared with every team space (409 `connection_pinned`), with one exception: its owner leaving the organization or demoted below organization admin, which nothing refuses. The connection then stops serving the team spaces its owner no longer reaches (all of them on a departure) and those created later, and runs there fail with `pinned_connection_unavailable` until an administrator edits the organization's setting. " +
-        `In each space where it is in force, the write has the effect of the space's own pin write there: ${memberPinPurgeRule} ` +
-        "Audited as `integration.organization_pin.upserted` (resource `integration_organization_pin`), with no space id. " +
-        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Imposes a set of connections on one agent for one integration, in every team space.\n\n" +
+        `${ORG_PIN_SCOPE}\n\n` +
+        "**Which connections.** Connections of this organization and integration, shared with every team space (`all_team_spaces`). If one was made through a registered OAuth client, that client must reach every team space too.\n\n" +
+        "**While the pin or the organization's default names a connection,** it cannot be deleted or stop being shared with every team space (409 `connection_pinned`). One exception is never refused: its owner leaving the organization or losing the administrator role. It then stops serving spaces the owner no longer reaches and new spaces, where runs fail with `pinned_connection_unavailable`.\n\n" +
+        `${memberPinPurgeRule}\n\n` +
+        "This happens in each space where the organization pin applies, as when the space writes the pin itself.\n\n" +
+        `Audited as \`integration.organization_pin.upserted\`. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, agentPackageIdParam],
       requestBody: setPinRequestBody,
       responses: {
@@ -797,9 +808,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Remove the organization's admin pin of an agent",
       description:
-        `In each team space where it was in force, the removal has the effect of removing the space's own admin pin there: the member pins it masked are deleted by the rule stated on \`upsertSpaceIntegrationPin\`, and ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
-        "Audited as `integration.organization_pin.deleted`, with no space id, when there was one. " +
-        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Removes the organization's pin for one agent and integration. In each team space where it applied, this has the effect of removing that space's own pin.\n\n" +
+        "Member pins it overrode are deleted by the rule stated on `upsertSpaceIntegrationPin`.\n\n" +
+        `${namingLayerRemovalEffect}\n\n` +
+        `${floorRemovalEffect}\n\n` +
+        `Audited as \`integration.organization_pin.deleted\` when there was a pin. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, agentPackageIdParam],
       responses: {
         "200": {
@@ -827,8 +841,9 @@ export const orgIntegrationsPaths = {
       summary: "Return team spaces to the organization's admin pin of an agent",
       description:
         resetRule(
-          "the space's own admin pin of the agent for this integration is deleted, as `DELETE /api/integrations/{packageId}/pins/{agentPackageId}` deletes it there (the member pins and schedules it governs follow that door's rule, the organization's pin in force after it), and audited as that door audits it (`integration.pin.deleted`), with that space's id.",
-        ) + " 404 for an agent the caller does not read, as for an unknown one.",
+          "admin pin for this agent and integration",
+          "Member pins and schedules are affected as by `DELETE /api/integrations/{packageId}/pins/{agentPackageId}` there. Audited per space as `integration.pin.deleted`.",
+        ) + "\n\n404 also for an agent the caller cannot read.",
       parameters: [...packageParams, agentPackageIdParam],
       requestBody: resetRequestBody,
       responses: {
@@ -853,8 +868,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read the organization's default connection set of an integration",
       description:
-        `${ORG_DEFAULT_SCOPE} \`connection_ids\` is \`null\` when the organization sets none. Unlike a space's read of its own setting (\`GET /api/integrations/{packageId}/default\` answers 204 when none is in force), an unset organization setting still answers 200: \`overrides\` and \`connections\` stand whether or not it is set. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding a default of their own, whether or not the organization sets one, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
-        "Readable with `integrations:read` in a team space where the integration is readable.",
+        "Returns the organization's default connections for this integration.\n\n" +
+        `${ORG_DEFAULT_SCOPE}\n\n` +
+        "Answers 200 even with no default (`connection_ids: null`), because these two lists are always given:\n\n" +
+        "- `overrides`: the team spaces the caller sees (with `integrations:read`) that hold a default of their own. `can_reset` is true where the caller may configure integrations.\n" +
+        "- `connections`: the connections the default may name (see `upsertOrgIntegrationPin`).\n\n" +
+        "Needs `integrations:read` in a team space where the integration is readable.",
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -873,10 +892,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the default connection set of an integration for every team space",
       description:
-        `${ORG_DEFAULT_SCOPE} Each connection must be one an organization pin may name, and is held as one (\`upsertOrgIntegrationPin\`). ` +
-        "In each space where it is in force, the write has the effect of the space's own default write there (`upsertSpaceIntegrationDefault`): the member pins it masks are deleted, and writing an enforced default back soft disables the schedules strictly narrowing its floor. " +
-        "Audited as `integration.organization_default.upserted` (resource `integration_organization_default`), with no space id. " +
-        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Sets the organization's default connections for this integration, replacing the previous set.\n\n" +
+        `${ORG_DEFAULT_SCOPE}\n\n` +
+        "Each connection must be one an organization pin may name, and is protected in the same way (see `upsertOrgIntegrationPin`).\n\n" +
+        "In each space where the default applies, the effects are those of the space writing its own default (`upsertSpaceIntegrationDefault`): member pins it overrides are deleted, and turning an enforced default into a non-enforced one can disable schedules.\n\n" +
+        `Audited as \`integration.organization_default.upserted\`. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams],
       requestBody: setDefaultRequestBody,
       responses: {
@@ -914,9 +935,11 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Remove the organization's default connection set of an integration",
       description:
-        `In each team space where it was in force, the removal has the effect of removing the space's own default there (\`deleteSpaceIntegrationDefault\`): ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
-        "Audited as `integration.organization_default.deleted`, with no space id, when there was one. " +
-        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+        "Removes the organization's default for this integration. In each team space where it applied, this has the effect of removing that space's own default (`deleteSpaceIntegrationDefault`).\n\n" +
+        `${namingLayerRemovalEffect}\n\n` +
+        `${floorRemovalEffect}\n\n` +
+        `Audited as \`integration.organization_default.deleted\` when there was a default. ${PERMISSION_NOTE}\n\n` +
+        `${ORG_WIDE_NOTE}`,
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -943,7 +966,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Return team spaces to the organization's default connection set",
       description: resetRule(
-        "the space's own default for this integration is deleted, as `DELETE /api/integrations/{packageId}/default` deletes it there (the organization's default in force after it), and audited as that door audits it (`integration.org_default.deleted`), with that space's id.",
+        "default connections for this integration",
+        "The effects are those of `DELETE /api/integrations/{packageId}/default` there. Audited per space as `integration.org_default.deleted`.",
       ),
       parameters: [...packageParams],
       requestBody: resetRequestBody,

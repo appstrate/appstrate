@@ -26,7 +26,7 @@ export {
   LLM_PROXY_MOUNT,
   LLM_PROXY_ROUTES,
   RUN_LLM_PROXY_MOUNT,
-  llmProxyBaseUrl,
+  llmProxyClientTarget,
   llmProxyUrlPath,
   type ProxiedApiShape,
 } from "./llm-proxy-routes.ts";

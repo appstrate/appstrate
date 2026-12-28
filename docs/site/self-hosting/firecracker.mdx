@@ -135,7 +135,14 @@ The runner sets up an nftables table named `appstrate_fc` and applies a fixed po
 - Inside the guest, only the sidecar has general network access. The integration runners reach the guest's loopback only, and their egress goes through the sidecar.
 - At start, the runner probes whether a guest can reach the platform through this policy and reports the verdict on its health endpoint. `FIRECRACKER_NET_VERIFY` sets what a proven failure does: `warn` (default) logs it and starts, `strict` refuses to start.
 
-Two consequences for operators. First, the per-integration `authorized_uris` rules and the SSRF checks described in [Isolation and Security](/self-hosting/isolation-and-security) still apply in the sidecar, but the host rules above are enforced under them: a microVM cannot reach a private service just because an integration names it. To let a run reach a private host listed in `EGRESS_ALLOW_INTERNAL_HOSTS`, also set the same `EGRESS_ALLOW_INTERNAL_HOSTS` on the runner host, because guest sidecars read the list from the daemon's environment and not from the platform's, and leave the host's range out of `FIRECRACKER_EGRESS_DENY_CIDRS` there. Both go in a drop-in, see [Daemon variables](#daemon-variables). That list is the runner host's forward chain for every guest, so narrowing it removes the network-level backstop for that range from every run on the host, and only the sidecar's own checks remain. Second, if you change `--platform-url` (for example after the platform's IP changes), re-run `runner install` so the runner and its firewall rule use the new address.
+Two consequences for operators:
+
+**A private service needs a change on the runner host too.** The `authorized_uris` and SSRF rules of [Isolation and Security](/self-hosting/isolation-and-security#egress-rules) still apply in the sidecar, but the host rules above sit under them: a microVM cannot reach a private service just because an integration names it. To let a run reach a private host listed in `EGRESS_ALLOW_INTERNAL_HOSTS`, do both of these in a drop-in on the runner host (see [Daemon variables](#daemon-variables)):
+
+1. Set the same `EGRESS_ALLOW_INTERNAL_HOSTS`. Guest sidecars read the list from the daemon's environment, not from the platform's.
+2. Leave the host's range out of `FIRECRACKER_EGRESS_DENY_CIDRS`. That list applies to every guest, so narrowing it removes the network-level backstop for that range from every run on the host. Only the sidecar's own checks remain.
+
+**A new platform address needs a re-install.** If `--platform-url` changes, for example with the platform's IP, re-run `runner install` so that the runner and its firewall rule use the new one.
 
 ## Check it
 

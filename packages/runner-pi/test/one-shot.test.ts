@@ -2,6 +2,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { completeText } from "../src/one-shot.ts";
+import { getPiModel } from "../src/pi-model.ts";
 import { stubGatewayModel } from "./helpers.ts";
 
 const chunk = (body: Record<string, unknown>) =>
@@ -129,6 +130,26 @@ describe("completeText", () => {
     expect(result.usage).toMatchObject({ input: 90, output: 40 });
     const sent = captured[0]!.body;
     expect(sent.max_tokens ?? sent.max_completion_tokens).toBe(1_000);
+  });
+
+  it.each([
+    ["gemini-2.5-pro", { thinkingBudget: 128 }],
+    ["gemini-pro-latest", { thinkingLevel: "LOW" }],
+    ["gemini-robotics-er-2-preview", { thinkingLevel: "MINIMAL" }],
+    ["gemini-2.5-flash", { thinkingBudget: 0 }],
+    ["gemini-4-neon", { thinkingLevel: "LOW" }],
+    ["gemma-4-31b-it", { thinkingLevel: "MINIMAL" }],
+  ])("asks %s for as little reasoning as it takes", async (id, thinkingConfig) => {
+    captured = [];
+    respond = () => Response.json({ error: { message: "captured" } }, { status: 400 });
+    const model = {
+      ...getPiModel("google", id, "google-generative-ai")!,
+      baseUrl: server.url.origin,
+    };
+    await expect(
+      completeText({ model, systemPrompt: "", prompt: "Hi", apiKey: "proxy", maxTokens: 1_000 }),
+    ).rejects.toThrow("captured");
+    expect(captured[0]!.body.generationConfig).toEqual({ maxOutputTokens: 1_000, thinkingConfig });
   });
 
   it("throws on a provider error rather than answering empty", async () => {

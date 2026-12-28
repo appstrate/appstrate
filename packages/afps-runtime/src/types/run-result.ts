@@ -58,6 +58,12 @@ export type RunTerminalStatus = TerminalRunStatus;
 /** A {@link RunResult} with its terminal `status` stamped — what {@link EventSink.finalize} accepts. */
 export interface TerminalRunResult extends RunResult {
   status: RunTerminalStatus;
+  /**
+   * The run succeeded by handing a call over to the application that launched it: it owes no
+   * `output`. The in-process loop alone is believed: the platform never reads it off a remote
+   * runner's finalize body.
+   */
+  handedOver?: true;
 }
 
 /**

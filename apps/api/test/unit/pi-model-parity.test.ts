@@ -9,8 +9,9 @@
  * org's explicit values, which here are the resolved catalog values — Pi's
  * record again. Two documented differences are modelled, not hidden:
  * `PLATFORM_MODEL_COMPAT` wins over the record's compat, and both sides use
- * the wire id (a preset id through llm-proxy), so quirks Pi keys on
- * `model.id` are out of scope.
+ * the client's id (`llmProxyClientTarget`): a preset id, so quirks Pi keys on
+ * `model.id` are out of scope, but the upstream id on Gemini's wire, whose
+ * parity is with Pi's record untouched.
  *
  * A run's loop, hosted by the platform, builds its model through its bindings
  * (`createPiProxyModelBinding` for a key, `createPiOAuthModelBinding` for a
@@ -23,7 +24,12 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import claudeCodeModule from "@appstrate/module-claude-code";
 import codexModule from "@appstrate/module-codex";
-import { RUN_LLM_PROXY_MOUNT, llmProxyBaseUrl, type Api, type Model } from "@appstrate/runner-pi";
+import {
+  RUN_LLM_PROXY_MOUNT,
+  llmProxyClientTarget,
+  type Api,
+  type Model,
+} from "@appstrate/runner-pi";
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
@@ -50,6 +56,7 @@ import { IN_PROCESS_PLATFORM_ORIGIN } from "../../src/services/run-launcher/run-
 const ORIGIN = "https://appstrate.test";
 const PRESET_ID = "0c6d1f0e-2b1a-4c8e-9d3f-5a7b8c9d0e1f";
 const REASONING = [undefined, "medium"] as const;
+const GEMINI = "google-generative-ai";
 
 const providers = [coreProvidersModule, codexModule, claudeCodeModule].flatMap(
   (module) => module.modelProviders!() as ModelProviderDefinition[],
@@ -58,13 +65,17 @@ const providers = [coreProvidersModule, codexModule, claudeCodeModule].flatMap(
 /** What the platform hands `buildPiModel`: its Pi key, the record's dialect and resolved catalog values. */
 function platformSpec(def: ModelProviderDefinition, modelId: string): PiModelSpec {
   const defaults = resolveCatalogDefaults(def.providerId, modelId);
-  const proxyUrl = llmProxyBaseUrl(ORIGIN, def.apiShape);
+  const target = llmProxyClientTarget(ORIGIN, {
+    id: PRESET_ID,
+    modelId,
+    apiShape: def.apiShape,
+  });
   return {
-    id: proxyUrl ? PRESET_ID : modelId,
+    id: target?.id ?? modelId,
     dialect: lookupCatalogDialect(def, modelId),
     apiShape: def.apiShape,
     piProvider: piProviderOf(def),
-    baseUrl: proxyUrl ?? "https://subscription.test",
+    baseUrl: target?.baseUrl ?? "https://subscription.test",
     reasoning: defaults.reasoning,
     input: defaults.input,
     cost: defaults.cost,
@@ -91,6 +102,7 @@ function hostedModel(def: ModelProviderDefinition, modelId: string): Model<Api> 
       ...listed,
       ...resolved,
       id: PRESET_ID,
+      modelId,
       apiShape: def.apiShape,
       reasoning: defaults.reasoning ?? null,
     },
@@ -133,7 +145,42 @@ function nativeReference(
 ): Model<Api> {
   const record = nativeModel(piProviderOf(def)!, modelId)!;
   expect(record.api).toBe(def.apiShape);
+  if (def.apiShape === GEMINI) return record;
   return { ...record, id: spec.id, compat: { ...record.compat, ...PLATFORM_MODEL_COMPAT } };
+}
+
+/**
+ * A turn that called a tool, whose result holds an image, as a run on `record` keeps it. Pi picks
+ * Gemini's format from the model id: thinking level or budget, an image inside a function response
+ * or after it, call ids, thought signatures.
+ */
+function toolTurn({ api, provider, id: model }: Model<Api>): Parameters<typeof capturePayload>[2] {
+  const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  return [
+    { role: "user", content: "Look at the page.", timestamp: 0 },
+    {
+      role: "assistant",
+      ...{ api, provider, model },
+      usage: { ...none, totalTokens: 0, cost: { ...none, total: 0 } },
+      stopReason: "toolUse",
+      timestamp: 0,
+      content: [
+        { type: "thinking", thinking: "I look.", thinkingSignature: btoa("signature") },
+        { type: "toolCall", id: "call_1", name: "screenshot", arguments: { page: 1 } },
+      ],
+    },
+    {
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "screenshot",
+      isError: false,
+      timestamp: 0,
+      content: [
+        { type: "text", text: "The page." },
+        { type: "image", data: btoa("png"), mimeType: "image/png" },
+      ],
+    },
+  ];
 }
 
 async function expectParity(def: ModelProviderDefinition, modelId: string) {
@@ -143,12 +190,15 @@ async function expectParity(def: ModelProviderDefinition, modelId: string) {
   const hosted = hostedModel(def, modelId);
   expect({ modelId, ...shapeOf(hosted) }).toEqual({ modelId, ...shapeOf(proxied) });
   const native = nativeReference(def, spec, modelId);
-  for (const reasoning of REASONING) {
+  const gemini = def.apiShape === GEMINI;
+  const messages = gemini ? toolTurn(native) : undefined;
+  for (const reasoning of gemini ? ([...REASONING, "low", "high"] as const) : REASONING) {
     for (const model of [proxied, hosted]) {
-      expect({ modelId, reasoning, payload: await capturePayload(model, reasoning) }).toEqual({
+      const payload = await capturePayload(model, reasoning, messages);
+      expect({ modelId, reasoning, payload }).toEqual({
         modelId,
         reasoning,
-        payload: await capturePayload(native, reasoning),
+        payload: await capturePayload(native, reasoning, messages),
       });
     }
   }
@@ -188,18 +238,49 @@ describe("proxied Pi model payload parity", () => {
     expect(limitsOf(hostedModel(def, record.id))).toEqual(expected);
   });
 
-  // A custom gateway serving a Claude id borrows the `anthropic` key but is not
-  // Anthropic: the record's adaptive thinking would be the wrong dialect.
-  it("anthropic-compatible: a claude-* id gets no record of Pi's", async () => {
+  describe("a Claude behind an anthropic-compatible gateway", () => {
     const def = providers.find((p) => p.providerId === "anthropic-compatible")!;
-    const recorded = nativeModel("anthropic", "claude-sonnet-4-6")!;
-    expect(recorded.compat).toMatchObject({ forceAdaptiveThinking: true });
+    const served = (modelId: string) =>
+      buildPiModel({ ...platformSpec(def, modelId), id: modelId, reasoning: true });
+    const effortOf = async (modelId: string, level: "medium" | "max") => {
+      const { thinking, output_config, betas } = await capturePayload(served(modelId), level);
+      return { thinking, output_config, betas };
+    };
 
-    const model = buildPiModel({ ...platformSpec(def, recorded.id), reasoning: true });
-    expect(model.provider).toBe("anthropic");
-    expect(model.compat).toEqual({ ...PLATFORM_MODEL_COMPAT });
-    const payload = await capturePayload(model, "medium");
-    expect(payload).toMatchObject({ thinking: { type: "enabled" } });
-    expect(payload).not.toEqual(await capturePayload({ ...recorded, id: model.id }, "medium"));
+    // Claude 4.6 and older take a token budget, and so may whatever else a gateway serves.
+    it("is asked for a token budget up to 4.6, whatever Pi records", async () => {
+      const recorded = nativeModel("anthropic", "claude-sonnet-4-6")!;
+      expect(recorded.compat).toMatchObject({ forceAdaptiveThinking: true });
+
+      const model = served(recorded.id);
+      expect(model.provider).toBe("anthropic");
+      expect(model.compat).toEqual({ ...PLATFORM_MODEL_COMPAT });
+      const payload = await capturePayload(model, "medium");
+      expect(payload).toMatchObject({ thinking: { type: "enabled" } });
+      expect(payload).not.toEqual(await capturePayload({ ...recorded, id: model.id }, "medium"));
+    });
+
+    it("is asked for adaptive thinking from 4.7, with no beta feature", async () => {
+      for (const id of ["claude-opus-4-7", "ca.anthropic.claude-sonnet-5-5"]) {
+        for (const level of ["medium", "max"] as const) {
+          expect({ id, ...(await effortOf(id, level)) }).toEqual({
+            id,
+            thinking: { type: "adaptive", display: "summarized" },
+            output_config: { effort: level },
+            betas: undefined,
+          });
+        }
+      }
+    });
+
+    // Sonnet 5.5 refuses `disabled`, Haiku 5.5 takes it.
+    it("is sent `disabled` only when the model takes it", async () => {
+      expect(await capturePayload(served("ca.anthropic.claude-sonnet-5-5"))).not.toHaveProperty(
+        "thinking",
+      );
+      expect(await capturePayload(served("ca.anthropic.claude-haiku-5-5"))).toMatchObject({
+        thinking: { type: "disabled" },
+      });
+    });
   });
 });

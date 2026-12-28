@@ -112,6 +112,7 @@ export function buildPlatformPrompt(
     ...(launchedAt ? { launchedAt } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(launchesRuns ? { launchesRuns } : {}),
+    ...(plan.clientTools ? { clientTools: plan.clientTools.map(({ name }) => name) } : {}),
     ...(facts.continues
       ? { continues: { ...facts.continues, leftOutFiles: plan.leftOutFiles ?? [] } }
       : {}),

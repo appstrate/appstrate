@@ -239,11 +239,14 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   ];
 }
 
-/** The messages holding the tool call `id`, or its response. The entry of a step has no `parts`. */
+/**
+ * The messages holding the tool call `id`, or its response. The entry of a step has no `parts`.
+ * One `ANY`, not two tests: each cast parses the whole entry again.
+ */
 function holdsToolCall(id: string): SQL {
-  const holds = (type: "tool_call" | "tool_call_response") =>
-    sql`${transcriptEntries.entry} @> ${JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] })}::jsonb`;
-  return or(holds("tool_call"), holds("tool_call_response"))!;
+  const holding = (type: "tool_call" | "tool_call_response") =>
+    JSON.stringify({ parts: [{ type, id }] });
+  return sql`${transcriptEntries.entry}::jsonb @> ANY (ARRAY[${holding("tool_call")}, ${holding("tool_call_response")}]::jsonb[])`;
 }
 
 /**
@@ -260,6 +263,40 @@ export async function listTranscriptEntries(
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
   if (page.toolCallId !== undefined) filters.push(holdsToolCall(page.toolCallId));
   const rows = await selectEntries(filters, transcriptEntries.id, page.limit);
+  return rows.map(toEntry);
+}
+
+/** The run's last assistant message and the tool results after it, in order. */
+export async function listLastCalls(scope: OrgScope, runId: string): Promise<TranscriptEntry[]> {
+  const last = alias(transcriptEntries, "last");
+  const lastMessage = db
+    .select({ id: last.id })
+    .from(last)
+    .where(
+      and(
+        eq(last.runId, runId),
+        eq(last.orgId, scope.orgId),
+        eq(last.kind, "message"),
+        sql`${last.entry} ->> 'role' = 'assistant'`,
+      ),
+    )
+    .orderBy(desc(last.id))
+    .limit(1);
+  const rows = await db
+    .select({
+      id: transcriptEntries.id,
+      turnId: transcriptEntries.turnId,
+      entry: transcriptEntries.entry,
+    })
+    .from(transcriptEntries)
+    .where(
+      and(
+        ...ownedBy(scope, { runId }),
+        gte(transcriptEntries.id, sql`(${lastMessage})`),
+        eq(transcriptEntries.kind, "message"),
+      ),
+    )
+    .orderBy(transcriptEntries.id);
   return rows.map(toEntry);
 }
 
@@ -361,8 +398,8 @@ const SERVED_PART_BYTE_LIMIT = 64 * 1024;
  *
  * - What the model wrote, its texts and its reasoning, is served as it is stored: it is the answer,
  *   the live stream has already sent it whole, and the model's own output limit bounds it.
- * - A conversation's tool results are cut inside their texts ({@link boundToolResult}): its thread
- *   draws a card from their other fields.
+ * - A tool's result is cut inside its texts ({@link boundToolResult}): what is left still reads as
+ *   a result, and a thread draws a card from its other fields.
  * - A run's calls are cut at {@link DEFAULT_TOOL_RESULT_BYTE_LIMIT}, their arguments as their
  *   results. The page of one call (`toolCallId`) serves it as it is stored, but only to a reader
  *   from whom nothing is `withheld`: a call can quote the task, which the others are not given.
@@ -376,24 +413,25 @@ export async function listServedEntries(
   const entries = await listTranscriptEntries(scope, owner, page, withheld);
   const ofRun = "runId" in owner;
   if (ofRun && page.toolCallId !== undefined && withheld.size === 0) return entries;
+  const callByteLimit = ofRun ? DEFAULT_TOOL_RESULT_BYTE_LIMIT : SERVED_PART_BYTE_LIMIT;
   return entries.map((entry) => ({
     ...boundTranscriptEntry(
-      ofRun ? entry : withBoundedResults(entry),
+      withBoundedResults(entry, callByteLimit),
       entry.kind === "message" && entry.role === "assistant"
         ? TRANSCRIPT_ENTRY_BYTE_LIMIT
         : SERVED_PART_BYTE_LIMIT,
-      ofRun ? DEFAULT_TOOL_RESULT_BYTE_LIMIT : SERVED_PART_BYTE_LIMIT,
+      callByteLimit,
     ),
     id: entry.id,
     turn_id: entry.turn_id,
   }));
 }
 
-function withBoundedResults(entry: TranscriptEntry): TranscriptEntry {
+function withBoundedResults(entry: TranscriptEntry, limitBytes: number): TranscriptEntry {
   if (entry.kind !== "message" || entry.role !== "tool") return entry;
   const parts = entry.parts.map((part) => ({
     ...part,
-    response: boundToolResult(part.response, SERVED_PART_BYTE_LIMIT),
+    response: boundToolResult(part.response, limitBytes),
   }));
   return { ...entry, parts };
 }

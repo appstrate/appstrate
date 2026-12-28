@@ -7,11 +7,9 @@
  * Like the sibling inline-run suite, these never assert `201`: a successful
  * launch fires `executeAgentInBackground()`, whose async tail keeps writing to
  * `runs` / `run_logs` past the end of the test and races the next
- * `truncateAll()`. The positive paths are therefore probed with a deliberately
- * unknown `modelId`, which is rejected by `assertExplicitModelExists` INSIDE
- * `triggerInlineRun` — i.e. strictly AFTER the context files have been
- * declared, ACL-checked and streamed. Reaching that model 404 instead of the
- * `file_uri_in_prompt` 400 is what proves the injection ran.
+ * `truncateAll()`. The positive path is therefore probed on an organization
+ * with no model: the run pipeline refuses it `model_not_configured`, strictly
+ * AFTER the context files have been declared, ACL-checked and streamed.
  *
  * The mount itself (bytes in the workspace, ACL, `file_links`) is asserted
  * end-to-end in `test/integration/services/input-parser-context-files.test.ts`.
@@ -30,8 +28,6 @@ import { fileUri } from "@appstrate/core/file-uri";
 const app = getTestApp();
 
 const MISSING_DOC = "appfile://file_00000000-0000-0000-0000-000000000000";
-/** Unknown model → 404 raised after the injection + mount, see the file header. */
-const UNKNOWN_MODEL = "00000000-0000-0000-0000-0000000000ff";
 
 function validManifest(): Record<string, unknown> {
   return {
@@ -205,12 +201,9 @@ describe("POST /api/runs/inline — context_files", () => {
       manifest: validManifest(),
       prompt: "Compile the findings.",
       context_files: [fileUri(docId)],
-      modelId: UNKNOWN_MODEL,
     });
-    // Past the mount: the only remaining rejection is the unknown model, raised
-    // inside `triggerInlineRun` after the file was ACL-checked and streamed.
-    expect(res.status).toBe(404);
+    // Past the mount: only the pipeline is left to refuse.
     const body = (await res.json()) as ProblemBody;
-    expect(body.detail ?? "").toMatch(/Model/);
+    expect(body.code).toBe("model_not_configured");
   });
 });

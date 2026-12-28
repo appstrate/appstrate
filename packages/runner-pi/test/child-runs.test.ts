@@ -10,7 +10,7 @@ import {
   childRunAlertText,
   childRunNoticeText,
   createChildRunNotices,
-  outputRefusal,
+  openRunsRefusal,
   type ChildRunAlert,
   type ChildRunEnd,
   type ChildRunPort,
@@ -19,6 +19,7 @@ import {
 } from "../src/child-runs.ts";
 import { MAX_OUTPUT_REJECTIONS, type TranscriptStepEntry } from "../src/transcript/driver.ts";
 import {
+  entriesOf,
   holdTimers,
   runAgainstStub,
   stepsOf,
@@ -374,16 +375,16 @@ describe("child run notices", () => {
     session.isStreaming = true;
     port.finish(end("run_a"));
     await tick();
-    expect(await outputRefusal(port)).toContain("run_a");
+    expect(await openRunsRefusal(port, "output")).toContain("run_a");
     port.finish(end("run_b"));
     await tick();
     expect(session.steers).toHaveLength(2);
     expect(session.steers[1]).not.toContain('"id":"run_a"');
     // `run_a` is still open for `output`, but Pi tells it before this notice.
     expect(session.steers[1]).toContain("No run you launched is still running");
-    expect(await outputRefusal(port)).toContain("run_a");
+    expect(await openRunsRefusal(port, "output")).toContain("run_a");
     session.deliver();
-    expect(await outputRefusal(port)).toBeUndefined();
+    expect(await openRunsRefusal(port, "output")).toBeUndefined();
   });
 
   it("a stop ends the wait, and a stopped loop wakes no turn", async () => {
@@ -548,26 +549,26 @@ describe("output while descendants live", () => {
   it("is refused while a run is being launched", async () => {
     const port = fakePort();
     port.setLiving([null]);
-    expect(await outputRefusal(port)).toContain("one being launched");
+    expect(await openRunsRefusal(port, "output")).toContain("one being launched");
   });
 
   it("is refused while an end is not told", async () => {
     const port = fakePort();
     port.finish(end("run_a"));
-    expect(await outputRefusal(port)).toContain("run_a (@acme/child)");
+    expect(await openRunsRefusal(port, "output")).toContain("run_a (@acme/child)");
     port.told(port.ends());
-    expect(await outputRefusal(port)).toBeUndefined();
+    expect(await openRunsRefusal(port, "output")).toBeUndefined();
   });
 
   it("is refused naming the living runs, and accepted once none lives", async () => {
     const port = fakePort();
     port.setLiving(["run_a", "run_b"]);
-    const refusal = await outputRefusal(port);
+    const refusal = await openRunsRefusal(port, "output");
     expect(refusal).toStartWith("End your turn with one short sentence and no tool call");
     expect(refusal).toContain("run_a (@acme/child)");
     expect(refusal).toContain("run_b (@acme/child)");
     port.setLiving([]);
-    expect(await outputRefusal(port)).toBeUndefined();
+    expect(await openRunsRefusal(port, "output")).toBeUndefined();
   });
 });
 
@@ -837,6 +838,74 @@ describe("PiRunner — a loop with child runs", () => {
       { done: true },
     ]);
     expect(stepsOf(sink.events, "child_run_ended")).toHaveLength(1);
+  });
+
+  it("refuses a call to the application's tool while a child lives, then hands it over", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a"]);
+    const question = { name: "ask_question", arguments: {} };
+    let calls = 0;
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: {
+        modelRetry: false,
+        childRuns: port,
+        clientTools: [{ name: "ask_question", parameters: { type: "object" } }],
+      },
+      respond: (request) => {
+        switch (++calls) {
+          case 1:
+            return completionResponse(question);
+          case 2:
+            expect(request.body).toContain("Call `ask_question` once none is left");
+            port.whenWaiting(() => port.finish(end("run_a")));
+            return completionResponse("I will wait.");
+          default:
+            return completionResponse(question);
+        }
+      },
+    });
+    expect(requests).toHaveLength(3);
+    expect(sink.finalized).toMatchObject({ status: "success", handedOver: true });
+    const errors = entriesOf(sink.events).flatMap((entry) =>
+      entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
+    );
+    expect(errors).toMatchObject([{ is_error: true }]);
+  });
+
+  it("waits for no child once a call is handed over", async () => {
+    const port = fakePort();
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: {
+        modelRetry: false,
+        childRuns: port,
+        clientTools: [{ name: "ask_question", parameters: { type: "object" } }],
+        extensionFactories: [
+          (pi) => {
+            pi.registerTool({
+              name: "launch",
+              label: "launch",
+              description: "Launches a run.",
+              parameters: { type: "object", properties: {} },
+              async execute() {
+                await tick();
+                port.setLiving(["run_late"]);
+                return { content: [{ type: "text", text: "launched" }], details: undefined };
+              },
+            });
+          },
+        ],
+      },
+      respond: () =>
+        completionResponse([
+          { name: "ask_question", arguments: {} },
+          { name: "launch", arguments: {} },
+        ]),
+    });
+    expect(requests).toHaveLength(1);
+    expect(port.nextCalls).toBe(0);
+    expect(sink.finalized).toMatchObject({ status: "success", handedOver: true });
   });
 
   it("times out while it waits for a child", async () => {

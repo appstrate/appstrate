@@ -2,7 +2,7 @@
 
 A run whose loop the platform hosts launches child runs with the `start_run` tool of
 `@appstrate/platform` and cancels them with `cancel_run`. The user-facing contract is
-`docs/site/features/tools.mdx` § "Child runs"; this note is where each rule lives in the code.
+`docs/site/features/child-runs.mdx`; this note is where each rule lives in the code.
 
 ## Membership
 
@@ -44,6 +44,9 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   names no launcher of another space, the organization-wide twin does when the caller reads it
   there. One query per page for both, by primary key (`readRelatedRuns`,
   `services/state/related-runs.ts`), and none when `?fields=` leaves both out or no row has either.
+- **`run_context`.** The tool answers a run of a tree with the chat conversation and the schedule of
+  the root, at any depth: a child's own row records neither. An MCP-launched run is its own root, so
+  both are null for it. What the tool returns: `docs/site/features/tools.mdx`, "Run context".
 - **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
   `persistEventAndAdvance` adds those of each assistant message in the write that claims its
   sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the
@@ -63,15 +66,21 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 
 ## Continuing a run
 
-`previous_response_id` launches a saved agent on the exchange of one of its finished runs. It is
-another relation than the tree's: a turn may continue a run of any tree, or of none.
+`previous_response_id` launches a run on the exchange of a finished one: a saved agent on one of its
+own runs, an inline run on another inline run. It is another relation than the tree's: a turn may
+continue a run of any tree, or of none.
 
 - The edge is `runs.previous_run_id`; `runs.conversation_id` is the id of the run that opened the
   conversation, set on every run that continues one and kept when the previous run is deleted: a
   run with a `conversation_id` and no `previous_run_id` has lost part of its context.
 - One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
-  the launch route and the MCP `start_run` through `launchAgentRun`
-  (`services/agent-run-launch.ts`), and a child launch.
+  the two launch routes, which the MCP `start_run` and the chat go through
+  (`services/request-run-launch.ts`), the validation of an inline launch, and a child launch.
+- **The launch always states what runs; the field adds the conversation.** A saved agent is resolved
+  as for any launch, and must be the previous run's at the same version. An inline launch gives its
+  `manifest` and `prompt` as ever and gets a package of its own: nothing is taken from the run it
+  continues, whose definition it may change. The chat's `continue_run` is where a composition is given
+  again for the model (`CHAT.md`).
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
@@ -81,11 +90,20 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
-  `rerun_from`, which gives the new run the input of the old one, asks the same of the run it names.
+  `rerun_from`, which gives the new run the input of the old one, asks the same of the run it names. It
+  refuses a run launched with an application's tools, or with its results of their calls
+  (`409 run_has_client_tools`): an input is all it replays.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
-- An inline launch and a remote run refuse it: they have no saved agent, or no platform loop.
+- A remote run refuses it: its loop is not the platform's. A conversation of inline runs
+  can be continued until the first of them is purged of its manifest, prompt and transcript
+  (`INLINE_RUN_LIMITS.retention_days`, `services/inline-compaction.ts`).
+- **The results of client tools open the new run.** When the run continued handed calls over to the
+  application that launched it, that application's results are the opening entries of the new run: one
+  `tool` message per call, in the order of the calls, written by `createRun` in its own transaction,
+  before the `system` and `user` messages. Only the Responses API brings them, and owes them; another
+  door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
 ### What the loop starts from
 
@@ -95,7 +113,8 @@ A provider reads its prompt cache by the exact start of a request, so the rule i
 model, connections and door, no summary, and the first request of a turn starts with the last one of
 the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
 alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
-`run-continued-context.test.ts` holds the rule on the four wire formats.
+`run-continued-context.test.ts` holds the rule on the Anthropic, OpenAI (both), Mistral and Gemini wire
+formats.
 
 - **Read from the newest summary on**, in one query whatever the number of turns
   (`listConversationEntries`): from the first entry the newest usable summary kept
@@ -103,6 +122,8 @@ alias, the one a message ends on, one the store cut, and an image a tool returne
   entry is skipped, and without any the whole conversation is read. The system instructions each turn
   recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
   from less than it says.
+- **Then the opening entries of the run itself**, read in the same query (`readEntries`): the calls and
+  their results follow each other, for this run and for every later one of the conversation.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue
   an earlier run or to start a new conversation.
@@ -125,13 +146,16 @@ alias, the one a message ends on, one the store cut, and an image a tool returne
 `renderPlatformPrompt` with `continues` writes the new turn's task: the launch, this turn's input and
 files, and what the conversation does not already hold. The agent's prompt is not repeated (it is a
 text the run never fills in: input values are always listed under `## User Input`), unless the draft's
-changed since.
+changed since. An inline run's prompt is what this turn asks (`continues.promptIsRequest`): it always
+ends the message, even when it is word for word an earlier one.
 
 - **The state (checkpoint, pinned slots, memories) is stated when it differs from what the model
   knows** (`readKnownContext`, `afps-runtime/src/bundle/carried-state.ts`): for each value, the newest
   of what a task message of the conversation stated and what a successful `pin` of it wrote. What
   someone else changed since is stated again, what was deleted is said to be. What a summary replaced
   is no longer known, so it is stated again.
+- **Results that open the run are announced**: the message says that the application answered the
+  calls. Launched on them alone, the run has no input to list.
 - **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
   to check what its last actions did.
 - **The files of earlier turns are given back** (`FILES.md` "Between two turns"), in the same
@@ -153,14 +177,19 @@ Like the chat's skills it is in no session and on no transcript.
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through
-HTTP: the named child through `resolveRunPreflight` + `prepareAndExecuteRun`, the inline child
-through `runInlinePreflight` + `triggerInlineRun`. The actor, space, payer and API key are the
+HTTP. Every door, REST or `start_run`, judges its own rights, then takes two steps of
+`services/run-launch.ts`: what the run executes, judged ready (`savedAgentDefinition` for a saved
+agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the input, creates the
+run and records it. A launch refused as not ready has read no input file. A schedule's fire
+(`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
+
+The actor, space, payer and API key are the
 parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
 model serves. An inline child runs on the parent's model, generation settings and run size, a named
-one on its agent's. The call's `modelId` and `reasoning_level` go over either, as a request's own
+one on its agent's; a model that is gone since falls back to the default for either. The call's `modelId` and `reasoning_level` go over either, as a request's own
 `modelId` and `generation` do at the REST doors: an inherited setting the child's model refuses is
 dropped, one the call sets is a 400. A run holds no tool that lists models, so the 404 of an unknown
 `modelId` names those the actor may launch on, if it holds `models:read` (`assertChildModel`).
@@ -411,7 +440,8 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   stays open and its end is told as any other. None is told of a child whose end is known or whose
   cancel is under way. A child a waiting `start_run` call will return is not alerted about: the
   parent is inside that call.
-- **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
+- **`output`** is refused while a run is open, naming them (`openRunsRefusal`), and so is a call to a
+  client tool, which would end the run too. Such a refusal of `output` does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
   and no end or alert told in between, fail the run.
 - **Time.** The wait counts against the run's own timeout, which ends it at once as `timeout`. The

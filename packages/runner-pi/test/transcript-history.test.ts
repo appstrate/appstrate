@@ -282,6 +282,28 @@ describe("what the model read of a run", () => {
       signed,
     ]);
   });
+
+  it("gives back a call's signature, and an empty text's to the model that wrote it alone", () => {
+    const call = { type: "tool_call" as const, name: "log", arguments: { a: 1 } };
+    const parts: AssistantParts = [
+      { type: "text", content: "Hello" },
+      { type: "text", content: "", signature: "end" },
+      { ...call, id: "a", signature: "call_sig" },
+      { ...call, id: "b" },
+    ];
+    const contentOf = (entry: TranscriptEntryBody, host?: Partial<TranscriptHost>) =>
+      (project([entry], host).history[0] as { content: unknown[] }).content;
+    const block = { type: "toolCall", name: "log", arguments: { a: 1 } };
+    const calls = [
+      { ...block, id: "a", thoughtSignature: "call_sig" },
+      { ...block, id: "b" },
+    ];
+    const entry = assistant(parts, { finish_reason: "tool_call" });
+    const signed = { type: "text", text: "", textSignature: "end" };
+    expect(contentOf(entry)).toEqual([text("Hello"), signed, ...calls]);
+    expect(contentOf(entry, { byRunningModel: () => false })).toEqual([text("Hello"), ...calls]);
+    expect(contentOf(assistant(parts, { finish_reason: "cancelled" }))).toEqual([text("Hello")]);
+  });
 });
 
 describe("tool results", () => {
@@ -328,6 +350,28 @@ describe("tool results", () => {
       [text("A2")],
       [text("B2")],
     ]);
+  });
+
+  it("puts the results that open the next run after the calls the run before left open", () => {
+    const next: TranscriptEntryBody[] = [
+      { kind: "message", role: "system", parts: [{ type: "text", content: "Instructions." }] },
+      user("Go on."),
+    ];
+    const before = [user("Task."), calls("a", "b", "c"), result("b", "own")];
+    const roles = (entries: TranscriptEntryBody[]) =>
+      project(entries).history.map((message) =>
+        message.role === "toolResult" ? message.toolCallId : message.role,
+      );
+    expect(roles([...before, result("c", "given"), result("a", "given"), ...next])).toEqual([
+      "user",
+      "assistant",
+      "a",
+      "b",
+      "c",
+      "user",
+    ]);
+    // Pi gives a call left open its "No result provided" (`client-tools.test.ts`).
+    expect(roles([...before, ...next])).toEqual(["user", "assistant", "b", "user"]);
   });
 
   it("drops the result of a cancelled call whose id an earlier message used", () => {

@@ -62,6 +62,16 @@ describe("buildModelTestRequest", () => {
     expect(headers["Authorization"]).toBe("Bearer openai-key");
   });
 
+  it("google-generative-ai: appends /models, the key in its header and never in the URL", () => {
+    const { url, headers } = buildModelTestRequest({
+      apiShape: "google-generative-ai",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      apiKey: "gemini-key",
+    });
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models");
+    expect(headers).toEqual({ "x-goog-api-key": "gemini-key" });
+  });
+
   it("unknown api: falls back to default branch (/models + Bearer)", () => {
     const { url, headers } = buildModelTestRequest({
       apiShape: "some-future-api",

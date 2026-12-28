@@ -23,7 +23,7 @@ export function useRunLevelFilter(
     label: t("runs.filterLevel"),
     single: true,
     values: [picked],
-    defaultValues: [defaultLevel],
+    defaultValue: defaultLevel,
     everything: "all",
     options: [
       { value: "root", label: t("runs.levelRoot") },

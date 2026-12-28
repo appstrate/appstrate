@@ -4,10 +4,9 @@
  * Operator repair for an organization that has billable usage and no billing
  * account — the "bricked org" the billing sweep reports at `error` level.
  *
- * HOW AN ORG GETS THERE. `onOrgDelete` deletes `ee_billing_accounts`
- * immediately, but the platform REFUSES to delete an organization while a run is
- * active, so the org can survive its own account. Everything it spends after
- * that has nowhere to be debited.
+ * HOW AN ORG GETS THERE. It never got an `ee_billing_accounts` row: it was
+ * created while this module was not loaded, or its `onOrgCreate` failed.
+ * Everything it spends has nowhere to be debited.
  *
  * WHAT THE SWEEP DOES MEANWHILE. It isolates the org: the rows are still claimed
  * and `ee_usage_records` still accumulates the exact debt, but no account is
@@ -32,7 +31,7 @@
  *
  * That sum is exactly the un-debited debt BECAUSE the account is absent: org
  * deletion removes the account and its usage records together, so every usage
- * record present now was written after the account disappeared. The same
+ * record present now was written while the org had no account. The same
  * reconstruction would be WRONG on an existing account (a Stripe renewal resets
  * `credits_used` to 0 while historical usage records remain), which is why this
  * refuses to touch an org that already has one.

@@ -201,6 +201,21 @@ describe("validateBundle (AFPS)", () => {
     expect(fired).toBe(true);
   });
 
+  it("flags an input schema written in another JSON Schema draft", async () => {
+    const schema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: { topic: { type: "string" } },
+    };
+    const root = makePkg(
+      "@me/root@1.0.0" as PackageIdentity,
+      { ...VALID_AGENT, input: { schema } },
+      { "prompt.md": enc("p") },
+    );
+    const { issues } = validateBundle(await buildBundleFromCatalog(root, emptyPackageCatalog));
+    expect(issues).toMatchObject([{ code: "MANIFEST_SCHEMA", path: "manifest.input.schema" }]);
+  });
+
   it("flags broken Mustache templates", async () => {
     const root = makePkg("@me/root@1.0.0" as PackageIdentity, VALID_AGENT, {
       "prompt.md": enc("{{#unclosed"),

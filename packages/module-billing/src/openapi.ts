@@ -134,7 +134,7 @@ export function openApiComponentSchemas(): Record<string, unknown> {
         status: {
           type: "string",
           description:
-            "Effective billing status. `none` when no Stripe subscription is attached, `canceling` while a subscription Stripe still collects on is set to end at the period boundary, otherwise mirrors Stripe's `subscription.status`.",
+            "Effective billing status. `none` when no Stripe subscription is attached or Stripe reports a status outside this list, `canceling` while a subscription Stripe still collects on is set to end at the period boundary, otherwise mirrors Stripe's `subscription.status`.",
           enum: [
             "none",
             "active",
@@ -172,7 +172,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Get the current org's billing account",
         description:
-          "Returns the org's current plan, credit usage, subscription status, and available upgrade tiers. Requires `billing:read` (granted to every org member).",
+          "Returns the org's current plan, credit usage, subscription status, and available upgrade tiers. Requires `billing:read` (owners, admins, members and billing managers; not guests).",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         responses: {
           "200": {
@@ -197,7 +197,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Create a Stripe Checkout session",
         description:
-          "Returns a one-time Stripe Checkout URL the dashboard redirects to. Admin-only (`billing:manage`). Rate-limited to 5/min per user.",
+          "Returns a one-time Stripe Checkout URL the dashboard redirects to. Requires `billing:manage` (owners, admins and billing managers). Rate-limited to 5/min per user.",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         requestBody: {
           required: true,
@@ -267,7 +267,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Change the plan of the existing subscription",
         description:
-          "Moves the organization's EXISTING Stripe subscription onto another plan, in place, with proration — the door for an org that already subscribes, where `POST /api/billing/checkout` would create a second subscription and bill it twice. Admin-only (`billing:manage`). Rate-limited to 5/min per user. Returns the billing snapshot; the new plan itself is applied when Stripe's `customer.subscription.updated` arrives, so the returned `plan` may still name the previous one.",
+          "Moves the organization's EXISTING Stripe subscription onto another plan, in place, with proration — the door for an org that already subscribes, where `POST /api/billing/checkout` would create a second subscription and bill it twice. Requires `billing:manage` (owners, admins and billing managers). Rate-limited to 5/min per user. Returns the billing snapshot; the new plan itself is applied when Stripe's `customer.subscription.updated` arrives, so the returned `plan` may still name the previous one.",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         requestBody: {
           required: true,
@@ -322,7 +322,7 @@ export function openApiPaths(): Record<string, unknown> {
         tags: ["Billing"],
         summary: "Create a Stripe Customer Portal session",
         description:
-          "Returns a one-time Stripe Customer Portal URL the dashboard redirects to (manage payment method, cancel subscription, view invoices). Admin-only (`billing:manage`). Rate-limited to 5/min per user.",
+          "Returns a one-time Stripe Customer Portal URL the dashboard redirects to (manage payment method, cancel subscription, view invoices). Requires `billing:manage` (owners, admins and billing managers). Rate-limited to 5/min per user.",
         parameters: [{ $ref: "#/components/parameters/XOrgId" }],
         responses: {
           "200": {
@@ -346,7 +346,8 @@ export function openApiPaths(): Record<string, unknown> {
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
           "503": {
-            description: "Stripe unavailable",
+            description:
+              "`payment_service_unavailable` — Stripe unavailable, or the organization has no Stripe customer yet (it never started a checkout).",
             content: { "application/problem+json": { schema: errorProblemRef } },
           },
         },

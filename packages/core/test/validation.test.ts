@@ -577,6 +577,21 @@ describe("validateManifest", () => {
 // validateManifest — the three AFPS package types
 // ─────────────────────────────────────────────
 
+describe("validateManifest — JSON Schema dialect (§5)", () => {
+  it("reports a schema written in another draft as an issue on that schema", () => {
+    const schema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: { key: { type: "string" } },
+    };
+    const issues = [{ path: "input.schema", message: expect.stringContaining("2020-12 only") }];
+    expect(validateManifest(validAgentManifest({ input: { schema } }))).toMatchObject({
+      valid: false,
+      issues,
+    });
+  });
+});
+
 describe("validateManifest — package-type dispatch", () => {
   it("dispatches an integration manifest", () => {
     const r = validateManifest({

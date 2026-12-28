@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { listResponse, parseListPagination, parseStrictQuery } from "@appstrate/core/list-query";
 import { parseFieldSelection, paginate, projectFields } from "../lib/list-query.ts";
+import { MODEL_PROVIDER_REGISTRY_FIELDS } from "../lib/projection-fields.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { requireAnyPermission, requirePermission } from "../middleware/require-permission.ts";
@@ -27,6 +28,7 @@ import {
   type ModelCredentialCaller,
 } from "../services/model-providers/credentials.ts";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   deriveConfigLabel,
   requireConnectionConfig,
@@ -71,7 +73,7 @@ export const createSchema = z
      * deduped against existing org credentials (suffixed ` (2)`, ` (3)`, … on
      * collision). See {@link dedupeCredentialLabel}.
      */
-    label: z.string().min(1).optional(),
+    label: z.string().overwrite(toPgSafe).min(1).optional(),
     providerId: z.string().min(1, "providerId is required"),
     api_key: z.string().min(1, "api_key is required"),
     /**
@@ -91,7 +93,7 @@ export const createSchema = z
  */
 export const updateSchema = z
   .object({
-    label: z.string().min(1).optional(),
+    label: z.string().overwrite(toPgSafe).min(1).optional(),
     api_key: z.string().min(1).optional(),
     suspended: z.boolean().optional(),
   })
@@ -337,26 +339,7 @@ export function createModelProviderCredentialsRouter() {
   // hard-coding the catalog client-side. Read-only, behind the same `read` or
   // `connect` permission as the listing (the catalog itself is non-sensitive
   // metadata — the gate is for surface uniformity, not the data).
-  // Allowlisted projection keys for the `fields` selector. `models` is the
-  // heavy field — the full per-provider catalog offer (hundreds of models
-  // across the registry). A caller asking only "which providers exist" can request
-  // `?fields=providerId,authMode` and skip catalog serialization entirely.
-  const REGISTRY_FIELDS = [
-    "providerId",
-    "displayName",
-    "iconUrl",
-    "description",
-    "docsUrl",
-    "apiShape",
-    "defaultBaseUrl",
-    "baseUrlOverridable",
-    "authMode",
-    "configProviderId",
-    "featured",
-    "live_model_search",
-    "models",
-  ] as const;
-
+  // `?fields=providerId,authMode` asks only which providers exist and skips the catalog.
   // The values are checked by `parseFieldSelection` and `parseListPagination`.
   const registryQuerySchema = z.strictObject({
     fields: z.string().optional(),
@@ -366,7 +349,7 @@ export function createModelProviderCredentialsRouter() {
 
   router.get("/registry", requireAnyPermission(VIEW_CREDENTIALS), (c) => {
     parseStrictQuery(c, registryQuerySchema);
-    const fields = parseFieldSelection(c, REGISTRY_FIELDS);
+    const fields = parseFieldSelection(c, MODEL_PROVIDER_REGISTRY_FIELDS);
     const pagination = parseListPagination(c, { defaultLimit: 100 });
     // Only pay the catalog serialization cost when `models` is actually
     // requested (absent `fields` = full shape = include it).

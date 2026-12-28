@@ -91,10 +91,9 @@ export function useCreateWebhook() {
       // A space-level webhook is pinned to the CURRENT space. Form state holds
       // plain strings, cast to the wire enum here.
       const events = data.events as WebhookEvent[];
+      const webhook = { ...data, events, enabled: true };
       const body: CreateWebhookBody =
-        level === "org"
-          ? { level, ...data, events }
-          : { level, spaceId: spaceId!, ...data, events };
+        level === "org" ? { level, ...webhook } : { level, spaceId: spaceId!, ...webhook };
       const { data: created } = await client.POST("/api/webhooks", { body });
       if (!created) throw new Error("empty response");
       return created;

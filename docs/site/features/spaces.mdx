@@ -22,18 +22,18 @@ Organization
 └── Personal space of each member
 ```
 
-Packages (agents, skills, integrations) are owned at the organization level. A package reaches a space by being **homed** there, **shared** into it (team spaces only), or **offered** by the organization, and runs there once **activated**. A personal space takes only what its owner creates, what the organization offers and what the platform activates by default. See [Library and sharing](/features/library).
+Packages (agents, skills, integrations) are owned at the organization level. A package reaches a space by being **homed** there, **shared** into it (team spaces only), or **offered** by the organization, and runs there once **activated**. A personal space never receives a share or an offer: it holds what its owner creates, what the platform activates by default and what the owner's teams provide. See [Library and sharing](/features/library).
 
 ## Space ids and the header
 
 A space id is `spc_` followed by a UUID. Requests that act inside a space name it:
 
-| Caller             | How the space is chosen                                          |
-| ------------------ | ---------------------------------------------------------------- |
-| Browser session    | `X-Space-Id` header, together with `X-Org-Id`.                   |
-| API key            | The key's own space. A conflicting `X-Space-Id` is a `403`.      |
-| Server-Sent Events | `?spaceId=` query parameter. See [Realtime](/features/realtime). |
-| CLI                | The space saved in the profile, or `APPSTRATE_SPACE_ID`.         |
+| Caller             | How the space is chosen                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| Browser session    | `X-Space-Id` header, together with `X-Org-Id`.                                              |
+| API key            | The key's own space. A conflicting `X-Space-Id` is a `403`.                                 |
+| Server-Sent Events | `?spaceId=` query parameter. See [Realtime](/features/realtime).                            |
+| CLI                | The space saved in the profile. `appstrate run` with an API key reads `APPSTRATE_SPACE_ID`. |
 
 A browser session without a space header gets a `400`. Being in the organization is not enough to enter a space: you also need a role in it.
 
@@ -58,11 +58,14 @@ A member's rights inside a space come from their **space role**: one of five pre
 Every member gets a **personal space** that belongs to them alone.
 
 - It is private. An organization owner or admin can neither read nor write it. It is not even listed to them.
-- Its owner is its `admin` when they are an organization owner or admin. Otherwise they hold the role the organization chose with `personal_space_role` (see [Organizations](/features/organizations)): a preset or a custom role, `admin` by default, which an administrator can override per member. A guest, who may only use what others built, never holds more than `operator` there. Below `admin`, the owner can still delete resources already there (agents, skills, integrations, schedules), and under `operator` they can launch published, active agents. They can launch a shared draft if they can edit it in its home space. Schedules already authorized to run a draft continue. A refused inline run names the spaces where they can compose one.
+- An organization owner or admin is `admin` of their own. A member holds the role the organization chose, `admin` by default, and a guest never more than `operator`. See [Role in personal spaces](/features/organizations#role-in-personal-spaces).
+- Under `operator`, the owner launches published, active agents there, and a shared draft only if they can edit it in its home space. A refused inline run lists the spaces where they can compose one (`active_in_spaces`).
 - It takes no API keys and no end-users (`409 personal_space_takes_no_keys`, `409 personal_space_takes_no_end_users`).
 - It has no setting of its own: the dashboard names it **My space** for its owner, and `PATCH /api/spaces/{id}` refuses every field, its name included (`409 personal_space_immutable`).
 - It cannot be deleted or converted while its owner is a member.
-- When the owner leaves the organization, the space enters a **30-day offboarding window**: it is listed to owners and admins as orphaned, and can be turned into a team space with `POST /api/spaces/{id}/convert-to-team` and a body `{ "name": "…" }` naming the team space (it keeps its contents and stays private) or emptied immediately with `POST /api/spaces/{id}/sweep-now`. After 30 days an hourly sweeper deletes it. A package homed in it is re-homed to the default space when another space still holds it, and deleted otherwise. Re-inviting the owner inside the window gives the space back.
+- When the owner leaves the organization, the space enters a **30-day offboarding window**. Owners and admins see it listed as orphaned. Re-inviting the owner inside the window gives the space back.
+- During the window, `POST /api/spaces/{id}/convert-to-team` with `{ "name": "…" }` turns it into a private team space that keeps its contents. `POST /api/spaces/{id}/sweep-now` empties it at once.
+- After 30 days an hourly sweeper deletes it. A package homed there moves to the default space when another space still holds it, and is deleted otherwise.
 
 Use a personal space to build and test before sharing something with a team.
 
@@ -86,8 +89,9 @@ curl -X PATCH https://your-instance/api/spaces/spc_... \
 - `settings.allowedRedirectDomains`: up to 20 domains allowed as OAuth redirect targets.
 - `icon` and `color`: the space's visual identity, shown in the organization switcher and the list of spaces (**Icon and colour** under **Space › General** in the Studio sidebar, with the space selected). `icon` is a Lucide icon (`lucide:<name>`) or an emoji (`emoji:<emoji>`), `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`, and `null` clears either. A personal space accepts neither (`409 personal_space_immutable`).
 - `visibility` and `default_role` are changed with `PATCH`. Setting a default role or opening a space requires that you hold every permission of that role.
+- `credential_proxy_open` (default `true`) is **Direct connection access**: whether the space's connections can be used outside a run. Turned off, the [credential proxy](/api/errors#code-credential-proxy-closed) and the MCP integration tools refuse every role, and runs are unaffected.
 - API keys cannot create spaces, and a key only lists its own space.
-- `GET /api/spaces` lists the spaces you reach, each with your `role`, your effective `permissions` and `access` (`member` or `none`).
+- `GET /api/spaces` lists your spaces, and the `closed` ones you have not joined, each with your `role`, your effective `permissions` and `access` (`member` or `none`).
 
 Editing a space needs `space-settings:write` in that space. Creating and deleting spaces are organization-level (`spaces:write`, `spaces:delete`).
 
@@ -111,11 +115,11 @@ Members are listed with `GET /api/spaces/{id}/members`. Permissions: `space-memb
 
 ## Deleting a space
 
-`DELETE /api/spaces/{id}` removes the space and, in the same transaction, everything it owns: runs, schedules, memory, files and uploads (with their stored objects), end-users, API keys, notifications, the connections confined to it and space-level webhooks. An organization-wide connection stays, and the space is removed from its shares. It is refused for the default space, while a run is in progress, and while the space is the home of a package (move it first with `PUT /api/packages/{scope}/{name}/home`). Organization packages themselves stay. Audit events keep their space id.
+`DELETE /api/spaces/{id}` removes the space and, in the same transaction, everything it owns: runs, schedules, memory, files and uploads (with their stored objects), end-users, API keys, notifications, the connections confined to it and space-level webhooks. An organization-wide connection stays, and the space is removed from its shares. It is refused for the default space (`default_space_not_deletable`), while a run is in progress (`space_has_active_runs`), and while the space is the home of a package (`space_homes_packages`: move it first with `PUT /api/packages/{scope}/{name}/home`). Organization packages themselves stay. Audit events keep their space id.
 
 ## Per-space configuration of a package
 
-For each package placed in a space, the space keeps its own settings: whether it is active, the model and generation settings, and for agents the stored [input values](/features/agents#input-and-output) and locks. Deactivating a package keeps these settings, so activating it again restores them. Endpoints live under `/api/spaces/{id}/packages`.
+For each package placed in a space, the space keeps its own settings: whether it is active, the model, generation and run size settings, and for agents the stored [input values](/features/agents#input-and-output) and locks. Deactivating a package keeps these settings, so activating it again restores them. Endpoints live under `/api/spaces/{id}/packages`.
 
 ## Choosing a model for tenants
 

@@ -30,7 +30,7 @@
  *
  * The enumeration comes from `PROVIDER_BY_API`, a `Record<ModelApiShape, …>`:
  * being keyed by the closed union, the compiler refuses it a missing member,
- * so a tenth apiShape lands in this loop the moment it is declared.
+ * so a new apiShape lands in this loop the moment it is declared.
  */
 
 import { describe, expect, it } from "bun:test";

@@ -54,7 +54,12 @@ const SPACES_END_USERS = {
 };
 const WEBHOOKS = {
   reason: "4n headless-platform DTO (webhook CRUD)",
-  within: ["#/components/schemas/WebhookObject/", "#/paths/~1api~1webhooks"],
+  within: [
+    "#/components/schemas/WebhookObject/",
+    "#/components/schemas/OrgWebhookInput/",
+    "#/components/schemas/SpaceWebhookInput/",
+    "#/paths/~1api~1webhooks",
+  ],
 };
 const AUTH_EMAIL_SIGN_IN_UP = {
   reason: "4c Better Auth sign-up/sign-in mirror (where the verification link lands)",
@@ -74,6 +79,11 @@ const REALTIME_FRAMES = {
   reason: "realtime SSE frame data (`realtime-events.ts`: camelCase on every channel)",
   // Each event's `data` is a `Realtime…Event` component, which `x-sse-events` references.
   within: ["#/components/schemas/Realtime"],
+};
+
+const GEMINI_REQUEST = {
+  reason: "Google's wire format, which its clients send by these names",
+  within: ["#/paths/~1api~1llm-proxy~1google-generative-ai~1"],
 };
 
 export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
@@ -124,6 +134,9 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   windowSeconds: WEBHOOKS,
   secretPrevious: WEBHOOKS,
   rotationWindowEndsAt: WEBHOOKS,
+
+  systemInstruction: GEMINI_REQUEST,
+  generationConfig: GEMINI_REQUEST,
 
   displayName: "4c Better Auth profile/member DTO; 4e provider registry",
   joinedAt: "4c Better Auth member DTO",

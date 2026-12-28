@@ -104,24 +104,38 @@ const components = {
 };
 
 /**
- * Declare `401` on every operation that requires a credential (`security` other than `[]`, the
- * document default included) and declares none of its own.
+ * The refusals an operation owes to its context rather than to its handler: `401` when it requires
+ * a credential (`security` other than `[]`, the document default included), the refusals of the
+ * organization context when it takes `X-Org-Id`, those of the space context when it takes
+ * `X-Space-Id`. A status the operation declares itself stays as declared.
  */
-function withUnauthorizedResponses<T extends Record<string, unknown>>(paths: T): T {
+const CONTEXT_RESPONSES = [
+  { status: "400", component: "ContextRequired", parameter: "XOrgId" },
+  { status: "401", component: "Unauthorized", parameter: null },
+  { status: "403", component: "Forbidden", parameter: "XOrgId" },
+  { status: "404", component: "SpaceNotFound", parameter: "XSpaceId" },
+] as const;
+
+function withContextResponses<T extends Record<string, unknown>>(paths: T): T {
   const out: Record<string, unknown> = {};
   for (const [path, item] of Object.entries(paths)) {
     const pathItem = { ...(item as Record<string, unknown>) };
     for (const [verb, value] of Object.entries(pathItem)) {
-      const operation = value as { security?: unknown[]; responses?: Record<string, unknown> };
-      if (!operation?.responses || "401" in operation.responses) continue;
-      if (operation.security?.length === 0) continue;
-      const entries = Object.entries(operation.responses);
-      const at = entries.findIndex(([status]) => status > "401");
-      entries.splice(at === -1 ? entries.length : at, 0, [
-        "401",
-        { $ref: "#/components/responses/Unauthorized" },
-      ]);
-      pathItem[verb] = { ...operation, responses: Object.fromEntries(entries) };
+      const operation = value as {
+        security?: unknown[];
+        parameters?: { $ref?: string }[];
+        responses?: Record<string, unknown>;
+      };
+      if (!operation?.responses || operation.security?.length === 0) continue;
+      const takes = (name: string) =>
+        operation.parameters?.some((p) => p.$ref === `#/components/parameters/${name}`) ?? false;
+      const responses = { ...operation.responses };
+      for (const { status, component, parameter } of CONTEXT_RESPONSES) {
+        if (status in responses || (parameter !== null && !takes(parameter))) continue;
+        responses[status] = { $ref: `#/components/responses/${component}` };
+      }
+      // Integer-like keys enumerate in ascending order: the added statuses land in their place.
+      pathItem[verb] = { ...operation, responses };
     }
     out[path] = pathItem;
   }
@@ -141,7 +155,7 @@ export function buildOpenApiSpec(
   return {
     ...openApiInfo,
     tags: [...openApiInfo.tags, ...moduleTags],
-    paths: withUnauthorizedResponses({
+    paths: withContextResponses({
       ...corePaths,
       ...modulePaths,
     }),

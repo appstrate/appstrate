@@ -81,6 +81,20 @@ describe("recordAudit", () => {
     expect(rows[0]!.after).toEqual(after);
   });
 
+  it("records an event whose text PostgreSQL cannot store, made storable", async () => {
+    const ctx = await createTestContext({ orgSlug: "audit-text" });
+    await recordAudit({
+      orgId: ctx.orgId,
+      actorType: "user",
+      actorId: ctx.user.id,
+      action: "model.updated",
+      resourceType: "model",
+      after: { label: "a\uD800b\u0000c" },
+    });
+    const [row] = await db.select().from(auditEvents).where(eq(auditEvents.orgId, ctx.orgId));
+    expect(row!.after).toEqual({ label: "a\uFFFDb\uFFFDc" });
+  });
+
   it("types before/after so a snake_case top-level key does not compile (carve-out 4m)", () => {
     // @ts-expect-error — a raw snake_case body key is not an audit key
     const snake: AuditPayload = { file_id: "fil_1" };

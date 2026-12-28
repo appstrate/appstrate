@@ -17,7 +17,8 @@ import { useTranscriptText } from "./transcript-text.ts";
 
 /**
  * A run's system instructions: one folded line at the top of its transcript, opening to their
- * text, markdown through the host's renderer when it provides one.
+ * text, markdown through the host's renderer when it provides one. The platform's launch message
+ * joins them when it is all the run was told (`MessageItem.launchEntryId`).
  */
 export function SystemInstructionsBlock({
   item,
@@ -30,7 +31,7 @@ export function SystemInstructionsBlock({
 }) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
-  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
+  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("\n\n");
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <ActivityLine lead={<ScrollTextIcon aria-hidden />}>

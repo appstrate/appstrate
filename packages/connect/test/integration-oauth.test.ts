@@ -526,6 +526,48 @@ describe("initiateIntegrationOAuth", () => {
     expect((err as OAuthCallbackError).kind).toBe(kind);
     expect((err as OAuthCallbackError).message).toContain(`No ${missing} resolved`);
   });
+
+  describe("the authorization endpoint, declared or discovered", () => {
+    const start = (address: string, discovered: boolean) => {
+      const endpoints = {
+        authorizationEndpoint: address,
+        tokenEndpoint: "https://idp.example.com/token",
+      };
+      return initiateIntegrationOAuth(store, {
+        packageId: "@x/y",
+        authKey: "a",
+        clientId: "c",
+        clientRef: "client-ref",
+        redirectUri: "http://localhost:3000/cb",
+        orgId: "o",
+        spaceId: "a",
+        actor: { type: "user", id: "u" },
+        ...(discovered ? { discover: async () => endpoints } : endpoints),
+      });
+    };
+
+    it.each(["app:authorize", "ftp://idp.example.com/authorize", "/authorize"])(
+      "has to be an http(s) URL: %j",
+      async (address) => {
+        for (const discovered of [false, true]) {
+          const err = await start(address, discovered).catch((e: unknown) => e);
+          expect(err).toBeInstanceOf(OAuthCallbackError);
+          expect((err as OAuthCallbackError).kind).toBe("misconfigured");
+          expect(store._data.size).toBe(0);
+        }
+      },
+    );
+
+    it.each([
+      ["https:idp.example.com/authorize", "https://idp.example.com/authorize?"],
+      ["https://idp.example.com/auth\norize", "https://idp.example.com/authorize?"],
+      ["http://localhost:8080/authorize?tenant=t", "http://localhost:8080/authorize?tenant=t&"],
+    ])("is used as parsed: %j", async (address, used) => {
+      for (const discovered of [false, true]) {
+        expect((await start(address, discovered)).authUrl).toStartWith(used);
+      }
+    });
+  });
 });
 
 describe("handleIntegrationOAuthCallback", () => {

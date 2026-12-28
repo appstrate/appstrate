@@ -13,16 +13,26 @@ Packages (agents, skills, integrations) belong to the **organization**, but they
 
 Sharing places a package in chosen team spaces; the organization offer (below) reaches every team space, current and future. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
 
-A **personal space** is its member's private workshop and never receives a share or an offer. It reaches what its owner creates, what the platform activates by default and what the teams of its owner provide: a package that is active in a team space where the owner holds `agents:run` and reads it there (`agents:read` for an agent, `skills:read` for a skill, `integrations:read` for an integration). A `runner` launches a team's agents without reading them, so those agents stay in the team and do not appear in the runner's personal space. A team that switched the package off does not provide it. This reach follows the owner's membership of the team and needs nothing to activate. The owner can still switch such a package off in their personal space. Connections never carry over: a connection shared with a team does not serve its members' personal spaces.
+A **personal space** is its member's private workshop and never receives a share or an offer. It reaches three things: what its owner creates, what the platform activates by default, and what the owner's teams provide.
+
+A team provides a package when the package is active there and the owner holds `agents:run` there and can read it (`agents:read`, `skills:read` or `integrations:read`). A `runner` launches a team's agents without reading them, so those agents do not appear in the runner's personal space.
+
+What a team provides follows the owner's membership and needs no activation. The owner can still switch it off in their personal space. Connections never carry over: a connection shared with a team does not serve its members' personal spaces.
 
 ## Home
 
-The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: **Belongs to the organization** (default space), **Belongs to the X team** or **Belongs to you**. **Manage access…**, in the **Actions** menu of the package sheet, opens the package's access dialog, where its owner is a select: picking another space moves the package there on **Save**. A move changes the owner, not the access mode. Under **Owner only** the team space it leaves loses the package; under **Chosen spaces** that space is a row of the list below, ticked and tagged **Former owner**: it keeps the package, its state there unchanged, until you untick it like any other space. An offer to every team space keeps it there anyway. The API fields stay `home_*`.
+The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: **Belongs to the organization** (default space), **Belongs to the X team** or **Belongs to you**. The API fields are named `home_*`.
+
+To move a package in the dashboard, open **Manage access…** in the **Actions** menu of its package sheet, pick another owner and **Save**. A move changes the owner, not who has access:
+
+- Under **Owner only**, the team space it leaves loses the package.
+- Under **Chosen spaces**, that space stays in the list, ticked and tagged **Former owner**. It keeps the package, in the same state, until you untick it.
+- Under **All team spaces**, it keeps the package anyway.
 
 - Only people who can write in the home space edit its draft, publish or restore versions, or delete it. Being in another space that uses it grants nothing.
 - Outside its home, a package runs its **latest published version**. The draft runs only for people who can write it.
 - `GET /api/packages/{scope}/{name}/home` locates a package from its id alone: its type, whether you may edit, delete or share it, and the spaces where it is placed and you can see it. The CLI uses it.
-- `PUT /api/packages/{scope}/{name}/home` moves the home. You must hold the type's `write` permission in **both** spaces. The destination can never be a personal space.
+- `PUT /api/packages/{scope}/{name}/home` moves the home. You must hold the type's `write` permission in **both** spaces, plus `integrations:configure` in both for an integration, whose OAuth clients move with it. The destination can never be a personal space.
 
 ```bash
 curl -X PUT https://your-instance/api/packages/@acme/support-triage/home \
@@ -61,7 +71,7 @@ With the axis `false` there is no offer; the package is active only in its home 
 
 Changing the axis needs an organization owner or admin; changing `space_ids` needs the `share` permission in the home space. Turning the team axis off for spaces `space_ids` does not name, takes the package away from the spaces it no longer reaches and disables its schedules there; the dialog asks for confirmation with the counts first. A team space listed in `space_ids` keeps the package, still running where the team axis ran it. While **All team spaces** is on, both `POST …/shares` and `DELETE …/shares/{spaceId}` of a team space are refused with `409 space_covered_by_axis`: turn the axis off first. A system package takes no `space_ids` (`400`), and a published version is required whenever the offer is created or widened.
 
-The `PUT` response carries `all_team_spaces`, `space_ids` and `warnings`; the library entries and the availability carry the same two fields as `access`. Offering an agent does not offer what it needs: `warnings` holds one `integration_not_offered` item per declared integration whose offer does not reach every space the agent's reaches, and that is not active by default, and the dashboard proposes to offer them too. It also holds the activation warnings (such as `integration_not_active`) of each space added to `space_ids` where the package landed switched on. An organization package requires a published version and sharing permission in its home space.
+The `PUT` response carries `all_team_spaces`, `space_ids` and `warnings`; the library entries and the availability carry the same two fields as `access`. Offering an agent does not offer what it needs: `warnings` holds one `integration_not_offered` item per declared integration whose offer does not reach every space the agent's reaches, and that is not active by default, and the dashboard proposes to offer them too. It also holds the activation warnings (such as `integration_not_active`) of each space added to `space_ids` where the package landed switched on.
 
 Offering an integration lets each member use their own eligible connection. Giving colleagues access to an account takes a separate action on that connection. A member who already owns an organization-scoped connection can use it in their personal space as soon as the integration is active there.
 
@@ -98,6 +108,6 @@ Each placement reports `via` (`home`, `shared`, `organization`, `system`) and `s
 | `GET /api/library`             | Any member, graded by the spaces and types they read | The packages of the organization and the system, grouped by type, with the map of the spaces each is placed in and whether it runs. |
 | `GET /api/spaces/{id}/library` | Readers of that space                                | The packages placed in this space with their state and the switch, plus the ones you could still place here.                        |
 
-In the web app, both are the **Catalog**, under **Build** in the Studio sidebar or in the user menu, with one page per kind of package (agents, skills, integrations) and two views: **Discover** and **By space**. API keys receive a `403` on `GET /api/library`.
+In the web app, both are the **Catalog**, under **Build** in the Studio sidebar or in the user menu, with one page per kind of package (agents, skills, integrations) and two views: **Discover** and **By space**. API keys and other delegated credentials receive a `403` on `GET /api/library`.
 
 The agents, skills, and integrations lists of a space show only what the space can **launch**, meaning active packages. The library endpoints show what is **placed**, active or not. Each view only lists the spaces and types you may read.

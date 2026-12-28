@@ -147,13 +147,14 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const running = !isTerminalRunStatus(run.status);
+  const succeeded = run.status === "success";
   const transcript = useRunTranscriptIn(active ? run.id : null, run.spaceId);
   const calls = useMemo(
     () =>
-      transcriptItems(transcript.entries, [], { running }).filter(
+      transcriptItems(transcript.entries, [], { running, succeeded }).filter(
         (item): item is ToolCallItem => item.kind === "tool",
       ),
-    [transcript.entries, running],
+    [transcript.entries, running, succeeded],
   );
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [all, setAll] = useState(false);

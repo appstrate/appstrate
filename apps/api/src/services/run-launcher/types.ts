@@ -5,6 +5,7 @@ import type { ResourceEntry as ToolMeta } from "@appstrate/shared-types";
 import type { Bundle, LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
+import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
 import type { ServedWithoutConnection } from "../integration-connection-resolver.ts";
@@ -70,6 +71,8 @@ export interface AppstrateRunPlan {
   timeout: number;
   /** Who receives the run's result, when the launch says it: its row tells a chat and a run only. */
   launchedBy?: RunLauncher;
+  /** The tools the application that launched it executes itself; absent when it declared none. */
+  clientTools?: readonly ClientTool[];
   /** Canonical requested/effective allocation resolved before launch. */
   resources: ResolvedAgentResources;
 

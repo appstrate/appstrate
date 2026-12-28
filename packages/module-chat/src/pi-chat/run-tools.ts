@@ -26,7 +26,7 @@ import { offerScopeOf } from "../connect-offer.ts";
 import { withChatToolCall } from "../launch-origin.ts";
 import { sentText } from "../message-text.ts";
 import { startRunStepsWithinTurnBudget } from "../run-budget.ts";
-import type { AgentRun } from "../run-reconcile.ts";
+import type { AgentRun, InlineComposition } from "../run-reconcile.ts";
 import type { UserEntryBody } from "../user-entry.ts";
 import {
   otherRequiredFields,
@@ -68,11 +68,18 @@ type AnswerTo = (typeof ANSWER_TO_VALUES)[number];
 
 /**
  * What a call launches, by the arguments of `start_run`, who its answer is for and the files of the
- * user's message it goes without, or why it launches nothing.
+ * user's message it goes without, or why it launches nothing. `recompose` is what a launch refused as
+ * composed gives the model to go on from the same run with a `start_run` of its own.
  */
 type RunPlan =
   | { refusal: Payload }
-  | { args: Payload; at: LaunchSpace; answerTo: AnswerTo; filesNotSent?: FileNotSent[] };
+  | {
+      args: Payload;
+      at: LaunchSpace;
+      answerTo: AnswerTo;
+      filesNotSent?: FileNotSent[];
+      recompose?: Payload;
+    };
 
 const ANSWER_TO_DESCRIPTION =
   "`user`: the user reads the agent's answer as it is and your turn ends there: you can write " +
@@ -90,17 +97,19 @@ const ANSWER_TO_PARAMETER = {
 
 /** `previous_response_id` in the chat, where following up on a run is `continue_run`'s to do. */
 const PREVIOUS_RUN_DESCRIPTION =
-  "kind:agent ONLY. The `id` of a finished run of the same agent to continue, when `continue_run` " +
-  "cannot: its refusal gives the `id`, or the run is not of this conversation. The new run knows " +
-  "that run's whole exchange, and the files of the earlier runs come back by themselves, so " +
-  "`input` says only what is new.";
+  "The `id` of a finished run to continue, when `continue_run` cannot: its refusal gives the `id`, " +
+  "the run is not of this conversation, or an inline run needs another `manifest`. A saved agent " +
+  "continues its own runs, an inline run other inline runs. The new run knows that run's whole " +
+  "exchange, and the files of the earlier runs come back by themselves, so `input`, or an inline " +
+  "run's `prompt`, says only what is new.";
 
 const CONTINUE_RUN_PARAMETERS = {
   type: "object",
   properties: {
     agent: {
       type: "string",
-      description: "The agent to continue, by its name without the scope.",
+      description:
+        "The agent to continue, by its name without the scope; an inline run, by its `display_name`.",
     },
     message: {
       type: "string",
@@ -186,6 +195,32 @@ async function readAgentInput(
   return (await response.json()) as { input: AgentInput };
 }
 
+/**
+ * The launch of an inline run that goes on from another: composed as that one was, `prompt` being
+ * what the message says and its files read beside it. What it took as input the exchange holds. An
+ * answer the user reads as it is is a text: no `output` schema then.
+ */
+function inlineLaunch(
+  { inlineRunModel, userParts }: RunToolsContext,
+  { manifest: composed, modelId, generation, connectionOverrides }: InlineComposition,
+  { prompt, answerTo }: { prompt: string; answerTo: AnswerTo },
+): Payload {
+  const dropped = answerTo === "user" ? ["input", "output"] : ["input"];
+  const files = userParts.flatMap((part) => (part.type === "file" ? [part.uri] : []));
+  const level = generation?.reasoning_level;
+  return {
+    manifest: Object.fromEntries(
+      Object.entries(composed).filter(([field]) => !dropped.includes(field)),
+    ),
+    prompt,
+    ...(files.length > 0 ? { context_files: files } : {}),
+    ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
+    // The model the user chose for inline runs is the launch's to write.
+    ...(!inlineRunModel && modelId ? { modelId } : {}),
+    ...(!inlineRunModel && level ? { reasoning_level: level } : {}),
+  };
+}
+
 /** The refusal of an agent that takes more or other than a text. */
 function inputRefusal(input: AgentInput, withStartRun: Payload): Payload | undefined {
   if (!Object.hasOwn(input.schema.properties ?? {}, "message")) {
@@ -232,7 +267,8 @@ async function planContinue(
       },
     };
   }
-  const at = launchSpace(ctx.organization, run.spaceId, false);
+  const { inline } = run;
+  const at = launchSpace(ctx.organization, run.spaceId, inline !== undefined);
   if ("refusal" in at) return at;
   if (!isStartRunTerminalStatus(run.status)) {
     return {
@@ -243,18 +279,16 @@ async function planContinue(
     };
   }
 
-  const { scope, name } = parseScopedName(run.packageId)!;
-  const continuation = {
-    kind: "agent",
-    scope: `@${scope}`,
-    name,
-    version: run.versionRef,
-    previous_response_id: run.id,
-  };
-  // The call the model makes instead, but for its `input`.
-  const withStartRun = {
-    start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
-  };
+  if (inline && Object.keys(inline.manifest).length === 0) {
+    return {
+      refusal: {
+        code: "previous_run_context_unavailable",
+        error:
+          "What this inline run was and did is no longer kept: use `start_run` for another, whose `prompt` holds what it needs from the first.",
+      },
+    };
+  }
+
   // Models fill an optional text they have nothing for with an empty one.
   const written = call.message?.trim() ? call.message : undefined;
   const message = written ?? sentText(ctx.userParts);
@@ -265,6 +299,26 @@ async function planContinue(
         error: "The user wrote no text in the message this turn answers: write `message`.",
         arguments: ["message"],
       },
+    };
+  }
+  const { scope, name } = parseScopedName(run.packageId)!;
+  const continuation = {
+    ...(inline
+      ? { kind: "inline" }
+      : { kind: "agent", scope: `@${scope}`, name, version: run.versionRef }),
+    previous_response_id: run.id,
+  };
+  // The call the model makes instead, but for what the run is given.
+  const withStartRun = {
+    start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
+  };
+  if (inline) {
+    const launch = inlineLaunch(ctx, inline, { prompt: message, answerTo: call.answer_to });
+    return {
+      args: { ...continuation, ...launch },
+      at,
+      answerTo: call.answer_to,
+      recompose: withStartRun,
     };
   }
   const read = await readAgentInput(ctx, run, signal);
@@ -299,6 +353,23 @@ const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.
 
 /** What an answer meant for the user and not shown tells the model, which else believes it was read. */
 const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them whole.";
+
+/** What a continuation refused as composed tells the model, which wrote none of what was refused. */
+const RECOMPOSE_NOTE =
+  "To continue that run composed otherwise, use `start_run` with the arguments in `start_run`, a `manifest` and a `prompt`, without what was refused.";
+
+/**
+ * Whether the platform refused a launch for what it is made of: a model, a connection picked, a
+ * file. A connection the user is shown a card for is theirs to make, and the same call then goes.
+ */
+function refusedAsComposed({ status, body }: Payload): boolean {
+  const { code, errors } = (body ?? {}) as { code?: string; errors?: { connect_url?: string }[] };
+  return (
+    [400, 404, 409].includes(Number(status)) &&
+    !code?.startsWith("previous_run_") &&
+    !errors?.some((item) => item.connect_url !== undefined)
+  );
+}
 
 /**
  * What the user reads of an answer meant for them: its `text` as it is, none when it goes back to
@@ -386,6 +457,8 @@ function runToolExtension(
         if (planned.filesNotSent?.length) {
           finalPayload = { ...finalPayload, files_not_sent: planned.filesNotSent };
         }
+        const recompose = refusedAsComposed(finalPayload) ? planned.recompose : undefined;
+        if (recompose) finalPayload = { ...finalPayload, ...recompose };
         // The final step is the call's response, the budget note appended to its `content`.
         const { id, done } = finalPayload;
         const result = toPiToolResult(finalPayload, scope);
@@ -395,6 +468,7 @@ function runToolExtension(
         let nextStep: string | undefined;
         if (answer) nextStep = shownAnswer === undefined ? UNSHOWN_ANSWER_NOTE : SHOWN_ANSWER_NOTE;
         else if (done === false) nextStep = START_RUN_CHAT_RESUME;
+        else if (recompose) nextStep = RECOMPOSE_NOTE;
         return withTurnBudgetNote(
           {
             ...result,

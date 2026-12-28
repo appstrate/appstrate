@@ -19,6 +19,7 @@ import {
   loadModel,
   loadRunModel,
   requireBoundModel,
+  resolveModelCascade,
 } from "../../../src/services/org-models.ts";
 import { createOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import {
@@ -358,6 +359,29 @@ describe("model resolution — the configuration's connections", () => {
         apiKey: "sk-system",
       });
     }
+  });
+
+  it("resolves no system model the operator disabled, named directly or by a run", async () => {
+    initSystemModelProviderKeys([
+      {
+        id: "sys-anthropic",
+        providerId: "anthropic",
+        apiKey: "sk-system",
+        models: [
+          { id: "sys-off", modelId: ANTHROPIC_A, enabled: false },
+          { id: "sys-on", modelId: ANTHROPIC_B, isDefault: true },
+        ],
+      },
+    ]);
+
+    expect(await loadModel(ctx.orgId, "sys-off", ctx.user.id)).toBeNull();
+    expect(
+      await loadRunModel(ctx.orgId, "sys-off", { credentialId: null, payerUserId: null }),
+    ).toBeNull();
+    // Skipped like a disabled row: the next model serves, and the caller is told which one was not.
+    expect(
+      await resolveModelCascade(ctx.orgId, "@chainorg/agent", ["sys-off"], ctx.user.id),
+    ).toMatchObject({ model: { aliasId: "sys-on" }, unavailableModelId: "sys-off" });
   });
 
   it("serves a model of an organization subscription's configuration to every caller", async () => {

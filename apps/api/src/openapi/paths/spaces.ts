@@ -21,7 +21,7 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Create a space",
       description:
-        "Create a new space for the organization. Spaces scope end-users and their sessions.",
+        'Create a team space. It starts `open` with `default_role: "operator"`, so every organization member can use it until `PATCH /api/spaces/{id}` narrows it. Requires `spaces:write` (owner or admin) and the user\'s own credential: an API key or a third-party OAuth token is refused with 403.',
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -102,7 +102,7 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "List spaces",
       description:
-        "List the spaces of the organization the caller reaches: the default space first, then personal spaces (the caller's own and, for an owner or admin, orphaned ones), then team spaces, each oldest first.",
+        "List the spaces of the organization the caller reaches: the default space first, then personal spaces (the caller's own and, for an owner or admin, orphaned ones), then team spaces, each oldest first. A `member` also sees the `closed` team spaces they have not joined; a `private` space they are not in is not listed. A credential bound to one space lists that space alone.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XViewAs" },
@@ -219,7 +219,11 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Update a space",
       description:
-        "Update space name, icon, colour, settings, visibility, default role or credential proxy switch. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears `icon` or `color`. Requires `space-settings:write` in THIS space (preset `admin`), not the org-level `spaces:write`. Changing the default role or opening a space requires the caller to hold every permission of the resulting default role (403 otherwise). Making the org's default space non-`open` is a 400. A personal space has no writable field: a body naming any field, `name` included, is a 409 `personal_space_immutable` (an empty body writes nothing and answers 200). Its stored name is fixed — clients label a personal space in their reader's own words — and it takes a team name only when converted (`POST /api/spaces/{id}/convert-to-team`).",
+        "Changes a space: its name, icon, colour, settings, visibility, default role, or the switch of the credential proxy. An absent field is unchanged; `null` clears `icon` and `color`.\n\n" +
+        "**Who may do this.** The caller needs `space-settings:write` in this space, which the `admin` role gives. The organization-level `spaces:write` is not enough. To open the space or change its default role, the caller must also hold every permission that role gives (`403` otherwise).\n\n" +
+        "**When the change ends a member's access**, as closing an open space does, the connections that member shared with the space stop being shared there. The schedules of the space that use one of them are disabled.\n\n" +
+        "**The default space** of the organization stays `open`: any other visibility is a `400`.\n\n" +
+        "**A personal space** has nothing to change: a body naming any field is a `409 personal_space_immutable`. Its name is fixed, since each client labels it in its reader's language. It takes a name when it becomes a team space, with `POST /api/spaces/{id}/convert-to-team`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -314,7 +318,13 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Delete a space",
       description:
-        "Delete a space and all associated end-users. The default space cannot be deleted; neither can a space with runs in progress (the delete cascade-drops `runs`, which would rip the rows out from under a live container), nor one that is the home of one or more packages (`packages.home_space_id`, the space whose `<type>:write` governs them): move those with `PUT /api/packages/{scope}/{name}/home` first. A personal space is not deletable here at all — it goes away through offboarding, once its owner has left the organization; a live personal space that is not the caller's own answers 404 rather than 409, and a delegated credential is never its owner (it carries its creator's authority, not their privacy), so it gets the 404 too.",
+        "Deletes a space with everything in it: its runs, files, schedules, end users, API keys, space webhooks and the connections that serve it alone. Chat conversations started in it are kept, without their space. It cannot be undone.\n\n" +
+        "These spaces are refused with `409`:\n\n" +
+        "- the organization's default space;\n" +
+        "- a space where a run is in progress;\n" +
+        "- a space that is the home of a package. Move each package first with `PUT /api/packages/{scope}/{name}/home`;\n" +
+        "- a personal space. It is deleted 30 days after its owner leaves the organization, or sooner with `POST /api/spaces/{id}/sweep-now`.\n\n" +
+        "Somebody else's personal space, while they are a member, answers `404` rather than `409`, so that nobody learns whose it is. An API key and a third-party application's token never count as the owner: they get that `404` for the personal space of the person behind them too.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -329,7 +339,11 @@ export const spacesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "It is the organization's default space (`default_space_not_deletable`), runs are in progress in the space (`space_has_active_runs`), the space is the home of one or more packages (`space_homes_packages`; their ids are listed in the problem's `packages` extension), or it is a personal space the caller owns or administers as an orphan (`personal_space_not_deletable`).",
+            "The space cannot be deleted. The problem's `code` says why:\n\n" +
+            "- `default_space_not_deletable`: it is the organization's default space.\n" +
+            "- `space_has_active_runs`: a run is in progress in it.\n" +
+            "- `space_homes_packages`: it is the home of the packages listed in `packages`.\n" +
+            "- `personal_space_not_deletable`: it is the caller's own personal space, or one whose owner has left.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -346,7 +360,12 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Convert a personal space to a team space",
       description:
-        "Turn an ORPHANED personal space — one whose owner has left the organization — into an ordinary team space: it stops belonging to them, the offboarding window (`orphaned_at`) is cleared, it takes the team `name` the body gives (its personal name is never shown, so there is none to keep), and its `visibility` stays `private`. This is what keeps what a departing member built, and the ONE way an administrator reaches what is inside a personal space; it is recorded in the audit log (`space.converted_to_team`, with `after.memberPinsCleared` when it purged member pins). The organization's admin pins and default connection sets the space sets none of come in force there with the effect their write has in a team space: the member pins they mask are deleted, and a pair the space's own governance would contradict is refused. A LIVE personal space is refused — an active member's private workspace is not administrable — and refused as a **404** to anybody but its owner, because a 409 there would confirm that the id is somebody's personal space. Requires the org-level `spaces:write` (owner or admin); delegated credentials are refused.",
+        "Turns the personal space of somebody who left the organization into a team space, with everything in it. It is how an administrator keeps what a former member built, and the only way to see inside a personal space.\n\n" +
+        "The space takes the `name` given in the body, stays `private`, and is no longer deleted at the end of the 30 days.\n\n" +
+        "**Who may do this.** The caller needs `spaces:write` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\n" +
+        "**The organization's rules now apply in it.** The connections an administrator pinned for the whole organization, and its default connections, come into force where the space sets none. The former owner's own pins that they replace are deleted. The conversion is refused if one of these rules contradicts the space's own (`409 connection_additions_conflict`).\n\n" +
+        "**A member's live personal space** cannot be converted: `409` for its owner, `404` for anybody else, so that nobody learns whose it is.\n\n" +
+        "The conversion is audited as `space.converted_to_team`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -387,7 +406,10 @@ export const spacesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The space is already a team space (`space_not_personal`), or it is the CALLER'S OWN personal space and its owner — them — is still in the organization (`personal_space_not_orphaned`). Somebody else's live personal space answers 404, not 409. `connection_additions_conflict`: an organization admin pin open to additions would come in force where a default is enforced, or an enforced organization default where an admin pin open to additions stands, for an agent active in the space; nothing is written.",
+            "The space cannot be converted. The problem's `code` says why, and nothing is written:\n\n" +
+            "- `space_not_personal`: it is already a team space.\n" +
+            "- `personal_space_not_orphaned`: it is the caller's own personal space, and they are still a member. Somebody else's answers `404`.\n" +
+            "- `connection_additions_conflict`: for an agent active in the space, a pin that lets members add connections would meet an enforced default. One comes from the organization, the other from the space.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -404,7 +426,11 @@ export const spacesPaths = {
       tags: ["Spaces"],
       summary: "Sweep an orphaned personal space now",
       description:
-        "Run the offboarding routine on an orphaned personal space immediately, instead of waiting for the rest of the 30-day window: every package the space HOMES is either re-homed to the organization's default space (when another space holds it) or deleted (when it lived only there), and the space is then deleted with its runs, files and sessions. A live personal space that is not the caller's own answers **404**, never 409: confirming that an id is somebody's personal space is itself a disclosure. Requires the org-level `spaces:delete` (owner or admin); delegated credentials are refused. Recorded in the audit log (`space.swept`).",
+        "Deletes now the personal space of somebody who left the organization, instead of at the end of the 30 days. Its runs and files are deleted with it. Chat conversations started in it are kept, without their space.\n\n" +
+        "A package whose home is that space moves to the organization's default space when another space has it, switched on or off, and is deleted otherwise.\n\n" +
+        "**Who may do this.** The caller needs `spaces:delete` in the organization (owner or admin), with their own credential: an API key, a third-party application's token or a token bound to a space is refused.\n\n" +
+        "The personal space of a current member answers `404` to anybody but its owner, so that nobody learns whose it is.\n\n" +
+        "The deletion is audited as `space.swept`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -424,7 +450,11 @@ export const spacesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "Runs are in progress in the space (`space_has_active_runs`) — the sweep deletes the space, whose cascade drops `runs`, so it refuses for the same reason `DELETE` does and before it has emptied anything —, the space is a team space (`space_not_personal`), it is the caller's own personal space and they are still in the organization (`personal_space_not_orphaned`), or the organization has no default space to re-home the swept packages into (`organization_has_no_default_space`): a package the organization still runs elsewhere has to land somewhere, and the default space is where a package that belongs to no team lives. Give the organization a default space and re-run. Somebody else's live personal space answers 404.",
+            "The space cannot be deleted now. The problem's `code` says why, and nothing is deleted:\n\n" +
+            "- `space_has_active_runs`: a run is in progress in it.\n" +
+            "- `space_not_personal`: it is a team space.\n" +
+            "- `personal_space_not_orphaned`: it is the caller's own personal space, and they are still a member.\n" +
+            "- `organization_has_no_default_space`: a package of the space is used elsewhere and has no default space to move to. Give the organization a default space, then call again.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -440,7 +470,7 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "List this space's package placements",
       description:
-        "List the packages PLACED in this space — active and inactive alike — with their `enabled` flag and their model overrides. A row survives deactivation, so an inactive entry still carries the settings the space chose. Returns only package types the caller has permission to read, within the credential scope ceiling.",
+        "Lists the packages placed in this space, switched on or off, with their `enabled` switch and the settings the space gives them. A package switched off keeps its settings. Only the package types the caller may read are listed.\n\nA system package, or one offered by the organization, is listed only once the space has a switch or a setting of its own for it. `GET /api/spaces/{id}/library` lists everything placed.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -487,15 +517,17 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Activate a package in this space",
       description:
-        "Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. " +
-        "Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model and input settings it kept. " +
-        "Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. " +
-        "Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. " +
-        "Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. " +
-        "In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). " +
-        "A PERSONAL space has what is homed there, what the platform activates by default and what its owner's teams use (a package active in a team space where the owner may run agents and read it); it is placed nowhere, so a package it does not have is `404`, whatever the caller holds. " +
-        "The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. " +
-        "Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.",
+        "Switches a package on in this space. It serves every package type, in a team space and in a personal one.\n\n" +
+        "- A package placed here is switched on, with the model and input settings it had. A package is placed in its home, in each space it is shared with or offered to, and everywhere for a system package.\n" +
+        "- A package that is not placed here is shared with this space first. That takes the type's `share` permission in the package's home and a published version. An API key never holds `share`.\n" +
+        "- A package already on answers `200` and changes nothing.\n\n" +
+        "The space runs the package's latest published version. The draft runs only for a caller who may write the package.\n\n" +
+        "**In a personal space**, its owner needs no permission to switch a package on. The space has what lives in it, what the platform activates by default, and what is active in the team spaces where its owner may run agents and read it. No package is shared with it: any other package is a `404`.\n\n" +
+        "**An agent's integrations are not switched on with it.** Each one that is not active here is an `integration_not_active` item of `warnings[]`, where `required` says whether a launch is refused until it is active or starts without it. Activate it with this same call.\n\n" +
+        "**Refusals:**\n\n" +
+        "- `403`: the caller may not activate packages of this type here, or may not share this one.\n" +
+        "- `404`: the package does not exist, the caller cannot see it, or it was withdrawn from the space meanwhile.\n" +
+        "- `409 package_has_no_version`: the package would have to be shared and has no published version.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -522,7 +554,7 @@ export const spacesPaths = {
       responses: {
         "200": {
           description:
-            "Already active here — nothing changed. A package the deployment switches on without any placement row (a system agent or skill, an integration bound to the runtime) was active before this call, so its first activation answers `200` too and writes no audit entry.",
+            "The package was already on: nothing changed, and nothing is audited. A package the deployment activates by default answers this too.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: {
             "application/json": {
@@ -555,7 +587,7 @@ export const spacesPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "The caller lacks the package type's activation grant in this space, or — for a package not yet placed here — its `share` permission in the package's home space.",
+            "The caller may not activate packages of this type in this space, or the package is not placed here and they lack its `share` permission in its home.",
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
@@ -603,10 +635,16 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Configure how this space runs a placed package",
       description:
-        "Update the model override and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and a write of `modelId` or `generation` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. " +
-        'Audited as `package.settings_updated` with `after.level: "space"`, `before` / `after` reduced to what changed. ' +
-        "There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. " +
-        "There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
+        "Changes the model, the generation settings and the run size a placed package uses in this space. An absent field is unchanged; `null` clears it, and the space then follows the organization's setting.\n\n" +
+        "**Who may do this.** The caller needs `agents:configure`, `skills:write` or `integrations:install` here, by package type, in their own personal space too: choosing a model spends the organization's budget.\n\n**A system package** the space has never switched or set has nothing to change: it answers `404` until `POST /api/spaces/{id}/packages` names it.\n\n" +
+        "**Generation settings follow the model.** They come from the level that names the model. While the organization names one and this space does not:\n\n" +
+        "- `generation` in the body is a `400`;\n" +
+        "- the settings this space stored earlier are ignored, and are dropped by the next change of `modelId` or `generation` that leaves the space without a model.\n\n" +
+        "**What is set elsewhere:**\n\n" +
+        "- On or off: `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`. An `enabled` field here is a `400`.\n" +
+        "- The agent's input values: `PUT /api/agents/{scope}/{name}/input-settings`.\n" +
+        "- The version: a space does not choose one. It runs the latest published version.\n\n" +
+        'A change is audited as `package.settings_updated`, with `after.level: "space"`.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -658,7 +696,12 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Deactivate a package in this space",
       description:
-        "Switch the package off here — every package type, system packages included: the placement row always outranks the deployment's default, so a switch that changes nothing is never rendered. The row and every setting on it — model, generation settings, stored input values — are KEPT, so activating it again restores them; only withdrawing the placement (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`) removes the row. A SYSTEM package with no row yet gets one saying `false`, which is what makes the opt-out survive the next run. `404` when the package has no row here and the deployment does not switch it on by default: there is nothing to switch off. `400` for a system integration bound to the runtime (it serves the run's own tools and stays active in every space).",
+        "Switches a package off in this space. It serves every package type, system packages included.\n\n" +
+        "The package stays placed here with its settings (model, generation settings, input values), which come back when it is switched on again. To withdraw it from the space with its settings, use `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`.\n\n" +
+        "Its schedules in this space stay enabled: each one fails when it fires, until the package is switched on again.\n\n" +
+        "**Refusals:**\n\n" +
+        "- `400`: the integration serves the platform's own tools during a run, and is active in every space.\n" +
+        "- `404`: there is nothing to switch off. The package is not placed here, or has no switch here and is not on without one.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
@@ -682,7 +725,7 @@ export const spacesPaths = {
       tags: ["Space Packages"],
       summary: "Get the resolved per-space run configuration",
       description:
-        "Returns the configuration applied when this space runs the given agent: model override, generation settings, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.",
+        "The configuration this space applies when it runs the given agent: model, generation settings, run size and stored input (values and locked fields). It names no version: each launch chooses one with `version`, the latest published version by default. Requires `agents:read` in the space. `404 package_not_placed` for a package that is not an agent placed there.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

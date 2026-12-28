@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration tests for `parseRequestInput`'s inline `data:` URI path — the
+ * Integration tests for `resolveRunInput`'s inline `data:` URI path — the
  * single-call alternative to the createUpload + signed PUT + runAgent dance
  * for JSON-only clients (MCP `invoke_operation`). Inline files are decoded
  * in-request, MIME-checked with the same magic-byte policy as staged uploads,
@@ -16,7 +16,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { db } from "@appstrate/db/client";
 import { uploads } from "@appstrate/db/schema";
-import { parseRequestInput } from "../../../src/services/input-parser.ts";
+import { requestInputCaller, resolveRunInput } from "../../../src/services/input-parser.ts";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
 import { readRunFilesManifest } from "../../helpers/files.ts";
 import { uploadFile as storagePut } from "@appstrate/db/storage";
@@ -51,7 +51,7 @@ const arrayFileSchema: JSONSchemaObject = {
 };
 
 /**
- * Minimal Hono context stub. A principal is always present: `parseRequestInput`
+ * Minimal Hono context stub. A principal is always present: `requestInputCaller`
  * resolves the acting actor with the strict `getActor`, mirroring the fact that
  * every route reaching it sits behind authentication (the actor gates both the
  * file ACL and the staged-upload ownership check).
@@ -82,7 +82,7 @@ async function readDoc(runId: string, name: string): Promise<Uint8Array | null> 
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-describe("parseRequestInput — inline data: URIs", () => {
+describe("resolveRunInput — inline data: URIs", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -93,8 +93,8 @@ describe("parseRequestInput — inline data: URIs", () => {
     const runId = `run_${crypto.randomUUID()}`;
 
     const uri = `data:text/plain;base64,${TEXT_BYTES.toString("base64")}`;
-    const result = await parseRequestInput(
-      fakeCtx(scope),
+    const result = await resolveRunInput(
+      requestInputCaller(fakeCtx(scope)),
       { input: { doc: uri } },
       runId,
       singleTextSchema,
@@ -128,8 +128,8 @@ describe("parseRequestInput — inline data: URIs", () => {
     const runId = `run_${crypto.randomUUID()}`;
 
     const uri = `data:application/pdf;name=invoice.pdf;base64,${PDF_BYTES.toString("base64")}`;
-    const result = await parseRequestInput(
-      fakeCtx(scope),
+    const result = await resolveRunInput(
+      requestInputCaller(fakeCtx(scope)),
       { input: { doc: uri } },
       runId,
       singlePdfSchema,
@@ -158,7 +158,12 @@ describe("parseRequestInput — inline data: URIs", () => {
     const uri = `data:application/pdf;base64,${TEXT_BYTES.toString("base64")}`;
     let thrown: unknown;
     try {
-      await parseRequestInput(fakeCtx(scope), { input: { doc: uri } }, runId, singlePdfSchema);
+      await resolveRunInput(
+        requestInputCaller(fakeCtx(scope)),
+        { input: { doc: uri } },
+        runId,
+        singlePdfSchema,
+      );
     } catch (e) {
       thrown = e;
     }
@@ -192,8 +197,8 @@ describe("parseRequestInput — inline data: URIs", () => {
     });
 
     const inlineUri = `data:application/pdf;base64,${PDF_BYTES.toString("base64")}`;
-    const result = await parseRequestInput(
-      fakeCtx({ ...scope, user: ctx.user }),
+    const result = await resolveRunInput(
+      requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
       { input: { docs: [`upload://${uploadId}`, inlineUri] } },
       runId,
       arrayFileSchema,

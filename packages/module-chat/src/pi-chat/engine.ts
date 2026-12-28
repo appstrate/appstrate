@@ -500,7 +500,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
             lastSettledUsage = message.usage;
             afterCompaction = undefined;
           }
-          const text = entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
+          const text = entry.parts.flatMap((part) =>
+            part.type === "text" && part.content ? [part.content] : [],
+          );
           if (text.length) answerText = text.join("\n\n");
         }
         if (entry.kind === "message" && entry.role === "assistant") {

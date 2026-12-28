@@ -34,6 +34,7 @@ const inspector = (
     journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
     below={null}
     mcpLaunches={[]}
+    externalResults={[]}
     structuredOutput={null}
     journalLoading={false}
     memoryChangeCount={0}

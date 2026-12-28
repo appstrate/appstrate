@@ -901,6 +901,7 @@ export const EXEMPT_REQUEST_BODIES: Record<string, string> = {
   // compare against.
   "POST /api/auth/sign-in/email": "Better Auth plugin route; body parsed by better-call, no Zod",
   "POST /api/auth/sign-up/email": "Better Auth plugin route; body parsed by better-call, no Zod",
+  "POST /api/auth/sign-out": "Better Auth plugin route; it reads nothing of its body",
   "POST /api/auth/device/code": "Better Auth device-grant route (RFC 8628); no Zod in this repo",
   "POST /api/auth/cli/token": "Better Auth CLI-grant route; no Zod in this repo",
   "POST /api/auth/cli/revoke": "Better Auth CLI-grant route; no Zod in this repo",

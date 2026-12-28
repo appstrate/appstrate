@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
@@ -27,7 +28,11 @@ import { recordAuditFromContext } from "../services/audit.ts";
 
 export const createApiKeySchema = z
   .object({
-    name: z.string().min(1, "name is required").max(100, "name must be 100 characters or less"),
+    name: z
+      .string()
+      .overwrite(toPgSafe)
+      .min(1, "name is required")
+      .max(100, "name must be 100 characters or less"),
     expiresAt: z.iso
       .datetime({ message: "expiresAt must be a valid ISO 8601 date" })
       .refine((d) => new Date(d) > new Date(), { message: "expiresAt must be in the future" })

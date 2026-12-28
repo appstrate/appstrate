@@ -67,7 +67,13 @@ export function toResponse(
     temperature: null,
     text: { format: { type: "text" } },
     tool_choice: "auto",
-    tools: [],
+    tools: (run.client_tools ?? []).map(({ name, description, parameters, strict }) => ({
+      type: "function",
+      name,
+      description: description ?? null,
+      parameters,
+      strict: strict ?? null,
+    })),
     top_p: null,
     truncation: "auto",
   };

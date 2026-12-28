@@ -1179,6 +1179,21 @@ describe("launchStartRun launch body", () => {
     });
   });
 
+  it("kind:inline continues the run previous_response_id names", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const manifest = { display_name: "Report" };
+    const result = await launchStartRun(
+      { kind: "inline", manifest, prompt: "Shorter", previous_response_id: "run_0" },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    expect(captured()?.body).toMatchObject({
+      manifest: expect.objectContaining(manifest),
+      prompt: "Shorter",
+      previous_response_id: "run_0",
+    });
+  });
+
   it("refuses a previous_response_id the launch could not honour, before dispatch", async () => {
     const { fetchImpl, captured } = captureLaunch();
     const agent = { kind: "agent", scope: "@acme", name: "writer" };
@@ -1187,7 +1202,7 @@ describe("launchStartRun launch body", () => {
       { ...agent, previous_response_id: "" },
       { ...agent, previous_response_id: null },
       { ...agent, previous_response_id: ["run_0"] },
-      { ...inline, previous_response_id: "run_0" },
+      { ...inline, previous_response_id: "" },
     ]) {
       const result = await launchStartRun(args, {
         origin: "https://test.local",

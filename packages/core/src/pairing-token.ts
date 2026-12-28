@@ -3,7 +3,7 @@
 /**
  * Pairing-token format used to drive the front-end-initiated OAuth
  * connection flow. The dashboard mints a token, surfaces it in a
- * `npx @appstrate/connect <token>` command, and the helper decodes it
+ * `npx @appstrate/connect-helper <token>` command, and the helper decodes it
  * client-side to discover (a) which platform host to POST credentials
  * back to and (b) which provider's OAuth dance to run.
  *

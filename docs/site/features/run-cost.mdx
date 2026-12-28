@@ -3,7 +3,7 @@ title: Run Cost
 description: How Appstrate measures token usage and dollar cost per run, live and after the fact, and what a zero really means.
 ---
 
-Every run reports what it consumed. The figures come from one place, a usage ledger written by the platform, so they stay comparable whether the run executed in a platform sandbox or on a remote runner.
+Every run reports what it consumed. The figures come from one place, a usage ledger written by the platform, so they stay comparable whether the run executed on the platform or on a remote runner.
 
 ## What a run exposes
 
@@ -14,7 +14,7 @@ Every run reports what it consumed. The figures come from one place, a usage led
 | `token_usage`                 | `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`. For a run served by the platform's LLM proxy, the sum of its ledger rows. |
 | `model_label`, `model_source` | The model the run used, and who paid for it: the platform (`system`), an organization credential (`org`) or the launching member's own personal credential (`user`). |
 
-`cost` is the run's own. What its [child runs](/features/tools#child-runs) cost, at every depth, is in `sub_runs.cost`, with the least certain of their statuses in `sub_runs.cost_pricing_status` (Preview).
+`cost` is the run's own. What its [child runs](/features/child-runs) cost, at every depth, is in `sub_runs.cost`, with the least certain of their statuses in `sub_runs.cost_pricing_status` (Preview).
 
 `GET /api/runs/{id}` and the run list return them. While the run is in flight, the same figures stream over [realtime](/features/realtime) as `run_metric` events (`costSoFar`, `tokenUsage`, `costPricingStatus`), throttled per run.
 
@@ -43,7 +43,7 @@ Where the rows come from depends on how inference reaches the model:
 - **Remote runs** report their usage through signed events. When their inference goes through the platform's LLM proxy, the proxy rows are the source of truth.
 - **Chat turns** are metered per turn and attributed to the chat session, not to a run (see [Chat](/using-appstrate/chat)). `GET /api/orgs/{orgId}/chat/sessions/{id}` returns what they add up to as `cost` and `cost_pricing_status` (Preview), without the runs the conversation launched: `GET /api/orgs/{orgId}/runs/summary?context_chat_session_id={id}` returns those.
 
-The platform prices usage itself and does not trust a figure computed inside the sandbox. Cost data is stored as floating point numbers, so a re-summation can differ from the stored total by sub-cent amounts.
+For its own runs the platform prices the usage itself, whatever cost the run loop computes. For a remote run that calls a model of its own, it records the cost the runner reports. Cost data is stored as floating point numbers, so a re-summation can differ from the stored total by sub-cent amounts.
 
 ## A zero is not always free
 
@@ -55,6 +55,8 @@ A cost of zero, or no cost at all, does not always mean the run was free. `cost_
 | `partial`  | Some usage, typically cached input, had no rate and counted as zero. The figure is a floor.                                             |
 | `unpriced` | The model has no rates at all, for example a custom gateway model without a `cost` override. A `0` here means "not priced", not "free". |
 | `null`     | No claim. Runs finalized before the field existed, runs that produced no usage rows. Never read `null` as `priced`.                     |
+
+A cached input rate counts as unknown when the price source states none (Preview). If your vendor serves cached input for free, say so with `cacheRead: 0` in the model's `cost`.
 
 The web app withholds the amount of an `unpriced` run instead of showing `$0.00`, and marks a `partial` run as a lower bound. API consumers should do the same. To price a gateway model, set its `cost` when you create the model (see [LLM Models](/integrations/llm-models)).
 

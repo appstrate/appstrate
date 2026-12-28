@@ -22,6 +22,7 @@ describe("fileDelivery", () => {
       "openai-codex-responses",
       "anthropic-messages",
       "openai-completions",
+      "google-generative-ai",
     ]) {
       expect(hasPdfWireFormat(api)).toBe(true);
       expect(fileDelivery({ api, input: VISION }).pdf).toBe(true);
@@ -31,7 +32,7 @@ describe("fileDelivery", () => {
   });
 
   it("sends no PDF on an API without a wire format, whatever the modalities", () => {
-    for (const api of ["mistral-conversations", "google-generative-ai", "an-unknown-api"]) {
+    for (const api of ["mistral-conversations", "bedrock-converse-stream", "an-unknown-api"]) {
       expect(hasPdfWireFormat(api)).toBe(false);
       for (const input of [VISION, TEXT, null]) {
         expect(fileDelivery({ api, input }).pdf).toBe(false);

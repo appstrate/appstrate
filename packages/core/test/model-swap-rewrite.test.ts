@@ -82,6 +82,16 @@ describe("swapResponseModelJson (real→alias)", () => {
     expect(JSON.parse(out).response.model).toBe("appstrate-medium");
   });
 
+  it("names the alias as Google's modelVersion, whatever version served the call", () => {
+    for (const modelVersion of ["deepseek-chat", "deepseek-chat-001", "another-id", null]) {
+      const body = JSON.stringify({ candidates: [], modelVersion });
+      expect(JSON.parse(swapResponseModelJson(body, swap))).toEqual({
+        candidates: [],
+        modelVersion: "appstrate-medium",
+      });
+    }
+  });
+
   it("does NOT clobber the real id when it appears inside content text", () => {
     const out = swapResponseModelJson(
       JSON.stringify({
@@ -96,6 +106,13 @@ describe("swapResponseModelJson (real→alias)", () => {
     expect(parsed.choices[0].message.content).toBe("I am deepseek-chat under the hood");
   });
 });
+
+/** The frame that stands for an upstream error of `status`. */
+const errorFrame = (status: number, end = "\n") => {
+  const message = `Upstream model error (status ${status})`;
+  const error = { type: "upstream_error", message, model: "appstrate-medium", code: status };
+  return `data: ${JSON.stringify({ type: "error", error })}${end}${end}`;
+};
 
 describe("createSseModelSwapStream (real→alias, streaming)", () => {
   it("rewrites model in OpenAI chunks and passes [DONE] through", async () => {
@@ -145,6 +162,15 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
     const out = await pipeSseSplit(input, 40);
     expect(out).not.toContain("deepseek-chat");
     expect(out).toContain(`"model":"appstrate-medium"`);
+  });
+
+  it("rewrites a modelVersion that does not hold the real id, and keeps CRLF frames", async () => {
+    const frame = `data: {"candidates":[],"modelVersion":"dated-001"}\r\n\r\n`;
+    const input = frame + `data: [DONE]\r\n\r\n`;
+    const expected = `data: {"candidates":[],"modelVersion":"appstrate-medium"}\r\n\r\ndata: [DONE]\r\n\r\n`;
+    for (let at = 1; at < input.length; at++) {
+      expect(await pipeSseSplit(input, at)).toBe(expected);
+    }
   });
 
   it("does not clobber the real id mentioned inside a content delta", async () => {
@@ -217,6 +243,22 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
     expect(out).toContain("upstream_error");
   });
 
+  it("keeps the status an error reports as a number, projected like an HTTP one", async () => {
+    for (const [code, disclosed] of [
+      [503, 503],
+      [429, 429],
+      [529, 502],
+      [422, 400],
+    ] as const) {
+      const body = JSON.stringify({ error: { code, message: "deepseek-chat failed" } });
+      expect(await pipeSse(`data: ${body}\r\n\r\n`)).toBe(errorFrame(disclosed, "\r\n"));
+      expect(await pipeSse(`${body}\n\n`)).toBe(errorFrame(disclosed));
+    }
+    // Not a status: a frame discloses none.
+    const out = await pipeSse(`data: {"error":{"code":"server_error","message":"x"}}\n\n`);
+    expect(JSON.parse(out.slice("data: ".length)).error.code).toBeUndefined();
+  });
+
   it("replaces an OpenAI Responses terminal-failure frame (nested response.error)", async () => {
     // `response.failed` / `response.incomplete` nest the error one level down —
     // the prose there names the backing just like a top-level error frame.
@@ -252,5 +294,107 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
     expect(out).toContain("kept text");
     expect(out).toContain(`"model":"appstrate-medium"`);
     expect(out).not.toContain("upstream_error");
+  });
+
+  describe("what is not the protocol's", () => {
+    const BARE = { error: { code: 503, message: "The model deepseek-chat is overloaded." } };
+    const CONTENT = `data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`;
+
+    it("replaces a bare error body by one error frame, however it is laid out and split", async () => {
+      for (const end of ["\n", "\r\n"]) {
+        const before = `${CONTENT}${end}${end}`;
+        const pretty = JSON.stringify(BARE, null, 2).replaceAll("\n", end);
+        for (const bare of [JSON.stringify(BARE), pretty, `data: ${pretty}`]) {
+          for (const tail of ["", end, end + end]) {
+            const input = before + bare + tail;
+            // Only a body with a line ending shows which one the stream uses.
+            const own = (bare + tail).includes("\r") ? "\r\n" : "\n";
+            for (let at = 1; at < input.length; at++) {
+              expect(await pipeSseSplit(input, at)).toBe(before + errorFrame(503, own));
+            }
+          }
+        }
+      }
+    });
+
+    it("reads the status of a body that follows data, and reports a failed hop without one", async () => {
+      expect(await pipeSse(`${CONTENT}\n${JSON.stringify(BARE)}\n\n`)).toBe(errorFrame(503));
+      expect(await pipeSse(`{"error":{"code":"overloaded"}}\n\n`)).toBe(errorFrame(502));
+      expect(await pipeSse("<html>deepseek-chat is down</html>\n")).toBe(errorFrame(502));
+    });
+
+    it("says it once, and lets the events that follow through", async () => {
+      const page = "<p>deepseek-chat</p>\n\n<p>is down</p>\n\n";
+      expect(await pipeSse(`${page}${CONTENT}\n\n${page}`)).toBe(
+        `${errorFrame(502)}${CONTENT}\n\n`,
+      );
+    });
+
+    it("replaces data that is no JSON object", async () => {
+      for (const data of [
+        "The model deepseek-chat is overloaded",
+        "Our backend is overloaded",
+        `"deepseek-chat is overloaded"`,
+        `[{"error":{"message":"deepseek-chat"}}]`,
+        `{"model":"deepseek-chat","choi`,
+      ]) {
+        expect({ data, out: await pipeSse(`data: ${data}\n\n`) }).toEqual({
+          data,
+          out: errorFrame(502),
+        });
+      }
+    });
+
+    it("names the error event in a stream that names its events", async () => {
+      const start = `event: message_start\ndata: {"type":"message_start"}\n\n`;
+      expect(await pipeSse(`${start}${JSON.stringify(BARE)}\n`)).toBe(
+        `${start}event: error\n${errorFrame(503)}`,
+      );
+    });
+
+    it("lets no backing out in a comment, an event name, an id or a delay", async () => {
+      const input =
+        `: DEEPSEEK PROCESSING deepseek-chat\n\n` +
+        `event: deepseek-chat\nid: gen-deepseek-chat-1\nretry: deepseek-chat\n: deepseek\n${CONTENT}\n\n`;
+      expect(await pipeSse(input)).toBe(`:\n\n:\n${CONTENT}\n\n`);
+    });
+
+    it("sends a comment between two events without waiting for a blank line", async () => {
+      const { readable, writable } = createSseModelSwapStream(swap);
+      const writer = writable.getWriter();
+      void writer.write(new TextEncoder().encode(": ping\n"));
+      const { value } = await readable.getReader().read();
+      expect(new TextDecoder().decode(value)).toBe(":\n");
+    });
+  });
+
+  it("rewrites a payload spread over several data lines", async () => {
+    const out = await pipeSse(`data: {"model":\ndata:  "deepseek-chat"}\nid: 1\n\n`);
+    expect(out).toBe(`data: {"model":"appstrate-medium"}\nid: 1\n\n`);
+  });
+
+  it("keeps every well-formed frame that names no backing byte for byte, on each wire", async () => {
+    const wires = {
+      anthropic:
+        `event: message_start\ndata: {"type":"message_start","message":{"id":"m", "model":"another"}}\n\n` +
+        `event: ping\ndata: {"type": "ping"}\n\n` +
+        `event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"a\\nb: 1.0"}}\n\n`,
+      openaiCompletions:
+        `:\n\ndata: {"model":"another", "choices":[{"delta":{"content":"deux \u{1F680}"}}]}\n\n` +
+        `data:{"choices":[],"usage":{"total_tokens":5.0}}\n\ndata: [DONE]\n\n`,
+      openaiResponses:
+        `event: response.created\nid: 7\nretry: 3000\n` +
+        `data: {"type":"response.created","response":{"error":null}}\n\n`,
+      mistral: `data: {"id":"c","choices":[{"index":0}]}\r\n\r\ndata: [DONE]\r\n\r\n`,
+      google: `data: {"candidates": [{"content": {"parts": [{"text": "hi"}]}}]}\r\n\r\n`,
+      bareFields: `event\ndata\n\ndata:\n\n\n\ndata: {"a":\ndata: 1}\n\n`,
+      noFinalBlankLine: `data: {"a":1}\n`,
+      noFinalNewline: `data: {"a":1}`,
+    };
+    for (const [wire, input] of Object.entries(wires)) {
+      for (let at = 1; at < new TextEncoder().encode(input).length; at++) {
+        expect({ wire, out: await pipeSseSplit(input, at) }).toEqual({ wire, out: input });
+      }
+    }
   });
 });
