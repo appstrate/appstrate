@@ -69,6 +69,7 @@ interface SheetProps {
 }
 interface ContentProps {
   finalFocus: () => unknown;
+  still: boolean;
 }
 interface Framed {
   value: PanelFrame;
@@ -305,9 +306,9 @@ describe("the band", () => {
 
 describe("on a phone", () => {
   // The plain document draws no dialog: what the sheet is given stands for it.
-  const phone = async () => {
+  const phone = async (initiallyOpen = false) => {
     wide = false;
-    const page = await mount();
+    const page = await mount(initiallyOpen);
     const last = <P,>(component: (props: P) => ReactNode) => page.propsOf(component)[0]!;
     return {
       ...page,
@@ -327,6 +328,16 @@ describe("on a phone", () => {
     await act(async () => page.frame().onClose());
     expect(page.sheet().open).toBe(false);
     expect(nameOf(page.content().finalFocus() as Drawn)).toBe("Afficher");
+  });
+
+  it("slides in when it is opened, never when the page arrives with it open", async () => {
+    const page = await phone(true);
+    expect(page.sheet().open).toBe(true);
+    expect(page.content().still).toBe(true);
+    await act(async () => page.frame().onClose());
+    await page.press("Afficher");
+    expect(page.sheet().open).toBe(true);
+    expect(page.content().still).toBe(false);
   });
 
   it("acts on the page once it has closed, the focus left to what is done there", async () => {

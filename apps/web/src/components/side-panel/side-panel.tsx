@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
@@ -151,6 +151,9 @@ function PanelSheet({ id, label, open, onOpenChange, subject, children }: SidePa
   /** What `reachPage` waits to do, while the sheet closes over the page. */
   const pending = useRef<(() => void) | null>(null);
   const opener = useRef<Element | null>(null);
+  // Open as its page arrives, or as the page takes the place of its skeleton: it does not slide in.
+  const [still, setStill] = useState(open);
+  if (still && !open) setStill(false);
   useLayoutEffect(() => {
     if (open) opener.current = document.activeElement;
   }, [open]);
@@ -182,6 +185,7 @@ function PanelSheet({ id, label, open, onOpenChange, subject, children }: SidePa
         <SheetContent
           id={id}
           side="right"
+          still={still}
           // The panel's band carries the one close control.
           showCloseButton={false}
           className="bg-card text-card-foreground flex w-[min(92vw,36rem)] flex-col gap-0 p-0 sm:max-w-none"

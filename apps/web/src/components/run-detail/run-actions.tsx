@@ -15,6 +15,7 @@ import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { RunModal } from "../run-modal";
+import { DeedSkeleton } from "../skeleton-line";
 import { RunHeaderActions } from "./run-header-actions";
 
 /**
@@ -25,11 +26,14 @@ export function RunActions({
   run,
   packageId,
   agent,
+  agentLoading,
 }: {
   run: EnrichedRun;
   packageId: string;
   /** Its agent, once it is read; none for an inline run. */
   agent: AgentDetail | undefined;
+  /** It is on its way: the re-run it may allow has its place meanwhile. */
+  agentLoading: boolean;
 }) {
   const { t } = useTranslation("agents");
   const spaceId = useCurrentSpaceId();
@@ -54,14 +58,14 @@ export function RunActions({
       clientToolsRefusal ??
       (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
     : null;
-  const canRerun =
+  const mayRerun =
     !isRunning &&
     !run.package_ephemeral &&
     // A message is sent again from its conversation.
     !run.message_session_id &&
-    !!agent &&
     permissionsReady &&
     can("agents:run");
+  const canRerun = mayRerun && !!agent;
 
   return (
     <>
@@ -83,6 +87,7 @@ export function RunActions({
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />
+      {mayRerun && agentLoading && <DeedSkeleton className="w-28" />}
       {agent && reviewsInput && (
         <RunModal
           open={rerunRequested && canRerun && !rerunRefusal}

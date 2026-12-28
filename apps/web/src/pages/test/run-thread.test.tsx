@@ -367,6 +367,27 @@ describe("the side panel of the page", () => {
     expect(remembered()).toBeNull();
   });
 
+  it("stands as it will be while the run is read", async () => {
+    docked = true;
+    const held = () => ({ run_2: new Promise(() => {}) });
+    const waiting = await view(exchange(), { held: held(), rest: "#results" });
+    expect(shows(waiting)).toEqual(["results", null]);
+    await panelOf(waiting)!.close();
+    const closed = await view(exchange(), { held: held() });
+    expect(panelOf(closed)).toBeNull();
+    expect(closed.names()).toContain("Afficher les détails du run");
+  });
+
+  it("has the memory of the run read for it alone", async () => {
+    const permissions = [...WRITER, "persistence:read"];
+    const memory = (page: Page) => page.reads.filter((read) => read.startsWith("persistence"));
+    const page = await view(exchange(), { permissions });
+    expect(memory(page)).toEqual([]);
+    await page.press("Afficher les détails du run");
+    await page.settle();
+    expect(memory(page).sort()).toEqual(["persistence memory", "persistence pinned"]);
+  });
+
   it("keeps its tab on the run selected, whose name and marks follow", async () => {
     docked = true;
     const page = await view(exchange(), { whole: true, rest: "#results" });

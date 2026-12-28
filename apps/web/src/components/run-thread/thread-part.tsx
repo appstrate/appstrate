@@ -65,6 +65,7 @@ import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
 import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
+import { ThreadLine } from "./thread-line";
 import { ThreadRule } from "./thread-rule";
 
 /** The tint of the page's own run: drawn behind it and past the column, so that nothing moves. */
@@ -336,48 +337,47 @@ function PartRunLine({
   const inTrace = tab === "trace" && (!page || page.kind === "line");
   const link = { state: { runNumber: number }, onClick: onPick };
   return (
-    <div
+    <ThreadLine
       id={threadLineId(run.id)}
-      className="text-muted-foreground mb-1 flex min-h-11 items-center gap-x-3 text-xs tabular-nums sm:min-h-8"
+      end={
+        href && (
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              "desktop-pointer:h-7 h-11 shrink-0 gap-1.5 px-2.5 text-xs max-sm:w-11 max-sm:px-0",
+              inTrace && "border-primary/40 bg-primary/10 text-primary hover:text-primary",
+            )}
+            aria-label={number === null ? undefined : `${t("run.tabTrace")} · ${name}`}
+            aria-current={inTrace || undefined}
+            render={<Link {...link} to={href.trace} />}
+          >
+            <ListTree />
+            <span className="max-sm:sr-only">{t("run.tabTrace")}</span>
+          </Button>
+        )
+      }
     >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-        {!current && href ? (
-          <Link
-            {...link}
-            to={href.page}
-            className="text-foreground ring-offset-background focus-visible:ring-ring rounded-sm text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+      {!current && href ? (
+        <Link
+          {...link}
+          to={href.page}
+          className="text-foreground ring-offset-background focus-visible:ring-ring rounded-sm text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+        >
+          {name}
+        </Link>
+      ) : (
+        number !== null && (
+          <span
+            className={cn("text-sm font-semibold", marked ? "text-primary" : "text-foreground")}
           >
             {name}
-          </Link>
-        ) : (
-          number !== null && (
-            <span
-              className={cn("text-sm font-semibold", marked ? "text-primary" : "text-foreground")}
-            >
-              {name}
-            </span>
-          )
-        )}
-        <RunStatusBadge status={shownRunStatus(run)} />
-        <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
-      </div>
-      {href && (
-        <Button
-          variant="outline"
-          size="sm"
-          className={cn(
-            "desktop-pointer:h-7 h-11 shrink-0 gap-1.5 px-2.5 text-xs max-sm:w-11 max-sm:px-0",
-            inTrace && "border-primary/40 bg-primary/10 text-primary hover:text-primary",
-          )}
-          aria-label={number === null ? undefined : `${t("run.tabTrace")} · ${name}`}
-          aria-current={inTrace || undefined}
-          render={<Link {...link} to={href.trace} />}
-        >
-          <ListTree />
-          <span className="max-sm:sr-only">{t("run.tabTrace")}</span>
-        </Button>
+          </span>
+        )
       )}
-    </div>
+      <RunStatusBadge status={shownRunStatus(run)} />
+      <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
+    </ThreadLine>
   );
 }
 

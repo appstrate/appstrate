@@ -169,6 +169,29 @@ describe("the band of the sub-runs that go", () => {
     expect(page.address()).toBe("POP run_1");
   });
 
+  it("leads to each on the tab the panel shows, as the lines of the Journal do", async () => {
+    const shown = {
+      permissions: ALL,
+      tree: FIVE,
+      transcripts: { run_1: [...launch(1, "un"), said("Lancé", "9")] },
+    };
+    const page = await view([GOING], { ...shown, rest: "#trace" });
+    await page.press("Détails");
+    await page.settle();
+    const sameTab = `${runAt("spc_a", "un")}#trace`;
+    expect(bandLinks(page)[0]).toBe(sameTab);
+    expect(page.hrefs().filter((href) => href.startsWith(runAt("spc_a", "un")))).toEqual([
+      sameTab,
+      sameTab,
+    ]);
+    // Closed, the panel shows none: a tab named would open it.
+    await act(async () => page.propsOf(SidePanel)[0]!.onOpenChange(false));
+    expect(page.hrefs().filter((href) => href.startsWith(runAt("spc_a", "un")))).toEqual([
+      runAt("spc_a", "un"),
+      runAt("spc_a", "un"),
+    ]);
+  });
+
   it("stands alone under a thread nobody may write in", async () => {
     const page = await view([{ ...GOING, can_message: false }], { permissions: ALL, tree: FIVE });
     expect(page.byTestId("exchange-message")).toEqual([]);

@@ -257,19 +257,16 @@ export function ChatModulePage() {
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
   if (scopeOutcome === "notFound") return <NotFoundPage />;
-  // The trail is published while the conversation's spaces are read, as on every other path.
-  if (scopeOutcome === "pending") {
+  if (scopeOutcome === "pending" && conversationError) {
     return (
       <>
         <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
-        {conversationError ? (
-          <ResourceErrorState error={conversationError} />
-        ) : (
-          <ChatConversationSkeleton />
-        )}
+        <ResourceErrorState error={conversationError} />
       </>
     );
   }
+  // Until the conversation's spaces are read, its trail and the panel a row opened it with stand.
+  const pending = scopeOutcome === "pending";
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
   // boot) — so tools are always available when the chat is reachable.
@@ -282,20 +279,22 @@ export function ChatModulePage() {
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange}>
         <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
-        <ShellHeaderActions>
-          <ChatConversationMenu
-            activeId={conversationId ?? null}
-            t={translate}
-            can={can}
-            renderSpaces={renderSpaces}
-            contextViews={contextViews}
-          />
-          <ConversationContextToggle
-            expanded={sidebarState.expanded}
-            activeRuns={activeRuns}
-            dispatch={dispatchSidebar}
-          />
-        </ShellHeaderActions>
+        {!pending && (
+          <ShellHeaderActions>
+            <ChatConversationMenu
+              activeId={conversationId ?? null}
+              t={translate}
+              can={can}
+              renderSpaces={renderSpaces}
+              contextViews={contextViews}
+            />
+            <ConversationContextToggle
+              expanded={sidebarState.expanded}
+              activeRuns={activeRuns}
+              dispatch={dispatchSidebar}
+            />
+          </ShellHeaderActions>
+        )}
         <ConversationSidebar
           conversationId={conversationId ?? null}
           title={
@@ -304,40 +303,44 @@ export function ChatModulePage() {
           state={sidebarState}
           dispatch={dispatchSidebar}
         />
-        <ChatPage
-          transport={transport}
-          conversationId={conversationId ?? null}
-          newChatKey={location.key}
-          handoff={handoff}
-          onConversationChange={onConversationChange}
-          composerBand={runningAgents}
-          onOpenFile={presentFile}
-          onOpenThreadItem={presentThreadItem}
-          useFileImageSrc={useFileImageSrc}
-          useConversationFiles={useReplyFiles}
-          uploadFile={uploadFile}
-          t={translate}
-          can={can}
-          canIn={canIn}
-          actingSpaceIds={actingSpaceIds}
-          attachTarget={attachTarget}
-          modelConfigs={modelConfigs}
-          assistantModel={assistantModel}
-          modelCredentials={modelCredentials}
-          formatBytes={formatBytes}
-          lang={i18n.language}
-          modelCompaction={modelCompaction}
-          onPackagesChanged={onPackagesChanged}
-          deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
-          ProposalCard={ProposalCard}
-          firstName={firstName || null}
-          renderSpaces={renderSpaces}
-          runHref={runHref}
-          packageHref={packageHref}
-          orgHref={orgHref}
-          assistantSettings={assistantSettings}
-          useSpaceLabelOf={useSpaceLabelOf}
-        />
+        {pending ? (
+          <ChatConversationSkeleton panelOpen={sidebarState.expanded} />
+        ) : (
+          <ChatPage
+            transport={transport}
+            conversationId={conversationId ?? null}
+            newChatKey={location.key}
+            handoff={handoff}
+            onConversationChange={onConversationChange}
+            composerBand={runningAgents}
+            onOpenFile={presentFile}
+            onOpenThreadItem={presentThreadItem}
+            useFileImageSrc={useFileImageSrc}
+            useConversationFiles={useReplyFiles}
+            uploadFile={uploadFile}
+            t={translate}
+            can={can}
+            canIn={canIn}
+            actingSpaceIds={actingSpaceIds}
+            attachTarget={attachTarget}
+            modelConfigs={modelConfigs}
+            assistantModel={assistantModel}
+            modelCredentials={modelCredentials}
+            formatBytes={formatBytes}
+            lang={i18n.language}
+            modelCompaction={modelCompaction}
+            onPackagesChanged={onPackagesChanged}
+            deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
+            ProposalCard={ProposalCard}
+            firstName={firstName || null}
+            renderSpaces={renderSpaces}
+            runHref={runHref}
+            packageHref={packageHref}
+            orgHref={orgHref}
+            assistantSettings={assistantSettings}
+            useSpaceLabelOf={useSpaceLabelOf}
+          />
+        )}
       </SelectConversationProvider>
     </ChatTransportProvider>
   );

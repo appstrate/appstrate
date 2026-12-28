@@ -225,6 +225,7 @@ export function runPage(container: () => HTMLElement) {
           const held = shown.transcripts?.[id] ?? [said(`Réponse ${id.slice(4)}`)];
           return typeof held === "function" ? held() : list(held);
         }
+        if (path.endsWith("/persistence")) reads.push(`persistence ${params.query?.kind}`);
         if (path === "/api/files") {
           reads.push(`files ${params.query?.runId}`);
           return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));

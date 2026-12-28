@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
@@ -10,11 +10,15 @@ import {
   namedTab,
   runPanelReducer,
   tabAddress,
+  type RunPanelState,
   type RunPanelTab,
 } from "../../lib/run-panel";
 
 /** The reader's last choice on a docked panel. */
 const panelOpenStore = createLocalStore(LOCAL_STORAGE_KEYS.runPanelOpen, flagCodec(true));
+
+/** The panel of the skeleton on screen while the page's code loads: the page starts from it. */
+let loading: RunPanelState | null = null;
 
 /**
  * The state of the side panel on the page of run `runId`: its tab is the address's, the rest is
@@ -30,7 +34,9 @@ export function useRunPanel(runId: string) {
   const tab = namedTab(location);
   const arrival = { entry, runId, named: tab !== null, docked };
   const [state, dispatch] = useReducer(runPanelReducer, null, () =>
-    initialRunPanel({ ...arrival, remembered: panelOpenStore.read() }),
+    loading?.entry === entry
+      ? loading
+      : initialRunPanel({ ...arrival, remembered: panelOpenStore.read() }),
   );
   if (state.entry !== entry) dispatch({ type: "arrive", ...arrival });
 
@@ -67,3 +73,16 @@ export function useRunPanel(runId: string) {
 }
 
 export type RunPanel = ReturnType<typeof useRunPanel>;
+
+/** {@link useRunPanel} for the skeleton of a page whose code loads: what is done to it is kept. */
+export function useLoadingRunPanel(runId: string): RunPanel {
+  const panel = useRunPanel(runId);
+  const { state } = panel;
+  useEffect(() => {
+    loading = state;
+    return () => {
+      loading = null;
+    };
+  }, [state]);
+  return panel;
+}

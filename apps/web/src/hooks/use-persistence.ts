@@ -21,6 +21,11 @@ interface PersistenceReach {
   spanning?: boolean;
 }
 
+interface RunPersistenceRead {
+  /** `false` while nothing draws it: what was read stays, and nothing is asked. */
+  enabled?: boolean;
+}
+
 /** An agent's persistence in `spaceId`, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchAgentPersistence(
   packageId: string,
@@ -45,7 +50,7 @@ function usePersistenceQuery<T>(
   scopeTag: string,
   query: { kind: "pinned" | "memory"; runId?: string },
   pick: (res: PersistenceResponse) => T,
-  spanning = false,
+  { spanning = false, enabled = true }: PersistenceReach & RunPersistenceRead = {},
 ) {
   const { can } = usePermissions();
   // Not implied by any page that shows memory (agent or run detail).
@@ -55,7 +60,7 @@ function usePersistenceQuery<T>(
     queryKey: persistenceKeys.list(scope.orgId, scope.keySpace, scopeTag, packageId, query),
     queryFn: async () =>
       pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query, scope.spaceId)),
-    enabled: scope.enabled && !!packageId,
+    enabled: enabled && scope.enabled && !!packageId,
   });
 }
 
@@ -73,17 +78,22 @@ export function useAgentMemories(
     "agent-memories",
     { kind: "memory" },
     (res) => res.memories ?? [],
-    spanning,
+    { spanning },
   );
 }
 
 /** Memories produced during a specific run — same visibility as `useAgentMemories`. */
-export function useRunMemories(packageId: string | undefined, runId: string | undefined) {
+export function useRunMemories(
+  packageId: string | undefined,
+  runId: string | undefined,
+  read?: RunPersistenceRead,
+) {
   return usePersistenceQuery(
     packageId,
     `run-memories:${runId ?? ""}`,
     { kind: "memory", runId },
     (res) => res.memories ?? [],
+    read,
   );
 }
 
@@ -94,17 +104,22 @@ export function useAgentPinned(packageId: string | undefined, { spanning }: Pers
     "agent-pinned",
     { kind: "pinned" },
     (res) => res.pinned ?? [],
-    spanning,
+    { spanning },
   );
 }
 
 /** Pinned slots written during a specific run — same visibility as `useAgentMemories`. */
-export function useRunPinned(packageId: string | undefined, runId: string | undefined) {
+export function useRunPinned(
+  packageId: string | undefined,
+  runId: string | undefined,
+  read?: RunPersistenceRead,
+) {
   return usePersistenceQuery(
     packageId,
     `run-pinned:${runId ?? ""}`,
     { kind: "pinned", runId },
     (res) => res.pinned ?? [],
+    read,
   );
 }
 

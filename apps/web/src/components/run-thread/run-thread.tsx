@@ -13,8 +13,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
-import { RUN_TRACE_HASH } from "../../lib/addresses";
-import { tabHash, type RunPanelPage, type RunPanelTab } from "../../lib/run-panel";
+import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { ThreadSkeleton } from "../loading-skeletons";
 import { RunsReadError } from "../runs-read-error";
@@ -50,8 +49,6 @@ export function RunThread({
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
   const runPage = useRunPageLink();
-  // Another run opens on the tab the panel shows.
-  const hash = tabHash(panel.tab ?? "overview");
   const words = useTranscriptWords("runs");
   const host = useNestedRunHost(run.spaceId, undefined);
   const [scroll] = useState(createThreadScroll);
@@ -82,7 +79,7 @@ export function RunThread({
     const href = version && runPage(version);
     if (!href) return;
     scroll.hold(from, to, step);
-    void navigate(href + hash, { replace: true });
+    void navigate(href, { replace: true });
   };
 
   let content: ReactNode;
@@ -96,12 +93,12 @@ export function RunThread({
           const { message } = turn;
           const { id } = message;
           const current = id === run.id;
-          const href = runPage(message);
+          const [href, trace] = [runPage(message), runPage(message, "trace")];
           const pick = () => {
             if (!current) scroll.pick(id);
           };
           const part: PartPanel = {
-            href: href ? { page: href + hash, trace: href + RUN_TRACE_HASH } : undefined,
+            href: href && trace ? { page: href, trace } : undefined,
             onPick: pick,
             tab: current ? panel.tab : null,
             page: current ? panel.page : null,

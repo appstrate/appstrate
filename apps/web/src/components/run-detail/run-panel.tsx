@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ExternalLinkIcon, SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
-import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
 import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import { toolCallText, transcriptItems } from "@appstrate/ui/transcript/rows";
@@ -22,45 +21,13 @@ import { shownRunStatus } from "../../lib/shown-run-status";
 import { TextSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
 import { FilePage, type OpenFile } from "../side-panel/file-page";
-import { PanelContent } from "../side-panel/panel-content";
 import { PanelPage, PanelPageTitle, type PanelNav } from "../side-panel/panel-page";
-import { createPanelWidth } from "../side-panel/panel-width";
-import { SidePanel } from "../side-panel/side-panel";
-import { SidePanelToggle } from "../side-panel/side-panel-toggle";
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunActionDetail } from "./run-action-detail";
 import { RunInput } from "./run-input";
+import { RunPanelFrame } from "./run-panel-frame";
 import type { RunPanel } from "./use-run-panel";
-
-const RUN_PANEL_ID = "run-panel";
-
-const PANEL_WIDTH = createPanelWidth(LOCAL_STORAGE_KEYS.runPanelWidth, 440);
-
-/** The header's button for the closed panel. */
-export function RunPanelToggle({ panel }: { panel: RunPanel }) {
-  const { t } = useTranslation("agents");
-  return (
-    <SidePanelToggle
-      panelId={RUN_PANEL_ID}
-      open={panel.state.open}
-      label={t("run.panel.show")}
-      onOpen={() => panel.setOpen(true)}
-    />
-  );
-}
-
-/** `open`, then the time the panel takes to slide out: past it nothing of it is drawn, nor read. */
-function useDrawn(open: boolean): boolean {
-  const [drawn, setDrawn] = useState(open);
-  if (open && !drawn) setDrawn(true);
-  useEffect(() => {
-    if (open || !drawn) return;
-    const gone = setTimeout(() => setDrawn(false), 250);
-    return () => clearTimeout(gone);
-  }, [open, drawn]);
-  return open || drawn;
-}
 
 /**
  * The side panel of a run's page: its Overview, its Results and its Trace (`renderTab`), and the pages
@@ -80,54 +47,29 @@ export function RunSidePanel({
   transcript: TranscriptReading;
   renderTab: (tab: RunPanelTab) => ReactNode;
 }) {
-  const { t } = useTranslation("agents");
-  const { state, dispatch, tab } = panel;
-  const drawn = useDrawn(state.open);
-  const label = t("run.panel.label");
+  const { state, dispatch } = panel;
   return (
-    <SidePanel
-      id={RUN_PANEL_ID}
-      label={label}
-      open={state.open}
-      onOpenChange={panel.setOpen}
-      enlarged={state.enlarged}
-      onEnlargedChange={panel.setEnlarged}
+    <RunPanelFrame
+      panel={panel}
       subject={
         <>
           <span className="truncate">{title}</span>
           <RunStatusBadge status={shownRunStatus(run)} />
         </>
       }
-      width={PANEL_WIDTH}
-    >
-      <PanelContent
-        label={label}
-        tabs={[
-          { id: "overview", label: t("run.tabOverview") },
-          { id: "results", label: t("run.tabResults") },
-          { id: "trace", label: t("run.tabTrace"), wide: true },
-        ]}
-        tab={tab}
-        onTabChange={(next) => panel.selectTab(next)}
-        pages={drawn && state.pagesOf === run.id ? state.pages : NO_PAGES}
-        pageKey={(page) =>
-          page.kind === "file" ? `file:${page.file.id}` : "id" in page ? page.id : page.kind
-        }
-        renderPage={(page, { nav }) => (
-          <RunPage
-            page={page}
-            nav={nav}
-            run={run}
-            title={title}
-            transcript={transcript}
-            onOpenFile={(file) => dispatch({ type: "open-page", page: { kind: "file", file } })}
-          />
-        )}
-        onBack={() => dispatch({ type: "back" })}
-      >
-        {drawn && renderTab(tab)}
-      </PanelContent>
-    </SidePanel>
+      pages={state.pagesOf === run.id ? state.pages : NO_PAGES}
+      renderPage={(page, nav) => (
+        <RunPage
+          page={page}
+          nav={nav}
+          run={run}
+          title={title}
+          transcript={transcript}
+          onOpenFile={(file) => dispatch({ type: "open-page", page: { kind: "file", file } })}
+        />
+      )}
+      renderTab={renderTab}
+    />
   );
 }
 

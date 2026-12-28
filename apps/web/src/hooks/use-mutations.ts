@@ -18,7 +18,7 @@ import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
 import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
 import { conversationKey } from "../lib/run-conversation";
-import { namedTab, tabHash } from "../lib/run-panel";
+import { namedTab } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -355,11 +355,11 @@ function useOpenNextRun() {
       ...launched,
       can_message: continued?.can_message,
     });
-    const href = pageHref(launched);
+    const href = pageHref(launched, namedTab(window.location) ?? "overview");
     if (href && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen
       // waits for it, told that it is of its exchange.
-      navigate(href + tabHash(namedTab(window.location) ?? "overview"), {
+      navigate(href, {
         replace: true,
         state: { exchange } satisfies RunPageState,
       });

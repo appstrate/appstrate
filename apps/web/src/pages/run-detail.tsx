@@ -10,7 +10,7 @@ import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
-import { useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
+import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
 import type { MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
@@ -31,7 +31,8 @@ import { shownRunStatus } from "../lib/shown-run-status";
 import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
 import { createThreadDrafts, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
-import { RunPanelToggle, RunSidePanel } from "../components/run-detail/run-panel";
+import { RunSidePanel } from "../components/run-detail/run-panel";
+import { RunPanelToggle } from "../components/run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "../components/run-detail/use-run-panel";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
@@ -53,7 +54,7 @@ import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
 import { transcriptCounts, transcriptItems } from "@appstrate/ui/transcript/rows";
 import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
-import { shownPage, tabHash, type RunPanelTab } from "../lib/run-panel";
+import { shownPage, type RunPanelTab } from "../lib/run-panel";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
@@ -67,9 +68,11 @@ export function RunDetailPage() {
   useTranslation(["agents", "common", "chat"]);
   const panel = useRunPanel(runId);
   return (
-    <ResourceReadSpace kind="run" id={runId} pending={<RunDetailSkeleton />}>
-      <RunRead runId={runId} panel={panel} />
-    </ResourceReadSpace>
+    <ShownRunTabContext value={panel.state.open ? panel.tab : null}>
+      <ResourceReadSpace kind="run" id={runId} pending={<RunDetailSkeleton panel={panel} />}>
+        <RunRead runId={runId} panel={panel} />
+      </ResourceReadSpace>
+    </ShownRunTabContext>
   );
 }
 
@@ -90,7 +93,7 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
       ?.some(({ id }) => id === runId);
   const held =
     last && (inFlight || isPlaceholderData) && isOfExchange(conversationKey(last)) ? last : null;
-  if (inFlight && !held) return <RunDetailSkeleton />;
+  if (inFlight && !held) return <RunDetailSkeleton panel={panel} />;
   const run = held ?? data;
   // A run on screen outlives a read that failed for another reason: what is being written stays.
   if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
@@ -147,7 +150,10 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const stateNumber = (location.state as { runNumber?: number } | null)?.runNumber;
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  const { data: agent } = usePackageDetail("agent", isInlinePath ? undefined : packageId);
+  const { data: agent, isLoading: agentLoading } = usePackageDetail(
+    "agent",
+    isInlinePath ? undefined : packageId,
+  );
   const runNumber = run.runNumber ?? stateNumber;
 
   // `useGlobalRunSync` (mounted in the Work shell) patches `run.status` directly
@@ -200,9 +206,14 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     structuredOutput || (execResult?.output as Record<string, unknown> | undefined) || null;
   const modelFallback = useMemo(() => findModelFallback(transcript.entries), [transcript.entries]);
   const errorReason = useMemo(() => findRunErrorReason(transcript.entries), [transcript.entries]);
-  // Run-level memory rows (only those touched during this run).
-  const { data: runMemories, isLoading: memoriesLoading } = useRunMemories(packageId, runId);
-  const { data: runPinned, isLoading: pinnedLoading } = useRunPinned(packageId, runId);
+  // Run-level memory rows (only those touched during this run), which the panel alone draws.
+  const { state, dispatch } = panel;
+  const { data: runMemories, isLoading: memoriesLoading } = useRunMemories(packageId, runId, {
+    enabled: state.open,
+  });
+  const { data: runPinned, isLoading: pinnedLoading } = useRunPinned(packageId, runId, {
+    enabled: state.open,
+  });
   const memoryLoading = memoriesLoading || pinnedLoading;
   const runMemoryCount = (runMemories?.length ?? 0) + (runPinned?.length ?? 0);
   const hasRunMemory = runMemoryCount > 0;
@@ -289,7 +300,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     inlineName,
     numberedTitle: runCrumbLabel,
   });
-  const { state, dispatch } = panel;
   const openFile: OpenFile = (file) =>
     dispatch({ type: "open-page", page: { kind: "file", file } });
   const renderTab = (tab: RunPanelTab) => {
@@ -377,7 +387,15 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             <RunChatLink run={enrichedRun} />
           </>
         }
-        actions={<RunActions key={runId} run={run} packageId={packageId} agent={agent} />}
+        actions={
+          <RunActions
+            key={runId}
+            run={run}
+            packageId={packageId}
+            agent={agent}
+            agentLoading={agentLoading}
+          />
+        }
         panelToggle={<RunPanelToggle panel={panel} />}
       />
 
@@ -395,12 +413,11 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             dispatch({ type: "show-page", runId: opened.id, page });
             const href = opened.id !== addressed && runHref(opened);
             if (!href) return;
-            const hash = tabHash(state.open ? panel.tab : "overview");
-            void navigate(href + hash, { state: { runNumber: opened.runNumber } });
+            void navigate(href, { state: { runNumber: opened.runNumber } });
           },
           onOpenTree: (opened) => {
             if (opened.id === addressed) return () => panel.selectTab("overview");
-            const href = runHref(opened);
+            const href = runHref(opened, "overview");
             // Named, the tab opens a panel that is closed.
             return href
               ? () => void navigate(`${href}#overview`, { state: { runNumber: opened.runNumber } })

@@ -46,10 +46,11 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   - A table draws its own card on a page, a detail tab included; inside a surface that is already
     framed (every `Modal`, a `framed` `DetailTabPanel`) it draws none, because that surface spreads
     `INTEGRATED_TABLE_SURFACE`. Never choose a table's frame at the call site.
-  - A detail tab lays its content on the page: a list tab (runs, memory, connections, usage, a run's
-    Trace) is its `ListToolbar` over the list's own card, at the panel's edge; only a rail split
-    (settings, a run's results) is a `framed` panel. A toolbar's buttons are its 32px
-    (`lib/toolbar-button.ts`), never a stock `size="sm"` beside them.
+  - A detail tab lays its content on the page: a list tab (runs, memory, connections, usage) is its
+    `ListToolbar` over the list's own card, at the panel's edge; only a rail split (settings) is a
+    `framed` panel. A side panel is the frame of its tabs: no card in it, `PanelSection`s one under
+    the other (§13 « Context panel »). A toolbar's buttons are its 32px (`lib/toolbar-button.ts`),
+    never a stock `size="sm"` beside them.
 - **Grey has two values**: a static muted surface (inset, notice, header band, read-only field, code
   block) is `bg-muted/40` (insets add `rounded-lg border`); hovering a row, a list item or a card is
   `hover:bg-muted/50`, the table row's hover. A tinted surface that is itself clickable hovers to
@@ -376,7 +377,8 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
 
 - **A detail page has no `PageHeader`**: its title, pills, actions and tabs are in the shell header
   (section 2). What would sit under the title opens the overview tab: a package's description
-  (`DefinitionCard`), a run's trigger, start, cost and duration (`RunSnapshotInspector`).
+  (`DefinitionCard`). A run's page has no tabs there: it is its Journal, and what else there is to
+  know of the run is in the side panel (« A run's page », §7).
   - A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page
     with `ContentTabBar`.
 - **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon` (`PackageIcon`), the
@@ -465,9 +467,9 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   in `action`. What _happened_ (a run's failure, an integration that lost its connection mid-run,
   files not saved) is never a band: it opens the run's overview as a `HealthCard`
   (`components/run-detail/run-warnings.tsx`). One exception: the message the run's agent sent the
-  reader, which its notification opens (`?notification=<id>`), stands there in full on every tab
-  (`RunMessageNotice`, an `info` `Alert`), for its recipient alone: its place is held while it is
-  read, and a failed read says so with a retry (a 404 says nothing).
+  reader, which its notification opens (`?notification=<id>`), stands there in full, over the
+  Journal (`RunMessageNotice`, an `info` `Alert`), for its recipient alone: its place is held while
+  it is read, and a failed read says so with a retry (a 404 says nothing).
 - **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar` as `tabs`),
   underlined, an icon each, the tab kept in the URL hash (`useTabWithHash`,
   `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back undoes a switch). The
@@ -484,16 +486,18 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
 
 ### Overview and configuration
 
-- **Aperçu** (a run's and a schedule's « Vue d'ensemble »): a grid of `DetailSectionCard`
-  (`components/detail-section-card.tsx`), each with an icon, a title and, when it summarises a
-  settings section, a header arrow that opens it (`headerAction`). A problem the object carries
-  opens the overview as a `HealthCard` (`components/health-card.tsx`; `tone` `blocking`, `warning`
-  or neutral; rows are `HealthCardItem` with `HealthAction`s, badges `HealthIssueBadge`), with a
-  link to where it is fixed or read. A cancelled run is a neutral one (« Run annulé »: who stopped
-  it as the platform records it, and when), never a fact among the Exécution facts.
-  - A card known only after the page is drawn (« Arbre d’exécution », which a run without sub-runs
-    lacks) comes last at every width, so its arrival moves nothing: it closes the left column from
-    `xl`, the page below. The page skeleton holds no place for it.
+- **Aperçu** (a run's and a schedule's « Vue d'ensemble »): a schedule's is a grid of
+  `DetailSectionCard` (`components/detail-section-card.tsx`), each with an icon, a title and, when
+  it summarises a settings section, a header arrow that opens it (`headerAction`). A run's, in its
+  side panel, is flat `PanelSection`s, a line between two of them, on two columns once the panel is
+  wide enough (`RunSnapshotInspector`). A problem the object carries opens the overview as a
+  `HealthCard` (`components/health-card.tsx`; `tone` `blocking`, `warning` or neutral; rows are
+  `HealthCardItem` with `HealthAction`s, badges `HealthIssueBadge`), with a link to where it is
+  fixed or read. A cancelled run is a neutral one (« Run annulé »: who stopped it as the platform
+  records it, and when), never a fact among the Exécution facts.
+  - What is known only after the rest is drawn (« Arbre d’exécution », which a run without sub-runs
+    lacks) comes last at every width, so its arrival moves nothing. The skeleton holds no place for
+    it.
   - **« Arbre d’exécution »** (`components/run-detail/run-tree-card.tsx`): the run and every run
     below it on one timeline, each with its OWN cost, the total in the head. The bar is
     `aria-hidden`: status, level and duration are text. A name takes a second line before it is cut.
@@ -913,34 +917,38 @@ picks a model uses this component.
     is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
     name of some twenty characters is whole down to level 2.
-  - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`; `everyRun`
-    for a read that counts runs and draws none). The line shows the message the API chose, and says
-    of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`) and, from two
-    runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it unfolds nothing and
-    does not count its sub-runs (`isConversationLine`). It opens that run's page, or the chat for a
-    message of it (`useRunLineLink`: a list's line goes through it, a link that names one run keeps
-    `useRunPageLink`): on the Journal for an agent made to be talked to and for a run that waits for
-    an answer, on the overview otherwise. « Mode » (« Tâches », « Conversations ») is another filter
-    than « Type » (agent, inline).
+  - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`;
+    `everyRun` for a read that counts runs and draws none). The line shows the message the API
+    chose, and says of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`)
+    and, from two runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it
+    unfolds nothing and does not count its sub-runs (`isConversationLine`). It opens that run's
+    page, or the chat for a message of it (`useRunLineLink`: a list's line goes through it, a link
+    that names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
+    filter than « Type » (agent, inline).
   - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
     an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
     number.
     Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
     nothing is recorded; a sub-run unfolded under its parent leaves it blank.
   - `RunLine` is the one line that ties a run to another page.
-- **A run's Journal** (`run-thread/run-journal.tsx`) is the thread of its exchange over the box to go
-  on with it, in one card (`ThreadCard`) and under no toolbar: it alone as it opens, then « Afficher
-  les 2 runs précédents » at the top and « Afficher le run suivant » at the bottom draw one side each,
-  for good: what was drawn stays while the reader moves along the exchange. It is drawn as the chat's
-  exchange and never as a second one: the thread's column (`ThreadColumn`), one `ThreadPart` per run,
-  32px apart. What one shows of a thread, the other shows, but for the list of « The Journal and the
-  chat », in the chat's section. **Every run is drawn alike**: which one the page is of changes its line
-  and nothing else, so that going from one to the other moves nothing. What only one of them would show
-  goes to its Trace.
-  - A part opens on its run's line, a rule across the column (`ThreadRule`) with its words in the
-    middle, breaking between two of them: « Run #42 » (the one link to that run), status, duration. The
-    page's own run is not linked: it is marked « Ce run », its rule thicker and `primary`. A run alone
-    has its line too, so that nothing comes over it when others are drawn.
+- **A run's page** is its Journal, with the facts of the run beside it in the side panel (§13):
+  « Vue d’ensemble », « Résultats » and « Trace ». One run is selected, the address's: the header, the
+  panel and every page of the panel are of that one.
+  - A link from there to another run's page opens on the tab the panel shows, on none while it is
+    closed: `useRunPageLink` does it, for every link.
+- **A run's Journal** (`run-thread/run-journal.tsx`) is the thread of its exchange over the box to
+  go on with it, on the page itself, in no card and under no toolbar: it alone as it opens, then
+  « Afficher les 2 runs précédents » at the top and « Afficher le run suivant » at the bottom draw one
+  side each, for good: what was drawn stays while the reader moves along the exchange. It is drawn
+  as the chat's exchange and never as a second one: the thread's column (`ThreadColumn`), one
+  `ThreadPart` per run, 32px apart. What one shows of a thread, the other shows, but for the list of
+  « The Journal and the chat », in the chat's section. **Every run is drawn alike**: the selected
+  one, once others are drawn, lies on a pale `primary` tint that takes no room, so that going from
+  one to the other moves nothing. What only one of them would show goes to its Trace.
+  - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration at
+    the left, the way to its Trace at the right, an icon alone on a phone. The name of another run
+    is the link that selects it. A run alone has its line too, so that nothing comes over it when
+    others are drawn.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
@@ -950,8 +958,8 @@ picks a model uses this component.
     part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the output, the files, and a failure as an `Alert` where the answer would be, said once.
-  - An action, or that line, opens in the panel on the right (`DetailSheet`), whichever run it is of:
-    the thread stays as it is. « Voir dans la Trace » leads from an action to its line there.
+  - An action, that line or a file opens as a page of the side panel; one of another run selects
+    that run. « Voir dans la Trace » leads from an action to its line there.
   - A run it launched leads with its agent's tile and keeps the files it published under its line, folded
     or not (`sub-run.tsx`); a call keeps its card in view (`call-cards.tsx`): the package it created, the
     skill it read, the memory it wrote, one line each and nothing to act on. A structured value kept in
@@ -960,19 +968,19 @@ picks a model uses this component.
     while the run goes, « Copier » and the model once it ended, as in the chat.
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
     nor the chat (`transcriptBlocks`); a warning and an error are in both.
-  - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its turn:
-    the form (`QuestionForm` of `packages/ui`), whoever reads it and whatever became of the question.
-    `pendingQuestion` says which case the reader is in: the form in use, or out of use with a sentence
-    and at most one way on. « Abandonner » is confirmed. Settled, the form keeps its size, its title
-    and its buttons, `disabled` and filled with the answer (`question.answer`, empty when it was
-    skipped or given in a message), so that nothing under it moves; the next run opens on that answer
-    all the same. The card says that one was given only when the run that gave it is not the reader's
-    to know. What it says is what the server holds: a reply or an « Abandonner » that fails reads the
-    run again.
-    « Répondre » in the header opens the Journal from another tab, « Aller au plus récent » leads back
-    to the card from higher in the thread; the questions of the reader's assistant are answered in the
-    chat, by that same « Répondre ».
-  - A gap is said on the same rule, above the line of the run that follows it.
+  - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its
+    turn: the form (`QuestionForm` of `packages/ui`), whoever reads it and whatever became of the
+    question. `pendingQuestion` says which case the reader is in: the form in use, or out of use
+    with a sentence and at most one way on. « Abandonner » is confirmed. Settled, the form keeps its
+    size, its title and its buttons, `disabled` and filled with the answer (`question.answer`, empty
+    when it was skipped or given in a message), so that nothing under it moves; the next run opens
+    on that answer all the same. The card says that one was given only when the run that gave it is
+    not the reader's to know. What it says is what the server holds: a reply or an « Abandonner »
+    that fails reads the run again. « Aller au plus récent » leads back to the card from higher in
+    the thread; the questions of the reader's assistant are answered in the chat, by « Répondre » in
+    the header.
+  - A gap is said on a rule across the column (`ThreadRule`), above the line of the run that follows
+    it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the
     person's side, a message or an answer, and opens the version chosen itself. It replaces the
     address, so Back leaves the page; the switch stays where it was on screen, with the focus.
@@ -993,15 +1001,16 @@ picks a model uses this component.
     which a note names while it is not drawn. The note has its row, said or not. A question that waits
     takes the message as its answer. The page then moves to the new run: what is drawn stays.
   - A table or a code block wider than the column scrolls in its own box.
-- **A run's Trace** (`run-detail/run-trace.tsx`), the last tab, is all that one run recorded, for who
-  looks into it: the same lines in the same card, one per entry and never grouped, what the platform
-  wrote to the agent and the system's steps included. The run's input comes before them, values as the
-  overview draws them (`InputFold`, `RunInput`), whether or not the agent names a message field; a search
-  or a filter leaves it out, and finds it in the message received. The toolbar: search, « Type », « Tout
-  déplier », copy, export. The input and the message received open unfolded, the rest at a click; a
-  search reads what is folded too, and unfolds what it finds there. A count of the overview opens it on its filter, and
-  the address of a line (`entryLink`) on that line, marked and unfolded. « Détails », at the end of a
-  line, exists there alone.
+- **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
+  recorded, for who looks into it: the same lines, one per entry and never grouped, what the
+  platform wrote to the agent and the system's steps included. The run's input comes before them,
+  values as the overview draws them (`InputFold`, `RunInput`), whether or not the agent names a
+  message field; a search or a filter leaves it out, and finds it in the message received. The
+  toolbar: search, « Type », « Tout déplier », copy, export. The input and the message received open
+  unfolded, the rest at a click; a search reads what is folded too, and unfolds what it finds there.
+  A count of the overview opens it on its filter, and the address of a line (`entryLink`) on that
+  line, marked and unfolded. « Détails », at the end of a line, exists there alone: it opens that
+  line as a page.
 
 ### Model configurations
 
@@ -1250,13 +1259,13 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   conversation or of an API or MCP client. What launched a run is `RunTrigger`, another question.
 - **An action and its calls**: an action is what an agent asked (a `tool_call` of the run's
   transcript), a call what left for the service (a row of « Appels »); one action makes any number
-  of calls. Both open the same detail, `CallDetail` (`components/call-detail.tsx`), in the same
-  panel on the right, `DetailSheet` (`components/detail-sheet.tsx`): the call's facts, then the
-  action's arguments and response; the calls of an action that made several are under it, a line
-  each. In « Appels » a click on a row always opens it (`?call=`), whatever made the call, and «
-  Voir dans le run » leads to the run's Trace, open on the action (`?entry=&action=`). In the Journal
-  and the chat the action's line opens it; in the Trace, the button at the end of that line, any other
-  line opening its raw entry.
+  of calls. Both open the same detail, `CallDetail` (`components/call-detail.tsx`), « Appels » in a
+  panel over the page (`DetailSheet`, `components/detail-sheet.tsx`), a run's page and the chat in a
+  page of their side panel: the call's facts, then the action's arguments and response; the calls of
+  an action that made several are under it, a line each. In « Appels » a click on a row always opens
+  it (`?call=`), whatever made the call, and « Voir dans le run » leads to the run's Trace, open on
+  the action (`?entry=&action=`). In the Journal and the chat the action's line opens it; in the
+  Trace, the button at the end of that line, any other line opening its raw entry.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 
@@ -1695,7 +1704,8 @@ and its state, never a frame of its own.
   layout and its scroll under it and is `inert`; the band first says what the panel is about, since
   it covers the page's title; Enlarge becomes « Réduire ». Text and lines keep to a centred column
   (`PANEL_COLUMN`), a file takes the whole width (`wide`). It is never remembered.
-- **On a phone** the same content is a sheet, whose band ends on Close alone.
+- **On a phone** the same content is a sheet, whose band ends on Close alone. It slides in when it
+  is opened, never when the page arrives with it open.
 - **Its button** (`SidePanelToggle`) is in the header only while the panel is closed. The focus goes
   to the panel as it opens from it, and back to the button as the panel closes.
 - **From the panel to the page** (`reachPage`): what a control of the panel does in the page waits
@@ -1705,6 +1715,13 @@ A line opens a PAGE over its tab (`PanelPage`). Its band holds the way back, nam
 under it, and the page's actions; its title and its sections scroll under it. Pages stack; what they
 cover stays mounted and hidden (`<Activity>`), so the way back finds the search, the unfolded lines,
 the scroll and the focus as they were.
+
+The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address: « Vue d’ensemble »
+(no hash), « Résultats » (`#results`), « Trace » (`#trace`, `?entry=`). It opens as the reader last
+left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
+without changing that choice, and closing it takes the name off. Its pages are an action, a line of
+the Trace, the input, a file. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn
+from the first frame when it will be open, with the blocks of the tab it opens on.
 
 The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has three tabs, each named by
 its text and followed by how many it holds: Agents (and how many of them go), Files, Conversation.
@@ -1743,13 +1760,12 @@ that made it (« Voir dans la Trace ») for a reader who has an assistant. An un
 the access alone.
 
 The panel's width is one for every tab and page, from 300 px to 60% of what is beside the sidebar,
-remembered per browser for each user of the panel (`createPanelWidth`; the chat's is 400 px by
-default, under `appstrate:chat:contextWidth`). Every such width, the sidebar's included, is a
-`createPanelWidthStore` (`stores/panel-width-store.ts`). `PanelResizeHandle`
-(`components/panel-resize.tsx`) is the one resize handle for a panel's edge: `edge="left"` for a
-panel that grows leftward (a side panel), `edge="right"` for one that grows rightward (the shell's
-sidebar). The arrow pointing past the edge widens the panel, Home and End go to the bounds,
-a double-click restores the default.
+remembered per browser for each user of the panel (`createPanelWidth`): 400 px by default in the
+chat, 440 px on a run's page. Every such width, the sidebar's included, is a `createPanelWidthStore`
+(`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one
+resize handle for a panel's edge: `edge="left"` for a panel that grows leftward (a side panel),
+`edge="right"` for one that grows rightward (the shell's sidebar). The arrow pointing past the edge
+widens the panel, Home and End go to the bounds, a double-click restores the default.
 
 ## 14. Modules and feature gating
 

@@ -14,8 +14,6 @@ import {
   CataloguePageSkeleton,
   PackageDetailSkeleton,
   OrganizationShellSkeleton,
-  RunDetailSkeleton,
-  RunResultsSkeleton,
   ScheduleDetailSkeleton,
   SettingsPageSkeleton,
   SettingsSkeleton,
@@ -139,7 +137,7 @@ describe("loading skeletons", () => {
     const html = render(<SettingsTableSkeleton />);
     expect(html).not.toContain("bg-card");
     expect(html).toContain("border-y");
-    expect(render(<SettingsTableSkeleton toolbar />)).toContain("sm:max-w-[280px]");
+    expect(render(<SettingsTableSkeleton toolbar />)).toContain("@xl/bar:max-w-[280px]");
   });
 
   it("draws what ends a collection's bar only where the page has it", () => {
@@ -156,7 +154,7 @@ describe("loading skeletons", () => {
 
   it("draws a settings table's intro and search-only bar", () => {
     const html = render(<SettingsTableSkeleton toolbar intro="hint" />);
-    expect(html).toContain("sm:max-w-[280px]");
+    expect(html).toContain("@xl/bar:max-w-[280px]");
     expect(html).toContain("max-w-2xl");
     expect(html).not.toContain("w-[5.5rem]");
     expect(render(<SettingsTableSkeleton toolbar columns />)).toContain("w-[6.5rem]");
@@ -285,9 +283,9 @@ describe("detail page skeleton", () => {
         initialEntries: [`/o/acme/s/spc_a/schedules/sched_1${hash}`],
       });
     expect(at("#settings")).toContain(rail);
-    expect(at("#runs")).toContain("sm:max-w-[280px]");
+    expect(at("#runs")).toContain("@xl/bar:max-w-[280px]");
     expect(at("")).not.toContain(rail);
-    expect(at("")).not.toContain("sm:max-w-[280px]");
+    expect(at("")).not.toContain("@xl/bar:max-w-[280px]");
   });
 
   it("draws a schedule's Paramètres rail as its heading over its sections", () => {
@@ -328,13 +326,6 @@ describe("integration and run results skeletons", () => {
     expect(calls).not.toContain(figures);
     expect(calls).toContain("Appels par jour");
   });
-
-  it("draws a run's Résultats tab as the frame the results view draws while it loads", () => {
-    const page = render(<RunDetailSkeleton />, {
-      initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing/runs/run_1#results"],
-    });
-    expect(page).toContain(render(<RunResultsSkeleton />));
-  });
 });
 
 describe("notification history skeleton", () => {
@@ -345,7 +336,7 @@ describe("notification history skeleton", () => {
       expect(count(html, "size-8 rounded-lg")).toBe(5);
       expect(count(html, "size-7")).toBe(5);
     }
-    expect(route).not.toContain("sm:max-w-[280px]");
+    expect(route).not.toContain("@xl/bar:max-w-[280px]");
     expect(route.length).toBeGreaterThan(loading.length);
   });
 });

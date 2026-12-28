@@ -202,6 +202,7 @@ export function DetailBar<T extends string = string>({
  */
 export function DetailBarSkeleton({
   title,
+  titleWidth = "w-44",
   trail,
   tabCount = 4,
   packageId = false,
@@ -209,8 +210,11 @@ export function DetailBarSkeleton({
   spaces = false,
   actions = true,
   badges = 0,
+  panelToggle,
 }: {
   title?: string;
+  /** The width class of a title not known yet. */
+  titleWidth?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount?: number;
   /** The page's line opens with a package's id (`DetailBar`'s `packageId`): a chip-shaped block. */
@@ -226,20 +230,24 @@ export function DetailBarSkeleton({
   actions?: boolean | number;
   /** The badges beside the title (a package's sheet: its type, version, provenance). */
   badges?: number;
+  /** `DetailBar`'s own. */
+  panelToggle?: ReactNode;
 }) {
   useBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
+  const besideActions = useMediaQuery(MD_AND_UP);
+  const deeds = typeof actions === "number" ? actions : Number(actions);
 
   return (
     <>
       <ShellHeaderLead>
-        <div className="flex min-w-0 items-center gap-3 md:gap-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:gap-3.5">
           <Skeleton className="size-10 shrink-0 rounded-[10px]" />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {title ? (
                 <h1 className={SHELL_TITLE_CLASS}>{title}</h1>
               ) : (
-                <SkeletonLine className={`w-44 ${SHELL_TITLE_CLASS}`} />
+                <SkeletonLine className={`${titleWidth} ${SHELL_TITLE_CLASS}`} />
               )}
               {badges > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -261,19 +269,19 @@ export function DetailBarSkeleton({
               meta={meta && <SkeletonLine className="w-32 text-xs leading-5" />}
             />
           </div>
+          {!besideActions && panelToggle && (
+            <div className="shrink-0 self-start empty:hidden">{panelToggle}</div>
+          )}
         </div>
       </ShellHeaderLead>
-      {actions !== false && actions !== 0 && (
+      {(deeds > 0 || (besideActions && panelToggle)) && (
         <ShellHeaderActions>
-          {typeof actions === "number" ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {Array.from({ length: actions }, (_, i) => (
-                <DeedSkeleton key={i} className="w-28" />
-              ))}
-            </div>
-          ) : (
-            <DeedSkeleton className="w-20" />
-          )}
+          <div data-bar-actions className="flex flex-wrap items-center gap-2">
+            {Array.from({ length: deeds }, (_, i) => (
+              <DeedSkeleton key={i} className={actions === true ? "w-20" : "w-28"} />
+            ))}
+            {besideActions && panelToggle}
+          </div>
         </ShellHeaderActions>
       )}
       {tabCount > 0 && (
