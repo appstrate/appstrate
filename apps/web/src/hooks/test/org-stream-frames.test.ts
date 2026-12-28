@@ -86,6 +86,15 @@ describe("handleSSEMessage", () => {
     );
   });
 
+  it("forgets the detail of a run that ended while nobody read it, whose results it lacks", () => {
+    const { qc, broad } = harness();
+    const [held, other] = ["run_1", "run_2"].map((id) => runKeys.detail(ORG, "spc_b", id));
+    for (const key of [held!, other!]) qc.setQueryData(key, { status: "running" });
+    handleSSEMessage(qc, broad, ORG, frame({ status: "success" }));
+    expect(qc.getQueryData(held!)).toBeUndefined();
+    expect(qc.getQueryData<EnrichedRun>(other!)?.status).toBe("running");
+  });
+
   it("schedules the frame's space and the lists spanning spaces, never another space", () => {
     const { qc, broad, scheduled } = harness();
 
@@ -105,6 +114,12 @@ describe("handleSSEMessage", () => {
     // No family is left as a bare prefix over every space's lists.
     expect(keys).not.toContain('["paginated-runs"]');
     expect(keys).not.toContain(JSON.stringify(["agents", ORG]));
+  });
+
+  it("reads again the run it continues, whose question it may answer", () => {
+    const { qc, broad, scheduled } = harness();
+    handleSSEMessage(qc, broad, ORG, frame({ previousResponseId: "run_0" }));
+    expect(scheduled).toContainEqual(runKeys.detail(ORG, "spc_b", "run_0"));
   });
 
   it("refreshes what a conversation's panel reads of its runs, whatever the frame's space", () => {

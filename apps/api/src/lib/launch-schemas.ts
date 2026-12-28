@@ -29,6 +29,11 @@ import { ApiError, validationFailed, type ValidationFieldError } from "./errors.
 import { connectionIdSetSchema } from "./connection-set.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
 
+/** An option of a launch, one that holds nothing being absent. */
+export function presentOrUndefined<T extends object>(value: T | undefined): T | undefined {
+  return value && Object.keys(value).length > 0 ? value : undefined;
+}
+
 /** A run's input: an object made storable, less a `__proto__` key, which a record parse drops. */
 export const runInputSchema = z.record(z.string(), z.unknown()).overwrite(toPgSafe);
 

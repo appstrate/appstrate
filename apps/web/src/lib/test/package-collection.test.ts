@@ -41,17 +41,17 @@ describe("narrowPackages", () => {
     expect(run(["active", "inactive"])).toHaveLength(3);
   });
 
-  it("narrows on the Conversation mark, an agent that does not say being without it", () => {
+  it("narrows on the agents made to be talked to, one that does not say being another", () => {
     const agents: CardItem[] = [
-      { id: "@acme/talks", displayName: "Talks", type: "agent", interactionMode: "conversation" },
-      { id: "@acme/works", displayName: "Works", type: "agent", interactionMode: null },
+      { id: "@acme/talks", displayName: "Talks", type: "agent", messageField: "request" },
+      { id: "@acme/works", displayName: "Works", type: "agent", messageField: null },
       { id: "@acme/bare", displayName: "Bare", type: "agent" },
     ];
-    const marked = (interactions: ("conversation" | "other")[]) =>
+    const kept = (interactions: ("conversation" | "other")[]) =>
       ids(narrowPackages(agents, { query: "", origins: [], interactions, holds: "agent" }));
-    expect(marked(["conversation"])).toEqual(["@acme/talks"]);
-    expect(marked(["other"])).toEqual(["@acme/works", "@acme/bare"]);
-    expect(marked(["conversation", "other"])).toHaveLength(3);
+    expect(kept(["conversation"])).toEqual(["@acme/talks"]);
+    expect(kept(["other"])).toEqual(["@acme/works", "@acme/bare"]);
+    expect(kept(["conversation", "other"])).toHaveLength(3);
   });
 
   it("reads activity as use for a package that does not run", () => {

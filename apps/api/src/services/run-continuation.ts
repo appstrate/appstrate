@@ -7,6 +7,7 @@
  */
 
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -19,6 +20,7 @@ import type { LoadedPackage } from "../types/index.ts";
 import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
+import { askingColumns, assertAwaits, type AnswerDoor } from "./run-answer.ts";
 
 /** What of a run says who may continue it. */
 const launcherColumns = {
@@ -35,6 +37,8 @@ type MayContinue = (run: JudgedRun & { originRunId: string | null }) => boolean;
 export interface ConversationTurn {
   runId: string;
   status: (typeof runs.$inferSelect)["status"];
+  /** It asked, and nobody was left to answer: it had ended by itself, whatever its status says. */
+  abandoned: boolean;
   modelId: string | null;
   /** The connection that served it; `null` for a platform key or an alias. */
   modelCredentialId: string | null;
@@ -42,7 +46,7 @@ export interface ConversationTurn {
   fileValues: string[];
 }
 
-export interface RunContinuation {
+export interface RunContinuation extends Pick<AnswerDoor, "again" | "resends"> {
   conversationId: string;
   /** From the run that opened the conversation to the one continued, never empty. */
   turns: readonly [ConversationTurn, ...ConversationTurn[]];
@@ -59,8 +63,13 @@ const OPENING: SQL = and(
   sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
 )!;
 
-export function continuedRunId({ turns }: RunContinuation): string {
-  return turns[turns.length - 1]!.runId;
+/** The run it continues. */
+export function continuedTurn({ turns }: RunContinuation): ConversationTurn {
+  return turns[turns.length - 1]!;
+}
+
+export function continuedRunId(continuation: RunContinuation): string {
+  return continuedTurn(continuation).runId;
 }
 
 /** A run of the chain is gone, purged, unreadable, or was executed outside the platform. */
@@ -83,7 +92,7 @@ export interface SavedAgentLaunch {
  * The conversation a launch joins by continuing `previousRunId`: a launch of `saved` a run of that
  * agent at that version, an inline launch any inline run, since each states its own definition.
  * Throws the refusal of the first rule the run breaks, a run the caller may not continue being a
- * missing one; writes nothing.
+ * missing one; writes nothing. A run that asked is judged again when the new one is created.
  */
 export async function resolveRunContinuation(
   scope: SpaceScope,
@@ -92,21 +101,25 @@ export async function resolveRunContinuation(
     saved?: SavedAgentLaunch | undefined;
     previousRunId: string;
     mayContinue: MayContinue;
-  },
+    /** Who launches, for a run that asked: more is required to answer than to continue. */
+    by: Pick<AnswerDoor, "actor" | "runId">;
+  } & Pick<AnswerDoor, "again" | "resends">,
 ): Promise<RunContinuation> {
-  const { saved, previousRunId, mayContinue } = launch;
+  const { saved, previousRunId, mayContinue, by, again, resends } = launch;
   const [previous] = await db
     .select({
-      status: runs.status,
+      ...askingColumns,
       packageId: runs.packageId,
       versionRef: runs.versionRef,
       conversationId: runs.conversationId,
-      ...launcherColumns,
     })
     .from(runs)
     .where(runNamed(scope, previousRunId))
     .limit(1);
   if (!previous || !mayContinue(previous)) throw notFound("Run not found");
+  if (previous.status === "input_required") {
+    await assertAwaits(db, scope.orgId, previous, { ...by, again, resends });
+  }
   if (
     saved ? previous.packageId !== saved.agent.id : !isInlineShadowPackageId(previous.packageId)
   ) {
@@ -135,7 +148,7 @@ export async function resolveRunContinuation(
   const turns = await readTurns(scope, previousRunId, mayContinue);
   // Complete when the walk reaches the run that opened the conversation.
   if (turns?.[0].runId !== conversationId) throw previousContextUnavailable(previousRunId);
-  return { conversationId, turns };
+  return { conversationId, turns, again, resends };
 }
 
 /**
@@ -176,6 +189,7 @@ async function readTurns(
       turn: {
         runId: runs.id,
         status: runs.status,
+        abandoned: sql<boolean>`coalesce(${runs.error} = ${QUESTION_ABANDONED}, false)`,
         modelId: runs.modelId,
         modelCredentialId: runs.modelCredentialId,
         // Not the whole input, of up to 10 MiB, of every turn.

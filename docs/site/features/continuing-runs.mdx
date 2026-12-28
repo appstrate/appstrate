@@ -30,11 +30,11 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
   }'
 ```
 
-This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in a `message` field (see [Input](/features/agents#input)).
+This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in its [message field](/features/agents#an-agent-people-talk-to).
 
-You can continue the same run several times. Each new run starts from that one and knows nothing of the others.
+You can continue the same run several times, unless it [asked a question](#answer-a-run-that-asked). Each new run starts from that one and knows nothing of the others.
 
-`previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). The web app has no control to continue a run by hand. In the chat, you name no run: reply to the agent, and its last run in the conversation is continued (Preview). See [Talking with an agent](/using-appstrate/chat#talking-with-an-agent).
+`previous_response_id` is also an argument of the `start_run` tool, in the [chat](/using-appstrate/chat), on the [MCP server](/using-appstrate/mcp-clients) and for [child runs](/features/child-runs), and a parameter of the [Responses API](/api/responses-api#continue-a-conversation). In the web app, you continue your own exchange with a saved agent from [the Journal of its last run](#read-a-conversation). In the chat, you name no run: reply to the agent, and its last run in the conversation is continued (Preview). See [Talking with an agent](/using-appstrate/chat#talking-with-an-agent).
 
 ## What can be continued
 
@@ -47,6 +47,8 @@ The new run is told the whole conversation, so you must be able to read all of i
 - An [end-user](/features/end-users) can continue their own runs.
 - An agent that launches [child runs](/features/child-runs) can also continue the runs it launched itself.
 
+A run that asked a question is continued by [whoever it waits for](#answer-a-run-that-asked) only, which is checked right after the first of these rules.
+
 The launch checks these rules in this order, before it creates a run:
 
 | Refusal                                | When                                                                                                                                                                                                                               |
@@ -58,6 +60,50 @@ The launch checks these rules in this order, before it creates a run:
 | `409 previous_run_context_unavailable` | The conversation is no longer whole. The run, or one it continues, was deleted, has no stored transcript, was executed outside the platform, or is not one you may continue. Continue an earlier run, or start a new conversation. |
 
 A draft continues a run of the draft. When the draft is identical to the latest published version, it continues a run of either.
+
+## Answer a run that asked
+
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) waits for an answer (Preview). Send it to the run:
+
+```bash
+curl -X POST https://your-instance/api/runs/run_0194.../answer \
+  -H "Authorization: Bearer apst_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{ "answers": [{ "choices": ["Monthly"], "text": "from January" }] }'
+```
+
+`answers` holds one item per question, in their order: the `choices` taken, by their `label`, a `text` in the person's own words, both, or neither to leave that question blank. Send `{ "skipped": true }` instead to have the agent go on without an answer.
+
+This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model that is gone is chosen again as for a new launch.
+
+The connections are those the first run used, whether someone picked them or they were [chosen for it](/integrations/which-connection). One is never replaced by another without you: when it is gone, or an administrator now imposes another and allows no addition, the answer is refused (`409 missing_integration_connection`) and the question stays open. Send the same answer with `connection_overrides` to choose another. For an integration it had no connection for, one is chosen as for a new launch, so a connection made since then is used, unless the first run was launched with `[]` for it.
+
+**Who can answer.** The one the run waits for, and nobody else, whatever they can read:
+
+| The run was launched                     | It is answered by                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------------------ |
+| For a person, by them or a schedule      | That person, signed in, with an API key they created, or in a chat of theirs.  |
+| For an [end-user](/features/end-users)   | That end-user.                                                                 |
+| By another run, with its own `start_run` | The run that launched it, or a later run of the same conversation as that one. |
+| By a chat                                | That chat.                                                                     |
+
+Once the run or the chat that launched it was deleted, it waits for the person or the end-user it was launched for.
+
+Anyone else gets `403 run_answer_not_yours`, here and on every launch that names the run in `previous_response_id`. With its Appstrate tools, a run does not answer for the person it works for: it is refused too, unless it launched the run that asked with its own `start_run`. A run it launches another way, through the MCP server for example, waits for the person.
+
+**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. That run also keeps what the first one was launched with, except what the launch states itself. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer. An application [sends the same answer again](/api/responses-api#questions-of-the-agent) instead.
+
+**Abandon.** [Cancelling the run](/features/runs#cancelling) (`POST /api/runs/{id}/cancel`) ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, with `runs:cancel`, for an inline run whose details were deleted too, which can no longer be answered.
+
+A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), whether you `can_answer` or `can_abandon`, and the `answer` that the run named by `answered_by_run_id` gives. Every run, in the lists too, says whether its question was `answered`, by a run, by a message of the chat or by a run you may not read; `answered_by_run_id` names the run that answered, when you may read it.
+
+**From a tool.** An agent with its own `start_run`, or an MCP client, reads the questions in the result of the run it launched, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the body above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
+
+**Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter, which the web app calls **To do**.
+
+**In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it, and **Answer** at the top of the page leads to it from the other tabs; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question.
+
+Once it is settled, the card stays as it was, filled with the answer and out of use. The answer also opens the next run; on the page of the run that asked, **Show the next run** draws it under the question. When someone answers first, the page says so, and the same button shows the answer that was kept.
 
 ## Continue an inline run
 
@@ -94,6 +140,8 @@ When the previous run failed, was cancelled or ran out of time, the text it had 
 
 A run launched by an application can end on a call to one of [the application's own tools](/api/responses-api#your-own-tools), which only that application can answer. Continued from anywhere else, by the run API or by a chat for example, the new run is told that the call has no result (Preview).
 
+A run that ended [on a question](/features/tools#asking-a-question) (`input_required`) and is continued with a message, not [answered](#answer-a-run-that-asked) as such, tells the new run that its message answers the question (Preview). An application that sends the results of [its own tools](/api/responses-api#questions-of-the-agent) answers the question in the same request.
+
 ## The prompt cache
 
 The new run sends the model the same bytes as the last request of the run it continues, then the new message. A provider that still holds that text in its prompt cache bills it at its cache rate. The cache starts again when the version, the model or its connection changed, when the two runs were not launched the same way (one from the run API and one from a chat, for example), when a summary was written in between, or when the time the provider keeps it has passed.
@@ -108,7 +156,7 @@ An agent that selects the [`run_context`](/features/tools#run-context) tool gets
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent was [marked as made to be talked to](/features/agents#an-agent-people-talk-to) at its launch, or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
+A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent names a [message field](/features/agents#an-agent-people-talk-to), or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
 
 The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
 
@@ -121,29 +169,33 @@ It is `null` for a run that belongs to no conversation. The runs a chat launched
 
 ## Read a conversation
 
-In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the conversation's page (Preview). The page is read-only. Each message is a run, and shows:
+In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the page of its latest run (Preview). The **Journal** of a run opens on that run alone. **Show the previous runs**, at the top, draws the runs it continues above it, and **Show the next runs**, at the bottom, those that continue it. Each run shows:
 
-- **what was asked**, with the files sent. It is the text of the `message` field or, without one, the values of the input; for an inline run, its prompt;
-- **the run**: its status, duration, tool calls and cost, its child runs' included, and a link to [its page](/features/runs#the-run-page);
-- **what the agent did**, folded, then its answer, its structured output and the files it published. A message that failed says why there.
+- **what the person said**, with the files sent: the value of the [message field](/features/agents#an-agent-people-talk-to), the prompt of an inline run, or [the answer](#answer-a-run-that-asked) to the question of the run above, with who gave it. The input of any other run is one line, **Input**, that opens its values beside the Journal;
+- **what the agent did**, folded, then its answer, its structured output and the files it published. A tool call opens beside the Journal, on its arguments and its response. A run that failed says why there;
+- **what the agent asked**, when the run ended on a question, with the choices it gave.
 
-The page opens on the message of the line you came from, else on the latest one. Messages, and an answer being written, appear as they come. Opening the page reads the messages it shows, as opening a run does (see [Unread runs](/features/notifications#unread-runs)).
+A line across the Journal starts each run, with its number, its status and its duration. **This run** marks the one whose page you are on; the number of any other links to [its page](/features/runs#the-run-page). Every run is drawn the same way, whichever page you read it from. The rest, from the instructions the agent received to each system step, is in the [Trace](/features/runs#the-trace) of each run.
 
-**Several runs continue the same one.** The page shows one branch at a time. A **1 / 2** under a message says that others compete for its place, and its arrows switch to them.
+The Journal opens on the question when its run waits for an answer, at the end when it is in progress, at the top otherwise.
 
-**A message is missing.** A line says **Message deleted**, or **Message you cannot read**, above the message that continued it. A missing message that nothing you may read continues leaves no trace.
+**Go on with it.** Under an exchange you hold with a saved agent, a box sends the next message, and the page moves to the new run. The message always follows the last run of the exchange, at the version that run executed: while that run is not on screen, the box names it. It is there when the agent has a text message field and needs no other input. It waits while a run is in progress, and when the last run ended on a question for you, the message is your answer.
 
-A role without `agents:read` reads the answers of a saved agent, and is told that the questions are out of its reach.
+**Several runs continue the same one.** The Journal shows one version at a time. A **1 / 2** under a message or an answer says that others compete for its place, and its arrows open the page of another version.
 
-The run's page keeps the rest: the other fields of the input, the earlier messages an application sent in `history`, the journal, and the usage. Its header has a **Conversation** link that leads back. **Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible.
+**A run is missing.** A line says **Run deleted**, or **Run you cannot read**, above the run that continued it. A missing run that nothing you may read continues leaves no trace.
+
+A role without `agents:read` reads the answers of a saved agent, and is told that the messages are out of its reach.
+
+**Re-run** on a run that continued another one continues the same run again, and is disabled, with the reason, when that is no longer possible. A run that answered a question gives the same answer again: it starts at once, with no input to review.
 
 A message of your chat opens the chat instead. A run your [personal assistant](/using-appstrate/chat#my-assistant) made without you is continued there, with **Reply** on its page (Preview).
 
 ## Repeat a run with the same input
 
-Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again (Preview).
+Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer (Preview).
 
-A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, or launch a new run. **Re-run** is disabled on such a run (Preview).
+A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, an answer to a question included, or launch a new run. **Re-run** is disabled on such a run (Preview).
 
 The new run is given what the first one was, so you must be able to read all of it (Preview). Any other run answers `404`, as a missing one does:
 

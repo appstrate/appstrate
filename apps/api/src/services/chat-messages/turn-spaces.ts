@@ -3,6 +3,7 @@
 /** What a turn's tools read and record of its conversation. */
 
 import type { NamedSpace } from "@appstrate/core/mcp-spaces";
+import type { AskedOfConversation } from "./agent-answer.ts";
 import type { AgentRun } from "./owed-runs.ts";
 
 /**
@@ -26,8 +27,13 @@ export interface TurnSpaces {
    * holds: it is reached through its container, not a space.
    */
   fileSpace(uri: string): Promise<string | undefined>;
-  /** The last run the conversation launched of each agent named `agent`, saved or inline (`lastAgentRuns`). */
+  /**
+   * The last run the conversation launched of each agent named `agent`, saved or inline, with its
+   * others that wait for an answer (`lastAgentRuns`).
+   */
   lastRuns(agent: string): Promise<AgentRun[]>;
+  /** What the run `runId` the conversation launched asked, while it waits (`askedOfConversation`). */
+  asked(runId: string): Promise<AskedOfConversation | undefined>;
   /** Rejects once `runId`, the message's run, is over: its tools then act no more. */
   requireInFlight(runId: string): Promise<unknown>;
 }

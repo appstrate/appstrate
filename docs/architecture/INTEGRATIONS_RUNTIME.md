@@ -162,7 +162,7 @@ The model may think and ask for tools at once; a required source that fails to s
 
 A stop or the timeout wins over a success while the run waits for its required sources or sweeps its outputs (`deferredWorkspacePort` ends each wait on the operation's own signal); once the run's result is handed to the terminal write, the run ends as it finished.
 
-A run whose loop ends in success is declared `success` only once its required sources are ready (the sink's finalize in `run-launcher/in-process.ts` awaits `required`): a source that fails or does not start in time turns the result into the required-integration failure. A run that already failed, was cancelled or timed out does not wait, and an optional source is never waited for.
+A run whose loop ends in success, or on a question to the person, is declared `success` or `input_required` only once its required sources are ready (the sink's finalize in `run-launcher/in-process.ts` awaits `required`): a source that fails or does not start in time turns the result into the required-integration failure. A run that already failed, was cancelled or timed out does not wait, and an optional source is never waited for.
 
 ## AFPS Integrations MITM credential injection (`delivery.http`)
 
@@ -496,7 +496,7 @@ Zero-trust preserved: the agent author cannot bypass the policy table unless the
 - **UI (`apps/web/src/pages/integration-detail.tsx` + `apps/web/src/components/package-detail/agent-integrations-block.tsx`)** — agent-install scope diffs are computed **client-side** via `requiredScopesForAgent` (`@appstrate/core/integration`) using the installed-agents snapshot already in the React Query cache, avoiding an extra round-trip. A missing scope is remedied by default with a new connection carrying the agent's scopes; upgrading the existing one (the kickoff with `connection_id`, which keeps what it holds) is a secondary action the user confirms, since it reaches every agent bound to that connection.
 - **Agent editor (`apps/web/src/components/agent-editor/integration-tool-picker.tsx`)** — agent authors pick per-integration tools and OAuth scopes directly in the editor's Integrations section. The picker fetches the integration manifest via `useIntegrationDetail`, renders a checkbox grid for `manifest.tools_policy.*` (with each tool's `required_scopes` displayed for transparency) and another for `auths.*.scope_catalog`.
 
-  Quick-action buttons `Select all` / `Select none` cover the common cases. When the integration declares `allow_undeclared_tools: true`, the picker also renders an "Include all upstream tools (advanced)" toggle that sets `entry.tools = "*"` and hides the per-tool checklist + api_call rows (scopes then come from `required_scopes` and every `tools_policy` entry, see the OAuth connect wildcard path).
+  Quick-action buttons `Select all` / `Select none` cover the common cases. `Select all` leaves out a tool the agent could not call: one the space blocks, and, among those of `@appstrate/platform`, one a run gives only to an agent of its person's own space or only to their assistant (`platformToolForAgent`). When the integration declares `allow_undeclared_tools: true`, the picker also renders an "Include all upstream tools (advanced)" toggle that sets `entry.tools = "*"` and hides the per-tool checklist + api_call rows (scopes then come from `required_scopes` and every `tools_policy` entry, see the OAuth connect wildcard path).
 
   `ResourceEntry` carries optional `tools?: string[] | "*"` + `scopes?: string[]`; `setResourceEntries('integrations')` writes via `writeManifestIntegrations`, splitting the version into `dependencies.integrations[id]` and the tools/scopes into `integrations_configuration[id]`. The `"*"` literal round-trips verbatim — never spread as a string into `["*"]`.
 
@@ -568,7 +568,7 @@ The listing is recorded on the shared snapshot target (`connection_id` null). It
 
 The manifest schema accepts the key only on a `source.kind: "remote"` integration without `auths`, and only a system package may carry it, because the platform serves that integration's tools with the run's authority (the run token is never sent to the integration's own endpoint): creating or updating an organization integration that carries it (its manifest or its `manifest.json` file), forking one, and importing a bundle in which any non-system package carries it, dependencies included, answer `400` (`findRuntimeBinding`).
 
-`@appstrate/platform` is the one integration that carries it: its `source.remote.url` is a reserved `.invalid` host (RFC 6761), which a runtime unaware of the binding cannot reach, so it leaves the integration unbound. Its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.5.0/manifest.json`). Those that act in Appstrate are the platform MCP server's own, not the run MCP server's: [RUN_TREES.md, "A run that acts in Appstrate"](RUN_TREES.md#a-run-that-acts-in-appstrate).
+`@appstrate/platform` is the one integration that carries it: its `source.remote.url` is a reserved `.invalid` host (RFC 6761), which a runtime unaware of the binding cannot reach, so it leaves the integration unbound. Its tools and `default_tools` are in its manifest (`scripts/system-packages/integration-platform-1.6.0/manifest.json`). Those that act in Appstrate are the platform MCP server's own, not the run MCP server's: [RUN_TREES.md, "A run that acts in Appstrate"](RUN_TREES.md#a-run-that-acts-in-appstrate).
 
 ### Protocol eras and calls
 
@@ -788,7 +788,7 @@ A write may store `[]` on an admin pin, a member pin and a run or schedule `conn
 
 What the write itself refuses is a key the manifest does not declare: `400 validation_failed` with an `errors[]` item `{ field: "connection_overrides.<id>", code: "undeclared_connection_override" }` (the tuple `OVERRIDE_REFUSAL_CODES` holds it, with `undeclared_dependency_override` for a `dependency_overrides` key). Org defaults stay 1..20, and only an explicit write produces `[]`: a connection deletion that empties a set removes it (see below).
 
-The launch override is ONE layer fed by whichever launched the run — the run body's `connection_overrides` or the firing schedule's (a scheduled fire carries no run override) — and the bound set records which in its `source` (`run_override` / `schedule_override`) for the audit trail in `runs.resolved_connections`.
+The launch override is ONE layer fed by whichever launched the run — the run body's `connection_overrides` or the firing schedule's (a scheduled fire carries no run override) — and the bound set records which in its `source` (`run_override` / `schedule_override`) for the audit trail in `runs.resolved_connections`. The run keeps the override itself in `runs.connection_overrides`, whichever launched it: the run launched to answer its question holds to it, `[]` included, whatever the schedule says by then. A message of the chat does not ([CHAT.md](CHAT.md#replying-to-a-run)).
 
 ### Governed: the floor and additions
 

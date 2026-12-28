@@ -41,6 +41,9 @@ const ALLOWLIST: ReadonlySet<string> = new Set([
   // Canonical convergence — `finalizeRun` CAS, `synthesiseFinalize` helper,
   // and the per-event sequence advance (which never sets terminal status).
   "apps/api/src/services/run-event-ingestion.ts",
+  // A run that asked has ended through `finalizeRun`: abandoning its question changes the status it
+  // ended with, settles nothing again and broadcasts it (`run-answer-doors.test.ts`).
+  "apps/api/src/services/run-abandon.ts",
 ]);
 
 /**

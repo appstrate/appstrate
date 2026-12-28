@@ -24,11 +24,12 @@ import {
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { lockOrganizationRow, sendTogether, type Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
-import { savedInteractionMode } from "../../lib/run-conversation.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { settleAskingRun } from "../run-answer.ts";
 import { appendTranscriptEntries } from "../state/transcript.ts";
 import { headOf } from "./path.ts";
 import { deleteMessageRuns } from "./delete.ts";
+import { isChatMessage } from "./is-chat-message.ts";
 
 /** What a launch read of the conversation and decided on: the claim compares the row against it. */
 export interface ReadConversation {
@@ -95,6 +96,8 @@ interface LockedConversation {
   restricted: boolean;
   headRunId: string | null;
   headStatus: (typeof runs.$inferSelect)["status"] | null;
+  /** The message goes on from a run that is no message, and that asked. */
+  answersRun: boolean;
 }
 
 /**
@@ -108,9 +111,9 @@ async function lockConversation(
   claim: MessageClaim,
   previousRunId: string | null,
 ): Promise<LockedConversation | null | "again"> {
-  const [held, [row]] = await sendTogether(
+  const [held, [conversation]] = await sendTogether(
     tx
-      .select({ id: runs.id, status: runs.status })
+      .select({ id: runs.id, status: runs.status, messageSessionId: runs.messageSessionId })
       .from(runs)
       .where(
         or(
@@ -136,7 +139,14 @@ async function lockConversation(
       )
       .for("update"),
   );
-  if (!row) return null;
+  if (!conversation) return null;
+  const answersRun = held.some(
+    (run) =>
+      run.id === previousRunId &&
+      !isChatMessage(run) &&
+      (run.status === "input_required" || claim.entries.length > 0),
+  );
+  const row = { ...conversation, answersRun };
   if (row.headRunId === null) return { ...row, headStatus: null };
   const head = held.find(({ id }) => id === row.headRunId);
   if (!head) return "again";
@@ -157,8 +167,7 @@ const ended = (status: LockedConversation["headStatus"]): boolean =>
  * first. The organization's before the package's, unlike a writer of either: only the organization's
  * deletion excludes a key share, and it goes on to the packages.
  *
- * Returns what the message records of the assistant the launch found, `null` once the person no longer
- * has it: only its deletion ends that.
+ * Returns whether the person still has the assistant the launch found: only its deletion ends that.
  */
 async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
   // `= NULL` finds nothing: a message with no package holds the organization alone.
@@ -169,13 +178,13 @@ async function lockParents(tx: Tx, { scope, packageId }: MessageClaim) {
       .where(eq(organizations.id, scope.orgId))
       .for("key share"),
     tx
-      .select({ interactionMode: savedInteractionMode })
+      .select({ id: packages.id })
       .from(packages)
       .where(sql`${packages.id} = ${packageId}`)
       .for("key share"),
   );
   if (!organization) throw notFound("Organization not found");
-  return assistant ?? (packageId === null ? { interactionMode: null } : null);
+  return packageId === null || assistant !== undefined;
 }
 
 /** Take the conversation's turn for the message `claim`; a refusal writes nothing. */
@@ -190,11 +199,11 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
   return db.transaction(async (tx): Promise<ClaimOutcome | "again"> => {
     const { read, previousRunId, entries } = claim;
     // One send in all, in this order: each function sends its statements before it awaits any.
-    const [assistant, conversation] = await Promise.all([
+    const [assistantHeld, conversation] = await Promise.all([
       lockParents(tx, claim),
       lockConversation(tx, claim, previousRunId),
     ]);
-    if (!assistant) return { claimed: false, reason: "moved" };
+    if (!assistantHeld) return { claimed: false, reason: "moved" };
     if (conversation === "again") return "again";
     if (!conversation) return { claimed: false, reason: "moved" };
     const { headRunId } = conversation;
@@ -205,6 +214,15 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
     if (read.headRunId !== headRunId) return { claimed: false, reason: "head_moved" };
     if (conversation.spaceId !== read.spaceId || conversation.restricted !== read.restricted) {
       return { claimed: false, reason: "moved" };
+    }
+    // Another version of the message that answered it answers it again; no other conversation does.
+    // Of a message, the conversation says it all: only its head is answered.
+    if (conversation.answersRun) {
+      await settleAskingRun(tx, claim.scope, previousRunId!, {
+        actor: { type: "user", id: claim.userId },
+        runId: null,
+        again: eq(runs.messageSessionId, claim.chatSessionId),
+      });
     }
 
     const message = tx.$with("message").as(
@@ -217,7 +235,6 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           userId: claim.userId,
           packageId: claim.packageId,
           ofAssistant: true,
-          interactionMode: assistant.interactionMode,
           agentScope: claim.agentScope,
           agentName: claim.agentName,
           // Nothing prepares a message: its loop starts with it, so no boot deadline holds it.
@@ -253,19 +270,28 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
  * the head this one had found (`headRunId`), and the question it answered is open again. One that
  * was stopped, and that the conversation has left since (for a message that continues it, or for
  * another version), stays the cancelled message it is: a later one may go back to it as its head.
+ * One that launched a run stays too, as that run's origin: the agent has the reply it was given. It
+ * is the caller's to close, which `true` says.
  */
-export async function releaseMessage(
+export function releaseMessage(
   { runId, scope, chatSessionId }: Pick<MessageClaim, "runId" | "scope" | "chatSessionId">,
   headRunId: string | null,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, scope.orgId);
     await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
+    const [launched] = await tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.orgId, scope.orgId), eq(runs.originRunId, runId)))
+      .limit(1);
+    if (launched) return true;
     const taken = await tx
       .update(chatSessions)
       .set({ headRunId })
       .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId)))
       .returning({ id: chatSessions.id });
     if (taken.length > 0) await deleteMessageRuns(tx, scope.orgId, [runId]);
+    return false;
   });
 }

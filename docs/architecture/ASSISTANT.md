@@ -121,8 +121,10 @@ acts for the owner or is refused.
 - **It declares `message` and `history`**, the two input fields the Responses API fills
   (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
   instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
-  launch give their request in `message` too. `ask_user` is no tool of such a run: it answers no
-  message of the chat.
+  launch give their request in `message` too, which its runs return as their `message_field`. It is
+  talked to in the chat: whatever its manifest names, `of_assistant` keeps those runs out of the
+  run conversations (`in_conversation`). Such a run can ask with `ask_user` too, and ends on its
+  question.
 
 ## Memory
 
@@ -243,22 +245,25 @@ reference. A writer skips the steps it does not need and takes none out of order
    organization, and with it a transaction that already holds a message.
 4. `runs` rows of the messages, in id order.
 5. `chat_sessions` rows, in id order.
-6. `runs` rows a conversation launched, in id order.
-7. The rest: the transcript's advisory lock, files, proposals, the space's row.
+6. `runs` rows that are no message, in id order: those a conversation launched, or the one that asked
+   and that a run answers.
+7. The rest: the transcript's advisory lock, files, proposals, the space's row, and the notice of the
+   run that asked, which whoever settles or ends a run takes last.
 
-| Writer                                                              | Takes                                                                                                                                                        |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message, and the one another version goes on from) and 5                                     |
-| Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                                                       |
-| Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                                                              |
-| Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                                                      |
-| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                                                            |
-| Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                                                      |
-| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), files                                                                                                |
-| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                                                           |
-| Storing or deleting a file                                          | 3, files                                                                                                                                                     |
-| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share", by its insert                                                                                     |
-| Accepting a proposal                                                | 2 "for key share" (the assistant and the integrations it switches on, in id order), the proposal, then what the ordinary services take, the activations last |
+| Writer                                                              | Takes                                                                                                                                                                                                        |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claiming a message (`claimMessage`)                                 | 3 then 2, both "for key share", as its insert does; 4 (the last message, and the one another version goes on from), 5, 6 "no key update" (the run that asked, when the message goes on from one), its notice |
+| Showing another version (`showVersion`)                             | 4 "for key share" (the last message and the one shown), 5, 6 (the runs it tells of), the advisory lock                                                                                                       |
+| Storing an entry, ending a message                                  | 4, 5, 6 (the runs whose end the entry tells), the advisory lock                                                                                                                                              |
+| Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                                                                                                      |
+| Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                                                                                                            |
+| Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                                                                                                      |
+| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), 5 "for key share" and 6 "no key update" (its conversation and the run that asked, when it answers one), its notice, files                            |
+| Abandoning a question (`abandonRun`)                                | 6 "no key update", its notice                                                                                                                                                                                |
+| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                                                                                                           |
+| Storing or deleting a file                                          | 3, files                                                                                                                                                                                                     |
+| Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share", by its insert                                                                                                                                     |
+| Accepting a proposal                                                | 2 "for key share" (the assistant and the integrations it switches on, in id order), the proposal, then what the ordinary services take, the activations last                                                 |
 
 - **Locks may be sent together** (`sendTogether`), to wait for the network once: the transaction's
   connection takes them in the order they are sent, and a read sent after a lock sees what it waited
@@ -270,6 +275,9 @@ reference. A writer skips the steps it does not need and takes none out of order
 - **What changed between 4 and 5 is read again** once 5 is held. A message found then came first: the
   deletion of a conversation starts again, an erasure answers `409 space_has_active_runs`. A claim
   that finds another last message starts again too, since it does not hold that one.
+- **A run that asked is held before it is judged** (`settleAskingRun`), by whoever answers or abandons
+  it: whoever comes second waits, then finds what the first one did. The mode lets through the key share
+  of the run that continues it, which a claim takes at 4 before it knows that the run asked.
 - **The runs a conversation launched are locked by a read that sorts them**, before the write: an
   `UPDATE` or a `DELETE` takes its rows in the order of its plan.
 - **A run is written once in a transaction that deletes a message**: Postgres checks every foreign key

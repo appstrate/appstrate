@@ -59,6 +59,7 @@ function refusedSend(error: unknown): readonly ChatThreadMessage[] {
       {
         localId: "l1",
         parts: [{ type: "text", content: "Bonjour" }],
+        after: "0",
         userEntryId: null,
         refusal: turnRefusalOf(error) ?? { status: 0 },
       },

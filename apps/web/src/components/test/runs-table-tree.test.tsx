@@ -87,7 +87,6 @@ function table({
   const rows = html.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
   const cell = (id: string, column: string) =>
     rows
-      // Its own link comes first, before the one to its conversation.
       .find((row) => row.match(/\/runs\/([^"]+)"/)?.[1] === id)
       ?.match(new RegExp(`<td[^>]*data-column="${column}"[^>]*>([\\s\\S]*?)</td>`))?.[1];
   return {
@@ -156,16 +155,13 @@ describe("an unfolded root", () => {
     expect(cell("root", "run")).not.toContain(">Veille<");
   });
 
-  it("leads a sub-run to its own page, and from there on to its conversation when it has one", () => {
+  it("leads a sub-run to its own page, one that continues another too", () => {
     const next = child("Suite", "root", {
       ...continuing({ id: "Recherche" }),
       agent_name: "Suite",
     });
-    const { cell, hrefs } = table({ unfolded: ["root"], seed: loaded([...TREE, next]) });
+    const { hrefs } = table({ unfolded: ["root"], seed: loaded([...TREE, next]) });
     expect(hrefs).toContain("/o/acme/s/spc_a/agents/@acme/reporter/runs/Suite");
-    const said = cell("Suite", "trigger")!;
-    expect(said).toContain('href="/o/acme/s/spc_a/runs/conversations/Recherche?message=Suite"');
-    expect(said.replace(/<[^>]*>/g, "")).toBe("Suite #7 Conversation");
   });
 
   it("holds rows in the shape of the rows while it loads", () => {
@@ -212,18 +208,19 @@ describe("a line that stands for a conversation", () => {
     runNumber: 53,
     agent_name: "Assistant",
     conversation_id: "m1",
+    message_field: "message",
     unread: false,
     sub_runs: makeSubRuns(),
     conversation: makeConversation({ total: 3, failed: 1, active: 1, cost: 2, unread: true }),
   });
-  const PAGE = "/o/acme/s/spc_a/runs/conversations/m1?message=m3";
+  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/m3#journal";
   const text = (html = "") => html.replace(/<[^>]*>/g, "");
 
-  it("opens the conversation on its run, and unfolds nothing beside a run that does", () => {
+  it("opens the thread of its newest run, and unfolds nothing beside a run that does", () => {
     const { labels, buttons, hrefs } = table({ runs: [TALK, ROOT], unfolded: [] });
-    // Its messages are counted, not the sub-runs of the last one.
+    // Its runs are counted, not the sub-runs of the last one.
     expect(labels).toEqual([
-      "Run #53 (Assistant), 3 messages, 1 échec, 1 en cours",
+      "Run #53 (Assistant), 3 runs, 1 échec, 1 en cours",
       "Run #42 (Veille), 3 sous-runs, 1 échec",
     ]);
     expect(hrefs).toEqual([PAGE, "/o/acme/s/spc_a/agents/@acme/reporter/runs/root"]);
@@ -249,14 +246,14 @@ describe("a line that stands for a conversation", () => {
     expect(buttons).toEqual([]);
   });
 
-  it("does so from the first message, uncounted, and once its agent is deleted", () => {
-    const first = { ...TALK, id: "m1", conversation_id: null, packageId: null };
+  it("does so from the first message, uncounted", () => {
+    const first = { ...TALK, id: "m1", conversation_id: null };
     const { labels, buttons, hrefs, html } = table({
       runs: [{ ...first, conversation: makeConversation({ total: 1 }) }],
       unfolded: [],
     });
     expect(labels).toEqual(["Run #53 (Assistant)"]);
-    expect(hrefs).toEqual(["/o/acme/s/spc_a/runs/conversations/m1?message=m1"]);
+    expect(hrefs).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/m1#journal"]);
     expect(buttons).toEqual([]);
     // No line of the list unfolds: none keeps the room of a button.
     expect(html).not.toContain("size-6");

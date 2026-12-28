@@ -13,6 +13,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { setActivityAutoOpenEnabled } from "@appstrate/ui/transcript/activity-auto-open";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { ChatReply } from "../src/ui/chat-reply.tsx";
 import {
@@ -88,11 +89,13 @@ function mountAt(entries: readonly PublicTranscriptEntry[], request: ChatRequest
       <QueryClientProvider client={client}>
         <ChatHostProvider value={host}>
           <ChatTransportProvider value={transport}>
-            <ThreadRuntime messages={threadOf(drawn, { running })} isRunning={running}>
-              <ThreadPrimitive.Messages
-                components={{ UserMessage: () => null, AssistantMessage: ChatReply }}
-              />
-            </ThreadRuntime>
+            <TranscriptTextContext value={{ t: host.t, locale: "en" }}>
+              <ThreadRuntime messages={threadOf(drawn, { running })} isRunning={running}>
+                <ThreadPrimitive.Messages
+                  components={{ UserMessage: () => null, AssistantMessage: ChatReply }}
+                />
+              </ThreadRuntime>
+            </TranscriptTextContext>
           </ChatTransportProvider>
         </ChatHostProvider>
       </QueryClientProvider>,
@@ -161,6 +164,15 @@ describe("a run the reply launched, as read", () => {
     await untilSaid(drawn, "Lead");
     // On its line, then in its status region.
     expect(drawn()).toMatch(/transcript\.run\.ended.*transcript\.run\.ended/);
+  });
+
+  it("says of one that ended on a question that it waits for an answer, no failure and no success", async () => {
+    const { at } = mountAt(reply, api({ run_1: { ...lead, status: "input_required" } }, [], []));
+    await untilSaid(() => at.textContent ?? "", "Lead");
+    // On its line, then in its status region.
+    expect(at.textContent).toMatch(/(common:status\.input_required.*){2}/);
+    expect(at.textContent).not.toContain("transcript.run.ended");
+    expect(at.textContent).not.toContain("tool.reads.failed");
   });
 
   it("open, says of the runs inside it what its tree does", async () => {

@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { TFunction } from "i18next";
-import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
+import { CANCELLED_BY_USER, QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { findRunErrorReason, runErrorText } from "../run-error.ts";
 
@@ -48,6 +48,13 @@ describe("runErrorText", () => {
     );
     for (const error of ["Cancelled by its ancestor run run_root", null]) {
       expect(runErrorText({ ...child, error }, t)).toBe("agents:run.cancelledByParentRun");
+    }
+  });
+
+  it("tells a question abandoned from a run somebody stopped", () => {
+    for (const root_run_id of [null, "run_root"]) {
+      const run = { status: "cancelled", root_run_id, error: QUESTION_ABANDONED };
+      expect(runErrorText(run, t)).toBe("agents:run.questionAbandoned");
     }
   });
 

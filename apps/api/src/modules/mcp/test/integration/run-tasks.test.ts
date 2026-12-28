@@ -13,6 +13,8 @@ import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { parseMcpPost, serveDualEraPost } from "@appstrate/mcp-transport";
 import { modernMcpRequestInit, MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import { auditEvents, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
@@ -56,6 +58,7 @@ import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/r
 import { appendTranscriptEntry } from "../../../../services/state/transcript.ts";
 import { logger } from "../../../../lib/logger.ts";
 import { drainAudits } from "../../../../services/audit.ts";
+import { openingAnswer } from "../../../../services/run-question.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { buildRunTaskStore } from "../../run-tasks.ts";
@@ -304,6 +307,66 @@ describe("start_run as an MCP task", () => {
     for (const { message } of warningsOf(completed)) expect(message).toBeString();
   }, 30_000);
 
+  describe("a run that asks a question", () => {
+    const questions = [{ question: "Which country?", choices: [{ label: "A" }, { label: "B" }] }];
+    const asking = {
+      ...inlineAgentManifest([PLATFORM_INTEGRATION_ID]),
+      integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ["ask_user"] } },
+    };
+    type Call = (args: Record<string, unknown>) => Promise<Result>;
+    const plainCall: Call = (args) => result(org, "tools/call", launchCall(args), false);
+    const launchCall = (args: Record<string, unknown>) => ({
+      name: "start_run",
+      arguments: { ...inDefaultSpace(), ...args },
+    });
+
+    const clients: Record<string, Call> = {
+      waits: plainCall,
+      "follows a task": async (args) => {
+        const { taskId } = await result(org, "tools/call", launchCall(args));
+        await runEnded(runIdOf(taskId));
+        const task = await getTask(org, taskId as string);
+        expect(task.status).toBe("completed");
+        return task.result as Result;
+      },
+    };
+    for (const [name, call] of Object.entries(clients)) {
+      it(`is answered by a client that ${name}`, async () => {
+        scriptModel(async (body) =>
+          body.includes('"role":"tool"') ? "Done" : { name: "ask_user", arguments: { questions } },
+        );
+        const asked = await call({
+          kind: "inline",
+          manifest: asking,
+          prompt: "Write the report",
+          modelId,
+        });
+        expect(asked).toMatchObject({
+          isError: false,
+          structuredContent: {
+            status: "input_required",
+            done: true,
+            question: { questions, how_to_answer: START_RUN_HOW_TO_ANSWER },
+          },
+        });
+        const { id } = asked.structuredContent as { id: string };
+        const answered = await call({
+          kind: "answer",
+          previous_response_id: id,
+          answer: { answers: [{ choices: ["B"] }] },
+        });
+        expect(answered).toMatchObject({
+          isError: false,
+          structuredContent: { status: "success", done: true },
+        });
+        const { id: next } = answered.structuredContent as { id: string };
+        const [row] = await db.select().from(runs).where(eq(runs.id, next));
+        expect(row).toMatchObject({ previousRunId: id, modelId });
+        expect(await openingAnswer(owner, next)).toEqual({ answers: [{ choices: ["B"] }] });
+      }, 30_000);
+    }
+  });
+
   it("completes a run that ran out of time, whose result says so", async () => {
     const { taskId } = await seedOwnRun({
       status: "timeout",
@@ -345,10 +408,12 @@ describe("start_run as an MCP task", () => {
   }, 30_000);
 
   it("acknowledges the cancel of a run that ended and leaves it as it ended", async () => {
-    const ended = await seedOwnRun({ status: "success", completedAt: new Date() });
-    await result(pinned, "tasks/cancel", { taskId: ended.taskId });
-    const [row] = await db.select().from(runs).where(eq(runs.id, ended.id));
-    expect(row).toMatchObject({ status: "success", completedAt: ended.completedAt });
+    for (const status of ["success", "input_required"] as const) {
+      const ended = await seedOwnRun({ status, completedAt: new Date() });
+      await result(pinned, "tasks/cancel", { taskId: ended.taskId });
+      const [row] = await db.select().from(runs).where(eq(runs.id, ended.id));
+      expect(row).toMatchObject({ status, completedAt: ended.completedAt });
+    }
   });
 
   it("tells a caller who may not cancel, and leaves the run going", async () => {
@@ -471,7 +536,9 @@ describe("start_run as an MCP task", () => {
         ["tasks/get", "read"],
         ["tasks/cancel", "cancel"],
       ] as const) {
-        const { error } = await serve(method, failing);
+        const { error } = await serve(method, (path) =>
+          act === "cancel" && !path.endsWith("/cancel") ? Response.json(run) : failing(),
+        );
         expect(error).toEqual({ code: -32603, message: `Could not ${act} the run (HTTP 500).` });
       }
     });

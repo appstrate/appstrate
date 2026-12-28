@@ -30,21 +30,19 @@ export interface ActivityGroupProps {
   onOpenChange: (open: boolean) => void;
   /** Draws one of its steps (a reasoning, a call, calls being written) on the rail. */
   renderItem: (item: ActivityItem) => React.ReactNode;
-  /** The activity is what the transcript is on now: its line names the step in progress. */
+  /** The activity is what the transcript is on now: its line shimmers and names the step in progress. */
   running: boolean;
-  /** Replaces the line's lead (the chat's status region while it runs; nothing once settled). */
-  lead?: React.ReactNode;
-  /** After the label while it runs (the chat's clock). */
-  runningTrailing?: React.ReactNode;
+  /** The line leads with an icon; else its label starts on the column's edge. */
+  icon?: boolean | undefined;
   /** What stays in view under the line whatever the fold (a connect card, a created package). */
   breakout?: React.ReactNode;
   agentGlyph?: AgentGlyph | undefined;
 }
 
 /**
- * An activity: one line that names the step in progress while it runs, then counts its calls
- * (« 3 consultations · 1 action ») or names its reasoning, its failures, the subjects it acted on;
- * its steps on a rail under it once open. A reasoning alone that says nothing past its first line
+ * An activity: one line that names the step in progress, else counts its calls (« 3 consultations ·
+ * 1 action ») or names its reasoning, its failures, the subjects it acted on; its steps on a rail
+ * under it once open. That the model thinks is not said here: the row under the turn does. A reasoning alone that says nothing past its first line
  * is that line, with nothing to open. What it keeps in view (`breakout`) follows the line in one
  * place of the tree, whatever the line becomes, so it never remounts.
  */
@@ -54,25 +52,22 @@ export function ActivityGroup({
   onOpenChange,
   renderItem,
   running,
-  lead,
-  runningTrailing,
+  icon = false,
   breakout,
   agentGlyph,
 }: ActivityGroupProps) {
   const { t } = useTranscriptText();
   const facts = activityFacts(block.items);
   const step = running ? activityStep(block.items, t) : undefined;
-  const leadNode = lead === undefined ? <SparklesIcon aria-hidden /> : lead;
-  const settledLabel =
-    facts.calls === 0 ? facts.title || t("reasoning.done") : activityCounts(t, facts);
-  const label = step ? (
+  const lead = icon ? <SparklesIcon aria-hidden /> : null;
+  const title = (!running && facts.title) || t("reasoning.done");
+  const label = (
     <>
-      <ActivityLabel active>{step.label}</ActivityLabel>
-      {step.idText ? <ActivityId>{step.idText}</ActivityId> : null}
-      {runningTrailing}
+      <ActivityLabel active={running}>
+        {step?.label ?? (facts.calls === 0 ? title : activityCounts(t, facts))}
+      </ActivityLabel>
+      {step?.idText ? <ActivityId>{step.idText}</ActivityId> : null}
     </>
-  ) : (
-    <ActivityLabel>{settledLabel}</ActivityLabel>
   );
   const failures =
     facts.failed > 0 ? (
@@ -84,11 +79,10 @@ export function ActivityGroup({
 
   const line =
     facts.calls === 0 && !facts.saysMore ? (
-      <ActivityLine lead={leadNode}>{label}</ActivityLine>
+      <ActivityLine lead={lead}>{label}</ActivityLine>
     ) : (
       <Collapsible open={open} onOpenChange={onOpenChange}>
-        {/* The lead is a sibling of the trigger: a live region inside a button is not exposed. */}
-        <ActivityLine lead={leadNode}>
+        <ActivityLine lead={lead}>
           <CollapsibleTrigger render={<ActivityTrigger />}>
             {label}
             <ActivityChevron />

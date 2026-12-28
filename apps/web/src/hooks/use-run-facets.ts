@@ -10,6 +10,7 @@ import { usePermissions } from "./use-permissions";
 const SCOPES = ["me"] as const;
 const READ_STATES = ["unread"] as const;
 const MESSAGES = ["shown"] as const;
+const TO_DO = ["answer"] as const;
 /** Literal keys: the locale scan finds a key only where it is written whole. */
 const PERIOD_LABELS: Record<RunPeriod, string> = {
   "24h": "runs.period.24h",
@@ -37,8 +38,16 @@ export function useRunFacets(
   const offersMessages = useAssistantAccess() === "granted" && withMessages;
   const messages = list.values("messages", MESSAGES);
   const readStates = list.values("read", READ_STATES);
+  const toDo = list.values("todo", TO_DO);
 
   const filters: FilterSpec[] = [
+    {
+      id: "todo",
+      label: t("runs.filterToDo"),
+      values: toDo,
+      options: [{ value: "answer", label: t("runs.filterAwaitingAnswer") }],
+      onChange: list.setValues("todo"),
+    },
     {
       id: "period",
       label: t("runs.filterPeriod"),
@@ -82,6 +91,7 @@ export function useRunFacets(
     user: canSeeEveryRun && scopes.includes("me") ? ("me" as const) : undefined,
     period,
     unread: readStates.includes("unread") || undefined,
+    awaitingAnswer: toDo.includes("answer") || undefined,
     messages: (offersMessages && messages.includes("shown")) || undefined,
     filters,
   };

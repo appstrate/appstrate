@@ -27,6 +27,7 @@ describe("keepsRunRows", () => {
       kind: [{ kind: "inline" }, { kind: "package" }],
       status: [{ status: "failed" }, { status: "failed,timeout" }],
       unread: [{ unread: true }, { unread: false }],
+      awaitingAnswer: [{ awaitingAnswer: true }, { awaitingAnswer: undefined, limit: 1 }],
       messages: [{ messages: true }, { messages: false }],
       period: [{ period: "7d" }, { period: "24h" }],
       spaceKind: [{ spaceKind: "team" }, { spaceIds: "spc_a" }],

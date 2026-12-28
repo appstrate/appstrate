@@ -98,7 +98,7 @@ export function requireForkSourceRead() {
  * it is 404 rather than 403 on purpose: a space that holds no placement learns
  * nothing about the agent from it.
  *
- * Whether the agent may RUN is a second, narrower question, and the four doors
+ * Whether the agent may RUN is a second, narrower question, and the doors
  * that ask it mount {@link requireActiveAgent} behind this one.
  */
 export function requireAgent(
@@ -153,11 +153,11 @@ export function requireAgentOrInlineRun() {
 /**
  * Middleware: refuse an agent that may not EXECUTE here.
  *
- * Mounted behind {@link requireAgent} by the four doors that make an agent
+ * Mounted behind {@link requireAgent} by the doors that make an agent
  * run — `POST …/run` (a rerun included, it is the same route), `POST
- * /api/responses`, `POST …/schedules` and `GET …/bundle` — and by nothing else. "Switched off" is a
- * statement about EXECUTION (RBAC spec §6.9); attaching it to the reads would
- * answer the execution question to callers who only asked what the agent is.
+ * /api/responses`, `POST /api/runs/{id}/answer`, `POST …/schedules` and `GET …/bundle` — and by
+ * nothing else. "Switched off" is a statement about EXECUTION (RBAC spec §6.9); attaching it to the
+ * reads would answer the execution question to callers who only asked what the agent is.
  *
  * The question itself is {@link agentExecutionBlock} — placed here AND active
  * here, the one predicate the scheduler tick asks too, so a cron and a button

@@ -309,7 +309,18 @@ describe("the application's tools on the Responses API", () => {
     expect(response.output_text).toBe("Never mind.");
   });
 
-  it("shows no call of a run that did not succeed", async () => {
+  it("shows the calls of a run that asked the person a question beside them, and takes their outputs", async () => {
+    serve({ calls: [ask("call_a")] }, { text: "Lyon it is." });
+    const { id } = await handOver();
+    await db.update(runs).set({ status: "input_required" }).where(eq(runs.id, id));
+    const read = await api.client.responses.retrieve(id);
+    expect(read).toMatchObject({ status: "completed", completed_at: expect.any(Number) });
+    expect(types(read)).toEqual(["function_call"]);
+    const next = await create({ previous_response_id: id, input: [output("call_a", "Lyon")] });
+    expect(next.output_text).toBe("Lyon it is.");
+  });
+
+  it("shows no call of a run that failed or was stopped", async () => {
     serve({ text: "Let me ask.", calls: [ask("call_a")] });
     const { id } = await handOver();
     for (const status of ["failed", "timeout", "cancelled"] as const) {

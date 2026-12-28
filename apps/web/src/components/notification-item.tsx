@@ -108,8 +108,8 @@ export function NotificationTile({
 type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
 
 /**
- * A row's handlers: following it reads the notification however it opens, and `onLeave` runs only
- * when this tab goes there. A keyboard activation and a click with a modifier both fire `click`;
+ * A row's handlers: `onRead` runs however the row is followed, and `onLeave` only when this tab goes
+ * there. A keyboard activation and a click with a modifier both fire `click`;
  * a middle click fires `auxclick`, as does a right click, which follows nothing.
  */
 function followHandlers(onRead: () => void, onLeave?: () => void) {
@@ -239,7 +239,8 @@ function NotificationMenu({
             id: "mark-read",
             label: t("notifications.markRead"),
             icon: Check,
-            hidden: notification.read_at !== null,
+            // A question asks until it is settled.
+            hidden: notification.read_at !== null || notification.type === "run_input_required",
             onSelect: () => read(notification),
           },
         ]}

@@ -40,6 +40,19 @@ export function DetailTabs<T extends string>({
 /** The rule under `ContentTabBar`, and the gap to what follows; its skeleton's too. */
 export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]";
 
+/** Brings the selected tab into the strip as it changes: an address may open one the edge hides. */
+function useSelectedTabInStrip() {
+  const strip = React.useRef<HTMLDivElement>(null);
+  const shown = React.useRef<HTMLElement | null>(null);
+  React.useEffect(() => {
+    const tab = strip.current?.querySelector<HTMLElement>("[aria-selected=true]");
+    if (!strip.current || !tab || tab === shown.current) return;
+    shown.current = tab;
+    strip.current.scrollLeft = tab.offsetLeft - (strip.current.clientWidth - tab.offsetWidth) / 2;
+  });
+  return strip;
+}
+
 /**
  * Underlined tabs: the tab list of `HeaderTabBar` and of `ContentTabBar`. Needs a `<Tabs>` above.
  */
@@ -51,11 +64,12 @@ function UnderlineTabList<T extends string>({
   /** Names the tab list for screen readers. */
   label?: string;
 }) {
+  const strip = useSelectedTabInStrip();
   return (
     <div className="flex items-center">
       {/* The dashboard's recent agents row fades the same way: shadcn's
           scroll-driven `scroll-fade-x`, on the edge that hides tabs only. */}
-      <div className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
+      <div ref={strip} className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
         {/* A link tab is its link: arrow keys only move the focus and Enter or Space follows it
             (manual activation), so the router is the one thing that navigates. */}
         <TabsList

@@ -603,8 +603,21 @@ Under `--json`, the detach is one `appstrate.remote.detached` line. A detached r
 | Exit code           | When                                                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `0`, `1`            | Platform run: `0` on `success` with the whole transcript read, else `1`.                                                              |
+| `2`                 | Platform run that ended `input_required`: the agent asks a question and waits for an answer.                                          |
 | (not the status)    | Remote run: the final status does not set the exit code. Read `status` in the `--output` file. A setup or validation error exits `1`. |
 | `129`, `130`, `143` | Stopped by `SIGHUP`, `SIGINT` or `SIGTERM`, whether the run was cancelled or left running.                                            |
+
+A run that ended `input_required` neither succeeded nor failed. In place of `[run complete]`, the CLI prints the questions, their choices and the address of the run's page, where the person the run waits for answers:
+
+```
+[waiting for an answer] the agent asks a question
+  1. Which mailbox should I read?
+     - Work: the shared inbox
+     - Personal
+  Answer on the run's page: https://your-instance/o/…/runs/run_0194...
+```
+
+When the transcript could not be read, the questions are missing and the exit code is still `2`.
 
 #### `--json` envelopes
 
@@ -618,6 +631,8 @@ Besides the run's events, `--json` writes four envelopes, one JSON object per li
 | `appstrate.finalize`         | Both: the run reached a final status (a detached run has none) | `result` (the run's `RunResult`)                           |
 
 `warnings` holds the launch's items as the API returns them (`{ field, code, message, … }`), for the integrations the run starts without.
+
+A platform run that ended on a question has `status: "input_required"` in `appstrate.finalize` and in the `--output` file. Its questions are the `arguments` of the `tool_call` part marked `question: true` that got no response, in the `appstrate.transcript.entry` events.
 
 #### Transcript rendering
 

@@ -7,11 +7,14 @@ import {
   runProducedFilesPath,
   launchStartRun,
   projectStartRunPayload,
+  START_RUN_HOW_TO_ANSWER,
+  START_RUN_NOT_YOURS_TO_ANSWER,
   shapeStartRun,
   START_RUN_MAX_MS,
   RUN_CONNECT_OFFERS_HEADER,
   startRunSteps,
   startRunStepsWithFiles,
+  type StartRunClientOptions,
 } from "../src/start-run-client.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION, agentManifestSchema } from "../src/validation.ts";
 
@@ -31,7 +34,7 @@ function fakeFetch(
 async function collectSteps(
   fetchImpl: typeof fetch,
   args: Record<string, unknown>,
-  opts: { maxMs?: number; backoffMs?: number; signal?: AbortSignal } = {},
+  opts: Pick<StartRunClientOptions, "maxMs" | "backoffMs" | "signal" | "launched"> = {},
 ): Promise<Record<string, unknown>[]> {
   const steps: Record<string, unknown>[] = [];
   for await (const step of startRunSteps(args, {
@@ -47,6 +50,26 @@ async function collectSteps(
 
 describe("start_run client", () => {
   afterEach(() => mock.restore());
+
+  it("follows the run of a call launched already, and launches nothing", async () => {
+    const asked: string[] = [];
+    const run = { id: "run_1", packageId: "@acme/writer" };
+    const fetchImpl = fakeFetch(async (input, init) => {
+      asked.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+      return jsonResponse({ ...run, status: asked.length === 1 ? "pending" : "success" });
+    });
+    const args = { kind: "agent", scope: "@acme", name: "writer" };
+    const launch = await launchStartRun(args, {
+      origin: "https://test.local",
+      headers: {},
+      fetch: fetchImpl,
+    });
+    if (!launch.ok) throw new Error("not launched");
+
+    const steps = await collectSteps(fetchImpl, args, { launched: launch.launch });
+    expect(steps).toMatchObject([{ id: "run_1" }, { id: "run_1", status: "success", done: true }]);
+    expect(asked).toEqual(["POST /api/agents/@acme/writer/run", "GET /api/runs/run_1"]);
+  });
 
   it("launches an agent run, yields the run id, then yields the terminal run", async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
@@ -142,6 +165,40 @@ describe("start_run client", () => {
       result: { output: { n: 3 } },
     });
     expect(projectStartRunPayload(said, false)).toEqual({ ...base, done: false });
+  });
+
+  it("gives what a run that ended on a question asks, beside what it said", () => {
+    const questions = [{ question: "Which country?" }];
+    const run = {
+      id: "run_1",
+      packageId: "@acme/writer",
+      status: "input_required",
+      final_message: "One thing first.",
+      question: { asked: { call_id: "call_1", questions } },
+    };
+    expect(projectStartRunPayload(run, true)).toEqual({
+      id: "run_1",
+      packageId: "@acme/writer",
+      status: "input_required",
+      done: true,
+      result: { message: "One thing first." },
+      question: { questions, how_to_answer: START_RUN_HOW_TO_ANSWER },
+    });
+    // Nothing asked, or nothing left to read of it.
+    expect(projectStartRunPayload({ ...run, question: null }, true)).not.toHaveProperty("question");
+    // Whoever the run does not wait for is told so; once it waits for nobody, the refusal says why.
+    const told = (awaiting: string | null, can_answer: boolean) =>
+      projectStartRunPayload(
+        { ...run, question: { asked: { questions }, awaiting, can_answer } },
+        true,
+      ).question;
+    expect(told("user", false)).toEqual({
+      questions,
+      how_to_answer: START_RUN_NOT_YOURS_TO_ANSWER,
+    });
+    for (const how of [told("user", true), told(null, false)]) {
+      expect(how).toEqual({ questions, how_to_answer: START_RUN_HOW_TO_ANSWER });
+    }
   });
 
   // #1830: the run resource the poll reads does not repeat the launch warnings,
@@ -1215,6 +1272,71 @@ describe("launchStartRun launch body", () => {
       });
     }
     expect(captured()).toBeUndefined();
+  });
+
+  it("kind:answer answers the run that asked, by its own route", async () => {
+    const overrides = { "@acme/crm": ["conn_1"] };
+    for (const [answer, reply] of [
+      [{ answers: [{ choices: ["PDF"] }] }, { answers: [{ choices: ["PDF"] }] }],
+      ["PDF", { answers: [{ text: "PDF" }] }],
+      [{ skipped: true }, { skipped: true }],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+      const result = await launchStartRun(
+        {
+          kind: "answer",
+          previous_response_id: "run_0",
+          answer,
+          connection_overrides: overrides,
+          // A model fills in what it does not use.
+          scope: "",
+          input: {},
+        },
+        {
+          origin: "https://test.local",
+          headers: {},
+          fetch: fetchImpl,
+          inlineRunModel: { modelId: "sonnet" },
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(captured()).toEqual({
+        url: "https://test.local/api/runs/run_0/answer",
+        method: "POST",
+        body: { ...reply, connection_overrides: overrides },
+      });
+    }
+  });
+
+  it("kind:answer refuses what the run that asked settles, and an answer it cannot read", async () => {
+    const answering = { kind: "answer", previous_response_id: "run_0", answer: "PDF" };
+    for (const [args, code, named] of [
+      [{ ...answering, input: { message: "PDF" } }, "invalid_argument", ["input"]],
+      [
+        { ...answering, modelId: "sonnet", prompt: "Go" },
+        "invalid_argument",
+        ["prompt", "modelId"],
+      ],
+      [{ kind: "answer", answer: "PDF" }, "missing_argument", ["previous_response_id"]],
+      [{ kind: "answer", previous_response_id: "run_0" }, "missing_argument", ["answer"]],
+      [{ ...answering, answer: { text: "PDF" } }, "invalid_argument", ["answer"]],
+      [
+        { kind: "agent", scope: "@acme", name: "writer", answer: "PDF" },
+        "invalid_argument",
+        ["answer"],
+      ],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+      const result = await launchStartRun(args, {
+        origin: "https://test.local",
+        headers: {},
+        fetch: fetchImpl,
+      });
+      const { payload } = (result as { step: { payload: Record<string, unknown> } }).step;
+      expect(payload).toMatchObject({ code });
+      expect([...(payload.arguments as string[])].sort()).toEqual([...named].sort());
+      expect(captured()).toBeUndefined();
+    }
   });
 
   // `connection_overrides` is the documented retry for a 409

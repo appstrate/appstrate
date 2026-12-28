@@ -7,6 +7,7 @@
  * the usage of the whole loop, which counts each request again.
  */
 
+import { isOpeningMessage } from "../opening-call.ts";
 import type { derivePiCompactionSettings } from "../pi-runner.ts";
 import type { PiSdkUsage } from "../pi-sdk.ts";
 
@@ -42,7 +43,7 @@ export function createContextGauge({
   return {
     settled(message) {
       const { stopReason, usage } = message as { stopReason?: string; usage?: PiSdkUsage };
-      if (stopReason === "error" || stopReason === "aborted") return;
+      if (stopReason === "error" || stopReason === "aborted" || isOpeningMessage(message)) return;
       lastUsage = usage;
       afterSummary = undefined;
     },

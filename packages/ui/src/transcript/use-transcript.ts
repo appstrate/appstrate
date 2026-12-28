@@ -13,7 +13,7 @@
  * screen until all of it is.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { followSseStream, sleepUnlessAborted } from "../sse-reconnect.ts";
 import {
@@ -54,7 +54,7 @@ const PAGE_RETRY_DELAY_MS = 1000;
 const PAGE_RETRIES = 1;
 
 /** The stream answered with a refusal the server would repeat (a 4xx other than 429, 404 aside). */
-export class TranscriptStreamRefused extends Error {
+class TranscriptStreamRefused extends Error {
   constructor(readonly status: number) {
     super(`transcript stream refused (${status})`);
   }
@@ -94,15 +94,10 @@ export interface TranscriptReading extends TranscriptState {
   reload: () => Promise<readonly PublicTranscriptEntry[]>;
 }
 
-interface Snapshot extends StoredReading {
-  key: string | null;
-}
-
 type StoredReading = Omit<TranscriptReading, "retry" | "reload">;
 
-const IDLE: Snapshot = {
+const UNREAD: StoredReading = {
   ...EMPTY_TRANSCRIPT,
-  key: null,
   status: "loading",
   error: null,
   retrying: false,
@@ -114,69 +109,152 @@ interface Rereading {
   end: (held: readonly PublicTranscriptEntry[]) => void;
 }
 
+/** One transcript, read and followed while something shows it ({@link TranscriptStore.follow}). */
 function createTranscriptStore() {
-  let snapshot = IDLE;
+  let snapshot = UNREAD;
+  let source: TranscriptSource | null = null;
+  let followers = 0;
+  let controller: AbortController | null = null;
+  // Read to its end, and its owner is over: nothing more is to come.
+  let whole = false;
   // What is held is of another path, until it is read again whole: a failed reading stays stale.
   let stale = false;
   let rereading: Rereading | null = null;
   const listeners = new Set<() => void>();
-  const publish = (next: Snapshot) => {
+  const publish = (next: StoredReading) => {
     if (next === snapshot) return;
     snapshot = next;
     for (const listener of listeners) listener();
   };
-  const endReading = () => {
+  const dispatch = (action: TranscriptAction) => {
+    const next = transcriptReducer(snapshot, action);
+    if (next !== snapshot) publish({ ...snapshot, ...next });
+    if (snapshot.complete) whole = true;
+  };
+  /** How a reading ended. */
+  const settle = (status: TranscriptStatus, error: unknown = null) => {
+    publish({ ...snapshot, status, error, retrying: false });
     rereading?.end(snapshot.entries);
     rereading = null;
   };
+
+  const follow = async ({ streamUrl }: TranscriptSource, signal: AbortSignal) => {
+    const loadPage = (after: string | null) =>
+      readPageWithRetry(() => source!.loadPage(after), signal);
+    let reread: PublicTranscriptEntry[] = [];
+    let after = stale ? null : snapshot.lastId;
+    for (;;) {
+      const page = await loadPage(after);
+      if (signal.aborted) return;
+      if (page === null) return settle("missing");
+      if (page === PATH_CHANGED) {
+        stale = true;
+        reread = [];
+        after = null;
+        continue;
+      }
+      const entries = parseTranscriptEntries(page.data);
+      if (stale) reread.push(...entries);
+      else dispatch({ type: "entries", entries });
+      if (!page.hasMore || entries.length === 0) break;
+      after = entries[entries.length - 1]!.id;
+    }
+    if (stale) {
+      stale = false;
+      dispatch({ type: "replaced", entries: reread });
+    }
+    settle("ready");
+    if (!streamUrl) {
+      whole = true;
+      return;
+    }
+    await followSseStream(() => streamUrl(snapshot.lastId), signal, {
+      onOpen: () => dispatch({ type: "reopened" }),
+      onFrame: (frame) => {
+        if (frame.event === PATH_CHANGED) return void reload();
+        const action = transcriptFrameAction(frame);
+        if (action) dispatch(action);
+      },
+      onRejected: (res) => source?.onStreamRejected?.(res),
+      // Nothing reopens it: what is held was read, what follows will not arrive.
+      onRefused: (res) => {
+        dispatch({ type: "reopened" });
+        // Gone since its pages were read (deleted elsewhere): the owner no longer exists.
+        if (res.status === 404) settle("missing");
+        else settle("error", new TranscriptStreamRefused(res.status));
+      },
+    });
+  };
+
+  /** Starts afresh, or resumes after the last entry held. */
+  const read = () => {
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
+    // A failed reading stays failed (and says so) until it reads again; one of another path stays.
+    if (snapshot.status === "error") publish({ ...snapshot, retrying: true });
+    else if (!stale && snapshot.status !== "loading") publish({ ...snapshot, status: "loading" });
+    // Its stream is decided before the first page is read: a run that ends meanwhile may have stored
+    // entries that page lacks, which its stream still sends.
+    follow(source!, signal).catch((error: unknown) => {
+      if (!signal.aborted) settle("error", error);
+    });
+  };
+
+  /** One under way serves a later change too: the stream it opens says when it missed it. */
+  const reload = () => {
+    stale = true;
+    if (!rereading) {
+      let end: Rereading["end"] = () => {};
+      const ended = new Promise<readonly PublicTranscriptEntry[]>((resolve) => (end = resolve));
+      rereading = { ended, end };
+      read();
+    }
+    return rereading.ended;
+  };
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    reset(key: string) {
-      stale = false;
-      publish({ ...IDLE, key });
-      endReading();
+    /** Where it is read from now on. */
+    readFrom(next: TranscriptSource) {
+      source = next;
     },
-    isStale: () => stale,
-    markStale() {
-      stale = true;
+    /** However many follow it, it is read once; what is whole is not read again. */
+    follow() {
+      followers += 1;
+      if (followers === 1 && !whole) read();
+      return () => {
+        followers -= 1;
+        if (followers === 0) controller?.abort();
+      };
     },
-    /** One under way serves a later change too: the stream it opens says when it missed it. */
-    reread(start: () => void) {
-      stale = true;
-      if (!rereading) {
-        let end: Rereading["end"] = () => {};
-        const ended = new Promise<readonly PublicTranscriptEntry[]>((resolve) => (end = resolve));
-        rereading = { ended, end };
-        start();
-      }
-      return rereading.ended;
-    },
-    replace(entries: readonly PublicTranscriptEntry[]) {
-      stale = false;
-      publish({ ...snapshot, ...transcriptReducer(snapshot, { type: "replaced", entries }) });
-    },
-    dispatch(action: TranscriptAction) {
-      const next = transcriptReducer(snapshot, action);
-      if (next !== snapshot) publish({ ...snapshot, ...next });
-    },
-    /** How a reading ended. */
-    setStatus(status: TranscriptStatus, error: unknown = null) {
-      publish({ ...snapshot, status, error, retrying: false });
-      endReading();
-    },
-    /** A retry starts: a failed reading stays failed (and says so) until it reads again. */
-    retrying: () =>
-      publish(
-        snapshot.status === "error"
-          ? { ...snapshot, retrying: true }
-          : { ...snapshot, status: "loading", error: null, retrying: false },
-      ),
+    retry: read,
+    reload,
   };
 }
+
+type TranscriptStore = ReturnType<typeof createTranscriptStore>;
+
+/** The transcripts a page holds for as long as it is open, whatever shows them, by source key. */
+export function createTranscriptHolder() {
+  const stores = new Map<string, TranscriptStore>();
+  return {
+    of(key: string): TranscriptStore {
+      const store = stores.get(key) ?? createTranscriptStore();
+      stores.set(key, store);
+      return store;
+    },
+  };
+}
+
+/** Below it, a transcript is read once, and not again when it comes back on screen. */
+export const TranscriptHolderContext = createContext<ReturnType<
+  typeof createTranscriptHolder
+> | null>(null);
 
 /** One page read, asked again after a transient failure, as the app's queries are. */
 export async function readPageWithRetry<T>(
@@ -196,75 +274,17 @@ export async function readPageWithRetry<T>(
 
 /** Follows `source` while mounted; `null` follows nothing. */
 export function useTranscript(source: TranscriptSource | null): TranscriptReading {
-  const [store] = useState(createTranscriptStore);
-  const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const reload = useCallback(() => store.reread(retry), [store, retry]);
-  const sourceRef = useRef(source);
-  useEffect(() => {
-    sourceRef.current = source;
-  });
+  const holder = useContext(TranscriptHolderContext);
   const key = source?.key ?? null;
-
+  const store = useMemo(
+    () => (key !== null && holder ? holder.of(key) : createTranscriptStore()),
+    [holder, key],
+  );
   useEffect(() => {
-    if (key === null) return;
-    // Another transcript starts afresh; the same one (a retry) resumes after the last entry held.
-    if (store.getSnapshot().key !== key) store.reset(key);
-    else if (!store.isStale() || store.getSnapshot().status === "error") store.retrying();
-    const controller = new AbortController();
-    const { signal } = controller;
-    // Decided before the first page is read: a run that ends meanwhile may have stored entries that
-    // page lacks, which its stream still sends.
-    const { streamUrl } = sourceRef.current!;
-    const loadPage = (after: string | null) =>
-      readPageWithRetry(() => sourceRef.current!.loadPage(after), signal);
-    const follow = async () => {
-      let reread: PublicTranscriptEntry[] = [];
-      let after = store.isStale() ? null : store.getSnapshot().lastId;
-      for (;;) {
-        const page = await loadPage(after);
-        if (signal.aborted) return;
-        if (page === null) return store.setStatus("missing");
-        if (page === PATH_CHANGED) {
-          store.markStale();
-          reread = [];
-          after = null;
-          continue;
-        }
-        const entries = parseTranscriptEntries(page.data);
-        if (store.isStale()) reread.push(...entries);
-        else store.dispatch({ type: "entries", entries });
-        if (!page.hasMore || entries.length === 0) break;
-        after = entries[entries.length - 1]!.id;
-      }
-      if (store.isStale()) store.replace(reread);
-      store.setStatus("ready");
-      if (!streamUrl) return;
-      await followSseStream(() => streamUrl(store.getSnapshot().lastId), signal, {
-        onOpen: () => store.dispatch({ type: "reopened" }),
-        onFrame: (frame) => {
-          if (frame.event === PATH_CHANGED) return void reload();
-          const action = transcriptFrameAction(frame);
-          if (action) store.dispatch(action);
-        },
-        onRejected: (res) => sourceRef.current?.onStreamRejected?.(res),
-        // Nothing reopens it: what is held was read, what follows will not arrive.
-        onRefused: (res) => {
-          store.dispatch({ type: "reopened" });
-          // Gone since its pages were read (deleted elsewhere): the owner no longer exists.
-          if (res.status === 404) store.setStatus("missing");
-          else store.setStatus("error", new TranscriptStreamRefused(res.status));
-        },
-      });
-    };
-    follow().catch((error: unknown) => {
-      if (!signal.aborted) store.setStatus("error", error);
-    });
-    return () => controller.abort();
-  }, [key, store, attempt, reload]);
+    if (source) store.readFrom(source);
+  }, [source, store]);
+  useEffect(() => (key === null ? undefined : store.follow()), [key, store]);
 
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  // Until the effect resets the store, it still holds the transcript followed before.
-  const held = snapshot.key === key ? snapshot : IDLE;
-  return useMemo(() => ({ ...held, retry, reload }), [held, retry, reload]);
+  const held = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  return useMemo(() => ({ ...held, retry: store.retry, reload: store.reload }), [held, store]);
 }

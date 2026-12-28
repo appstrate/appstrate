@@ -9,7 +9,7 @@ import {
 
 describe("the origin of a loop's platform hop", () => {
   it("is the tool call making it, for as long as that call lasts", async () => {
-    await withLaunchOrigin("run_1", "toolu_1", async () => {
+    await withLaunchOrigin({ runId: "run_1", toolCallId: "toolu_1" }, async () => {
       expect(currentLaunchOrigin()).toEqual({ runId: "run_1", toolCallId: "toolu_1" });
       await Promise.resolve();
       expect(currentLaunchOrigin()).toEqual({ runId: "run_1", toolCallId: "toolu_1" });
@@ -20,19 +20,13 @@ describe("the origin of a loop's platform hop", () => {
   it("keeps concurrent tool calls apart", async () => {
     const seen = await Promise.all(
       ["toolu_a", "toolu_b"].map((id) =>
-        withLaunchOrigin("run_1", id, async () => {
+        withLaunchOrigin({ runId: "run_1", toolCallId: id }, async () => {
           await new Promise((resolve) => setTimeout(resolve, id === "toolu_a" ? 5 : 0));
           return currentLaunchOrigin()?.toolCallId;
         }),
       ),
     );
     expect(seen).toEqual(["toolu_a", "toolu_b"]);
-  });
-
-  it("states a missing call id as none", () => {
-    withLaunchOrigin("run_1", undefined, () =>
-      expect(currentLaunchOrigin()).toEqual({ runId: "run_1", toolCallId: null }),
-    );
   });
 });
 

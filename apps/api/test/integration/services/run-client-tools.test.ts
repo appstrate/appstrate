@@ -366,6 +366,58 @@ describe("client tools", () => {
     expect(second.result).toMatchObject({ output: { n: 1 } });
   });
 
+  it("answers the calls and the question of a run that ended on both, by results and a message", async () => {
+    const platform = { [PLATFORM]: { tools: ["ask_user"] } };
+    const agent = await seedAssistant("asker", { integrations_configuration: platform });
+    const questions = [{ question: "Which country?" }];
+    serve({
+      calls: [
+        { id: "call_a", name: ASK.name, arguments: { question: "Which?" } },
+        { id: "call_q", name: "ask_user", arguments: { questions } },
+      ],
+    });
+    const first = await runEnded(
+      (
+        (await (
+          await launch({ body: { input: { question: "Paint it." } }, tools: [ASK] }, agent)
+        ).json()) as { id: string }
+      ).id,
+    );
+    expect(first).toMatchObject({ status: "input_required", error: null });
+    const body = { previous_response_id: first.id };
+    const results = [{ callId: "call_a", output: "Blue." }];
+    const message = { ...body, input: { question: "France" } };
+
+    const alone = await refusal(await launch({ body, results }, agent));
+    expect(alone).toMatchObject({ status: 400, body: { code: "invalid_request", param: "input" } });
+    expect(alone.body.detail).toContain("also asked a question");
+    expect(await refusal(await launch({ body: message }, agent))).toMatchObject(
+      refused("input", "No tool output found for function call call_a."),
+    );
+    expect(await db.$count(runs)).toBe(1);
+
+    await turn({ body: message, results }, agent);
+    expect(messages(bodies[1]!).slice(-3)).toMatchObject([
+      { role: "tool", tool_call_id: "call_a", content: "Blue." },
+      {
+        role: "tool",
+        tool_call_id: "call_q",
+        content: "Answered by the message that follows.",
+      },
+      { role: "user" },
+    ]);
+    expect(task(bodies[1]!)).toContain(
+      `${ANSWERED} and you asked the question this message answers`,
+    );
+
+    // Another door owes no result, and answers the question all the same: the first answer gone, the
+    // run waits again.
+    await db.delete(runs).where(eq(runs.previousRunId, first.id));
+    await ended(await post(`/api/agents/${agent}/run`, message));
+    expect(task(bodies[2]!)).toContain("where you asked the question this message answers");
+    expect(task(bodies[2]!)).not.toContain(ANSWERED);
+  });
+
   it("gives the tools to no child run", async () => {
     serve({
       calls: [

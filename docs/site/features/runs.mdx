@@ -8,17 +8,18 @@ A **run** is one execution of an agent. A run has an id (`run_` followed by a UU
 ## Lifecycle
 
 ```
-pending → running → success | failed | timeout | cancelled
+pending → running → success | input_required | failed | timeout | cancelled
 ```
 
-| Status      | Meaning                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `pending`   | The run exists and waits for a run slot, or for its sandbox to be provisioned.                               |
-| `running`   | The agent loop is executing.                                                                                 |
-| `success`   | The run finished and its output (if a schema is declared) is valid.                                          |
-| `failed`    | An error, an invalid output, a model failure, or a stall detected by the [watchdog](/features/run-liveness). |
-| `timeout`   | The run exceeded its timeout.                                                                                |
-| `cancelled` | Someone cancelled it, or its parent run did (Preview).                                                       |
+| Status           | Meaning                                                                                                                                                                                                                                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending`        | The run exists and waits for a run slot, or for its sandbox to be provisioned.                                                                                                                                                                                                                                        |
+| `running`        | The agent loop is executing.                                                                                                                                                                                                                                                                                          |
+| `success`        | The run finished and its output (if a schema is declared) is valid.                                                                                                                                                                                                                                                   |
+| `input_required` | The run asked the person a question and stopped there (Preview). It is over, neither a success nor a failure, and an output that its schema requires may be missing. The status stays once the question is [answered](/features/continuing-runs#answer-a-run-that-asked), and becomes `cancelled` if it is abandoned. |
+| `failed`         | An error, an invalid output, a model failure, or a stall detected by the [watchdog](/features/run-liveness).                                                                                                                                                                                                          |
+| `timeout`        | The run exceeded its timeout.                                                                                                                                                                                                                                                                                         |
+| `cancelled`      | Someone cancelled it, or its parent run did (Preview).                                                                                                                                                                                                                                                                |
 
 Terminal runs carry `completed_at`, `duration` (milliseconds), `cost` (US dollars) and `token_usage` (see [Run cost](/features/run-cost)).
 
@@ -178,26 +179,29 @@ The **Runs** page lists the runs of the space you are in, or of every space you 
 
 To list every run on one level, child runs included, press **Filters** and set **Level** to **All** (Preview). While the list is on **Roots**, the other filters apply to the roots only: when child runs match them too, a line above the list says so, and its **Show them** button switches to **All**. An agent's runs tab starts on **All**, so it also lists the runs of this agent that other agents launched.
 
-A [conversation held with runs](/features/continuing-runs#following-the-conversation) is one line (Preview): its latest message among those the filters keep. The line says how many messages the conversation holds, and how many of them failed or are still going. Its cost is that of the whole conversation, and its red dot means that you have not read one of the messages. The line opens [the conversation's page](/features/continuing-runs#read-a-conversation) on that message, and has no arrow: the child runs of a message are on that page. An agent [marked as made to be talked to](/features/agents#an-agent-people-talk-to) gets such a line from its first message on. The dashboard's recent runs and a schedule's history list one line per conversation too.
+A [conversation held with runs](/features/continuing-runs#following-the-conversation) is one line (Preview): its latest message among those the filters keep. The line says how many runs the conversation holds, and how many of them failed or are still going. Its cost is that of the whole conversation, and its red dot means that you have not read one of them.
 
-The **Mode** filter keeps one kind of line (Preview): **Conversations**, or **Tasks**, the runs that belong to none. It is on the **Runs** page and in an agent's runs tab. The **Kind** filter is another one: it tells the runs of saved agents from [inline runs](#inline-runs).
+That line opens the page of its run, and has no arrow: its child runs are on that page. The page opens on its [Journal](/features/continuing-runs#read-a-conversation) when people talk to the agent or when the run waits for an answer, on its overview otherwise. An agent [made to be talked to](/features/agents#an-agent-people-talk-to) gets such a line from its first message on. The dashboard's recent runs and a schedule's history list one line per conversation too.
+
+The **Mode** filter keeps one kind of line (Preview): **Conversations**, or **Tasks**, the runs that belong to none. It is on the **Runs** page and in an agent's runs tab. The **Kind** filter is another one: it tells the runs of saved agents from [inline runs](#inline-runs). The **To do** filter keeps the runs that wait for [your answer](/features/continuing-runs#answer-a-run-that-asked) (Preview).
+
+A run that waits for an answer is marked **waiting for an answer**, then **question asked** once it was answered (Preview).
 
 ## The run page
 
-Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, a **Conversation** link when the run is a message of [one](/features/continuing-runs#read-a-conversation) (Preview), and the **Re-run** and **Cancel** buttons. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). It has three tabs, and the URL hash (`#journal`, `#results`) selects one:
+Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, a **Remote** badge for a remote run, an **Open the conversation** link when the run is a message of the chat (Preview), and the **Re-run** and **Cancel** buttons. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). On a run that waits for you, **Answer** opens [its question](/features/continuing-runs#answer-a-run-that-asked) in the Journal (Preview). The page has four tabs, and the URL hash (`#journal`, `#results`, `#trace`) selects one:
 
 - **Overview** (the default): trigger, start time, cost and duration, then the execution, activity, results, usage, input, connections used and metadata of the run. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). A role without `agents:read` is told that the input of a saved agent's run is out of its reach (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
-- **Journal**: the run's transcript, described below.
+- **Journal**: what the person asked, what the agent did and what it answered, drawn as in the chat (Preview). When the run is part of a conversation, buttons show [the runs before and after it](/features/continuing-runs#read-a-conversation) (Preview).
 - **Results**: the files, the structured output, the memory the run produced, and the last message of a run that returned no structured output (Preview).
+- **Trace**: everything the run did, line by line, described [below](#the-trace) (Preview).
 
 In the **Journal**:
 
-- The system instructions are folded into one line at the top, and consecutive system steps into one line.
-- Each tool call is one line that opens on its arguments and result. What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed, or under a filter or a search.
+- Consecutive tool calls are one line that counts them and unfolds on each. A call opens beside the Journal on its arguments and response, with **View in the Trace** (Preview). What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed.
 - The call of an external tool, one of [the tools of the application](/api/responses-api#your-own-tools) that launched the run, is a frame that shows its arguments. It links the run that received the result, or says **Result awaited**. In the run that received it, a frame right after the system instructions shows the result, names the application's API key and links the run that made the call (Preview).
 - A launched run is one line named after its agent, with its status, duration, tool call count and number of runs below it. It opens on that run's own transcript. Runs launched by one message are grouped under a line saying how many are over and how many failed (Preview).
-- You can filter by kind, search, copy one entry or the whole transcript, and export it as JSON.
-- `?entry=<id>` links to one entry and opens its raw JSON. For a tool call, `?entry=<id>&action=<tool call id>` opens its arguments and response. Whoever holds `integrations:configure` in the run's space also sees the calls it made to the service. For an integration that runs in the sandbox, those calls name the run only.
+- Warnings and errors of the platform are shown; its routine steps are in the Trace alone (Preview).
 
 Cards above the tabs report:
 
@@ -206,6 +210,18 @@ Cards above the tabs report:
 - **Some files were not saved**: the end-of-run sweep could not store some outputs. Running the agent again produces them again.
 
 The cost and the context gauge are explained in [A zero is not always free](/features/run-cost#a-zero-is-not-always-free).
+
+### The Trace
+
+The **Trace** tab reads one run from end to end, for whoever wants to know exactly what happened (Preview):
+
+- It starts with the input the run was launched with, field by field.
+- Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. Long contents are folded; a click opens one, **Unfold all** opens them all, except the runs this run launched.
+- You can filter by kind and search. The search also reads the arguments and the responses of the tools, and opens the lines it finds there. A response too long to be stored whole is searched as far as it was kept.
+- You can copy the transcript or export it as JSON. **Details** at the end of a line opens the arguments and response of a tool call, or the raw entry, to copy.
+- `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line, unfolded.
+
+Whoever holds `integrations:configure` in the run's space also sees the calls a tool call made to the service, here and in the Journal. For an integration that runs in the sandbox, those calls name the run only.
 
 ### The execution tree
 
@@ -253,7 +269,7 @@ curl -X POST https://your-instance/api/runs/run_0194.../cancel \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`. Cancelling a run also cancels the [child runs](/features/child-runs) it launched that are still in progress. A run that launched child runs does not end on its own while one of them is in progress: it stays `running` until the last one ends (Preview).
+The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`, except one that waits for an answer: cancelling it [abandons its question](/features/continuing-runs#answer-a-run-that-asked) (Preview). Cancelling a run also cancels the [child runs](/features/child-runs) it launched that are still in progress. A run that launched child runs does not end on its own while one of them is in progress: it stays `running` until the last one ends (Preview).
 
 ## Listing and deleting
 
@@ -277,16 +293,17 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 | `previous_response_id`    | The runs that [continue](/features/continuing-runs) that run directly (Preview).                                                                |
 | `in_conversation`         | `true` for the runs of a [conversation held with runs](/features/continuing-runs#following-the-conversation), `false` for the others (Preview). |
 | `conversation_id`         | The run that opened that conversation, and every run that continues it (Preview).                                                               |
+| `awaiting_answer=me`      | The runs that wait for [your answer](/features/continuing-runs#answer-a-run-that-asked) (Preview).                                              |
 
 `include_messages=true` adds the messages of your own [chat](/using-appstrate/chat) conversations, each of which is a run of your assistant (Preview): they are left out otherwise, and their `message_session_id` names the conversation. Nobody but you, signed in to the dashboard, can read them, whatever their permissions. In the web app, set the **Chat messages** filter to **Show**: each of these lines links to its conversation.
 
 Three other lists exist:
 
-- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `include_messages`, `in_conversation` and `conversation_id` (Preview for the last four).
+- `GET /api/agents/{scope}/{name}/runs` lists one agent's runs, and takes `status`, `q`, `previous_response_id`, `include_messages`, `in_conversation`, `conversation_id` and `awaiting_answer` (Preview for the last five).
 - `GET /api/orgs/{orgId}/runs` lists the runs of every space you reach, with the same filters.
 - `GET /api/orgs/{orgId}/runs/summary` takes those filters and returns what the matching runs add up to: `total`, `active`, `failed`, `cost`, `cost_pricing_status` and `tool_call_count` (Preview).
 
-A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `in_conversation` and `conversation_id` (Preview for the last two).
+A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `in_conversation`, `conversation_id` and `awaiting_answer` (Preview for the last three).
 
 Every run list, a schedule's included, accepts `fold=conversation` (Preview): one row per conversation, its latest run among those the filters keep. A run in no conversation keeps its row. `total`, `hasMore` and `startingAfter` then count these rows. The summary does not take it. A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it: to export every run, list without `fold`.
 

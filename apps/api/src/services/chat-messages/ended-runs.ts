@@ -20,6 +20,7 @@ import { createAbortRace } from "@appstrate/runner-pi";
 import { platformFetch } from "../run-launcher/platform-fetch.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN } from "../run-launcher/run-transport.ts";
 import type { OwedRun } from "./owed-runs.ts";
+import { OWN_QUESTION_NOTE, withHowToAnswer } from "./run-tools.ts";
 
 /** Room the results take in the message: past it, a run is named and the model reads it itself. */
 const RESULTS_MAX_BYTES = 56 * 1024;
@@ -56,7 +57,11 @@ async function runPayload(
     (enriched) => enriched.step.payload,
     () => truncateStartRunPayload(step.payload),
   );
-  return { id: run.id, ...(run.name !== null ? { name: run.name } : {}), ...payload };
+  return {
+    id: run.id,
+    ...(run.name !== null ? { name: run.name } : {}),
+    ...(payload.question ? withHowToAnswer(payload, OWN_QUESTION_NOTE) : payload),
+  };
 }
 
 /** What the model is told of `ended`: each result as `start_run` returns it, while they fit. */

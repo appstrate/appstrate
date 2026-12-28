@@ -10,6 +10,7 @@ import type { z } from "zod";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
+import type { AskedQuestion, QuestionOutcome } from "@appstrate/core/question";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
   CredentialDeathCause,
@@ -67,7 +68,7 @@ export type {
 } from "./integrations.ts";
 
 export type { UserProfile } from "@appstrate/db/schema";
-import type { AgentInteractionMode, PackageType } from "@appstrate/core/validation";
+import type { PackageType } from "@appstrate/core/validation";
 export type { PackageType };
 
 export type { RunArtifactsSummary } from "@appstrate/db/schema";
@@ -202,9 +203,8 @@ export interface RunWireDto {
    */
   dependency_overrides: unknown;
   /**
-   * What launched the run through the platform, at most one of the two: a run's call to the
-   * Appstrate MCP server, or a chat conversation's tool call. Null for a launch from REST, the
-   * CLI, a schedule or an external MCP client.
+   * What launched the run through the platform: a run's tool call, and the chat conversation that run
+   * is a message of. Null for a launch from REST, the CLI, a schedule or an external MCP client.
    */
   origin_run_id: string | null;
   origin_chat_session_id: string | null;
@@ -221,8 +221,13 @@ export interface RunWireDto {
   conversation_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
-  /** The mark its agent carried at launch; null when it carried none, or for a run launched before it was recorded. */
-  interaction_mode: AgentInteractionMode | null;
+  /**
+   * The key of `input` that holds what the person said, as the manifest the run executes names it;
+   * null when it names none, or for a run launched before it was recorded. An assistant's run has one too.
+   */
+  message_field: string | null;
+  /** The agent was its owner's personal assistant at launch. */
+  of_assistant: boolean;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.
@@ -237,6 +242,7 @@ export interface RunWireDto {
 export interface RelatedRun {
   id: string;
   runNumber: number | null;
+  status: _RunStatus;
   spaceId: string;
   packageId: string | null;
   agent_name: string | null;
@@ -336,10 +342,17 @@ export type EnrichedRun = RunWireDto & {
   origin_run: RelatedRun | null;
   /** `previous_response_id`'s run; null without one, and when the caller may not read that run. */
   previous_run: RelatedRun | null;
+  /**
+   * Whether a run or a chat message continues this run's question, one the caller may not read
+   * included; false for a run that asked nothing, or whose question was abandoned.
+   */
+  answered: boolean;
+  /** The run that answered this one's question; null until then, and when the caller may not read it. */
+  answered_by_run_id: string | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
   /**
-   * Null for a run in none: no chat message, an unmarked agent, continuing no run and continued by
+   * Null for a run in none: no chat message, an agent that names no message field, continuing no run and continued by
    * none the caller may read.
    */
   conversation: ConversationSummary | null;
@@ -353,7 +366,25 @@ export type EnrichedRun = RunWireDto & {
   final_message?: string | null;
   /** Detail read only — whether the caller may reply to this run of their assistant, in the chat. */
   can_reply?: boolean;
+  /** Detail read only — what the run asked before it ended; null for a run that ended on no question. */
+  question?: RunQuestion | null;
 };
+
+/** The question a run ended on, and who may still answer it. */
+export interface RunQuestion {
+  /** Null once the run's transcript was deleted. */
+  asked: { call_id: string; questions: AskedQuestion[] } | null;
+  /** How the run `answered_by_run_id` names answers it; null without one. */
+  answer: QuestionOutcome | null;
+  /**
+   * Whom the run waits for: the person or the end-user it acts for, the run or the conversation that
+   * launched it. Null once it was answered or abandoned, or when nobody is left who may answer.
+   */
+  awaiting: "user" | "end_user" | "run" | "chat" | null;
+  /** Whether the caller is the one awaited, and may launch the run that answers. */
+  can_answer: boolean;
+  can_abandon: boolean;
+}
 
 // --- App Config Types ---
 
@@ -752,8 +783,8 @@ export interface AgentListItem extends BasePackageListItem {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  /** The mark of its saved manifest, `_meta["dev.appstrate/interaction"].mode`; `null` = none. */
-  interaction_mode: AgentInteractionMode | null;
+  /** The input field that holds what a person says, named by its saved manifest: it is made to be talked to. */
+  message_field: string | null;
   display_name?: string;
   schema_version?: string;
   author?: string;
@@ -803,7 +834,7 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  interaction_mode: AgentInteractionMode | null;
+  message_field: string | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;
   description?: string;
@@ -847,6 +878,8 @@ export interface AgentDetail {
    * the organization's, which a field the space leaves unset takes at launch.
    */
   input: SchemaWrapper & {
+    /** The field that holds what a person says, in the definition the fields come from; absent when it names none. */
+    message_field?: string;
     values: Record<string, unknown>;
     locked_fields: string[];
     organization: { values: Record<string, unknown> };
@@ -861,6 +894,8 @@ export interface AgentDetail {
   last_run: {
     id: string;
     status: string;
+    /** As `EnrichedRun` returns it. */
+    answered: boolean;
     /** `runs.started_at` is NOT NULL (defaultNow); Date server-side, ISO string on the wire. */
     started_at: Date | string;
     duration: number | null;
@@ -875,7 +910,7 @@ export interface AgentDetail {
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
    * The identity is apart: `display_name`, `icon`, `color` and
-   * `interaction_mode` are the draft's for every reader, as the index shows them.
+   * `message_field` are the draft's for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's

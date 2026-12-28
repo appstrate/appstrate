@@ -150,7 +150,7 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
         status={
           <>
             {availabilityBadge}
-            <ConversationBadge mode={detail.interaction_mode} />
+            <ConversationBadge messageField={detail.message_field} />
           </>
         }
         tabs={tabs}

@@ -72,6 +72,7 @@ export function RunStatusBadge({
   status,
   compact,
 }: {
+  /** A run's as its badge says it (`shownRunStatus`). */
   status: string;
   /**
    * The bare icon until its container reaches 32rem (`@lg`), the full badge

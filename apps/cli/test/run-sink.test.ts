@@ -610,6 +610,71 @@ describe("createConsoleSink — human mode, other events", () => {
     expect(streams.stdout).toContain("failed");
   });
 
+  describe("a run that ended on a question", () => {
+    const question = (id: string, args: Record<string, unknown>) =>
+      entryEvent({
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "tool_call", id, name: "ask_user", arguments: args, question: true }],
+      });
+    const ask = question("c1", {
+      questions: [
+        {
+          question: "Which mailbox?",
+          choices: [{ label: "Work", help: "the shared inbox" }, { label: "Personal" }],
+          multiple: true,
+        },
+        { question: "Since when?" },
+      ],
+    });
+
+    for (const verbosity of ["quiet", "normal", "verbose"] as const) {
+      it(`prints its questions and their choices, in ${verbosity}`, async () => {
+        const sink = streams.sink({ verbosity });
+        await sink.handle(ask);
+        await sink.finalize({ ...emptyResult(), status: "input_required" });
+        const end = streams.stdout.slice(streams.stdout.indexOf("[waiting for an answer]"));
+        expect(end).toContain(
+          "  1. Which mailbox?\n     - Work: the shared inbox\n     - Personal\n",
+        );
+        expect(end).toContain("several choices possible");
+        expect(end).toContain("  2. Since when?\n");
+        expect(streams.stdout).not.toMatch(/run (complete|failed)/);
+      });
+    }
+
+    it("leaves out a question that got its response", async () => {
+      const sink = streams.sink();
+      await sink.handle(question("c0", { questions: [{ question: "Refused?" }] }));
+      await sink.handle(
+        entryEvent({
+          kind: "message",
+          role: "tool",
+          parts: [
+            {
+              type: "tool_call_response",
+              id: "c0",
+              name: "ask_user",
+              response: { content: [] },
+              is_error: true,
+            },
+          ],
+        }),
+      );
+      await sink.handle(ask);
+      await sink.finalize({ ...emptyResult(), status: "input_required" });
+      const end = streams.stdout.slice(streams.stdout.indexOf("[waiting for an answer]"));
+      expect(end).toContain("Which mailbox?");
+      expect(end).not.toContain("Refused?");
+    });
+
+    it("says it asks when the question could not be read", async () => {
+      await streams.sink().finalize({ ...emptyResult(), status: "input_required" });
+      expect(streams.stdout).toContain("[waiting for an answer] the agent asks a question");
+      expect(streams.stdout).not.toContain("run complete");
+    });
+  });
+
   it("formats metric with token counts + cost", async () => {
     await streams.sink().handle({
       type: "appstrate.metric",

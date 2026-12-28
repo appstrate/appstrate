@@ -21,7 +21,7 @@ import { runs } from "./runs.ts";
 /**
  * In-app notifications — one row per recipient (fan-out on write).
  *
- * The bell's feed: what needs the recipient's attention (a failed run, a
+ * The bell's feed: what needs the recipient's attention (a failed run, a question or a
  * message from an agent, a dead connection), decided when the row is written. A run's read
  * state is `run_reads`, whether or not the run was notified.
  *
@@ -53,6 +53,7 @@ import { runs } from "./runs.ts";
 /** The notification kinds — `notifications.type`, held by the CHECK below. */
 export const notificationTypeValues = [
   "run_failed",
+  "run_input_required",
   "agent_message",
   "credential_needs_reconnection",
   "integration_tools_review",
@@ -62,9 +63,8 @@ export const notificationTypeValues = [
 export type NotificationType = (typeof notificationTypeValues)[number];
 
 /**
- * The run statuses that reach the bell: a finished run is notified only when it
- * needs its recipient's attention. Any other finished run is only unread
- * (`run_reads`).
+ * The run statuses a `run_failed` notice stands for. A run that ended on a question has a kind of
+ * its own; any other finished run is only unread (`run_reads`).
  */
 export const runAlertStatusValues = ["failed", "timeout"] as const satisfies readonly RunStatus[];
 export type RunAlertStatus = (typeof runAlertStatusValues)[number];
@@ -92,6 +92,14 @@ export interface NotificationPayloads {
     /** How many failures of the agent this notice stands for; the rest describes the latest. */
     failures?: number;
     first_failed_at?: string;
+  };
+  /** `runId` asked its recipient something: unread until it is answered or abandoned. */
+  run_input_required: {
+    packageId: string | null;
+    agent_name: string | null;
+    /** The first question, cut; `null` when the run recorded none. */
+    question: string | null;
+    questions_count: number;
   };
   /** Sent by the agent of `runId` from inside the run (the `notify` tool). */
   agent_message: {
@@ -172,7 +180,7 @@ export const notifications = pgTable(
     recipientId: text("recipient_id").notNull(),
     // text + CHECK, not a pgEnum: a kind is added without an ALTER TYPE.
     type: text("type").notNull().$type<NotificationType>(),
-    // Originating entity (the run, for "run_failed"). Null for types
+    // Originating entity (the run, for the kinds about one). Null for types
     // that have no run. `runs.id` is a text (`run_`-prefixed) id, so this
     // is text too. ON DELETE CASCADE: deleting a run drops its notifications.
     runId: text("run_id").references(() => runs.id, { onDelete: "cascade" }),
@@ -196,8 +204,8 @@ export const notifications = pgTable(
         table.id.desc(),
       )
       .where(sql`${table.readAt} IS NULL`),
-    // Backs the run_id FK ON DELETE CASCADE + by-run lookups
-    // (`markRunRead`: opening a run reads its failure notice).
+    // Backs the run_id FK ON DELETE CASCADE + by-run lookups (`markRunRead`: opening a run reads
+    // its failure notice; `readQuestionNotice`: settling one reads its question's).
     index("idx_notifications_run").on(table.runId),
     // One recipient's rows, read or not, newest first: a page of the full
     // history is a range scan that stops at its limit. No `space_id`: the

@@ -67,6 +67,7 @@ function render(
     sharedWorkspaceRoot?: string;
     launchedBy?: RunLauncher;
     launchesRuns?: boolean;
+    asksQuestions?: boolean;
     outputSchema?: Record<string, unknown>;
   } = {},
 ): PlatformPrompt {
@@ -174,6 +175,16 @@ describe("platform prompt forms", () => {
           "conveys it.",
       );
       expect(communication({ launchesRuns: true }).contract).toBe(contract);
+    });
+
+    it("sends the questions of a run that can ask them to `ask_user`, not to its last message", () => {
+      for (const launchedBy of [undefined, "run", "conversation", "application"] as const) {
+        const { contract } = communication({ launchedBy, asksQuestions: true });
+        expect(contract).toContain("Every result, finding, or error ");
+        expect(contract).toContain(
+          "MUST be in your last message. Ask what you need to know with `ask_user`. What the user",
+        );
+      }
     });
 
     it("tells a run that declares an output that only its tools reach the user", () => {

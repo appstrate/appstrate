@@ -43,7 +43,11 @@ import {
   decodeSkillMarkdown,
 } from "@appstrate/afps-shared/companion-files";
 import { downloadPackageFiles } from "./package-items/storage.ts";
-import { storageFolderForType, assertArchiveContentConforms } from "./package-items/config.ts";
+import {
+  assertArchiveContentConforms,
+  assertManifestConforms,
+  storageFolderForType,
+} from "./package-items/config.ts";
 import { toISO } from "../lib/date-helpers.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
@@ -865,7 +869,9 @@ export async function createVersionFromDraft(params: {
 
   // The bytes that ACTUALLY get frozen: the artifact's content entry comes from
   // STORAGE, and `packages.draft_content` is a second copy that can drift.
+  // An agent's are the row's, manifest and prompt.
   if (frozenEntries) assertArchiveContentConforms(pkg.type, frozenEntries, "content");
+  else assertManifestConforms(pkg.type, finalManifest);
 
   // A schema-valid local integration draft can still point at a server payload
   // file that is absent from the stored tree. Check the exact bytes about to

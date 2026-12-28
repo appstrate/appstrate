@@ -95,6 +95,8 @@ class PlainDocument {
   readonly documentElement = this.body;
   addEventListener = noop;
   removeEventListener = noop;
+  getElementById = () => null;
+  querySelector = () => null;
   createElement = (name: string) => new PlainNode(this, 1, name.toUpperCase());
   createElementNS = (_: string, name: string) => new PlainNode(this, 1, name);
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));

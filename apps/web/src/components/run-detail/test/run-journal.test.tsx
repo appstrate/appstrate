@@ -1,59 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The run Journal: the transcript under its toolbar, its kind filter, its entry link, its empty state. */
+/** A run in its Journal: the way back to its end, a transcript missing or cut, its external tools, its actions' calls. */
 
 import { describe, it, expect } from "bun:test";
-import type { ComponentProps, ReactElement } from "react";
+import { act } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
-import {
-  TranscriptStreamRefused,
-  type TranscriptReading,
-} from "@appstrate/ui/transcript/use-transcript";
-import i18n, { i18nReady } from "../../../i18n.ts";
-import { render } from "../../../test/render.tsx";
-import { CALL } from "../../../test/integration-call-fixture.ts";
-import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
-import { findElement } from "../../../test/testid-walker.tsx";
-import { continuing, makeRun } from "../../../test/run-fixture.ts";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { installPlainDocument } from "../../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
-import { DetailSheet } from "../../detail-sheet.tsx";
-import { RunActionDetail, RunExecutionView } from "../run-execution-view.tsx";
 
-// The Journal links the runs it launched to their pages, which reads the app's config.
-installSpaStorage();
+const container = installPlainDocument();
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
+
+const { transcriptItems } = await import("@appstrate/ui/transcript/rows");
+const { ApiError } = await import("../../../api/errors.ts");
+const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { CALL } = await import("../../../test/integration-call-fixture.ts");
+const { nameOf } = await import("../../../test/mount-node.tsx");
+const { message, runPage } = await import("../../../test/run-page.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../../test/space-context.ts");
+const { ThreadScroller } = await import("../../run-thread/thread-scroller.tsx");
+const { RunActionDetail } = await import("../run-action-detail.tsx");
+
 await i18nReady;
 await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat", "agents"]);
 
+const { view } = runPage(container);
+
 const entries: PublicTranscriptEntry[] = [
   {
     id: "1",
-    turn_id: "trn_1",
-    kind: "message",
-    role: "user",
-    parts: [{ type: "text", content: "Résume la boîte" }],
-  },
-  { id: "2", turn_id: "trn_1", kind: "step", type: "compaction", level: "info", data: {} },
-  {
-    id: "3",
-    turn_id: "trn_1",
-    kind: "step",
-    type: "retry",
-    level: "info",
-    data: { message: "lecture" },
-  },
-  {
-    id: "4",
-    turn_id: "trn_1",
-    kind: "step",
-    type: "error",
-    level: "error",
-    data: { message: "quota dépassé" },
-  },
-  {
-    id: "5",
     turn_id: "trn_1",
     kind: "message",
     role: "assistant",
@@ -61,133 +43,85 @@ const entries: PublicTranscriptEntry[] = [
   },
 ];
 
-function reading(over: Partial<TranscriptReading> = {}): TranscriptReading {
-  return {
-    entries,
-    live: [],
-    lastId: "5",
-    settled: [],
-    status: "ready",
-    error: null,
-    ...over,
-  } as TranscriptReading;
-}
-
-function journal(
-  transcript: TranscriptReading,
-  opts: { filter?: "errors"; at?: string; status?: "running" | "success" } = {},
-): string {
-  return render(
-    <RunExecutionView
-      run={makeRun({ status: opts.status ?? "failed" })}
-      transcript={transcript}
-      initialFilter={opts.filter}
-    />,
-    { initialEntries: [opts.at ?? "/o/acme/s/spc_a/runs/run_1"] },
-  );
-}
-
-describe("RunExecutionView", () => {
-  it("draws the transcript, its system steps folded, under the Journal's tools", () => {
-    const html = journal(reading());
-    expect(html).toContain("Rechercher dans le journal…");
-    expect(html).toContain("Résume la boîte");
-    expect(html).toContain("Fini.");
-    expect(html).toContain("2 étapes système");
-    expect(html).toContain("quota dépassé");
-    expect(html).not.toContain("lecture");
+/** The Journal of `run`, mounted over its transcript. */
+const opened = (transcript: unknown[], over: Partial<EnrichedRun> = {}) =>
+  view([message(1, null, { message_field: null, input: null, ...over })], {
+    transcripts: { run_1: transcript },
   });
 
-  it("opens on the overview's filter: errors only, nothing folded", () => {
-    const html = journal(reading(), { filter: "errors" });
-    expect(html).toContain("quota dépassé");
-    expect(html).not.toContain("Résume la boîte");
-    expect(html).not.toContain("étapes système");
-  });
-
-  it("opens the group holding the linked entry and marks it", () => {
-    const html = journal(reading(), { at: "/o/acme/s/spc_a/runs/run_1?entry=3" });
-    expect(html).toContain("lecture");
-    expect(html).toContain('data-entry-id="3"');
-  });
-
-  it("says a run with no transcript has no journal, and draws rows on their way while it loads", () => {
-    expect(journal(reading({ entries: [], lastId: null }))).toContain("Aucun journal pour ce run");
-    const loading = journal(reading({ entries: [], lastId: null, status: "loading" }));
-    expect(loading).not.toContain("Aucun journal pour ce run");
-    expect(loading).toContain('aria-busy="true"');
-  });
-
-  it("keeps saying a part while a retry reads again, its retry off until it has read", () => {
-    const failed = { status: "error" as const, error: new TypeError("network") };
-    const shown = journal(reading({ ...failed, retrying: true }));
-    expect(shown).toContain("Le journal n’a pas pu être lu en entier");
-    expect(shown).toMatch(/<button[^>]*disabled=""[^>]*>Réessayer/);
-    expect(shown).toContain("Fini.");
-    expect(journal(reading({ ...failed, retrying: false }))).not.toMatch(
-      /<button[^>]*disabled=""[^>]*>Réessayer/,
-    );
-  });
-
-  it("words a refused stream for the reader, never the refusal's own English", () => {
-    const html = journal(
-      reading({
-        entries: [],
-        lastId: null,
-        status: "error",
-        error: new TranscriptStreamRefused(403),
-      }),
-    );
-    expect(html).toContain("Le suivi en direct de ce journal a été refusé");
-    expect(html).not.toContain("transcript stream refused");
+describe("the way back to the end", () => {
+  it("is offered to who left it, while the run goes or waits for an answer", async () => {
+    for (const [over, offered] of [
+      [{ status: "running" }, true],
+      [{ status: "input_required", answered: false }, true],
+      [{ status: "input_required", answered: true }, false],
+      [{ status: "success" }, false],
+    ] as const) {
+      const page = await opened(entries, over);
+      const back = () => page.names().includes("Aller au plus récent");
+      expect(back()).toBe(false);
+      const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
+      const log = page.elements().find((at) => at.attributes.get("role") === "log")!;
+      Object.assign(log, { getBoundingClientRect });
+      Object.assign(log.firstChild!, { getBoundingClientRect });
+      Object.assign(document, { elementFromPoint: () => log.firstChild });
+      await act(async () => page.propsOf(ThreadScroller)[0]!.scroll.follow(false));
+      expect(back()).toBe(offered);
+    }
   });
 });
 
-describe("a run that opens on the answer to a question", () => {
-  /** The words of the block that holds `outcome`, the reader's alone. */
-  const answered = (outcome: object) => {
-    const content = [{ type: "text", text: "The user answered. Chosen: PDF" }];
-    const response = { content, ...outcome };
-    const part = { type: "tool_call_response", id: "c1", name: "ask_user", response };
-    const answer = { ...entries[0]!, role: "tool", parts: [{ ...part, is_error: false }] };
-    const html = journal(reading({ entries: [answer as PublicTranscriptEntry] }));
-    expect(html).not.toContain("The user answered");
-    const [, block] = /aria-label="Réponse à la question"[^>]*>(.*?)<\/section>/s.exec(html)!;
-    return block!
-      .replace(/<li>/g, "- ")
-      .replace(/<[^>]+>/g, "|")
-      .split("|")
-      .filter((word) => word.trim());
-  };
-
-  it("says each answer as it was given, in the reader's language", () => {
-    expect(answered({ answers: [{ choices: ["PDF"], text: "en A4" }] })).toEqual([
-      "Réponse à la question",
-      "PDF",
-      "en A4",
-    ]);
-    expect(answered({ answers: [{ choices: ["Mai", "Juin"] }, {}, { text: "Léa" }] })).toEqual([
-      "Réponse à la question",
-      "- ",
-      "Mai, Juin",
-      "- ",
-      "Sans réponse",
-      "- ",
-      "Léa",
-    ]);
+describe("a run's transcript", () => {
+  it("says a run with no transcript has none, and holds its lines' place while they load", async () => {
+    const none = await opened([]);
+    expect(none.said()).toMatch(/^Run #1.*Aucun transcript n’est conservé pour ce run\.$/);
+    const loading = await view([message(1, null)], {
+      transcripts: { run_1: () => new Promise(() => {}) },
+    });
+    expect(loading.said()).toMatch(/^Run #1Ce run.*Question 1$/);
+    expect(loading.skeletons()).toBeGreaterThan(0);
+    expect(none.skeletons()).toBe(0);
   });
 
-  it("says one passed, and one answered by a message", () => {
-    expect(answered({ skipped: true })).toContain("Vous avez passé cette question.");
-    expect(answered({ in_message: true })).toContain("Vous avez répondu par le message qui suit.");
+  it("keeps saying a part while a retry reads again, its retry off until it has read", async () => {
+    let page = 0;
+    const page1 = { object: "list", data: entries, total: 9, hasMore: true };
+    const shown = await view([message(1, null)], {
+      transcripts: {
+        run_1: () => {
+          page += 1;
+          if (page === 1) return page1;
+          if (page === 2) throw new ApiError("forbidden", "x", 403);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const retry = () => shown.buttons().find((button) => nameOf(button) === "Réessayer")!;
+    expect(shown.said()).toContain("Ce run n’a pas pu être lu en entier");
+    expect(retry().hasAttribute("disabled")).toBe(false);
+    await shown.press("Réessayer");
+    expect(retry().hasAttribute("disabled")).toBe(true);
+    expect(shown.said()).toContain("Fini.");
+  });
+
+  it("words a refused stream for the reader, never the refusal's own English", async () => {
+    const page = await view([message(1, null, { status: "running" })], {
+      transcripts: { run_1: [] },
+      stream: () => new Response(null, { status: 403 }),
+    });
+    expect(page.said()).toContain("Le suivi en direct de ce run a été refusé");
+    expect(page.said()).not.toContain("transcript stream refused");
   });
 });
 
 describe("a run with external tools", () => {
-  const message = (id: string, role: string, parts: unknown[]) =>
-    ({ id, turn_id: "trn_1", kind: "message", role, parts }) as PublicTranscriptEntry;
+  const entry = (id: string, role: string, parts: unknown[]) => ({
+    ...{ id, turn_id: "trn_1", kind: "message" },
+    role,
+    parts,
+  });
   const text = (content: string) => [{ type: "text", content }];
-  const received = message("1", "tool", [
+  const received = entry("1", "tool", [
     {
       type: "tool_call_response",
       id: "c0",
@@ -196,120 +130,71 @@ describe("a run with external tools", () => {
       is_error: false,
     },
   ]);
-  const called = message("4", "assistant", [
+  const called = entry("4", "assistant", [
     { type: "tool_call", id: "c1", name: "ask_question", arguments: { q: "Où ?" }, client: true },
   ]);
-  const transcript = reading({
-    entries: [
-      received,
-      message("2", "system", text("Règles")),
-      message("3", "user", text("## Launch")),
-      called,
-    ],
-    lastId: "4",
-  });
-  const PATH = "/api/orgs/{orgId}/runs";
-  const run = (over: Partial<EnrichedRun> = {}) =>
-    makeRun({
-      id: "run_1",
-      runNumber: 42,
-      spaceId: "spc_a",
-      runOrigin: "platform",
-      client_tools: [],
-      api_key_name: "Kiosque",
-      ...continuing(),
-      ...over,
-    });
-  /** The Journal once the runs that continue `shown` are read; `null`, before. */
-  function shownWith(
-    next: EnrichedRun[] | null,
-    shown = run(),
-    total = next?.length,
-    resultsAlone = false,
-  ) {
-    const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
-    const draw = () =>
-      renderInSpace(
-        <RunExecutionView run={shown} transcript={transcript} resultsAlone={resultsAlone} />,
-        { queryClient, spanning: false, rest: "runs" },
-      );
-    const html = draw();
-    if (!next) return html;
-    const list = queryClient
-      .getQueryCache()
-      .getAll()
-      .find(({ queryKey }) => queryKey[1] === PATH)!;
-    queryClient.setQueryData(list.queryKey, { object: "list", data: next, total, hasMore: false });
-    return draw();
-  }
-  const textOf = (html: string) => html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  const transcript = [
+    received,
+    entry("2", "system", text("Règles")),
+    entry("3", "user", text("## Launch")),
+    called,
+  ];
+  const TASK = { message_field: null, input: null } as const;
+  /** Run 2, which brings a result to run 1 and calls a tool, then what continues it. */
+  const shownWith = (over: Partial<EnrichedRun> = {}, next?: Partial<EnrichedRun>) =>
+    view(
+      [
+        message(1, null, TASK),
+        message(2, 1, { ...TASK, client_tools: [], api_key_name: "Kiosque", ...over }),
+        ...(next ? [message(3, 2, { ...TASK, ...next })] : []),
+      ],
+      { at: "run_2", transcripts: { run_1: [], run_2: transcript } },
+    );
   const AWAITED = "Résultat attendu";
 
-  it("links the run that called the tool of a result, and names who provides it", () => {
-    const html = shownWith([]);
-    expect(textOf(html)).toContain("Appelé au run #41 · fourni par Kiosque");
-    expect(html).toContain('/runs/run_0"');
+  it("links the run that called the tool of a result, and names who provides it", async () => {
+    const page = await shownWith();
+    expect(page.said()).toContain("Appelé au run #1 · fourni par Kiosque");
+    expect(page.hrefs().some((href) => href.endsWith("/runs/run_1"))).toBe(true);
   });
 
-  it("names the provider alone once that run is deleted, the API without a key", () => {
-    const orphan = textOf(shownWith([], run({ previous_response_id: null, api_key_name: null })));
-    expect(orphan).toContain("Fourni par API");
-    expect(orphan).not.toContain("run #41");
+  it("names the provider alone once that run is deleted, the API without a key", async () => {
+    const page = await shownWith({
+      previous_response_id: null,
+      previous_run: null,
+      api_key_name: null,
+    });
+    expect(page.said()).toContain("Fourni par API");
+    expect(page.said()).not.toContain("Appelé au run");
   });
 
-  it("links the run that received the result of a call", () => {
-    const html = shownWith([run({ id: "run_2", runNumber: 43 })]);
-    expect(textOf(html)).toContain("Résultat reçu au run #43");
-    expect(html).toContain('/runs/run_2"');
-    expect(html).not.toContain(AWAITED);
+  it("links the run that received the result of a call", async () => {
+    const page = await shownWith({}, { client_tools: [] });
+    expect(page.said()).toContain("Résultat reçu au run #3");
+    expect(page.hrefs().some((href) => href.endsWith("/runs/run_3"))).toBe(true);
+    expect(page.said()).not.toContain(AWAITED);
   });
 
-  it("awaits a result no run brought, one that went on without it included", () => {
-    for (const next of [[], [run({ id: "run_2", runNumber: 43, client_tools: null })]]) {
-      const html = textOf(shownWith(next));
-      expect(html).toContain(AWAITED);
-      expect(html).toContain("Attendu de Kiosque");
+  it("awaits a result no run brought, one that went on without it included", async () => {
+    for (const next of [undefined, { client_tools: null }]) {
+      const page = await shownWith({}, next);
+      expect(page.said()).toContain(AWAITED);
+      expect(page.said()).toContain("Attendu de Kiosque");
     }
   });
 
-  it("asks for the runs that continue this one, but not where none can: still going, or run elsewhere", () => {
-    const asked = (over: Partial<EnrichedRun>) => {
-      const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
-      renderInSpace(<RunExecutionView run={run(over)} transcript={transcript} />, {
-        queryClient,
-        spanning: false,
-        rest: "runs",
-      });
-      return queryClient
-        .getQueryCache()
-        .getAll()
-        .filter(({ queryKey, options }) => {
-          return queryKey[1] === PATH && (options as { enabled?: boolean }).enabled !== false;
-        })
-        .map(({ queryKey }) => queryKey[2]);
-    };
-    expect(asked({})).toMatchObject([{ params: { query: { previous_response_id: run().id } } }]);
-    expect(asked({ status: "running" })).toEqual([]);
-    expect(asked({ runOrigin: "remote" })).toEqual([]);
+  it("claims nothing when the runs that continue it cannot be read", async () => {
+    const page = await view([message(1, null, { ...TASK, client_tools: [] })], {
+      transcripts: { run_1: [called] },
+      exchange: "failed",
+    });
+    expect(page.said()).toContain("Appelé");
+    expect(page.said()).not.toContain(AWAITED);
   });
 
-  it("claims nothing before the next runs are read, nor when some are left out", () => {
-    const others = [run({ id: "run_2", runNumber: 43, client_tools: null })];
-    for (const html of [shownWith(null), shownWith(others, run(), 5)]) {
-      expect(html).toContain("Appelé<");
-      expect(html).not.toContain(AWAITED);
-    }
-  });
-
-  it("says a call its run did not hand over was interrupted", () => {
-    const html = shownWith([], run({ status: "failed" }));
-    expect(html).not.toContain(AWAITED);
-    expect(html).toContain("Appel interrompu");
-  });
-
-  it("folds the platform's launch message with the instructions when it was told nothing else", () => {
-    expect(shownWith([])).toContain("## Launch");
-    expect(shownWith([], run(), 0, true)).not.toContain("## Launch");
+  it("says a call its run did not hand over was interrupted", async () => {
+    const page = await shownWith({ status: "failed" });
+    expect(page.names().concat(page.said()).join(" ")).toContain("Appel interrompu");
   });
 });
 
@@ -336,52 +221,6 @@ const actions: PublicTranscriptEntry[] = [
     ],
   },
 ];
-
-describe("the open line", () => {
-  /** The sheet the Journal draws at `search`: a portal renders nothing without a DOM. */
-  const sheetAt = (search: string) => {
-    let sheet: ComponentProps<typeof DetailSheet> | undefined;
-    const Probe = () => {
-      const tree = RunExecutionView({
-        run: makeRun({ status: "success" }),
-        transcript: reading({ entries: [...entries, ...actions], lastId: "7" }),
-      });
-      sheet = findElement<ComponentProps<typeof DetailSheet>>(
-        tree,
-        (el) => el.type === DetailSheet,
-      )?.props;
-      return tree;
-    };
-    render(<Probe />, { initialEntries: [`/o/acme/s/spc_a/runs/run_1${search}`] });
-    const body = sheet?.children as ReactElement<{ action?: ToolCallItem; value?: unknown }> | null;
-    return {
-      open: sheet?.open,
-      title: sheet?.title,
-      action: body?.props.action?.callId,
-      raw: body?.props.value,
-    };
-  };
-
-  it("is the action its link names among those of the entry", () => {
-    expect(sheetAt("?entry=6&action=call_1")).toMatchObject({ open: true, action: "call_1" });
-    expect(sheetAt("?entry=6&action=call_0").action).toBe("call_0");
-    expect(sheetAt("?entry=6&action=call_1").title).toBe("crm__list_deals");
-  });
-
-  it("is the entry as it is stored without one, or for an action the entry does not hold", () => {
-    for (const search of ["?entry=6", "?entry=6&action=gone", "?entry=5&action=call_1"]) {
-      const { open, title, action, raw } = sheetAt(search);
-      expect([search, open, title, action]).toEqual([
-        search,
-        true,
-        "Détail de l’événement",
-        undefined,
-      ]);
-      expect(raw).toMatchObject({ kind: "message", role: "assistant" });
-    }
-    expect(sheetAt("").open).toBe(false);
-  });
-});
 
 describe("an action's calls", () => {
   const item = (running = false) =>

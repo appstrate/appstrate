@@ -51,7 +51,7 @@
       b.longTaskMs += entry.duration;
     }
   }).observe({ type: "longtask" });
-  const dotsSelector = '[data-testid="chat-thinking-status"]';
+  const dotsSelector = '[data-testid="turn-status"]';
   const scan = () => {
     if (b.sendAt === null) return;
     const now = performance.now();

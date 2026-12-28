@@ -15,7 +15,7 @@ import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
-import { ApiError } from "../api/errors";
+import { ApiError, isUnreadable } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
@@ -110,9 +110,7 @@ export function useCallAction({
   }
   const error: unknown = read.error;
   if (!error) return { state: "reading" };
-  return error instanceof ApiError && (error.status === 403 || error.status === 404)
-    ? { state: "unavailable" }
-    : { state: "failed", error };
+  return isUnreadable(error) ? { state: "unavailable" } : { state: "failed", error };
 }
 
 /**
@@ -149,10 +147,7 @@ export function useNestedRunHost(
  * Re-reads what a file run `runId` published moves: the file lists, the run's file counts, the
  * organization's storage use.
  */
-export function useRefreshPublishedFiles(
-  runId: string | undefined,
-  spaceId: string | null | undefined,
-) {
+function useRefreshPublishedFiles(runId: string | undefined, spaceId: string | null | undefined) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   return () => {

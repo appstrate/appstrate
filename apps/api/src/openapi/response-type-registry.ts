@@ -318,6 +318,10 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "MCP `start_run` structuredContent and outputSchema; projected by @appstrate/core/start-run-client, no shared-type",
   StartRunPending: "StartRunResult branch for `done: false`; no shared-type",
   StartRunTerminal: "StartRunResult branch for `done: true`; no shared-type",
+  // Canonical TS shape: `AskedQuestion` in @appstrate/core/question.
+  AskedQuestion: "a question of a StartRunTerminal or a Run `question`; no shared-type",
+  // Canonical TS shape: `QuestionAnswer` in @appstrate/core/question.
+  QuestionAnswer: "an answer in the body of `answerRun` or a Run `question`; no shared-type",
   // Canonical TS shape: `HandoffStep` in services/connect/provisioning.ts.
   HandoffCommandStep: "handoff command step; derived from a credential bundle, no shared-type",
   HandoffValueStep: "handoff value step; derived from a credential bundle, no shared-type",

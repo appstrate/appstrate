@@ -13,13 +13,9 @@ import { inProcessFetch } from "./run-transport.ts";
 
 const current = new AsyncLocalStorage<LaunchOrigin>();
 
-/** `call()` with every platform hop it makes attributed to that tool call of the run `runId`. */
-export function withLaunchOrigin<T>(
-  runId: string,
-  toolCallId: string | undefined,
-  call: () => T,
-): T {
-  return current.run({ runId, toolCallId: toolCallId ?? null }, call);
+/** `call()` with every platform hop it makes attributed to `origin`. */
+export function withLaunchOrigin<T>(origin: LaunchOrigin, call: () => T): T {
+  return current.run(origin, call);
 }
 
 /** The origin of the hop being made, when a tool call is making it. */

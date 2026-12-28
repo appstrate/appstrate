@@ -71,6 +71,7 @@ interface AgentEntry {
   published: boolean;
   homeWritable: boolean;
   takesInput: boolean;
+  messageField: string | null;
   inactiveRequired: string[];
 }
 
@@ -180,6 +181,7 @@ function parseDetail(space: DetailSpace, result: unknown): SpaceDetail | undefin
         published: entry.published,
         homeWritable: entry.home_writable,
         takesInput: entry.takes_input,
+        messageField: entry.message_field,
         inactiveRequired: entry.inactive_required_integrations,
       }))
     : null;
@@ -388,9 +390,12 @@ function agentLines(details: readonly SpaceDetail[], level: Level): string[] {
       level === "full" && agent.description.trim()
         ? JSON.stringify(flattenName(agent.description, DESCRIPTION_MAX_CHARS))
         : "";
-    return `- ${head(id, agent.name)} — in ${where.join(", ")}${agent.takesInput ? "; takes input" : ""}${
-      description ? `. ${description}` : ""
-    }`;
+    const input = agent.messageField
+      ? `; takes input, what the user says to it in \`${agent.messageField}\``
+      : agent.takesInput
+        ? "; takes input"
+        : "";
+    return `- ${head(id, agent.name)} — in ${where.join(", ")}${input}${description ? `. ${description}` : ""}`;
   });
 }
 

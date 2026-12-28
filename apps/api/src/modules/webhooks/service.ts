@@ -51,6 +51,8 @@ import { prefixedId } from "@appstrate/db/ids";
 export const webhookEventSchema = z.enum([
   "run.started",
   "run.success",
+  // The run ended on a question to the person: its `questions` are in the payload.
+  "run.input_required",
   "run.failed",
   "run.timeout",
   "run.cancelled",
@@ -564,7 +566,10 @@ export function buildEventEnvelope(params: {
   // `dispatchRunConnectionMissingWebhook`) set their own on `params.subject`.
   const execObj: Record<string, unknown> = { object: "run", ...params.subject };
 
-  if (params.payloadMode === "summary") delete execObj.result;
+  if (params.payloadMode === "summary") {
+    delete execObj.result;
+    delete execObj.questions;
+  }
 
   // `result` is the one unbounded field; it remains recoverable via the API.
   if (JSON.stringify(execObj).length > MAX_PAYLOAD_SIZE && execObj.result) {

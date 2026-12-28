@@ -14,7 +14,7 @@ import {
   EmptyTitle,
 } from "@appstrate/ui/components/empty";
 import { errorDetail } from "../lib/mutation-error";
-import { ApiError } from "../api/errors";
+import { isUnreadable } from "../api/errors";
 import { emptyStateTestId, replacingNavigation, type MenuAction } from "../lib/menu-action";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
 
@@ -58,7 +58,7 @@ export function ResourceErrorState({
   children?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+  if (isUnreadable(error)) {
     return (
       <EmptyState
         icon={SearchX}

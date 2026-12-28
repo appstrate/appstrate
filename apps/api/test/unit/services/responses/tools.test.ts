@@ -108,7 +108,7 @@ describe("the application's tools", () => {
 
   it("are refused under the name of a run's own tool, whatever the case", () => {
     expect(RUN_OWN_TOOLS.size).toBeGreaterThan(0);
-    for (const name of RUN_OWN_TOOLS) {
+    for (const name of [...RUN_OWN_TOOLS, "ask_user"]) {
       for (const taken of [name, name.toUpperCase()]) {
         expect(refusal([fn(taken)])).toEqual({ status: 400, param: "tools[0].name" });
       }

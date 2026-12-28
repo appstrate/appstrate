@@ -12,7 +12,7 @@ import { RunAgentButton, type AgentButtonLook } from "./run-agent-button";
 
 /** « Discuter » where the chat can be opened on the agent (`discussSpaces`), else « Lancer ». */
 export function AgentMainButton({
-  interactionMode,
+  messageField,
   published,
   homeSpaceId,
   ...run
@@ -22,7 +22,7 @@ export function AgentMainButton({
     packageId: run.packageId,
     agentName: run.displayName ?? run.packageId,
     ownerSpaceId: run.ownerSpaceId,
-    interactionMode,
+    messageField,
     published,
     homeSpaceId,
     spaceIds: run.spaceIds,

@@ -10,8 +10,10 @@ import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { ThreadPrimitive, useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
 import { QueryClient } from "@tanstack/react-query";
+import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
+  answerIn,
   chatSourceOf,
   type AssistantThreadMessage,
   type UserThreadMessage,
@@ -22,12 +24,17 @@ import { useMessageEdit } from "../src/ui/use-message-edit.ts";
 import { CHAT, SESSION, conversationHarness, type Page } from "./conversation-fixture.tsx";
 import {
   answerEntry,
+  askingRunResponse,
   assistantEntry,
   inTurn,
   questionPart,
+  toolCallPart,
+  toolEntry,
+  toolResponsePart,
   turnEndEntry,
   userEntry,
 } from "./thread-fixture.tsx";
+import { sessionRow } from "./test-host.ts";
 
 const openConversation = conversationHarness();
 const HEAD = `${CHAT}/sessions/${SESSION}/head`;
@@ -61,21 +68,13 @@ const second = inTurn(
   assistantEntry("5", "voilà"),
   turnEndEntry("6"),
 );
+const FORMAT = { question: "Format ?", choices: [{ label: "PDF" }, { label: "Word" }] };
 const asks = inTurn(
   "trn_q",
   userEntry("7", "prépare"),
-  assistantEntry("8", [
-    questionPart("c1", { question: "Format ?", choices: [{ label: "PDF" }, { label: "Word" }] }),
-  ]),
+  assistantEntry("8", [questionPart("c1", FORMAT)]),
   turnEndEntry("9"),
 );
-const answer = inTurn(
-  "trn_a",
-  answerEntry("10", "c1", { answers: [{ choices: ["PDF"] }] }),
-  assistantEntry("11", "noté"),
-  turnEndEntry("12"),
-);
-
 const refuse = (status: number, code: string) => () => {
   throw Object.assign(new Error(code), { status, code });
 };
@@ -422,100 +421,161 @@ describe("trying a message again", () => {
   });
 });
 
-describe("answering a question", () => {
-  const word = { answers: [{ choices: ["Word"] }] };
+/** Answers, by an agent's message or the assistant's: what the page sends and shows of both is the same. */
+describe.each([
+  {
+    of: "an agent",
+    runId: "run_1",
+    asking: inTurn(
+      "trn_q",
+      userEntry("1", "prépare"),
+      assistantEntry("2", [toolCallPart("c1", "start_run")]),
+      toolEntry("3", [toolResponsePart("c1", askingRunResponse("run_1", [FORMAT]))]),
+      turnEndEntry("4"),
+    ),
+    stored: (reply: QuestionReply) =>
+      userEntry("10", [
+        { type: "agent_answer", runId: "run_1", agent: "A", questions: [FORMAT], reply },
+      ]),
+  },
+  {
+    of: "the assistant",
+    runId: "trn_q",
+    asking: asks,
+    stored: (reply: QuestionReply) => answerEntry("10", "c1", reply),
+  },
+])("answering $of", ({ runId, asking, stored }) => {
+  const word = { answers: [{ choices: ["Word"], text: "en couleur" }] };
+  const pdf = { answers: [{ choices: ["PDF"] }] };
+  const given = (reply: QuestionReply) => ({
+    type: "agent_answer" as const,
+    runId,
+    agent: "A",
+    questions: [FORMAT],
+    reply,
+  });
+  const replied = inTurn("trn_a", stored(pdf), assistantEntry("11", "noté"), turnEndEntry("12"));
+  /** What the last message of the person answers, and what became of the question. */
+  const shown = (c: Open) => {
+    const { parts } = c.users().at(-1)!;
+    const questions = c
+      .sources()
+      .flatMap((m) => (m.role === "assistant" ? [m.question, ...(m.agentQuestions ?? [])] : []));
+    return { reply: answerIn(parts)?.reply, phase: questions.find((asked) => asked)?.phase };
+  };
 
-  it("sends the answer for the message that asked, and shows it at once", async () => {
-    const c = await open(asks);
-    await c.act(() => c.page.path.answer("trn_q", word));
+  it("names the run that asked, and is a message of the person at once", async () => {
+    const c = await open(asking);
+    await c.act(() => c.page.path.answer(given(word)));
     expect(c.requests).toMatchObject([
-      {
-        method: "POST",
-        path: CHAT,
-        body: { head_turn_id: "trn_q", answer: { turn_id: "trn_q", call_id: "c1", ...word } },
-      },
+      { method: "POST", path: CHAT, body: { head_turn_id: "trn_q", answer: { runId, ...word } } },
     ]);
-    expect(c.requests[0]!.body).not.toHaveProperty("message");
-    expect(c.requests[0]!.body).not.toHaveProperty("replaces_turn_id");
-    expect(c.question()).toMatchObject({ phase: "sending", outcome: word });
-    expect(c.users()).toHaveLength(1);
+    for (const absent of ["message", "replaces_turn_id"])
+      expect(c.requests[0]!.body).not.toHaveProperty(absent);
+    expect(shown(c)).toEqual({ reply: word, phase: "answered" });
+    expect(c.users()).toHaveLength(2);
     expect(c.running()).toBe(true);
   });
 
-  it("counts the questions that wait, none once answered", async () => {
-    const c = await open(asks);
-    expect(c.page.path.asked).toBe(1);
-    await c.act(() => c.page.path.answer("trn_q", word));
-    expect(c.page.path.asked).toBe(0);
+  it("skips", async () => {
+    const c = await open(asking);
+    await c.act(() => c.page.path.answer(given({ skipped: true })));
+    expect(c.requests[0]!.body.answer).toEqual({ runId, skipped: true });
+    expect(shown(c).reply).toEqual({ skipped: true });
+  });
+
+  it("leaves its place to the answer another tab gave first, its own words to the composer", async () => {
+    const c = await open(asking, () => Response.json({ turn_id: "trn_a", answered: pdf }));
+    await c.act(() => c.page.path.answer(given(word)));
+    expect(c.page.runtime.thread.composer.getState().text).toBe("en couleur");
+    await c.reread([...asking, ...replied]);
+    expect(shown(c)).toEqual({ reply: pdf, phase: "answered" });
+    expect(c.users()).toHaveLength(2);
+    expect(c.running()).toBe(false);
+  });
+
+  it("sent twice, keeps its words where they are", async () => {
+    const c = await open(asking, () => Response.json({ turn_id: "trn_a", answered: word }));
+    await c.act(() => c.page.path.answer(given(word)));
+    expect(c.page.path.draftKept).toBe(false);
+  });
+
+  it("changed, is another version of the message that holds it", async () => {
+    const c = await open([...asking, ...replied]);
+    await c.act(() => c.page.path.answer(given(word), "trn_a"));
+    expect(c.requests[0]!.body).toMatchObject({
+      head_turn_id: "trn_a",
+      replaces_turn_id: "trn_a",
+      answer: { runId, ...word },
+    });
+    // What followed the first answer left the thread with it.
+    expect(c.users()).toHaveLength(2);
+    expect(c.sources().at(-1)).toMatchObject({ role: "assistant", entries: [] });
+    expect(shown(c)).toEqual({ reply: word, phase: "answered" });
+  });
+
+  it("said again, is sent as it was", async () => {
+    const c = await open([...asking, ...replied]);
+    await c.act(() => c.page.path.tryAgain("trn_a"));
+    expect(c.requests[0]!.body).toMatchObject({ replaces_turn_id: "trn_a" });
+    expect(c.requests[0]!.body).not.toHaveProperty("answer");
+    expect(shown(c)).toEqual({ reply: pdf, phase: "answered" });
   });
 
   it("changed again after a refusal, holds the last refusal alone", async () => {
     const full = refuse(429, "chat_capacity");
-    const c = await open([...asks, ...answer], full, full);
+    const c = await open([...asking, ...replied], full, full);
     for (const text of ["les deux", "aucun"])
-      await c.act(() => c.page.path.answer("trn_q", { answers: [{ text }] }));
+      await c.act(() => c.page.path.answer(given({ answers: [{ text }] }), "trn_a"));
     expect(c.requests).toHaveLength(2);
-    const refused = c.question()!.refused!;
-    expect(refused.answer?.outcome).toEqual({ answers: [{ text: "aucun" }] });
-    await c.act(() => c.page.path.dismiss(refused.localId));
-    expect(c.question()?.refused).toBeUndefined();
+    const { refused } = c.users().at(-1)!;
+    expect(answerIn(refused!.parts)?.reply).toEqual({ answers: [{ text: "aucun" }] });
+    expect(shown(c).reply).toEqual(pdf);
+    await c.act(() => c.page.path.dismiss(refused!.localId));
+    expect(c.users().at(-1)!.refused).toBeUndefined();
   });
 
-  it("skips it", async () => {
+  it("refused for good, leaves the question closed and its words to the composer", async () => {
+    const c = await open(asking, refuse(409, "chat_question_closed"));
+    await c.act(() => c.page.path.answer(given(word)));
+    expect(shown(c)).toEqual({ reply: undefined, phase: "closed" });
+    expect(c.page.runtime.thread.composer.getState().text).toBe("en couleur");
+  });
+});
+
+describe("answering a question", () => {
+  const word = {
+    type: "agent_answer" as const,
+    runId: "trn_q",
+    agent: "",
+    questions: [FORMAT],
+    reply: { answers: [{ choices: ["Word"] }] },
+  };
+
+  it("counts the questions that wait, none once answered", async () => {
     const c = await open(asks);
-    await c.act(() => c.page.path.answer("trn_q", { skipped: true }));
-    expect(c.requests[0]!.body.answer).toEqual({ turn_id: "trn_q", call_id: "c1", skipped: true });
+    expect(c.page.path.asked).toBe(1);
+    await c.act(() => c.page.path.answer(word));
+    expect(c.page.path.asked).toBe(0);
   });
 
-  it("takes the answer another tab gave first", async () => {
-    const answered = { answers: [{ choices: ["PDF"] }] };
-    const c = await open(asks, () => Response.json({ turn_id: "trn_a", answered }));
-    await c.act(() => c.page.path.answer("trn_q", word));
-    expect(c.question()?.outcome).toEqual(answered);
-    await c.show([...asks, ...answer]);
-    expect(c.question()).toMatchObject({
-      phase: "answered",
-      outcome: answered,
-      answeredBy: "trn_a",
+  it("refused, no longer holds the page: a run asked, whose entries nothing closes", async () => {
+    const server = Promise.withResolvers<Response>();
+    const c = await openConversation({
+      entries: asks.slice(0, -1),
+      row: sessionRow({ id: SESSION }),
+      answer: () => server.promise,
     });
+    await c.act(() => c.page.path.answer(word));
+    expect(c.running()).toBe(true);
+    await c.act(() => server.resolve(Promise.resolve().then(refuse(409, "chat_question_closed"))));
+    expect(c.sources().at(-1)).toMatchObject({ question: { phase: "closed" } });
     expect(c.running()).toBe(false);
-  });
-
-  it("changes the answer: another version of the message it opened", async () => {
-    const c = await open([...asks, ...answer]);
-    await c.act(() => c.page.path.answer("trn_q", word));
-    expect(c.requests[0]!.body).toMatchObject({
-      head_turn_id: "trn_a",
-      replaces_turn_id: "trn_a",
-      answer: { turn_id: "trn_q", call_id: "c1", ...word },
-    });
-    expect(c.question()).toMatchObject({ phase: "sending", outcome: word });
-    // What followed the first answer left the thread with it.
-    expect(
-      c.sources().some((m) => m.role === "assistant" && m.entries.some((e) => e.id === "11")),
-    ).toBe(false);
-  });
-
-  it("tries the answer again as it was", async () => {
-    const c = await open([...asks, ...answer]);
-    await c.act(() => c.page.path.tryAgain("trn_a"));
-    expect(c.requests[0]!.body).toMatchObject({ replaces_turn_id: "trn_a" });
-    expect(c.requests[0]!.body).not.toHaveProperty("answer");
-    expect(c.question()).toMatchObject({
-      phase: "sending",
-      outcome: { answers: [{ choices: ["PDF"] }] },
-    });
-  });
-
-  it("closes the card when the message that asked was stopped", async () => {
-    const c = await open(asks, refuse(409, "chat_question_closed"));
-    await c.act(() => c.page.path.answer("trn_q", word));
-    expect(c.question()?.phase).toBe("closed");
   });
 
   it("reads the thread again when the question is of another path", async () => {
     const c = await open(asks, refuse(409, "chat_head_moved"));
-    await c.act(() => c.page.path.answer("trn_q", word));
+    await c.act(() => c.page.path.answer(word));
     expect(c.reloads).toHaveLength(1);
     expect(c.question()).toMatchObject({ phase: "open" });
     expect(c.question()?.refused).toBeDefined();
@@ -525,7 +585,7 @@ describe("answering a question", () => {
     const c = await open(asks);
     await c.act(() => c.page.aui.thread().append("en Word"));
     expect(c.requests[0]!.body).not.toHaveProperty("answer");
-    expect(c.question()).toMatchObject({ phase: "answered", outcome: { in_message: true } });
+    expect(c.question()).toMatchObject({ phase: "answered" });
   });
 });
 

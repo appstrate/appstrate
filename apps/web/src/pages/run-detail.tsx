@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
-import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
-import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
-import { useReplyToRun } from "../hooks/use-reply-to-run";
 import { useRunInTree } from "../hooks/use-run-in-tree";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
-import { useRunPageLink } from "../hooks/use-run-page-href";
+import { useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
-import { usePermissions } from "../hooks/use-permissions";
-import { RunModal } from "../components/run-modal";
-import { RunLaunchRecovery } from "../components/run-launch-recovery";
+import type { MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -27,62 +22,125 @@ import { RunDetailSkeleton } from "../components/loading-skeletons";
 import { useReadShownRun } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
 import type { components } from "../api/client";
+import { isUnreadable } from "../api/errors";
 import { formatDateField } from "../lib/format-date";
 import { searchOf } from "../lib/url-search";
-import { replayLaunch } from "../lib/run-launch";
-import { turnReplayRefusal } from "../lib/run-turns";
-import { launchedOnResultsAlone } from "../lib/run-external-tools";
+import { conversationKey } from "../lib/run-conversation";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
-import { agentsKeys, runKeys } from "../lib/query-keys";
+import { agentsKeys, runConversationKeys, runKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
+import { shownRunStatus } from "../lib/shown-run-status";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
-import { RunHeaderActions } from "../components/run-detail/run-header-actions";
+import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
-import { RunExecutionView } from "../components/run-detail/run-execution-view";
+import { NO_THREAD_DRAFTS, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
-import { Button } from "@appstrate/ui/components/button";
-import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
+import { RunTrace } from "../components/run-detail/run-trace";
+import { RunJournal } from "../components/run-thread/run-journal";
+import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
+import {
+  createTranscriptHolder,
+  TranscriptHolderContext,
+  type TranscriptReading,
+} from "@appstrate/ui/transcript/use-transcript";
+import { LayoutGrid, FileText, ListTree, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
 import { SubRunsPill } from "../components/sub-runs-pill";
 import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
-import { RunConversationLink } from "../components/run-conversation-link";
+import { RunChatLink } from "../components/run-chat-link";
 import {
   transcriptCounts,
   transcriptItems,
   type TranscriptFilter,
 } from "@appstrate/ui/transcript/rows";
+import { pendingQuestion } from "../lib/pending-question";
 import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
-import { JOURNAL_FILTER_PARAM, parseJournalFilter } from "../lib/run-journal";
+import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "../lib/run-trace";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
 import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { authStore } from "../stores/auth-store";
-import { packageRest } from "../lib/addresses";
+import { packageRest, RUN_THREAD_HASH, RUN_TRACE_HASH } from "../lib/addresses";
 
-const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
+const RUN_DETAIL_TABS = ["overview", "journal", "results", "trace"] as const;
 type RunDetailTab = (typeof RUN_DETAIL_TABS)[number];
 
-/**
- * One body per run: a re-run leaves for another run, and the form it came from must not follow it.
- * Its transcript, memory and actions are read in the run's own space (`ResourceReadSpace`).
- */
+/** Read in the run's own space (`ResourceReadSpace`). */
 export function RunDetailPage() {
   const { runId = "" } = useParams<{ runId: string }>();
+  // Every word its thread is drawn with: one still to load would suspend what is on screen.
+  useTranslation(["agents", "common", "chat"]);
   return (
-    <ResourceReadSpace key={runId} kind="run" id={runId} pending={<RunDetailSkeleton />}>
-      <RunDetailBody />
+    <ResourceReadSpace kind="run" id={runId} pending={<RunDetailSkeleton />}>
+      <RunRead runId={runId} />
     </ResourceReadSpace>
   );
 }
 
-function RunDetailBody() {
+/** Another run of the exchange on screen takes its place once it is read. */
+function RunRead({ runId }: { runId: string }) {
+  const query = useRun(runId);
+  const { data, error, isPlaceholderData } = query;
+  const orgId = useCurrentOrgId();
+  const qc = useQueryClient();
+  const [last, setLast] = useState<EnrichedRun | null>(null);
+  if (data && !isPlaceholderData && data !== last) setLast(data);
+  const inFlight = isQueryInFlight(query);
+  const { exchange } = (useLocation().state ?? {}) as Partial<RunPageState>;
+  const isOfExchange = (key: string) =>
+    exchange === key ||
+    !!qc
+      .getQueryData<MessageRun[]>(runConversationKeys.of(orgId, key))
+      ?.some(({ id }) => id === runId);
+  const held =
+    last && (inFlight || isPlaceholderData) && isOfExchange(conversationKey(last)) ? last : null;
+  if (inFlight && !held) return <RunDetailSkeleton />;
+  const run = held ?? data;
+  // A run on screen outlives a read that failed for another reason: what is being written stays.
+  if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
+  return (
+    <ExchangeScope key={conversationKey(run)}>
+      <RunDetailBody run={run} partial={!held && isPlaceholderData} />
+    </ExchangeScope>
+  );
+}
+
+/**
+ * One exchange: moving along it changes the run shown, and keeps the page, the transcripts it read
+ * and what is being written in it.
+ */
+function ExchangeScope({ children }: { children: ReactNode }) {
+  const [transcripts] = useState(createTranscriptHolder);
+  const drafts = useState(NO_THREAD_DRAFTS);
+  return (
+    <TranscriptHolderContext value={transcripts}>
+      <ThreadDraftsContext value={drafts}>{children}</ThreadDraftsContext>
+    </TranscriptHolderContext>
+  );
+}
+
+/** Keyed by its run: what one published says nothing of the next. */
+function RefreshPublishedFiles({
+  run,
+  transcript,
+}: {
+  run: EnrichedRun;
+  transcript: TranscriptReading;
+}) {
+  useRefreshOnPublishedFiles(transcript, run.id, run.spaceId);
+  return null;
+}
+
+/** `partial`: a list's row stands in for the run until it is read. */
+function RunDetailBody({ run, partial }: { run: EnrichedRun; partial: boolean }) {
   const { t } = useTranslation(["agents", "common"]);
   const studio = useStudioPath();
-  const { scope, name, runId } = useParams<{ scope: string; name: string; runId: string }>();
+  const { scope, name } = useParams<{ scope: string; name: string }>();
+  const runId = run.id;
   const packageId = `${scope}/${name}`;
   const listCrumb = usePackageListCrumb("agent", packageId);
   // Skip the agent detail fetch for inline shadow packages — the shadow is
@@ -93,61 +151,44 @@ function RunDetailBody() {
   const stateNumber = (location.state as { runNumber?: number } | null)?.runNumber;
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  const { can, ready: permissionsReady } = usePermissions();
-  const canReadAgent = can("agents:read");
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  // A run PROVES the agent was active here once; it does not prove it still is.
-  // Deactivating is an ordinary, reversible gesture now, so "Relancer" answers
-  // to the same gate as the detail page's Run button and the card's launcher —
-  // said before the click rather than collected as a 404 after it. The verdict
-  // rides this very response (`AgentDetail.active`), resolved for the space the
-  // page is read from; the Re-run control renders only once it has landed.
   const { data: agent } = usePackageDetail("agent", isInlinePath ? undefined : packageId);
-  const runQuery = useRun(runId);
   const [tab, setTab] = useTabWithHash(RUN_DETAIL_TABS, "overview");
-  const { data: run, error } = runQuery;
-  const runNumber = run?.runNumber ?? stateNumber;
-  const journalFilter = parseJournalFilter(
-    new URLSearchParams(location.search).get(JOURNAL_FILTER_PARAM),
-  );
-  // A tab of this run, the journal on `filter`; the rest of the query stays.
-  const openTab = (hash: "#journal" | "#results", filter?: TranscriptFilter) => {
+  const runNumber = run.runNumber ?? stateNumber;
+  // A tab of this run, the Trace on `filter` and no line; the rest of the query stays.
+  const openTab = (
+    hash: typeof RUN_THREAD_HASH | typeof RUN_TRACE_HASH | "#results",
+    filter?: TranscriptFilter,
+  ) => {
     const search = new URLSearchParams(location.search);
-    if (filter) search.set(JOURNAL_FILTER_PARAM, filter);
-    else search.delete(JOURNAL_FILTER_PARAM);
+    for (const param of [TRACE_FILTER_PARAM, ENTRY_PARAM, ACTION_PARAM]) search.delete(param);
+    if (filter) search.set(TRACE_FILTER_PARAM, filter);
     navigate({ pathname: location.pathname, search: searchOf(search), hash });
   };
 
   // `useGlobalRunSync` (mounted in the Work shell) patches `run.status` directly
   // into the React Query cache from the LISTEN/NOTIFY stream, so reading
-  // `run?.status` is sufficient — no local mirror needed.
-  const status = run?.status;
-  const isRunning = !!status && (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
+  // `run.status` is sufficient — no local mirror needed.
+  const isRunning = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
 
   const transcript = useRunTranscriptIn(run);
   const transcriptLoading = transcript.status === "loading";
-  useRefreshOnPublishedFiles(transcript, runId, spaceId);
 
   const qc = useQueryClient();
 
   useReadShownRun(run);
 
-  // A re-run runs where the run ran: its own space (the page's read space under all).
-  const launcher = useRunLauncher(packageId);
-  const cancelRun = useCancelRun();
-  const reply = useReplyToRun();
-  const [rerunRequested, setRerunRequested] = useState(false);
-  const resultsAlone = !!run && launchedOnResultsAlone(run, canReadAgent);
+  const pending = partial ? null : pendingQuestion(run, viewerId);
+  const handsOver = handsOverCalls(run);
   const facts = useMemo(() => {
     const items = transcriptItems(transcript.entries, [], {
       running: isRunning,
-      succeeded: status === "success",
-      resultsAlone,
+      handsOver,
     });
     return {
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
-      journalCounts: transcriptCounts(items),
+      counts: transcriptCounts(items),
       handedOver: items.some(
         (item) => item.kind === "tool" && item.client && item.state === "handed_over",
       ),
@@ -156,25 +197,24 @@ function RunDetailBody() {
       ),
       launches: runLaunches(transcript.entries),
     };
-  }, [transcript.entries, isRunning, status, resultsAlone]);
-  const { structuredOutput, turnRows, journalCounts, handedOver, externalResults, launches } =
-    facts;
+  }, [transcript.entries, isRunning, handsOver]);
+  const { structuredOutput, turnRows, counts, handedOver } = facts;
+  const { externalResults, launches } = facts;
 
   // An unreadable transcript cannot say what the run launched.
   const launched = transcript.status === "error" ? null : launches;
   const inTree = useRunInTree(run, launched);
-  const ancestors = inTree?.ancestors ?? [];
+  const { ancestors } = inTree;
   const runHref = useRunPageLink();
-  const agentName = useRunAgentName({ enabled: run?.root_run_id != null });
+  const agentName = useRunAgentName({ enabled: run.root_run_id != null });
 
   // `EnrichedRun.result` mirrors the jsonb column as `unknown`; the generated
   // OpenAPI schema is the authority on its shape, so narrow to that rather
   // than re-declaring the fields here. `output` is deliberately `unknown` in
   // the spec (agent-declared), so it still needs a local narrowing.
-  const execResult = run?.result as components["schemas"]["Run"]["result"];
+  const execResult = run.result as components["schemas"]["Run"]["result"];
   const finalOutput =
     structuredOutput || (execResult?.output as Record<string, unknown> | undefined) || null;
-  const hasOutput = !!finalOutput && Object.keys(finalOutput).length > 0;
   const modelFallback = useMemo(() => findModelFallback(transcript.entries), [transcript.entries]);
   const errorReason = useMemo(() => findRunErrorReason(transcript.entries), [transcript.entries]);
   // Run-level memory rows (only those touched during this run).
@@ -183,8 +223,6 @@ function RunDetailBody() {
   const memoryLoading = memoriesLoading || pinnedLoading;
   const runMemoryCount = (runMemories?.length ?? 0) + (runPinned?.length ?? 0);
   const hasRunMemory = runMemoryCount > 0;
-  const hasDurableResults =
-    hasOutput || !!run?.final_message || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
   // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes
@@ -221,21 +259,6 @@ function RunDetailBody() {
     ),
   });
 
-  if (isQueryInFlight(runQuery)) return <RunDetailSkeleton agentName={agent?.display_name} />;
-
-  if (error || !run || !inTree) {
-    return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
-  }
-  // Only the caller that executes the run's external tools can send them, or their results, again.
-  const clientToolsRefusal = run.client_tools === null ? null : "run.rerunClientTools";
-  // The server replays an input for who may read it, or launched the run.
-  const inputUnreadable = !canReadAgent && run.userId !== viewerId;
-  const rerunRefusal = agent
-    ? (agentLaunchRefusal(agent) ??
-      clientToolsRefusal ??
-      (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
-    : null;
-
   const enrichedRun = inTree.run;
   const knownAgent = qc
     .getQueryData<AgentListItem[]>(agentsKeys.list(orgId, spaceId))
@@ -246,11 +269,6 @@ function RunDetailBody() {
   const identity = isInlinePath ? undefined : (agent ?? knownAgent);
   const date = run.started_at ? formatDateField(run.started_at) : "";
   const isInline = enrichedRun.package_ephemeral;
-  // A message is sent again from its conversation.
-  const conversationId = run.message_session_id;
-  const canRerun =
-    !isRunning && !isInline && !conversationId && !!agent && permissionsReady && can("agents:run");
-  const rerunOpen = rerunRequested && canRerun && !rerunRefusal;
   const inlineName = inlineRunDisplayName(enrichedRun.agent_name, t("runs.inlineBadge"));
 
   // Where this run sits in the header trail: under its agent's runs, or under
@@ -282,7 +300,7 @@ function RunDetailBody() {
 
   const runCrumbLabel = runNumber
     ? t("run.breadcrumb", { number: runNumber })
-    : date || runId?.slice(0, 8) || "";
+    : date || runId.slice(0, 8) || "";
   const title = runPageTitle({
     isInline,
     inlineName,
@@ -292,6 +310,7 @@ function RunDetailBody() {
     { value: "overview", label: t("run.tabOverview"), icon: LayoutGrid },
     { value: "journal", label: t("run.tabJournal"), icon: ScrollText },
     { value: "results", label: t("run.tabResults"), icon: FileText },
+    { value: "trace", label: t("run.tabTrace"), icon: ListTree },
   ];
 
   return (
@@ -313,7 +332,7 @@ function RunDetailBody() {
         badge={
           <>
             {/* No unread dot here: this page is the reading. */}
-            <RunStatusBadge status={enrichedRun.status} />
+            <RunStatusBadge status={shownRunStatus(enrichedRun)} />
             <RunProvenanceBadges run={enrichedRun} />
             <SubRunsPill subRuns={enrichedRun.sub_runs} />
             {isSubRun ? (
@@ -324,92 +343,56 @@ function RunDetailBody() {
             ) : (
               <RunOriginLink run={enrichedRun} />
             )}
-            <RunConversationLink run={enrichedRun} />
+            <RunChatLink run={enrichedRun} />
           </>
         }
         actions={
-          <RunHeaderActions
-            onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
-            replyPending={reply.isPending}
-            canRerun={canRerun}
-            rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
-            // Hidden for remote-origin runs: the process runs on the caller's
-            // host and the platform cannot signal it.
-            canCancel={isRunning && enrichedRun.runOrigin !== "remote" && can("runs:cancel")}
-            rerunPending={launcher.isPending}
-            cancelPending={cancelRun.isPending}
-            onRerun={() => {
-              if (canReadAgent) setRerunRequested(true);
-              // The API conceals resolved input from runners: replay that
-              // snapshot server-side, keeping its parameters.
-              else launcher.launch(replayLaunch(run, agent?.home_writable, null), spaceId);
-            }}
-            onCancel={() => cancelRun.mutate({ id: runId!, spaceId: run.spaceId })}
+          <RunActions
+            key={runId}
+            run={run}
+            packageId={packageId}
+            agent={agent}
+            onAnswer={
+              pending === "answer" && tab !== "journal" ? () => openTab(RUN_THREAD_HASH) : undefined
+            }
           />
         }
       />
 
-      {agent && canReadAgent && (
-        <RunModal
-          open={rerunOpen}
-          onClose={() => setRerunRequested(false)}
-          agent={agent}
-          onSubmit={(input) =>
-            launcher.launch(replayLaunch(run, agent.home_writable, input), spaceId)
-          }
-          isPending={launcher.isPending}
-          initialInput={(run.input as Record<string, unknown>) ?? undefined}
-        />
-      )}
-
-      <RunLaunchRecovery
-        launcher={launcher}
-        packageId={packageId}
-        integrationEntries={agent?.dependencies.integrations}
-      />
-
+      <RefreshPublishedFiles key={runId} run={run} transcript={transcript} />
       <RunMessageNotice runId={run.id} />
 
       <div className="overflow-visible" data-run-detail-surface>
         <DetailTabPanel value="overview">
           <RunSnapshotInspector
+            key={runId}
             run={enrichedRun}
             turns={turnRows}
-            journalCounts={journalCounts}
+            counts={counts}
             below={inTree.below}
             mcpLaunches={launched && launched.mcpRuns}
             externalResults={externalResults}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
-            journalLoading={transcriptLoading}
+            transcriptLoading={transcriptLoading}
             memoryLoading={memoryLoading}
             modelFallback={modelFallback}
             errorReason={errorReason}
-            onOpenJournal={(filter) => openTab("#journal", filter)}
+            onOpenTrace={(filter) => openTab(RUN_TRACE_HASH, filter)}
             onOpenResults={() => openTab("#results")}
           />
         </DetailTabPanel>
 
         <DetailTabPanel value="journal">
-          <RunExecutionView
-            key={journalFilter ?? "all"}
+          <RunJournal
             run={enrichedRun}
-            transcript={transcript}
-            resultsAlone={resultsAlone}
-            initialFilter={journalFilter}
-            headerActions={
-              run.status === "success" && hasDurableResults ? (
-                <Button variant="outline" size="sm" onClick={() => setTab("results")}>
-                  {t("run.viewResults")}
-                  <ArrowRight className="size-3.5" />
-                </Button>
-              ) : undefined
-            }
+            agentName={agent?.display_name || knownAgentName || packageId}
           />
         </DetailTabPanel>
 
         <DetailTabPanel value="results" framed>
           <RunResultsView
+            key={runId}
             run={enrichedRun}
             packageId={packageId}
             output={finalOutput}
@@ -419,6 +402,11 @@ function RunDetailBody() {
             outputLoading={transcriptLoading}
             memoryLoading={memoryLoading}
           />
+        </DetailTabPanel>
+
+        <DetailTabPanel value="trace">
+          {/* It starts afresh on another run, and on the line or the filter an address names. */}
+          <RunTrace key={`${runId}${location.search}`} run={enrichedRun} transcript={transcript} />
         </DetailTabPanel>
       </div>
     </DetailTabs>

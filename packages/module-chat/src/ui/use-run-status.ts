@@ -67,6 +67,8 @@ function laterRun(held: RunUpdate | null | undefined, next: RunUpdate): RunUpdat
     // The counts are the row's alone: its `null` says none, where a frame says nothing.
     toolCalls: next.toolCalls === undefined ? held?.toolCalls : next.toolCalls,
     subRuns: next.subRuns === undefined ? held?.subRuns : next.subRuns,
+    previousRunId: next.previousRunId === undefined ? held?.previousRunId : next.previousRunId,
+    answered: next.answered ?? held?.answered,
   };
 }
 
@@ -86,6 +88,13 @@ function runKeyOf(transport: ChatTransport | null, runId: string | undefined): Q
 
 const treeKeyOf = (runKey: QueryKey): QueryKey => [...runKey, "tree"];
 
+/** Reads again the row of a run that asked, once one that continues it is read: no frame says it was answered. */
+function readAnswered(client: QueryClient, queryKey: QueryKey): void {
+  const asked = client.getQueryData<RunUpdate | null>(queryKey);
+  if (asked?.status !== "input_required" || asked.answered) return;
+  void client.invalidateQueries({ queryKey, exact: true });
+}
+
 function runRowQuery(
   client: QueryClient,
   transport: ChatTransport | null,
@@ -99,6 +108,7 @@ function runRowQuery(
     queryFn: async (): Promise<RunUpdate | null> => {
       const answer = await runReadsOf(transport!).row(runId!);
       const held = client.getQueryData<RunUpdate | null>(queryKey);
+      if (answer?.previousRunId) readAnswered(client, runKeyOf(transport, answer.previousRunId));
       return answer ? laterRun(held, answer) : (held ?? null);
     },
     initialData:
@@ -117,6 +127,10 @@ const factsById = (rows: readonly RunUpdate[]): ReadonlyMap<string, RunFacts> =>
 
 const factsOfReads = (reads: UseQueryResult<RunUpdate | null>[]) =>
   factsById(reads.flatMap(({ data }) => (data ? [data] : [])));
+
+/** Whether the run that asked waits for no answer any more, as its row says: it was answered, or abandoned. */
+export const isSettled = (facts: RunFacts | undefined): boolean =>
+  facts !== undefined && (facts.answered === true || facts.status !== "input_required");
 
 /** The rows of the runs `calls` launched, by id, as {@link useRunStatus} reads them: no request. */
 export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunFacts> {
@@ -173,7 +187,8 @@ export function useRunStatus(
     enabled: readsRun,
   });
   const over = isTerminalRunStatus(run?.status);
-  const moves = !over || (run?.subRuns?.active ?? 0) > 0;
+  // One that asked may still be abandoned.
+  const moves = !over || run?.status === "input_required" || (run?.subRuns?.active ?? 0) > 0;
 
   useEffect(() => {
     if (!readsRun || !moves) return;

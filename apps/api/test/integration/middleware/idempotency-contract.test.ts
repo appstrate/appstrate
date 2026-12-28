@@ -138,6 +138,7 @@ describe("Idempotency-Key contract (drift guard)", () => {
       "post /api/responses",
       "post /api/runs/inline",
       "post /api/runs/remote",
+      "post /api/runs/{id}/answer",
     ]);
     expect([...declaredOperations(buildSpecFor([]))].sort()).toEqual([
       "post /api/agents/{scope}/{name}/run",
@@ -146,6 +147,7 @@ describe("Idempotency-Key contract (drift guard)", () => {
       "post /api/responses",
       "post /api/runs/inline",
       "post /api/runs/remote",
+      "post /api/runs/{id}/answer",
     ]);
   });
 

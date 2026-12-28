@@ -27,15 +27,18 @@ import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
+import { ThreadCard } from "./run-thread/thread-card";
+import { ThreadRule } from "./run-thread/thread-rule";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurn, THREAD_WIDTH_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
+import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
@@ -331,38 +334,77 @@ function MemoryTabBlocks() {
   );
 }
 
-/**
- * A run transcript's lines on their way, shaped like `TranscriptView`'s (`activity-line.tsx`): its
- * padding, then per line the 16px lead and the label. `className` is the box the transcript is
- * drawn in.
- */
-export function JournalRowsSkeleton({
-  rows = 8,
-  className = "py-2",
-}: {
-  rows?: number;
-  className?: string;
-}) {
+/** The column a run's thread is read in, its parts one under the other. */
+export function ThreadColumn({ children }: { children: ReactNode }) {
   return (
-    <Waiting className={className}>
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="desktop-pointer:h-8 flex h-10 items-center gap-2 px-3">
-          <Skeleton className="size-4 shrink-0" />
-          <Skeleton className={cn("h-3.5", LINE_WIDTHS[i % 5])} />
-        </div>
-      ))}
+    <div className={cn("mx-auto flex flex-col gap-8 px-4 py-4", THREAD_WIDTH_CLASS)}>
+      {children}
+    </div>
+  );
+}
+
+/** What a run of a thread did and answered, on its way. */
+export function ThreadAnswerSkeleton() {
+  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
+}
+
+/** A run in its thread, on its way: its line, the person's side, the agent's and the row under it. */
+function ThreadPartSkeleton() {
+  return (
+    <div className="flex flex-col gap-1">
+      <ThreadRule className="mb-2">
+        <SkeletonLine className="w-12 text-xs" />
+        <SkeletonBadge className="w-14 px-1.5 py-0" />
+      </ThreadRule>
+      <UserTurn>
+        <UserTurnSkeleton width="w-2/5" />
+      </UserTurn>
+      <AgentTurn>
+        <ThreadAnswerSkeleton />
+        <TurnFooter />
+      </AgentTurn>
+    </div>
+  );
+}
+
+/** A run that continues others, while they are being read: the way to them, then it alone. */
+export function ThreadSkeleton() {
+  return (
+    <Waiting className="flex flex-col gap-8">
+      <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
+      <ThreadPartSkeleton />
     </Waiting>
   );
 }
 
-/** A run's journal: its toolbar (with the actions menu), then its own card of rows. */
+/** A run's Journal: its card, on the run alone. */
 function JournalTabBlocks() {
   return (
+    <ThreadCard>
+      <ThreadColumn>
+        <ThreadPartSkeleton />
+      </ThreadColumn>
+    </ThreadCard>
+  );
+}
+
+/** A run's Trace: its toolbar (unfold, then the actions menu), then its lines in their card. */
+function TraceTabBlocks() {
+  return (
     <>
-      <ToolbarBlocks action />
-      <Card className="overflow-hidden">
-        <JournalRowsSkeleton />
-      </Card>
+      <ToolbarBlocks
+        action={
+          <div className="ml-auto flex items-center gap-2">
+            <Skeleton className="h-8 w-28 max-sm:w-8" />
+            <Skeleton className="h-8 w-24 max-sm:w-8" />
+          </div>
+        }
+      />
+      <ThreadCard>
+        <ThreadColumn>
+          <ThreadAnswerSkeleton />
+        </ThreadColumn>
+      </ThreadCard>
     </>
   );
 }
@@ -475,11 +517,13 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
               ]
             : [listCrumb]
       }
-      tabCount={3}
+      tabCount={4}
       meta={false}
       panel={
         tab === "journal" ? (
           <JournalTabBlocks />
+        ) : tab === "trace" ? (
+          <TraceTabBlocks />
         ) : tab === "results" ? (
           <div className="bg-card overflow-hidden rounded-lg border">
             <RunResultsSkeleton />
@@ -487,43 +531,6 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         ) : (
           <RunOverviewSkeleton />
         )
-      }
-    />
-  );
-}
-
-/** The column of a run conversation's page, its messages one under the other. */
-export function ConversationThread(props: Omit<ComponentProps<"div">, "className">) {
-  return <div {...props} className={cn("mx-auto flex flex-col gap-8", THREAD_WIDTH_CLASS)} />;
-}
-
-/** What a message's run did and answered, on its way. */
-export function MessageAnswerSkeleton() {
-  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
-}
-
-/** A run conversation's page, under the runs list. */
-export function RunConversationSkeleton() {
-  const { t } = useTranslation("agents");
-  const studio = useStudioPath();
-  return (
-    <DetailPageSkeleton
-      trail={[{ label: t("runs.title"), href: studio("runs") }]}
-      tabCount={0}
-      actions={false}
-      panel={
-        <ConversationThread>
-          {["w-2/5", "w-1/3"].map((width) => (
-            <div key={width} className="flex flex-col gap-3">
-              <UserTurnSkeleton width={width} />
-              <div className="flex items-center gap-3">
-                <SkeletonBadge className="w-16" />
-                <SkeletonLine className="w-40 text-xs" />
-              </div>
-              <MessageAnswerSkeleton />
-            </div>
-          ))}
-        </ConversationThread>
       }
     />
   );
@@ -707,8 +714,8 @@ function ToolbarBlocks({
   filters?: boolean;
   columns?: boolean;
   views?: boolean;
-  /** An action at the bar's end (`ListToolbar`'s `actions`, `TOOLBAR_ACTION` size). */
-  action?: boolean;
+  /** What is at the bar's end (`ListToolbar`'s `actions`); `true`: one button of `TOOLBAR_ACTION` size. */
+  action?: ReactNode;
 }) {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -717,7 +724,7 @@ function ToolbarBlocks({
       {filters && <Skeleton className="h-8 w-[5.5rem]" />}
       {columns && <Skeleton className="h-8 w-[6.5rem]" />}
       {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
-      {action && <Skeleton className="ml-auto h-8 w-24" />}
+      {action === true ? <Skeleton className="ml-auto h-8 w-24" /> : action}
     </div>
   );
 }

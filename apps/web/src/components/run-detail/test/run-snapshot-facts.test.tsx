@@ -22,6 +22,7 @@ import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
 installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const inspector = (
   run: EnrichedRun,
@@ -31,17 +32,17 @@ const inspector = (
   <RunSnapshotInspector
     run={run}
     turns={turns}
-    journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
+    counts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
     below={null}
     mcpLaunches={[]}
     externalResults={[]}
     structuredOutput={null}
-    journalLoading={false}
+    transcriptLoading={false}
     memoryChangeCount={0}
     memoryLoading={false}
     modelFallback={null}
     errorReason={errorReason}
-    onOpenJournal={() => {}}
+    onOpenTrace={() => {}}
     onOpenResults={() => {}}
   />
 );
@@ -186,7 +187,7 @@ describe("RunSnapshotInspector — the run's facts", () => {
       });
     const refused = "ne donne pas accès aux valeurs d’entrée de ce run";
     const none = agentsFr["run.snapshotNoInput"];
-    const bare = { input: null, file_counts: { input: 0, output: 0 } };
+    const bare = { spaceId: "spc_a", input: null, file_counts: { input: 0, output: 0 } };
 
     const runner = read(published(bare), [], "runner");
     expect(runner).toContain(refused);

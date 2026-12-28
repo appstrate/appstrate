@@ -186,17 +186,18 @@ Context-free names such as `report.md`, `summary.md`, `output.md`, `result.md`, 
 
 ## Run page panes
 
-The run-detail page is three FIXED tabs (`RUN_DETAIL_TABS` in `apps/web/src/pages/run-detail.tsx`). Every one renders for every run, so the strip has the same shape whichever run is open and no deep link can land on a pane that is not there:
+The run-detail page is four FIXED tabs (`RUN_DETAIL_TABS` in `apps/web/src/pages/run-detail.tsx`). Every one renders for every run, so the strip has the same shape whichever run is open and no deep link can land on a pane that is not there:
 
 | Tab        | Answers                                                                                                                                       |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `overview` | How the run went and was set up — problem, agent, version, trigger, runner, timing, activity and result counts, usage, input (its files too). |
-| `journal`  | What happened, step by step — the logs, filterable (`?journalFilter=tools\|warnings\|errors`), one entry inspected beside them.               |
+| `journal`  | What was asked, done and answered, drawn as the chat, with the other runs of the conversation at a click.                                     |
 | `results`  | What the run produced — its files (featured per the derived rule), the `output` tool's value, the memory it wrote.                            |
+| `trace`    | Everything the run did, line by line, searchable and filterable (`?traceFilter=tools\|warnings\|errors`), one line at an address (`?entry=`). |
 
-Tab keys above are the URL hashes; in the French UI the panes read « Vue d’ensemble », « Journal » and « Résultats », and the sections of Résultats « Productions », « Sortie structurée » and « Mémoire » (each shown only when the run has something there).
+Tab keys above are the URL hashes; in the French UI the panes read « Vue d’ensemble », « Journal », « Résultats » and « Trace », and the sections of Résultats « Productions », « Sortie structurée » and « Mémoire » (each shown only when the run has something there).
 
-A run opened with no hash, or with any hash outside those three, lands on `overview`, whose counts link into the other two.
+A run opened with no hash, or with any hash outside those four, lands on `overview`, whose counts link into the last two.
 
 `results` and `overview` read the run's whole file container in one page: `results` keeps the files the run produced (`producedRunFiles`), the input card of `overview` the ones it consumed — uploads and files chained in from earlier runs (`runFileDirection`).
 

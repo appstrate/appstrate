@@ -596,7 +596,7 @@ does not hold the `start_run` call open. The server offers the extension in
   of its own; the run keeps its own timeout.
 - **Cancel.** `tasks/cancel` cancels the run, as `cancelRun` does, and needs
   `runs:cancel`. On a run that already ended, it is acknowledged and changes
-  nothing.
+  nothing: a question it ended on stays open.
 - **Warnings.** The result's `warnings` name the integrations the run started
   without, or used without a connection, with the reason's code and title. The
   full sentences, and the warnings about the run itself

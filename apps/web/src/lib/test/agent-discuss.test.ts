@@ -9,7 +9,7 @@ import { agentTalk, discussSpaces, type AgentTalk } from "../agent-discuss.ts";
 
 const CHAT = ["chat:read", "chat:write", "mcp:read"];
 const TALKS: AgentTalk = {
-  interactionMode: "conversation",
+  messageField: "request",
   published: true,
   homeSpaceId: "spc_a",
   spaceIds: ["spc_a", "spc_b"],
@@ -31,8 +31,8 @@ describe("discussSpaces", () => {
   const cases: [string, Partial<AgentTalk>, Partial<Where>, string[]][] = [
     ["every space that fits, across spaces", {}, {}, ["spc_a", "spc_b"]],
     ["the selected space alone", {}, { hereSpaceId: "spc_b" }, ["spc_b"]],
-    ["none without the mark", { interactionMode: null }, {}, []],
-    ["none where the list does not know the mark", { interactionMode: undefined }, {}, []],
+    ["none without a message field", { messageField: null }, {}, []],
+    ["none where the list does not carry the field", { messageField: undefined }, {}, []],
     ["none without a published version to who may not write it", { published: false }, {}, []],
     [
       "its home alone without a published version to who may write it",

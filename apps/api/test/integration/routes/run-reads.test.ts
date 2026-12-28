@@ -1042,7 +1042,7 @@ describe("Run read state (per-recipient)", () => {
           originRunId: root.id,
           ...over,
         });
-      for (const status of ["success", "failed", "timeout"] as const) {
+      for (const status of ["success", "input_required", "failed", "timeout"] as const) {
         const child = await launched({ status, rootRunId: root.id });
         await recordRunFinished(scope(), child.id);
         expect(await rowsOf(child.id)).toHaveLength(0);

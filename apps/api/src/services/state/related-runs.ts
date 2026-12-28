@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
 import type { RelatedRun } from "@appstrate/shared-types";
@@ -23,6 +23,7 @@ export async function readRelatedRuns(
     .select({
       id: runs.id,
       runNumber: runs.runNumber,
+      status: runs.status,
       spaceId: runs.spaceId,
       packageId: runs.packageId,
       agent_name: runs.agentName,
@@ -34,4 +35,27 @@ export async function readRelatedRuns(
   return new Map(
     named.map((run) => [run.id, { ...run, package_ephemeral: run.package_ephemeral ?? false }]),
   );
+}
+
+/**
+ * Those of `runIds`, runs that asked, that were answered, each with the run that did: the first that
+ * continues it, those after it being the same answer given again. `null` where the caller may not
+ * read that run, a chat message included.
+ */
+export async function readAnsweringRuns(
+  orgId: string,
+  readable: SQL,
+  runIds: readonly string[],
+): Promise<Map<string, string | null>> {
+  if (runIds.length === 0) return new Map();
+  const answers = await db
+    .selectDistinctOn([runs.previousRunId], {
+      asked: runs.previousRunId,
+      id: runs.id,
+      readable: sql<boolean>`coalesce(${readable}, false)`,
+    })
+    .from(runs)
+    .where(and(eq(runs.orgId, orgId), inArray(runs.previousRunId, [...runIds])))
+    .orderBy(asc(runs.previousRunId), asc(runs.startedAt), asc(runs.id));
+  return new Map(answers.map((run) => [run.asked!, run.readable ? run.id : null]));
 }

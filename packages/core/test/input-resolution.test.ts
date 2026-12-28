@@ -14,6 +14,7 @@ import {
   partitionInputFields,
   resolveEffectiveInput,
   resolvedInputDefaults,
+  takesWords,
   withoutLockedFields,
   type AgentInputSettings,
   type InputOverlayOrigin,
@@ -249,6 +250,22 @@ describe("launch contract", () => {
         prefilled: [],
         prompted: [],
       });
+    });
+  });
+
+  describe("takesWords", () => {
+    it("is a declared field the space leaves open, a file aside", () => {
+      const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
+      const schema: JSONSchemaObject = {
+        type: "object",
+        properties: { request: { type: "string" }, count: { type: "number" }, document: file },
+      };
+      const takes = (field: string, locked: string[] = []) =>
+        takesWords({ schema }, { locked_fields: locked }, field);
+      expect([takes("request"), takes("count")]).toEqual([true, true]);
+      expect([takes("document"), takes("other")]).toEqual([false, false]);
+      expect(takes("request", ["request"])).toBe(false);
+      expect(takesWords({}, { locked_fields: [] }, "request")).toBe(false);
     });
   });
 });

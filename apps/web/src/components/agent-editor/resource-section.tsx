@@ -84,6 +84,7 @@ export function ResourceSection({
   emptyLabel,
   selectedEntries,
   onChange,
+  agentId,
   homeSpaceId,
 }: {
   type: PackageType;
@@ -91,6 +92,7 @@ export function ResourceSection({
   emptyLabel: string;
   selectedEntries: ResourceEntry[];
   onChange: (update: (prev: ResourceEntry[]) => ResourceEntry[]) => void;
+  agentId: string;
   /**
    * The agent's home space: its approvals and blocks are the ones a save judges against, read
    * where the integration is placed there; elsewhere the row's own space reads it.
@@ -412,6 +414,7 @@ export function ResourceSection({
           name={byId.get(toolsEntry.id)?.name || toolsEntry.id}
           entry={toolsEntry}
           spaceId={toolsSpaceId}
+          agentId={agentId}
           homeSpaceId={homeSpaceId}
           onClose={() => setToolsId(null)}
           onApply={(next) => {
@@ -457,6 +460,7 @@ function SkillsAtStartTotal({
 function ToolsModal({
   name,
   spaceId,
+  agentId,
   homeSpaceId,
   entry,
   onClose,
@@ -464,6 +468,7 @@ function ToolsModal({
 }: {
   name: string;
   spaceId?: string;
+  agentId: string;
   homeSpaceId: string | null;
   entry: ResourceEntry;
   onClose: () => void;
@@ -486,9 +491,10 @@ function ToolsModal({
       submitDisabled={apiAccessProblem(applied.api_access) !== null}
       className="sm:max-w-2xl"
     >
-      <div className="max-h-[60dvh] overflow-y-auto">
+      <div className="relative max-h-[60dvh] overflow-y-auto">
         <IntegrationToolPicker
           spaceId={spaceId}
+          agentId={agentId}
           homeSpaceId={homeSpaceId}
           packageId={entry.id}
           entry={draft}
@@ -545,7 +551,7 @@ export function ResourcePicker({
           placeholder: t("editor.resourceSearch"),
         }}
       />
-      <div className="border-border max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
+      <div className="border-border relative max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
         {isLoading ? (
           <Waiting className="flex flex-col gap-4 p-4">
             {Array.from({ length: 4 }, (_, i) => (

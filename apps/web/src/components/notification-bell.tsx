@@ -87,8 +87,8 @@ export function NotificationContent({
           <EmptyState compact icon={Bell} message={t("notifications.empty")} />
         )
       ) : (
-        // The list alone scrolls, between its fixed head and foot.
-        <ul className="max-h-[60dvh] divide-y overflow-y-auto sm:max-h-[min(60dvh,36rem)]">
+        // The list alone scrolls, between its fixed head and foot: on a short screen it gives way.
+        <ul className="relative max-h-[60dvh] divide-y overflow-y-auto sm:max-h-[min(60dvh,36rem)]">
           {notifications.map((notification) => (
             <li key={notification.id}>
               <NotificationItem notification={notification} onLeave={onLeave} />
@@ -152,7 +152,10 @@ export function NotificationBell({ className }: { className?: string }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={triggerButton} />
-      <PopoverContent align="end" className="w-[26rem] p-0">
+      <PopoverContent
+        align="end"
+        className="flex max-h-(--available-height) w-[26rem] flex-col p-0"
+      >
         <NotificationContent
           unread={unread}
           notifications={notifications ?? []}

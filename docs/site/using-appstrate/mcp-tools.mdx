@@ -34,6 +34,8 @@ A read-only connection also gets `read_only_reason` (Preview).
 
 `start_run` launches an agent, or a one-off inline agent, and waits for the result. The `wait` argument sets how long, in seconds: 50 by default, 1800 at most, `0` to return right after the launch. A run still going comes back with `done: false`; read it later with `getRun`. `previous_response_id` [continues](/features/continuing-runs) a finished run of the same agent, or an inline run with another (Preview).
 
+A run that [asks a question](/features/tools#asking-a-question) comes back with the status `input_required` and its questions (Preview). Your client answers with `start_run` again: `kind: "answer"`, the run's id in `previous_response_id`, and `answer`. This launches the run that goes on from there. See [Answer a run that asked](/features/continuing-runs#answer-a-run-that-asked).
+
 <Callout type="info" title="Preview">
   The name `start_run` is not yet in the latest release, where this tool is `run_and_wait`.
 </Callout>

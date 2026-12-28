@@ -21,7 +21,7 @@ const MissingConnectionsModal = lazy(() =>
 );
 
 /**
- * The recovery modal of a refused `useRunLauncher` launch — renders nothing otherwise. It reads
+ * The recovery modal of a refused launch, answer or message — renders nothing otherwise. It reads
  * and connects in the space the launch was refused in, whatever space the page reads in.
  */
 export function RunLaunchRecovery({
@@ -29,7 +29,7 @@ export function RunLaunchRecovery({
   packageId,
   integrationEntries,
 }: {
-  launcher: RunLauncher;
+  launcher: Pick<RunLauncher, "refusal" | "resumes" | "isPending" | "retry" | "dismiss">;
   packageId: string;
   /** The agent's declared integrations, so a fresh connection requests exactly its scopes. */
   integrationEntries: AgentIntegrationEntry[] | undefined;

@@ -64,6 +64,11 @@ export function isFailedRunStatus(status: string | undefined): boolean {
   return status === "failed" || status === "timeout";
 }
 
+/** The run ended well, so the external calls it left unanswered are the caller's to answer. */
+export function handsOverCalls({ status }: { status?: string | undefined }): boolean {
+  return status === "success" || status === "input_required";
+}
+
 export interface RunCall {
   /** `null` while the run is being launched (not created yet). */
   runId: string | null;
@@ -147,12 +152,16 @@ export function launchEndKey(
   return call.runId === null && item.state === "interrupted" ? "run.launchInterrupted" : null;
 }
 
-/** `finished` is `null` while nothing says where one is at: a call's stored `pending` does not. */
+/**
+ * `finished` is `null` while nothing says where one is at: a call's stored `pending` does not.
+ * `waiting`: those that asked, until they are answered.
+ */
 export function runsProgress(
   items: readonly ToolCallItem[],
   runs: NestedRunHost["runs"],
-): { finished: number | null; failed: number } {
+): { finished: number | null; waiting: number; failed: number } {
   let finished = 0;
+  let waiting = 0;
   let failed = 0;
   let known = true;
   for (const item of items) {
@@ -160,14 +169,20 @@ export function runsProgress(
     if (!call) continue;
     const facts = call.runId ? runs?.get(call.runId) : undefined;
     const status = runCallStatus(item, call, facts);
-    if (launchEndKey(item, call) || isTerminalRunStatus(status)) finished += 1;
+    if (status === "input_required" && !facts?.answered) waiting += 1;
+    else if (launchEndKey(item, call) || isTerminalRunStatus(status)) finished += 1;
     else if (!facts && item.state !== "running") known = false;
     if (call.launchFailed || isFailedRunStatus(status)) failed += 1;
   }
-  return { finished: known ? finished : null, failed };
+  return { finished: known ? finished : null, waiting, failed };
 }
 
-export function runStatusLabel(t: TranscriptTranslate, status: RunStatus): string {
+export function runStatusLabel(
+  t: TranscriptTranslate,
+  status: RunStatus,
+  facts?: Pick<RunFacts, "answered">,
+): string {
+  if (status === "input_required" && facts?.answered) return t("common:status.answered");
   return t(status === "success" ? "transcript.run.ended" : `common:status.${status}`);
 }
 
@@ -201,7 +216,7 @@ export function runSummary(
   const head = launching
     ? t("run.starting")
     : isTerminalRunStatus(status)
-      ? runStatusLabel(t, status)
+      ? runStatusLabel(t, status, facts)
       : running
         ? runStatusLabel(t, waiting ? "pending" : "running")
         : ended

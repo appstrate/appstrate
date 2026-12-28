@@ -6,8 +6,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type * as React from "react";
 import { renderToString } from "react-dom/server";
 
+import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
+import { USER_ACTION_BAR_CLASS } from "../src/ui/touch-targets.ts";
 import { ConversationSkeleton } from "../src/ui/conversation-skeleton.tsx";
 
 describe("ConversationSkeleton", () => {
@@ -19,6 +22,15 @@ describe("ConversationSkeleton", () => {
     expect(html).toContain('aria-label="Chargement"');
     expect(html).toContain("max-w-2xl");
     expect(html).not.toContain("max-w-3xl");
+  });
+
+  it("holds the row under each side, as tall as the live one", () => {
+    const html = renderToString(
+      <ConversationSkeleton label="Chargement" placeholder="Écrire" disclaimer="Vérifiez" />,
+    );
+    const empty = (row: React.ReactElement) => html.split(renderToString(row)).length - 1;
+    expect(empty(<TurnFooter />)).toBe(2);
+    expect(empty(<div className={USER_ACTION_BAR_CLASS} />)).toBe(2);
   });
 
   it("gives a writer the composer, its placeholder and the line under it", () => {

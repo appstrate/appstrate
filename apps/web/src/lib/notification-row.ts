@@ -3,6 +3,7 @@
 import type { TFunction } from "i18next";
 import {
   Bell,
+  CircleHelp,
   Clock,
   KeyRound,
   MessageSquare,
@@ -19,6 +20,7 @@ import {
   orgPath,
   packageRest,
   runRest,
+  RUN_THREAD_HASH,
   sheetRest,
   studioPath,
   type StudioScope,
@@ -54,6 +56,11 @@ interface NotificationKind {
 const KINDS = {
   run_failed: { icon: X, tone: "destructive", label: "notifications.kind.runFailed" },
   run_timeout: { icon: Clock, tone: "warning", label: "notifications.kind.runTimeout" },
+  run_input_required: {
+    icon: CircleHelp,
+    tone: "warning",
+    label: "notifications.kind.runInputRequired",
+  },
   agent_message: { icon: MessageSquare, tone: "info", label: "notifications.kind.agentMessage" },
   credential_needs_reconnection: {
     icon: Unplug,
@@ -206,6 +213,27 @@ export function notificationRow(
         link: target && runPath(notification, ownScope),
       };
     }
+    case "run_input_required": {
+      const kind = KINDS.run_input_required;
+      const asked = notification.payload;
+      const run = runPath(notification, scope);
+      const target = reachable(run && run + RUN_THREAD_HASH);
+      return {
+        kind,
+        title: about ?? t("runs.deletedAgent", { ns: "agents" }),
+        detail: joined(
+          asked?.question ?? t("notifications.runInputRequired"),
+          asked && asked.questions_count > 1
+            ? t("notifications.otherQuestions", { count: asked.questions_count - 1 })
+            : undefined,
+        ),
+        sender: null,
+        target,
+        action: "notifications.openRun",
+        // Its reader alone answers it.
+        link: null,
+      };
+    }
     case "run_failed": {
       const timedOut = notification.payload?.status === "timeout";
       const target = reachable(runPath(notification, scope));
@@ -289,7 +317,10 @@ function runPath(
   {
     payload,
     runId,
-  }: Pick<Extract<NotificationItem, { type: "run_failed" | "agent_message" }>, "payload" | "runId">,
+  }: Pick<
+    Extract<NotificationItem, { type: "run_failed" | "run_input_required" | "agent_message" }>,
+    "payload" | "runId"
+  >,
   scope: StudioScope,
 ): string | null {
   return payload?.packageId && runId ? studioPath(scope, runRest(payload.packageId, runId)) : null;

@@ -266,7 +266,6 @@ describe("t() keys", () => {
  */
 const DYNAMIC_KEY_PREFIXES = [
   "agentEditor.integrations.apiAccess.", // components/agent-editor/api-access-field.tsx — one per mode and per problem
-  "agentEditor.integrations.appstrateTools.tool.", // components/agent-editor/appstrate-tools-field.tsx — one per Appstrate tool
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
@@ -274,7 +273,6 @@ const DYNAMIC_KEY_PREFIXES = [
   "chat:tool.tag.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)
   "chat:tool.verb.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per HTTP method
   "chat:transcript.error_category.", // packages/ui/src/transcript/transcript-rows.ts — stepText(), one per model error category
-  "chat:transcript.role.", // packages/ui/src/transcript/message-block.tsx — t(`transcript.role.${role}`)
   "common:status.", // components/status-badge.tsx, packages/ui + module-chat run lines — one per run status
   "settings:creation.chat.draft.", // lib/creation-handoff.ts — buildChatCreationDraft(), one per package type
   "settings:creation.title.", // components/creation-handoff-modal.tsx — one per package type
@@ -289,7 +287,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "integration.connect.handoff.", // components/integration-connect/handoff-steps.tsx — stepLabel()/stepNote()
   "integration.structure.type.", // components/package-detail/integration-structure.tsx
   "integrations.source.", // components/integration-source-label.tsx — one per source_kind
-  "log.kind.", // components/run-detail/run-execution-view.tsx — t(`log.kind.${value}`), one per TRANSCRIPT_FILTERS
+  "log.kind.", // components/run-detail/run-trace.tsx — t(`log.kind.${value}`), one per TRANSCRIPT_FILTERS
   "models.generation.levels.", // packages/ui — model-generation-labels.ts buildGenerationLabels()
   "notifications.credentialCause.", // lib/notification-row.ts — one per credential_needs_reconnection cause
   "oauthClients.scopeLabels.", // modules/oidc/components/oauth-client-form-modal.tsx

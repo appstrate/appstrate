@@ -30,7 +30,7 @@ export function narrowPackages(
     // Name, description and keywords — everything a card puts on screen.
     if (!matchesSearch(query, [item.displayName, item.description, item.keywords])) return false;
     if (origins.length > 0 && !origins.includes(item.source ?? "local")) return false;
-    const interaction = item.interactionMode ?? "other";
+    const interaction = item.messageField ? "conversation" : "other";
     if (interactions.length > 0 && !interactions.includes(interaction)) return false;
     if (!activities || activities.length !== 1) return true;
     const isActive = holds === "agent" ? Boolean(item.runningRuns) : Boolean(item.usedByAgents);

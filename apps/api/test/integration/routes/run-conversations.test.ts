@@ -111,10 +111,10 @@ describe("run conversations", () => {
       const alone = await seed();
       await reply(opener);
       const latest = await reply(opener);
-      const marked = await seed({ interactionMode: "conversation" });
+      const talk = await seed({ messageField: "request" });
       for (const path of [...bothLists("?fold=conversation"), `${AGENT_RUNS}?fold=conversation`]) {
         const page = await list(owner, path);
-        expect(idsOf(page)).toEqual([marked, latest, alone]);
+        expect(idsOf(page)).toEqual([talk, latest, alone]);
         expect(page.total).toBe(3);
         expect(page.hasMore).toBe(false);
       }
@@ -231,7 +231,7 @@ describe("run conversations", () => {
       await seedAgent({ id: inline, orgId: owner.orgId, ephemeral: true });
       const failed = { status: "failed", error: "quota exhausted" } as const;
       const first = await seed(failed);
-      const second = await seed({ interactionMode: "conversation" });
+      const second = await seed({ messageField: "request" });
       await seed(failed);
       const left = await reply(first);
       await reply(first, { ...failed, userId: owner.user.id });
@@ -333,13 +333,13 @@ describe("run conversations", () => {
       const opener = await seed();
       const alone = await seed();
       const second = await reply(opener);
-      const marked = await seed({ interactionMode: "conversation" });
+      const talk = await seed({ messageField: "request" });
       const orphan = await reply("run_deleted_opener", { previousRunId: null });
-      const messages = [orphan, marked, second, opener];
+      const messages = [orphan, talk, second, opener];
       for (const [value, kept] of [
         ["true", messages],
         ["false", [alone]],
-        ["", [orphan, marked, second, alone, opener]],
+        ["", [orphan, talk, second, alone, opener]],
       ] as const) {
         for (const path of [
           ...bothLists(`?in_conversation=${value}`),
@@ -352,7 +352,7 @@ describe("run conversations", () => {
       }
       expect(idsOf(await list(owner, "/api/runs?in_conversation=true&fold=conversation"))).toEqual([
         orphan,
-        marked,
+        talk,
         second,
       ]);
       expect(idsOf(await list(owner, "/api/runs?in_conversation=false&fold=conversation"))).toEqual(
@@ -451,11 +451,11 @@ describe("run conversations", () => {
   });
 
   describe("conversation", () => {
-    it("is null for a run in none, and counts one message of a marked agent", async () => {
+    it("is null for a run in none, and counts one message of an agent that names a message field", async () => {
       const alone = await seed({ cost: 1 });
-      const marked = await seed({ interactionMode: "conversation", cost: 2 });
+      const talk = await seed({ messageField: "request", cost: 2 });
       expect(await conversationOf(owner, alone)).toBeNull();
-      expect(await conversationOf(owner, marked)).toEqual({
+      expect(await conversationOf(owner, talk)).toEqual({
         total: 1,
         active: 0,
         failed: 0,
@@ -502,7 +502,7 @@ describe("run conversations", () => {
 
     it("costs one message what the run and its sub-runs cost", async () => {
       const root = await seed({
-        interactionMode: "conversation",
+        messageField: "request",
         cost: 8,
         costPricingStatus: "priced",
       });
@@ -549,7 +549,7 @@ describe("run conversations", () => {
     it("costs a page one read, and none when the fields leave it out", async () => {
       const opener = await seed();
       await reply(opener);
-      await seed({ interactionMode: "conversation" });
+      await seed({ messageField: "request" });
       const reads = async (query: string) => {
         const statements = spyOn(db, "execute");
         try {

@@ -2,9 +2,13 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api } from "../api/client";
 import { ReadSpaceProvider } from "../hooks/read-space";
+import type { MessageRun } from "../hooks/use-run-conversation";
 import { useAllSpaces, useCurrentOrgId } from "../hooks/use-scope";
+import { runConversationKeys, runKeys } from "../lib/query-keys";
 import { isQueryInFlight } from "../lib/query-state";
 import { ResourceErrorState } from "./page-states";
 
@@ -43,6 +47,12 @@ export function ResourceReadSpace({
   );
 }
 
+function knownRuns(qc: QueryClient, orgId: string | null): Pick<EnrichedRun, "id" | "spaceId">[] {
+  const read = qc.getQueriesData<EnrichedRun>({ queryKey: runKeys.inOrg(orgId) });
+  const listed = qc.getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) });
+  return [...read, ...listed].flatMap(([, runs]) => runs ?? []);
+}
+
 function AcrossSpaces({
   kind,
   id,
@@ -56,18 +66,18 @@ function AcrossSpaces({
 }) {
   const { t } = useTranslation();
   const orgId = useCurrentOrgId();
+  const qc = useQueryClient();
+  // A run read already, just launched, or listed in an exchange tells its space: nothing to look for.
+  const known = kind === "run" ? knownRuns(qc, orgId).find((run) => run.id === id)?.spaceId : null;
   const query = $api.useQuery(
     "get",
     ORG_PATH[kind],
     { params: { path: { orgId: orgId ?? "", id } } },
-    { enabled: !!orgId && !!id },
+    { enabled: !!orgId && !!id && !known },
   );
+  const spaceId = known ?? query.data?.spaceId;
+  if (spaceId) return <ReadSpaceProvider spaceId={spaceId}>{children}</ReadSpaceProvider>;
   if (isQueryInFlight(query)) return <>{pending}</>;
   // Not found, refused, or not askable (no organization): said, never waited for.
-  if (!query.data) {
-    return (
-      <ResourceErrorState error={query.error} hint={t("error.resourceUnavailableHintAcross")} />
-    );
-  }
-  return <ReadSpaceProvider spaceId={query.data.spaceId}>{children}</ReadSpaceProvider>;
+  return <ResourceErrorState error={query.error} hint={t("error.resourceUnavailableHintAcross")} />;
 }

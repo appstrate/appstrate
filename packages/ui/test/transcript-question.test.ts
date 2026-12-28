@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
+  agentAnswerText,
   externalToolResult,
   transcriptBlocks,
   transcriptItems,
@@ -65,15 +66,14 @@ describe("a question as an entry", () => {
 
 describe("a question in a transcript", () => {
   const entries = parseTranscriptEntries([asking]);
-  const call = (progress: { running: boolean; succeeded?: boolean }) => {
-    const items = transcriptItems(entries, [], progress);
+  const call = (running: boolean) => {
+    const items = transcriptItems(entries, [], { running });
     return items.find((item) => item.kind === "tool");
   };
 
-  it("waits for the person once its run succeeded, and is cut short otherwise", () => {
-    expect(call({ running: false, succeeded: true })?.state).toBe("handed_over");
-    expect(call({ running: false })?.state).toBe("interrupted");
-    expect(call({ running: true })?.state).toBe("running");
+  it("is the person's once its run ended, however it did", () => {
+    expect(call(true)?.state).toBe("running");
+    expect(call(false)?.state).toBe("handed_over");
   });
 
   it("is a block of its own, never a step of an activity", () => {
@@ -83,7 +83,7 @@ describe("a question in a transcript", () => {
       parts: [{ type: "tool_call", id: "c0", name: "search", arguments: {} }],
     };
     const items = transcriptItems(parseTranscriptEntries([lookup, asking]), [], { running: true });
-    expect(transcriptBlocks(items, { fold: true }).map(({ kind }) => kind)).toEqual([
+    expect(transcriptBlocks(items).map(({ kind }) => kind)).toEqual([
       "activity",
       "message",
       "tool",
@@ -99,5 +99,20 @@ describe("a question in a transcript", () => {
     ]);
     // Found and copied as what was answered, never as the text its model reads.
     expect(externalToolResult(items[0] as ClientResultItem)).toEqual({ skipped: true });
+  });
+});
+
+describe("a reply to an agent", () => {
+  const part = {
+    type: "agent_answer" as const,
+    runId: "run_1",
+    agent: "Bilan",
+    questions: ASKED.questions,
+  };
+
+  it("reads as what the person took and wrote", () => {
+    const answers = [{ choices: ["PDF"] }, { choices: ["A", "B"], text: "et C" }, {}];
+    expect(agentAnswerText({ ...part, reply: { answers } })).toBe("PDF\nA\nB\net C");
+    expect(agentAnswerText({ ...part, reply: { skipped: true } })).toBe("");
   });
 });

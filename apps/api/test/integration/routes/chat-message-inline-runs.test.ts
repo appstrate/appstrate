@@ -8,10 +8,17 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, isNotNull } from "drizzle-orm";
-import { integrationConnections, packages, runs, spacePackages } from "@appstrate/db/schema";
+import {
+  integrationConnections,
+  integrationPins,
+  packages,
+  runs,
+  spacePackages,
+} from "@appstrate/db/schema";
 import type { ApiAccess } from "@appstrate/core/api-access";
-import { API_META_KEY } from "@appstrate/core/integration";
+import { API_META_KEY, PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { assistantOf, giveIntegration } from "../../helpers/assistant.ts";
 import type { TestContext } from "../../helpers/auth.ts";
@@ -23,6 +30,7 @@ import {
   useChatScript,
   type ModelRequest,
 } from "../../helpers/chat.ts";
+import { PERIOD } from "../../helpers/conversation-fixtures.ts";
 import {
   bearerApiKeyAuth,
   seedProxyConnection,
@@ -117,7 +125,12 @@ describe("the inline runs of a chat message", () => {
   });
   const launchedRuns = () =>
     db
-      .select({ id: runs.id, status: runs.status, manifest: packages.draftManifest })
+      .select({
+        id: runs.id,
+        status: runs.status,
+        manifest: packages.draftManifest,
+        resolvedConnections: runs.resolvedConnections,
+      })
       .from(runs)
       .innerJoin(packages, eq(packages.id, runs.packageId))
       .where(and(eq(runs.orgId, ctx.orgId), isNotNull(runs.originToolCallId)))
@@ -256,6 +269,74 @@ describe("the inline runs of a chat message", () => {
     expect(refused).toContain("run_tree_integration_not_held");
     expect(await launchedRuns()).toHaveLength(3);
     expect(refused).toContain("To continue that run composed otherwise");
+  });
+
+  it("continued, go on with the connection the call names in place of theirs", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    const accounts = [
+      await seedProxyConnection(ctx, CRM, "primary", { token: "t" }, "a"),
+      await seedProxyConnection(ctx, CRM, "primary", { token: "t" }, "b"),
+    ];
+    await db.update(integrationConnections).set({ spaceId: null });
+    // Both are the assistant's, for its runs to use either.
+    await db.insert(integrationPins).values({
+      packageId: (await assistantOf(ctx)).packageId,
+      spaceId: personal,
+      integrationId: CRM,
+      userId: ctx.user.id,
+      connectionIds: accounts,
+    });
+    const first = { connection_overrides: { [CRM]: [accounts[0]!] } };
+    await say([start(inline({ [CRM]: { tools: ["api_call"] } }, first)), "Fait."]);
+    const again = (over: Record<string, unknown>) => ({
+      name: "appstrate_platform__continue_run",
+      arguments: { agent: "Tri", answer_to: "you", message: TASK, ...over },
+    });
+    await say([again({}), "Fait."]);
+    await say([again({ connection_overrides: { [CRM]: [accounts[1]!] } }), "Fait."]);
+    const bound = (await launchedRuns()).map(({ resolvedConnections }) =>
+      resolvedConnections![CRM]!.map(({ connectionId }) => connectionId),
+    );
+    expect(bound).toEqual([[accounts[0]!], [accounts[0]!], [accounts[1]!]]);
+  });
+
+  it("answered, are held to the list as it stands, and the message told how to go on", async () => {
+    await giveIntegration(ctx, CRM, { tools: ["api_call"] });
+    const asks = { [PLATFORM_INTEGRATION_ID]: { tools: [ASK_USER_TOOL_NAME] } };
+    const composed = inline({ [CRM]: { tools: ["api_call"] }, ...asks });
+    await say([start(composed), "Il demande la période."], () => ({
+      name: ASK_USER_TOOL_NAME,
+      arguments: { questions: [PERIOD] },
+    }));
+    const [asked] = await launchedRuns();
+    expect(asked).toMatchObject({ status: "input_required" });
+
+    await takeIntegration(CRM);
+    const { results } = await say([
+      {
+        name: "appstrate_platform__continue_run",
+        arguments: {
+          agent: "Tri",
+          answer_to: "you",
+          answer: { answers: [{ choices: ["Monthly"] }] },
+        },
+      },
+      "Refusé.",
+    ]);
+    const refused = results.at(-1)!;
+    expect(refused).toContain("run_tree_integration_not_held");
+    expect(refused).toContain("To continue that run composed otherwise");
+    expect(await launchedRuns()).toHaveLength(1);
+
+    expect(refused).toContain(`"previous_response_id":"${asked!.id}"`);
+
+    // Composed without it, the run the refusal names is answered all the same.
+    const { ofRuns } = await say([
+      start({ ...inline({}), previous_response_id: asked!.id, prompt: "Par mois." }),
+      "Fait.",
+    ]);
+    expect(await launchedRuns()).toMatchObject([{ id: asked!.id }, { status: "success" }]);
+    expect(ofRuns[0]!.messages.map(textOf).join()).toContain("Par mois.");
   });
 
   it("hold no integration under a role preview, whose message has none", async () => {

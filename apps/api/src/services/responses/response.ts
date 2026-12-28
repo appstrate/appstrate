@@ -11,6 +11,7 @@ const STATUS: Record<RunStatus, ResponseObject["status"]> = {
   pending: "queued",
   running: "in_progress",
   success: "completed",
+  input_required: "completed",
   failed: "failed",
   timeout: "failed",
   cancelled: "cancelled",
@@ -50,7 +51,7 @@ export function toResponse(
     object: "response",
     created_at: seconds(run.started_at!),
     // The format dates only a response that completed.
-    completed_at: run.status === "success" ? seconds(run.completed_at!) : null,
+    completed_at: STATUS[run.status] === "completed" ? seconds(run.completed_at!) : null,
     status: STATUS[run.status],
     model: `${run.packageId ?? `${run.agent_scope}/${run.agent_name}`}@${run.version_ref}`,
     output,

@@ -2,11 +2,13 @@
 
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { runConversationKeys } from "../lib/query-keys";
+import { conversationKey } from "../lib/run-conversation";
 import { readOrgRuns } from "./use-run-tree";
 import { useCurrentOrgId } from "./use-scope";
 
-/** What the page draws of a message until its run is read: never what was asked nor answered. */
+/** What the thread draws of a run until it is read: never what was asked nor answered. */
 const MESSAGE_FIELDS = [
   "id",
   "root_run_id",
@@ -20,11 +22,13 @@ const MESSAGE_FIELDS = [
   "package_ephemeral",
   "runNumber",
   "status",
+  "error",
+  "answered",
+  "message_field",
+  "of_assistant",
+  "client_tools",
   "started_at",
   "duration",
-  "cost",
-  "cost_pricing_status",
-  "tool_call_count",
   "sub_runs",
 ] as const satisfies readonly (keyof EnrichedRun)[];
 
@@ -39,8 +43,42 @@ export function runConversationQuery(orgId: string | null, conversationId: strin
   });
 }
 
-/** Every message of a conversation the reader may read, newest first. */
-export function useRunConversation(conversationId: string) {
+/** The runs of the exchange a run is in, as its Journal draws them. */
+export interface Exchange {
+  /** Those of the whole exchange the reader may read, newest first; the run alone while they are not. */
+  runs: readonly MessageRun[];
+  /** Those the run continues are still to come. */
+  loading: boolean;
+  /** Why they could not be read. */
+  failure: { error: unknown; retry: () => void } | null;
+  /** They were read: what the run continues and what continues it are known. */
+  known: boolean;
+}
+
+/**
+ * The exchange of `run`, read when it continues a run or another may continue it. A chat message's is
+ * read in the chat: it stands alone here.
+ */
+export function useExchange(run: EnrichedRun): Exchange {
   const orgId = useCurrentOrgId();
-  return useQuery({ ...runConversationQuery(orgId, conversationId), enabled: !!orgId });
+  const alone = run.message_session_id !== null;
+  const continues = run.conversation_id !== null;
+  const mayGoOn = isTerminalRunStatus(run.status) && run.runOrigin !== "remote";
+  const read = useQuery({
+    ...runConversationQuery(orgId, conversationKey(run)),
+    enabled: !!orgId && !alone && (continues || mayGoOn),
+  });
+  const { error, refetch } = read;
+  const data = alone ? undefined : read.data;
+  // Just launched, it may not be among them yet.
+  const listed = !!data?.some(({ id }) => id === run.id);
+  const runs = listed
+    ? data!.map((row) => (row.id === run.id ? run : row))
+    : [run, ...(data ?? [])];
+  return {
+    runs,
+    loading: continues && !alone && !data && !error,
+    failure: !data && error ? { error, retry: () => void refetch() } : null,
+    known: !!data,
+  };
 }

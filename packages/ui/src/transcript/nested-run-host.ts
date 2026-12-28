@@ -16,6 +16,8 @@ export interface RunFacts {
   toolCalls: number | null;
   /** The runs below it, at every depth. `failed` counts the timeouts too. */
   subRuns: { total: number; failed: number } | null;
+  /** It asked, and a run answered it. */
+  answered?: boolean;
 }
 
 /** Where nested runs are read, what is known of them, and how a host links to one. */

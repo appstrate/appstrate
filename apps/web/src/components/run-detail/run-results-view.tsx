@@ -37,7 +37,7 @@ interface RunResultsProps {
   isRunning: boolean;
   /** The run ended on the call of an external tool. */
   handedOver: boolean;
-  /** The journal (the structured output rides in it) is still being read. */
+  /** The transcript (the structured output rides in it) is still being read. */
   outputLoading: boolean;
   /** The run's memory rows are still being read. */
   memoryLoading: boolean;
@@ -185,7 +185,7 @@ export function RunResultsContent({
   const activeSection =
     sections.find((section) => section.id === requestedSection) ?? sections[0] ?? null;
 
-  // The sections are told by the journal, the memory and the file container:
+  // The sections are told by the transcript, the memory and the file container:
   // until those that decide them answer, the frame is drawn and waits.
   if (outputLoading || memoryLoading || (isLoading && !activeSection)) {
     return <RunResultsSkeleton />;
@@ -194,9 +194,11 @@ export function RunResultsContent({
   if (!hasProduction && !isLoading) {
     const [message, hint] = isRunning
       ? [t("run.resultsPending"), t("run.resultsPendingHint")]
-      : handedOver
-        ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
-        : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
+      : run.status === "input_required"
+        ? [t("run.resultsAsks"), t("run.resultsAsksHint")]
+        : handedOver
+          ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
+          : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
     return (
       <div className="p-6">
         <EmptyState icon={isRunning ? LoaderCircle : FileOutput} message={message} hint={hint} />

@@ -236,6 +236,27 @@ describe("runs owed to a conversation", () => {
     }
   });
 
+  it("gives, beside the last run of an agent, its others that wait for an answer", async () => {
+    const sessionId = await createSession();
+    const at = (minute: number) => ({ startedAt: new Date(Date.UTC(2026, 0, 1, 12, minute)) });
+    const asks = { status: "input_required" } as const;
+    const message = await seedMessage(ctx, null, sessionId, { entries: [] });
+    await db
+      .update(chatSessions)
+      .set({ headRunId: message.id })
+      .where(eq(chatSessions.id, sessionId));
+    const second = await createRun(sessionId, { ...at(2), ...asks });
+    const first = await createRun(sessionId, { ...at(1), ...asks });
+    const answered = await createRun(sessionId, { ...at(3), ...asks });
+    await createRun(sessionId, { ...at(4), previousRunId: answered, originRunId: message.id });
+    await createRun(sessionId, at(5));
+    const last = await createRun(sessionId, { ...at(6), ...asks });
+    const conversation = { orgId: ctx.orgId, sessionId };
+    expect(await lastAgentRuns(conversation, "writer")).toMatchObject([
+      { id: last, waiting: [{ id: first }, { id: second }] },
+    ]);
+  });
+
   it("finds one run of each agent sharing a name", async () => {
     const sessionId = await createSession();
     const twin = await seedPackage({ orgId: ctx.orgId, id: "@another/writer" });

@@ -19,12 +19,13 @@ import { formatNumber } from "../../lib/format-number";
 import { isQueryInFlight } from "../../lib/query-state";
 import { isInFlight, runBar, timelineAxis, type TimeAxis } from "../../lib/run-timeline";
 import { runReference, shownRunNumber } from "../../lib/run-title";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import { DataTable, type DataColumn, type RowBelow } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { PackageIcon } from "../package-icon";
 import { isCostKnown, totalRunCost, type CostedRun } from "../run-cost";
-import { RunConversationLink } from "../run-conversation-link";
+import { RunChatLink } from "../run-chat-link";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunDuration } from "../run-duration";
 import { RunProvenanceBadges } from "../run-provenance-badges";
@@ -196,7 +197,7 @@ function RunCell({
         {run.status === "success" ? (
           <span className="sr-only">{t("status.success", { ns: "common" })}</span>
         ) : (
-          <RunStatusBadge status={run.status} compact />
+          <RunStatusBadge status={shownRunStatus(run)} compact />
         )}
         {children}
         {level > 0 && <span className="sr-only">{t("runs.rowLevel", { level })}</span>}
@@ -248,7 +249,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
         shown.id === run.id ? null : (
           // Under the name, past the tile.
           <div className="flex pl-8.5">
-            <RunConversationLink run={shown} name={runReference(agentName(shown), shown)} />
+            <RunChatLink run={shown} name={runReference(agentName(shown), shown)} />
           </div>
         ),
       placeholder: (

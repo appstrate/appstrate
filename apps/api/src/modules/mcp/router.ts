@@ -116,7 +116,10 @@ import {
   type McpSurface,
 } from "./tools.ts";
 import { START_RUN_DEFAULT_WAIT_SECONDS } from "../../services/start-run-tool.ts";
-import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import {
+  START_RUN_CHAT_RESUME,
+  START_RUN_NOT_YOURS_TO_ANSWER,
+} from "@appstrate/core/start-run-client";
 import {
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
   WARNING_CODES_PHRASE,
@@ -184,7 +187,7 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 const MCP_RATE_LIMIT_PER_MIN = 120;
 
 /** What the rest of the instructions assumes that a run does not have. */
-const RUN_PREAMBLE = `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result. The space your context designates is the one this run takes place in.
+const RUN_PREAMBLE = `You use Appstrate from inside a run, as the person who launched it: each call is checked against what that person may do at that moment. Nobody answers you during the run. Wherever these instructions say to ask the user, to offer options or to wait for an answer, take no action in its place: put the question, with every option, in this run's result. A run you launched here can end \`input_required\`. ${START_RUN_NOT_YOURS_TO_ANSWER} The space your context designates is the one this run takes place in.
 
 `;
 
@@ -304,8 +307,8 @@ export function buildServerInstructions(
       ? " Work on common material (a repository, a large folder) belongs to ONE inline run that declares `@appstrate/sandbox` and the `start_run`/`cancel_run` tools of `@appstrate/platform`, plus all its children need: it launches them itself, in its own workspace by default."
       : "";
   const runBullets = runs
-    ? `- Runs are asynchronous: triggering one returns the created run resource (use its \`id\`), then it moves pending→running→success|failed|timeout|cancelled. When you need the result of a run you are launching now, prefer \`start_run\` over manually composing ${runOps} plus \`getRun\`; it launches the run and follows it in one call. Use \`getRun\` with \`query: { wait: true }\` when you are inspecting or waiting on an existing run that \`start_run\` did not launch in this ${rendersCards ? "conversation" : "turn"}; for a run \`start_run\` returned with \`done:false\`, see the shortcut below.
-- Shortcut — \`start_run\` launches a run, then waits for it within the call and returns \`{ id, packageId, status, done:true, result?, error?, warnings, files?${orgSpaces ? ", space" : ""} }\` once the run is terminal (\`error\`: the run's own failure; \`warnings\`: see the connect bullet). ${defaultWait}: keep it for a single short run, and pass \`wait: 0\` to get the run back right after the launch for long or parallel work. \`done:true\` means the run is over: do not call \`getRun\` to wait for it. \`done:false\` means its wait ended first. ${doneFalseFollowUp}${leadRun}
+    ? `- Runs are asynchronous: triggering one returns the created run resource (use its \`id\`), then it moves pending→running→success|input_required|failed|timeout|cancelled. When you need the result of a run you are launching now, prefer \`start_run\` over manually composing ${runOps} plus \`getRun\`; it launches the run and follows it in one call. Use \`getRun\` with \`query: { wait: true }\` when you are inspecting or waiting on an existing run that \`start_run\` did not launch in this ${rendersCards ? "conversation" : "turn"}; for a run \`start_run\` returned with \`done:false\`, see the shortcut below.
+- Shortcut — \`start_run\` launches a run, then waits for it within the call and returns \`{ id, packageId, status, done:true, result?, question?, error?, warnings, files?${orgSpaces ? ", space" : ""} }\` once the run is terminal (\`question\`: what a run that ended \`input_required\` asks, which \`start_run\` with \`kind:"answer"\` answers; \`error\`: the run's own failure; \`warnings\`: see the connect bullet). ${defaultWait}: keep it for a single short run, and pass \`wait: 0\` to get the run back right after the launch for long or parallel work. \`done:true\` means the run is over: do not call \`getRun\` to wait for it. \`done:false\` means its wait ended first. ${doneFalseFollowUp}${leadRun}
 `
     : "";
   const authKeySource = readsIntegration

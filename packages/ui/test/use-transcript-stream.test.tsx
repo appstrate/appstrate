@@ -8,18 +8,24 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
+import { NestedRunBlock } from "../src/transcript/nested-run.tsx";
+import { runCallOf } from "../src/transcript/run-call.ts";
+import { transcriptItems, type ToolCallItem } from "../src/transcript/transcript-rows.ts";
 import { useRunWork } from "../src/transcript/use-run-work.ts";
 import {
+  createTranscriptHolder,
   PATH_CHANGED,
+  TranscriptHolderContext,
   transcriptStreamRefusal,
   useTranscript,
   type TranscriptReading,
   type TranscriptSource,
 } from "../src/transcript/use-transcript.ts";
-import { installPlainDocument } from "./plain-document.ts";
+import { elementsOf, installPlainDocument } from "./plain-document.ts";
 
 const container = installPlainDocument();
 
@@ -335,6 +341,69 @@ describe("useTranscript on a path that changed", () => {
   });
 });
 
+describe("a transcript below a holder", () => {
+  /** What shows `src` twice, once or not at all. */
+  function shown(src: TranscriptSource) {
+    const readings: TranscriptReading[] = [];
+    function Probe({ at }: { at: number }) {
+      readings[at] = useTranscript(src);
+      return null;
+    }
+    const holder = createTranscriptHolder();
+    const root = createRoot(container());
+    const show = (count: number) =>
+      act(() =>
+        root.render(
+          <TranscriptHolderContext value={holder}>
+            {Array.from({ length: count }, (_, at) => (
+              <Probe key={at} at={at} />
+            ))}
+          </TranscriptHolderContext>,
+        ),
+      );
+    return { readings, show, unmount: () => act(() => root.unmount()) };
+  }
+
+  it("is read once for all that show it, and not again when it comes back whole", async () => {
+    streamAnswers(endStream);
+    let pages = 0;
+    const loadPage = async () => {
+      pages += 1;
+      return { data: [ENTRY], hasMore: false };
+    };
+    const { readings, show, unmount } = shown(source({ loadPage }));
+    show(2);
+    await until(() => readings.every(({ complete }) => complete));
+    expect(readings[0]!.entries).toBe(readings[1]!.entries);
+    show(0);
+    readings.length = 0;
+    show(1);
+    // Held already: no loading state to pass through.
+    expect(readings[0]).toMatchObject({ status: "ready", entries: [ENTRY] });
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+    expect(pages).toBe(1);
+    unmount();
+  });
+
+  it("goes on from what it holds when it left before its end", async () => {
+    globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const asked: (string | null)[] = [];
+    const loadPage = async (after: string | null) => {
+      asked.push(after);
+      return { data: after === null ? [ENTRY] : [], hasMore: false };
+    };
+    const { readings, show, unmount } = shown(source({ loadPage }));
+    show(1);
+    await until(() => readings[0]?.status === "ready");
+    show(0);
+    show(1);
+    expect(readings[0]!.entries).toEqual([ENTRY]);
+    await until(() => readings[0]!.status === "ready");
+    expect(asked).toEqual([null, "1"]);
+    unmount();
+  });
+});
+
 describe("runTranscriptSource", () => {
   it("hands the host every refused response of the run's stream", () => {
     const onStreamRejected = () => {};
@@ -356,8 +425,8 @@ describe("useRunWork's stream", () => {
   ) {
     const host: NestedRunHost = { orgId: "org_1", spaceId: "spc_1", readPage };
     let last: ReturnType<typeof useRunWork> | null = null;
-    function Probe({ status, goes }: typeof initial) {
-      last = useRunWork({ runId: "run_9", spaceId: "spc_1", read: true, status, goes });
+    function Probe(known: typeof initial) {
+      last = useRunWork({ runId: "run_9", spaceId: "spc_1", read: true, ...known });
       return null;
     }
     const root = createRoot(container());
@@ -398,7 +467,7 @@ describe("useRunWork's stream", () => {
 
   it("is never opened for a run known to be over: what is stored is all of it", async () => {
     const stream = heldStream();
-    for (const status of ["success", "failed", "timeout", "cancelled"]) {
+    for (const status of terminalRunStatusValues) {
       const run = follow({ status, goes: false });
       await until(() => run.read().reading.status === "ready");
       expect(run.read().ended).toBe(true);
@@ -444,5 +513,62 @@ describe("useRunWork's stream", () => {
     answer();
     await until(() => stream.opened() === 1);
     run.unmount();
+  });
+});
+
+describe("a run opened inside a transcript", () => {
+  const message = (id: string, name: string): PublicTranscriptEntry => ({
+    id,
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id, name, arguments: {} }],
+  });
+  const answer: PublicTranscriptEntry = {
+    id: "2",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "tool",
+    parts: [
+      {
+        type: "tool_call_response",
+        id: "1",
+        response: { id: "run_9", status: "success" },
+        is_error: false,
+      },
+    ],
+  };
+
+  it("draws its own work, its activities led by their icon", async () => {
+    const compaction = { kind: "step", type: "compaction", level: "info", data: {} } as const;
+    const stored = [ENTRY, { id: "2", turn_id: "trn_1", ...compaction }, message("3", "search")];
+    const host: NestedRunHost = {
+      orgId: "org_1",
+      spaceId: "spc_1",
+      readPage: async () => ({ data: stored, hasMore: false }),
+    };
+    const launch = [message("1", "start_run"), answer];
+    const [item] = transcriptItems(launch, [], { running: false }) as [ToolCallItem];
+    const at = container();
+    const root = createRoot(at);
+    act(() =>
+      root.render(
+        <NestedRunHostContext value={host}>
+          <NestedRunBlock
+            item={item}
+            call={runCallOf(item)!}
+            open
+            onOpenChange={() => {}}
+            aroundRunning={false}
+          />
+        </NestedRunHostContext>,
+      ),
+    );
+    await until(() => !!at.textContent?.includes("tool.actions.done"));
+    expect(at.textContent).not.toContain("Bonjour");
+    expect(at.textContent).not.toContain("transcript.step");
+    const icons = elementsOf(at).map((node) => node.attributes.get("class") ?? "");
+    expect(icons.some((name) => name.includes("lucide-sparkles"))).toBe(true);
+    act(() => root.unmount());
   });
 });

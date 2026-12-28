@@ -175,7 +175,7 @@ export function ReachEditor({
       )}
       <ul
         aria-label={t("reach.team.list")}
-        className="divide-border max-h-[min(18rem,36svh)] divide-y overflow-y-auto"
+        className="divide-border relative max-h-[min(18rem,36svh)] divide-y overflow-y-auto"
       >
         {shown.map((row) => (
           <ReachRowItem

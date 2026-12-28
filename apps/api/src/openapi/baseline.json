@@ -900,7 +900,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -926,7 +926,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -1034,7 +1034,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -1060,7 +1060,7 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
-                      "interaction_mode": null,
+                      "message_field": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -2621,12 +2621,12 @@
                   },
                   "rerun_from": {
                     "type": "string",
-                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`).\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`."
+                    "description": "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again."
                   },
                   "previous_response_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once; each continuation is its own branch.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n- `409 previous_run_agent_mismatch`: a run of another agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch."
+                    "description": "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of another agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch."
                   },
                   "modelId": {
                     "type": "string",
@@ -2760,7 +2760,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -2778,6 +2779,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
+                  "answered": false,
+                  "answered_by_run_id": null,
                   "sub_runs": null,
                   "conversation": null,
                   "warnings": []
@@ -2835,7 +2838,7 @@
             }
           },
           "409": {
-            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
+            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -2921,7 +2924,7 @@
         "operationId": "listAgentRuns",
         "tags": ["Runs"],
         "summary": "List runs for an agent",
-        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation`, `conversation_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2983,6 +2986,9 @@
             "$ref": "#/components/parameters/RunConversationId"
           },
           {
+            "$ref": "#/components/parameters/RunAwaitingAnswer"
+          },
+          {
             "$ref": "#/components/parameters/RunFold"
           },
           {
@@ -3032,7 +3038,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation`, `awaiting_answer` or `fold`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3215,7 +3221,7 @@
                   "previous_response_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once; each continuation is its own branch.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n- `409 previous_run_agent_mismatch`: a run of a saved agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run as on `runAgent`."
+                    "description": "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of a saved agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run as on `runAgent`."
                   }
                 },
                 "additionalProperties": false
@@ -3321,7 +3327,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
@@ -3339,6 +3346,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
+                  "answered": false,
+                  "answered_by_run_id": null,
                   "sub_runs": null,
                   "conversation": null,
                   "inline_manifest": {
@@ -3830,6 +3839,9 @@
             "$ref": "#/components/parameters/RunConversationId"
           },
           {
+            "$ref": "#/components/parameters/RunAwaitingAnswer"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4097,6 +4109,9 @@
             "$ref": "#/components/parameters/RunConversationId"
           },
           {
+            "$ref": "#/components/parameters/RunAwaitingAnswer"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4361,6 +4376,9 @@
             "$ref": "#/components/parameters/RunConversationId"
           },
           {
+            "$ref": "#/components/parameters/RunAwaitingAnswer"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4465,7 +4483,7 @@
         "operationId": "markAllRunsRead",
         "tags": ["Runs"],
         "summary": "Mark every run read",
-        "description": "Marks every unread run of the space read for the caller (read state is per recipient), and the failure notices (`run_failed`) the bell held for them; the messages agents sent stay unread. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.",
+        "description": "Marks every unread run of the space read for the caller (read state is per recipient), and the failure notices (`run_failed`) the bell held for them; the messages agents sent stay unread, as do the questions of runs that wait (`run_input_required`). Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -4526,7 +4544,7 @@
         "operationId": "markRunRead",
         "tags": ["Runs"],
         "summary": "Mark a run read",
-        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do its question while it waits (`run_input_required`), a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -4579,7 +4597,7 @@
         "operationId": "getRun",
         "tags": ["Runs"],
         "summary": "Get run status/result (optionally long-poll until terminal)",
-        "description": "One run: status, result, input, duration, cost and the rest of the run object.\n\n**Waiting for the end.** `?wait=<seconds>` (or `?wait=true` for the maximum) holds the request until the run ends (`success`, `failed`, `timeout`, `cancelled`) or the wait elapses, then answers the run as it stands. A non-terminal `status` means the wait timed out: call again.\n\n**Limits.** The wait is capped at **55 seconds**, below the usual 60 s idle timeout of reverse proxies. Each user or API key may hold 10 waits at once; beyond that the request answers at once, as without `wait`.",
+        "description": "One run: status, result, input, duration, cost and the rest of the run object.\n\n**Waiting for the end.** `?wait=<seconds>` (or `?wait=true` for the maximum) holds the request until the run ends (`success`, `input_required`, `failed`, `timeout`, `cancelled`) or the wait elapses, then answers the run as it stands. A non-terminal `status` means the wait timed out: call again.\n\n**Limits.** The wait is capped at **55 seconds**, below the usual 60 s idle timeout of reverse proxies. Each user or API key may hold 10 waits at once; beyond that the request answers at once, as without `wait`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -4700,7 +4718,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4718,6 +4737,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
+                  "answered": false,
+                  "answered_by_run_id": null,
                   "sub_runs": null,
                   "conversation": null
                 }
@@ -4880,7 +4901,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -4898,6 +4920,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
+                  "answered": false,
+                  "answered_by_run_id": null,
                   "sub_runs": null,
                   "conversation": null
                 }
@@ -5139,6 +5163,7 @@
                               "pending",
                               "running",
                               "success",
+                              "input_required",
                               "failed",
                               "timeout",
                               "cancelled"
@@ -5257,18 +5282,239 @@
         }
       }
     },
-    "/api/runs/{id}/cancel": {
+    "/api/runs/{id}/answer": {
       "post": {
-        "operationId": "cancelRun",
+        "operationId": "answerRun",
         "tags": ["Runs"],
-        "summary": "Cancel a run",
-        "description": "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.",
+        "summary": "Answer the question a run ended on",
+        "description": "Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.\n\n**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. No input is taken, and none is required.\n\n**Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`. The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.\n\n**Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.\n\nCounted in the launch rate limit of the agent, or of inline runs.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
           },
           {
             "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "$ref": "#/components/parameters/AppstrateUser"
+          },
+          {
+            "$ref": "#/components/parameters/AppstrateVersion"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ConnectOffers"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Either `answers` or `skipped`.",
+                "properties": {
+                  "answers": {
+                    "type": "array",
+                    "description": "One item per question asked (`question.asked.questions` of the run), in their order. At least one says something: send `skipped` to answer none.",
+                    "items": {
+                      "$ref": "#/components/schemas/QuestionAnswer"
+                    }
+                  },
+                  "skipped": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "The run goes on without an answer."
+                  },
+                  "connection_overrides": {
+                    "type": "object",
+                    "description": "Connections to launch with, by integration, instead of those the run that asked was launched with: what a `missing_integration_connection` refusal asks to choose. An integration left out keeps its own.",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "minItems": 0,
+                      "maxItems": 20,
+                      "uniqueItems": true,
+                      "description": "A list of connections. Absent (no pin, no `connection_overrides` key) leaves the choice to the next rule; `[]` means none, and the run starts without the integration.\n\nFor an integration the agent marks `required`, `[]` is refused with 409 `required_integration_unbound` unless an admin pin or enforced default imposes a set: at launch, on a schedule write (`source`: `run_override` or `schedule_override`), and on runs a `[]` pin applies to. Under such an imposed set, a launch `[]` adds nothing and is accepted."
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "answers": [
+                  {
+                    "choices": ["Monthly"]
+                  },
+                  {
+                    "text": "Send it to finance too"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The run that answers, created. Same body as a launch of the agent.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimitPolicy"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Run"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LaunchWarnings"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_failed`: both `answers` and `skipped`, neither, or an unknown field. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "description": "Usage refused by a billing module, as on `POST /api/agents/{scope}/{name}/run`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden",
+            "description": "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space` included."
+          },
+          "404": {
+            "description": "The run does not exist here or is not one the caller may continue. Or its agent is gone from this space (`agent_not_found`), switched off (`agent_not_active_in_space`), or no longer has that version.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProblemDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentNotActiveInSpaceProblem"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "- `run_not_awaiting_answer`: the run did not end on a question, or was abandoned;\n- `run_already_answered`: `answered_by_run_id` names the run that answered, absent when it was answered in a chat;\n- `previous_run_context_unavailable`: the transcript or the inline definition of the run was deleted (`INLINE_RUN_LIMITS.retention_days`): it can only be abandoned;\n- `missing_integration_connection`: choose with `connection_overrides`;\n- any other 409 of `POST /api/agents/{scope}/{name}/run`.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProblemDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MissingIntegrationConnectionProblem"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Same Idempotency-Key used with a different body (`idempotency_conflict`), or the agent cannot be assembled from stored artifacts, as on `POST /api/agents/{scope}/{name}/run`.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/RunLaunchUnavailable"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelRun",
+        "tags": ["Runs"],
+        "summary": "Cancel a run",
+        "description": "Cancel a `pending` or `running` run. The runs it launched in its run tree that are still going are cancelled with it. Returns the run as it ended, in the shape of `GET /api/runs/{id}`: `status` is `cancelled`, with its final cost and duration.\n\n**A run that asked a question.** Cancelling a run that ended `input_required` and still waits abandons its question: nobody can answer it any more. Its status becomes `cancelled`, its end, duration and cost stay what they were, and `run.cancelled` is sent. It works on a run whose transcript was deleted too.\n\nWho may do so: The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "$ref": "#/components/parameters/AppstrateUser"
+          },
+          {
+            "$ref": "#/components/parameters/AppstrateVersion"
           },
           {
             "name": "id",
@@ -5346,7 +5592,8 @@
                   "previous_response_id": null,
                   "conversation_id": null,
                   "message_session_id": null,
-                  "interaction_mode": null,
+                  "message_field": null,
+                  "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
@@ -5364,6 +5611,8 @@
                   },
                   "origin_run": null,
                   "previous_run": null,
+                  "answered": false,
+                  "answered_by_run_id": null,
                   "sub_runs": null,
                   "conversation": null
                 }
@@ -5377,13 +5626,14 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/Forbidden",
+            "description": "`run_answer_not_yours`: the caller reads the run, whose question waits for somebody else. Otherwise an insufficient permission."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`not_cancellable`: the run has already ended, or ended by itself while being cancelled.",
+            "description": "- `not_cancellable`: the run has already ended, or ended by itself while being cancelled;\n- `run_already_answered`: its question was answered. `answered_by_run_id` names the run that answered, absent when it was answered in a chat;\n- `run_not_awaiting_answer`: its question was abandoned by another request at the same time.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5980,7 +6230,7 @@
                   "status": {
                     "type": "string",
                     "enum": ["success", "failed", "timeout", "cancelled"],
-                    "description": "Terminal outcome as the runner saw it."
+                    "description": "Terminal outcome as the runner saw it. `input_required` is not one it can report: a run ends on a question to the person only when the platform hosts it."
                   },
                   "durationMs": {
                     "type": "integer",
@@ -6601,7 +6851,7 @@
         "operationId": "createResponse",
         "tags": ["Responses"],
         "summary": "Create a response with a saved agent",
-        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.",
+        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Your own tools.** `tools` declares functions your application executes, beside the agent's own tools, which Appstrate executes. A call to one ends the run: the response is `completed` and its `output` ends with a `function_call` item per call. Execute them, then send one `function_call_output` per call, with the item's `call_id` and the response's id as `previous_response_id`: the agent goes on from there. A message may follow the outputs. Every call must have its output (`400`), even when a message is sent. Declare `tools` again in each request: they are not inherited.\n\n**A question of the agent.** An agent that asks its person a question ends the run on it: the last item is a `function_call` named `ask_user`, its `arguments` holding the `questions`, whether tools were declared or not. Answer with the call's `function_call_output`, whose `output` is a body of `answerRun` as JSON (`answers` or `skipped`) or, for a single question, a text; or with a message. The calls beside it still each need their output. It is answered once, by the one the run waits for; the answer can be sent again when the run it started failed, timed out or was cancelled.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. A tool of another type than `function` is refused so too. The model settings, the instructions and the tools Appstrate executes are the agent's.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -6632,7 +6882,7 @@
                     "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the agent's `message` field, as it is. An agent that declares no `message` gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the field the agent names as its message field. An agent that names none gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -6672,7 +6922,7 @@
                         "name": {
                           "type": "string",
                           "pattern": "^(?!.*__)[a-zA-Z0-9_-]{1,64}$",
-                          "description": "1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool every agent may hold, whatever the case."
+                          "description": "1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool the platform gives an agent, whatever the case."
                         },
                         "description": {
                           "description": "What the tool does, for the model.",
@@ -7541,7 +7791,7 @@
         "operationId": "cancelResponse",
         "tags": ["Responses"],
         "summary": "Cancel a response",
-        "description": "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.",
+        "description": "The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended, and a question it ended on stays open. A caller who may cancel the run and not read it gets no output.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9268,6 +9518,9 @@
             "$ref": "#/components/parameters/RunConversationId"
           },
           {
+            "$ref": "#/components/parameters/RunAwaitingAnswer"
+          },
+          {
             "$ref": "#/components/parameters/RunFold"
           },
           {
@@ -9317,7 +9570,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation`, `awaiting_answer` or `fold`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -29207,6 +29460,7 @@
                               "display_name",
                               "description",
                               "takes_input",
+                              "message_field",
                               "inactive_required_integrations",
                               "published",
                               "home_writable",
@@ -29225,7 +29479,11 @@
                               },
                               "takes_input": {
                                 "type": "boolean",
-                                "description": "Whether the agent declares an input schema with properties."
+                                "description": "Whether the agent, at the version a launch without `version` runs, declares an input schema with properties."
+                              },
+                              "message_field": {
+                                "type": ["string", "null"],
+                                "description": "The input field of that version that holds what a person says to the agent; null when it names none."
                               },
                               "inactive_required_integrations": {
                                 "type": "array",
@@ -29407,6 +29665,7 @@
                         "display_name": "Inbox Triage",
                         "description": "Sorts and labels incoming email.",
                         "takes_input": false,
+                        "message_field": null,
                         "inactive_required_integrations": [],
                         "published": true,
                         "home_writable": false,
@@ -30530,7 +30789,7 @@
         "operationId": "listNotifications",
         "tags": ["Notifications"],
         "summary": "List notifications",
-        "description": "Keyset-paginated list of the current recipient's notifications, newest first. Follow the `Link: rel=\"next\"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed or timed out; every unread run is `GET /api/runs?unread=true`. No role permission is asked; an API key or other delegated credential needs `runs:read`.",
+        "description": "Keyset-paginated list of the current recipient's notifications, newest first. Follow the `Link: rel=\"next\"` header (`?startingAfter=<id>`) to page. `?unread=true` returns unread only, `?type=` some types only. A finished run is in it only when it failed, timed out or waits for an answer of the recipient (`run_input_required`); every unread run is `GET /api/runs?unread=true`. No role permission is asked; an API key or other delegated credential needs `runs:read`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -30559,6 +30818,7 @@
                 "type": "string",
                 "enum": [
                   "run_failed",
+                  "run_input_required",
                   "agent_message",
                   "credential_needs_reconnection",
                   "integration_tools_review",
@@ -30724,6 +30984,106 @@
                                     "type": "string",
                                     "format": "date-time",
                                     "description": "When the first of those failures was notified."
+                                  }
+                                }
+                              },
+                              "subject": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "required": ["packageId", "type", "display_name", "icon", "color"],
+                                "description": "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`.",
+                                "properties": {
+                                  "packageId": {
+                                    "type": "string",
+                                    "description": "The package id (`@scope/name`)."
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["agent", "integration"]
+                                  },
+                                  "display_name": {
+                                    "type": "string",
+                                    "description": "The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id."
+                                  },
+                                  "icon": {
+                                    "type": ["string", "null"],
+                                    "description": "The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`).\n\nAn agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse."
+                                  },
+                                  "color": {
+                                    "type": ["string", "null"],
+                                    "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                                  }
+                                }
+                              },
+                              "read_at": {
+                                "type": ["string", "null"],
+                                "format": "date-time",
+                                "description": "When the recipient marked it read; null if unread"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "spaceId",
+                              "type",
+                              "runId",
+                              "payload",
+                              "subject",
+                              "read_at",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "Notification id"
+                              },
+                              "spaceId": {
+                                "type": "string",
+                                "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                              },
+                              "type": {
+                                "type": "string",
+                                "const": "run_input_required"
+                              },
+                              "runId": {
+                                "type": ["string", "null"],
+                                "description": "Originating run id, when the notification references one"
+                              },
+                              "payload": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "description": "Render-without-join data.",
+                                "required": [
+                                  "packageId",
+                                  "agent_name",
+                                  "question",
+                                  "questions_count"
+                                ],
+                                "properties": {
+                                  "packageId": {
+                                    "type": ["string", "null"],
+                                    "description": "The run's agent; null when the run no longer references its agent."
+                                  },
+                                  "agent_name": {
+                                    "type": ["string", "null"],
+                                    "description": "The agent's name as stamped on the run, for display when the agent is not listed (an inline run, an agent switched off in the space or deleted)."
+                                  },
+                                  "question": {
+                                    "type": ["string", "null"],
+                                    "maxLength": 300,
+                                    "description": "The first question the agent asks, cut to 300 characters; all of them, with their choices, are in the `question` of `runId`. Null when the run recorded none."
+                                  },
+                                  "questions_count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "description": "How many questions the agent asks."
                                   }
                                 }
                               },
@@ -31356,6 +31716,7 @@
                 "type": "string",
                 "enum": [
                   "run_failed",
+                  "run_input_required",
                   "agent_message",
                   "credential_needs_reconnection",
                   "integration_tools_review",
@@ -31521,6 +31882,106 @@
                                     "type": "string",
                                     "format": "date-time",
                                     "description": "When the first of those failures was notified."
+                                  }
+                                }
+                              },
+                              "subject": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "required": ["packageId", "type", "display_name", "icon", "color"],
+                                "description": "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`.",
+                                "properties": {
+                                  "packageId": {
+                                    "type": "string",
+                                    "description": "The package id (`@scope/name`)."
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["agent", "integration"]
+                                  },
+                                  "display_name": {
+                                    "type": "string",
+                                    "description": "The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id."
+                                  },
+                                  "icon": {
+                                    "type": ["string", "null"],
+                                    "description": "The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`).\n\nAn agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse."
+                                  },
+                                  "color": {
+                                    "type": ["string", "null"],
+                                    "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                                  }
+                                }
+                              },
+                              "read_at": {
+                                "type": ["string", "null"],
+                                "format": "date-time",
+                                "description": "When the recipient marked it read; null if unread"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "spaceId",
+                              "type",
+                              "runId",
+                              "payload",
+                              "subject",
+                              "read_at",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "Notification id"
+                              },
+                              "spaceId": {
+                                "type": "string",
+                                "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                              },
+                              "type": {
+                                "type": "string",
+                                "const": "run_input_required"
+                              },
+                              "runId": {
+                                "type": ["string", "null"],
+                                "description": "Originating run id, when the notification references one"
+                              },
+                              "payload": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "description": "Render-without-join data.",
+                                "required": [
+                                  "packageId",
+                                  "agent_name",
+                                  "question",
+                                  "questions_count"
+                                ],
+                                "properties": {
+                                  "packageId": {
+                                    "type": ["string", "null"],
+                                    "description": "The run's agent; null when the run no longer references its agent."
+                                  },
+                                  "agent_name": {
+                                    "type": ["string", "null"],
+                                    "description": "The agent's name as stamped on the run, for display when the agent is not listed (an inline run, an agent switched off in the space or deleted)."
+                                  },
+                                  "question": {
+                                    "type": ["string", "null"],
+                                    "maxLength": 300,
+                                    "description": "The first question the agent asks, cut to 300 characters; all of them, with their choices, are in the `question` of `runId`. Null when the run recorded none."
+                                  },
+                                  "questions_count": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "description": "How many questions the agent asks."
                                   }
                                 }
                               },
@@ -32439,6 +32900,101 @@
                         },
                         "type": {
                           "type": "string",
+                          "const": "run_input_required"
+                        },
+                        "runId": {
+                          "type": ["string", "null"],
+                          "description": "Originating run id, when the notification references one"
+                        },
+                        "payload": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "description": "Render-without-join data.",
+                          "required": ["packageId", "agent_name", "question", "questions_count"],
+                          "properties": {
+                            "packageId": {
+                              "type": ["string", "null"],
+                              "description": "The run's agent; null when the run no longer references its agent."
+                            },
+                            "agent_name": {
+                              "type": ["string", "null"],
+                              "description": "The agent's name as stamped on the run, for display when the agent is not listed (an inline run, an agent switched off in the space or deleted)."
+                            },
+                            "question": {
+                              "type": ["string", "null"],
+                              "maxLength": 300,
+                              "description": "The first question the agent asks, cut to 300 characters; all of them, with their choices, are in the `question` of `runId`. Null when the run recorded none."
+                            },
+                            "questions_count": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "How many questions the agent asks."
+                            }
+                          }
+                        },
+                        "subject": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["packageId", "type", "display_name", "icon", "color"],
+                          "description": "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`.",
+                          "properties": {
+                            "packageId": {
+                              "type": "string",
+                              "description": "The package id (`@scope/name`)."
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": ["agent", "integration"]
+                            },
+                            "display_name": {
+                              "type": "string",
+                              "description": "The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id."
+                            },
+                            "icon": {
+                              "type": ["string", "null"],
+                              "description": "The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`).\n\nAn agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse."
+                            },
+                            "color": {
+                              "type": ["string", "null"],
+                              "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                            }
+                          }
+                        },
+                        "read_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the recipient marked it read; null if unread"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "spaceId",
+                        "type",
+                        "runId",
+                        "payload",
+                        "subject",
+                        "read_at",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Notification id"
+                        },
+                        "spaceId": {
+                          "type": "string",
+                          "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                        },
+                        "type": {
+                          "type": "string",
                           "const": "integration_tools_review"
                         },
                         "runId": {
@@ -33163,6 +33719,101 @@
                         },
                         "type": {
                           "type": "string",
+                          "const": "run_input_required"
+                        },
+                        "runId": {
+                          "type": ["string", "null"],
+                          "description": "Originating run id, when the notification references one"
+                        },
+                        "payload": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "description": "Render-without-join data.",
+                          "required": ["packageId", "agent_name", "question", "questions_count"],
+                          "properties": {
+                            "packageId": {
+                              "type": ["string", "null"],
+                              "description": "The run's agent; null when the run no longer references its agent."
+                            },
+                            "agent_name": {
+                              "type": ["string", "null"],
+                              "description": "The agent's name as stamped on the run, for display when the agent is not listed (an inline run, an agent switched off in the space or deleted)."
+                            },
+                            "question": {
+                              "type": ["string", "null"],
+                              "maxLength": 300,
+                              "description": "The first question the agent asks, cut to 300 characters; all of them, with their choices, are in the `question` of `runId`. Null when the run recorded none."
+                            },
+                            "questions_count": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "How many questions the agent asks."
+                            }
+                          }
+                        },
+                        "subject": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["packageId", "type", "display_name", "icon", "color"],
+                          "description": "The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists, or an agent that is in none of the spaces read, has no `icon` and no `color`, and an integration never has a `color`.",
+                          "properties": {
+                            "packageId": {
+                              "type": "string",
+                              "description": "The package id (`@scope/name`)."
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": ["agent", "integration"]
+                            },
+                            "display_name": {
+                              "type": "string",
+                              "description": "The package's current display name. When the package no longer exists, or is an agent that is in none of the spaces read, the name the payload stamped, else the package id."
+                            },
+                            "icon": {
+                              "type": ["string", "null"],
+                              "description": "The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`).\n\nAn agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse."
+                            },
+                            "color": {
+                              "type": ["string", "null"],
+                              "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                            }
+                          }
+                        },
+                        "read_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the recipient marked it read; null if unread"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "spaceId",
+                        "type",
+                        "runId",
+                        "payload",
+                        "subject",
+                        "read_at",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Notification id"
+                        },
+                        "spaceId": {
+                          "type": "string",
+                          "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                        },
+                        "type": {
+                          "type": "string",
                           "const": "integration_tools_review"
                         },
                         "runId": {
@@ -33682,7 +34333,7 @@
         "operationId": "markNotificationReadById",
         "tags": ["Notifications"],
         "summary": "Mark a notification as read",
-        "description": "Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.",
+        "description": "Marks a single notification read for the current recipient. Idempotent (204 even if already read); returns 404 when the notification does not belong to the caller.\n\nA `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it. The answer is `204` all the same, and `read_at` stays null.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -33703,7 +34354,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Notification marked as read (idempotent — 204 even if it was already read)",
+            "description": "Notification marked as read (idempotent — 204 even if it was already read), or left unread while its run waits for an answer",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -33733,7 +34384,7 @@
         "operationId": "markAllNotificationsRead",
         "tags": ["Notifications"],
         "summary": "Mark all notifications as read",
-        "description": "Marks every unread notification of the current recipient's feed read. It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.",
+        "description": "Marks every unread notification of the current recipient's feed read, but the questions of runs that wait (`run_input_required`). It leaves the runs unread: `PUT /api/runs/read-all` reads them, and their failure notices with them. Bulk mutation — returns a documented operation result ({ updated_count }), not a resource.\n\nA `run_input_required` notification stays unread while its run waits for the recipient, who may run agents in the space: answering the run (`POST /api/runs/{id}/answer`), continuing it or abandoning it (`POST /api/runs/{id}/cancel`) reads it. `updated_count` does not count it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -36023,7 +36674,7 @@
         },
         "tags": ["Packages"],
         "summary": "Create a user agent",
-        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
+        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { \"dev.appstrate/interaction\": { \"message_field\": \"message\" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -36195,7 +36846,7 @@
         "operationId": "updateAgent",
         "tags": ["Packages"],
         "summary": "Update a user agent",
-        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Mark it with `_meta: { \"dev.appstrate/interaction\": { \"mode\": \"conversation\" } }`: the web app then presents it as an agent to talk to. The mark changes nothing in how it runs.\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides `message`, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
+        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { \"dev.appstrate/interaction\": { \"message_field\": \"message\" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -49611,14 +50262,22 @@
         "name": "status",
         "in": "query",
         "required": false,
-        "description": "Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened.",
+        "description": "Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened.",
         "style": "form",
         "explode": false,
         "schema": {
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ]
           },
           "example": ["failed", "timeout"]
         }
@@ -49637,7 +50296,7 @@
         "name": "in_conversation",
         "in": "query",
         "required": false,
-        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent carried the `conversation` mark (`interaction_mode`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
         "schema": {
           "type": "boolean"
         }
@@ -49649,6 +50308,16 @@
         "description": "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
         "schema": {
           "type": "string"
+        }
+      },
+      "RunAwaitingAnswer": {
+        "name": "awaiting_answer",
+        "in": "query",
+        "required": false,
+        "description": "`me`: only the runs that wait for the caller's answer (`awaiting` is `user` or `end_user` in their `question`): the caller launched them, they ended `input_required`, and no run answers them yet. A run launched by another run, by a chat conversation, or for somebody else is never among them, whatever the caller reads. Combined with every other filter. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+        "schema": {
+          "type": "string",
+          "enum": ["me"]
         }
       },
       "RunFold": {
@@ -50443,7 +51112,16 @@
           },
           "status": {
             "type": ["string", "null"],
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled", null]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled",
+              null
+            ]
           },
           "warnings": {
             "type": "array",
@@ -50487,7 +51165,16 @@
           },
           "status": {
             "type": ["string", "null"],
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled", null]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled",
+              null
+            ]
           },
           "warnings": {
             "type": "array",
@@ -50516,6 +51203,24 @@
           },
           "result": {
             "description": "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it."
+          },
+          "question": {
+            "type": "object",
+            "description": "What a run that ended `input_required` asks; absent on any other.",
+            "required": ["questions", "how_to_answer"],
+            "additionalProperties": false,
+            "properties": {
+              "questions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AskedQuestion"
+                }
+              },
+              "how_to_answer": {
+                "type": "string",
+                "description": "Told to the model: the `start_run` call that answers them, or that the run waits for the person when the caller may not."
+              }
+            }
           },
           "error": {
             "type": "string",
@@ -50564,6 +51269,59 @@
           "message": {
             "type": "string",
             "description": "How to read a truncated result."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QuestionAnswer": {
+        "type": "object",
+        "description": "The answer to one question; `{}` leaves that one without an answer.",
+        "properties": {
+          "choices": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "The `label` of the choice taken, or of several when the question is `multiple`."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "description": "The answer in one's own words, beside a choice or instead of one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AskedQuestion": {
+        "type": "object",
+        "required": ["question"],
+        "description": "One question a run asks, as its model wrote it.",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "description": "The answers offered; absent when the answer is to be written.",
+            "items": {
+              "type": "object",
+              "required": ["label"],
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "Several choices may be taken together."
           }
         },
         "additionalProperties": false
@@ -51251,7 +52009,7 @@
           "id",
           "icon",
           "color",
-          "interaction_mode",
+          "message_field",
           "source",
           "type",
           "running_runs",
@@ -51291,10 +52049,9 @@
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
+            "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version."
           },
           "display_name": {
             "type": "string"
@@ -51430,7 +52187,7 @@
           "id",
           "icon",
           "color",
-          "interaction_mode",
+          "message_field",
           "source",
           "scope",
           "version",
@@ -51461,10 +52218,9 @@
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].mode`, so it applies on save; null when the manifest sets none or an unknown value."
+            "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version."
           },
           "display_name": {
             "type": "string",
@@ -51521,6 +52277,10 @@
                   "schema": {
                     "type": "object",
                     "description": "Pure JSON Schema 2020-12 object"
+                  },
+                  "message_field": {
+                    "type": "string",
+                    "description": "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's."
                   },
                   "in_force": {
                     "type": "object",
@@ -51668,13 +52428,17 @@
           "last_run": {
             "type": ["object", "null"],
             "description": "Summary of the most recent run (null if never run)",
-            "required": ["id", "status", "started_at", "duration"],
+            "required": ["id", "status", "answered", "started_at", "duration"],
             "properties": {
               "id": {
                 "type": "string"
               },
               "status": {
                 "type": "string"
+              },
+              "answered": {
+                "type": "boolean",
+                "description": "`answered` of that run."
               },
               "started_at": {
                 "type": "string",
@@ -52012,7 +52776,8 @@
           "previous_response_id",
           "conversation_id",
           "message_session_id",
-          "interaction_mode",
+          "message_field",
+          "of_assistant",
           "tool_call_count",
           "user_name",
           "end_user_name",
@@ -52028,6 +52793,8 @@
           "file_counts",
           "origin_run",
           "previous_run",
+          "answered",
+          "answered_by_run_id",
           "sub_runs",
           "conversation"
         ],
@@ -52048,8 +52815,16 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"],
-            "description": "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ],
+            "description": "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
           },
           "input": {
             "type": ["object", "null"],
@@ -52349,6 +53124,86 @@
             "type": "boolean",
             "description": "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module."
           },
+          "question": {
+            "type": ["object", "null"],
+            "description": "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
+            "required": ["asked", "answer", "awaiting", "can_answer", "can_abandon"],
+            "properties": {
+              "asked": {
+                "type": ["object", "null"],
+                "description": "Null once the run's transcript was deleted: it can only be abandoned.",
+                "required": ["call_id", "questions"],
+                "properties": {
+                  "call_id": {
+                    "type": "string",
+                    "description": "The `id` of its call in the transcript."
+                  },
+                  "questions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AskedQuestion"
+                    }
+                  }
+                }
+              },
+              "answer": {
+                "description": "How the run `answered_by_run_id` names answers it: one item per question in their order, `skipped`, or `in_message`, by the message that run was given. Null when there is no such run, or once its transcript was deleted.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["answers"],
+                    "properties": {
+                      "answers": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/QuestionAnswer"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["skipped"],
+                    "properties": {
+                      "skipped": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["in_message"],
+                    "properties": {
+                      "in_message": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "awaiting": {
+                "type": ["string", "null"],
+                "enum": ["user", "end_user", "run", "chat", null],
+                "description": "Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it, and its person or end-user once that launcher was deleted. Null once it was answered or abandoned, and when nobody is left who may answer."
+              },
+              "can_answer": {
+                "type": "boolean",
+                "description": "Whether the caller is the one the run waits for and holds the permissions to answer. The launch may still be refused for a reason of its own."
+              },
+              "can_abandon": {
+                "type": "boolean",
+                "description": "Whether the caller is the one the run waits for and may end the wait without an answer (`POST /api/runs/{id}/cancel`)."
+              }
+            }
+          },
           "unread": {
             "type": "boolean",
             "description": "True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it."
@@ -52373,7 +53228,7 @@
           },
           "connection_overrides": {
             "type": ["object", "null"],
-            "description": "Per-integration connection picks for this run (the launch-override layer). Map of sets: `{ \"@scope/integration\": [\"<connection_id>\", ...] }` — 0..20 connections per integration (`[]` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (`[]` = no addition), and a connection outside the floor only when the admin pin allows additions (`override_outranked` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.",
+            "description": "Per-integration connection picks this run was launched with, by its caller or by the schedule that fired it (the launch-override layer). Map of sets: `{ \"@scope/integration\": [\"<connection_id>\", ...] }` — 0..20 connections per integration (`[]` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (`[]` = no addition), and a connection outside the floor only when the admin pin allows additions (`override_outranked` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.",
             "additionalProperties": {
               "type": "array",
               "items": {
@@ -52395,7 +53250,7 @@
           },
           "origin_run_id": {
             "type": ["string", "null"],
-            "description": "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
+            "description": "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). When that run is a chat message, `origin_chat_session_id` names its conversation. Both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
           },
           "origin_chat_session_id": {
             "type": ["string", "null"],
@@ -52421,10 +53276,13 @@
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
+            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
+          },
+          "of_assistant": {
+            "type": "boolean",
+            "description": "Whether the agent was its owner's personal assistant when the run was launched."
           },
           "tool_call_count": {
             "type": ["integer", "null"],
@@ -52437,6 +53295,7 @@
             "required": [
               "id",
               "runNumber",
+              "status",
               "spaceId",
               "packageId",
               "agent_name",
@@ -52448,6 +53307,19 @@
               },
               "runNumber": {
                 "type": ["integer", "null"]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "success",
+                  "input_required",
+                  "failed",
+                  "timeout",
+                  "cancelled"
+                ],
+                "description": "As it is now, not as it was at launch."
               },
               "spaceId": {
                 "type": "string"
@@ -52472,6 +53344,7 @@
             "required": [
               "id",
               "runNumber",
+              "status",
               "spaceId",
               "packageId",
               "agent_name",
@@ -52483,6 +53356,19 @@
               },
               "runNumber": {
                 "type": ["integer", "null"]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "success",
+                  "input_required",
+                  "failed",
+                  "timeout",
+                  "cancelled"
+                ],
+                "description": "As it is now, not as it was at launch."
               },
               "spaceId": {
                 "type": "string"
@@ -52500,6 +53386,14 @@
                 "description": "True for an inline run."
               }
             }
+          },
+          "answered": {
+            "type": "boolean",
+            "description": "Whether a run or a chat message continues this run's question, one the caller may not read included. False for a run that asked nothing, or whose question was abandoned."
+          },
+          "answered_by_run_id": {
+            "type": ["string", "null"],
+            "description": "On a run that ended on a question, the run that answered it: the first to continue it. Null while none does, when it was answered in a chat, and when the caller may not read that run in the spaces this request covers."
           },
           "sub_runs": {
             "type": ["object", "null"],
@@ -52546,7 +53440,7 @@
           },
           "conversation": {
             "type": ["object", "null"],
-            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
             "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
             "properties": {
               "total": {
@@ -58586,7 +59480,15 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"]
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ]
           },
           "userId": {
             "type": ["string", "null"]
@@ -58984,6 +59886,100 @@
                             }
                           },
                           "required": ["type", "name", "title", "instructions"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "agent_answer"
+                            },
+                            "runId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "agent": {
+                              "type": "string"
+                            },
+                            "questions": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "question": {
+                                    "type": "string"
+                                  },
+                                  "choices": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string"
+                                        },
+                                        "help": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["label"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "multiple": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["question"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "reply": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "answers": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "choices": {
+                                            "minItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "text": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 4000
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["answers"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "skipped": {
+                                      "type": "boolean",
+                                      "const": true
+                                    }
+                                  },
+                                  "required": ["skipped"],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["type", "runId", "agent", "questions", "reply"],
                           "additionalProperties": false
                         },
                         {
@@ -60634,8 +61630,16 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"],
-            "description": "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
+            "enum": [
+              "pending",
+              "running",
+              "success",
+              "input_required",
+              "failed",
+              "timeout",
+              "cancelled"
+            ],
+            "description": "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
           },
           "input": {
             "type": ["object", "null"],
@@ -60942,7 +61946,7 @@
           },
           "connection_overrides": {
             "type": ["object", "null"],
-            "description": "Per-integration connection picks for this run (the launch-override layer). Map of sets: `{ \"@scope/integration\": [\"<connection_id>\", ...] }` — 0..20 connections per integration (`[]` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (`[]` = no addition), and a connection outside the floor only when the admin pin allows additions (`override_outranked` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.",
+            "description": "Per-integration connection picks this run was launched with, by its caller or by the schedule that fired it (the launch-override layer). Map of sets: `{ \"@scope/integration\": [\"<connection_id>\", ...] }` — 0..20 connections per integration (`[]` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (`[]` = no addition), and a connection outside the floor only when the admin pin allows additions (`override_outranked` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.",
             "additionalProperties": {
               "type": "array",
               "items": {
@@ -60964,7 +61968,7 @@
           },
           "origin_run_id": {
             "type": ["string", "null"],
-            "description": "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
+            "description": "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). When that run is a chat message, `origin_chat_session_id` names its conversation. Both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
           },
           "origin_chat_session_id": {
             "type": ["string", "null"],
@@ -60990,10 +61994,13 @@
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
           },
-          "interaction_mode": {
+          "message_field": {
             "type": ["string", "null"],
-            "x-extensible-enum": ["conversation"],
-            "description": "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded."
+            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
+          },
+          "of_assistant": {
+            "type": "boolean",
+            "description": "Whether the agent was its owner's personal assistant when the run was launched."
           },
           "tool_call_count": {
             "type": ["integer", "null"],
@@ -61006,6 +62013,7 @@
             "required": [
               "id",
               "runNumber",
+              "status",
               "spaceId",
               "packageId",
               "agent_name",
@@ -61017,6 +62025,19 @@
               },
               "runNumber": {
                 "type": ["integer", "null"]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "success",
+                  "input_required",
+                  "failed",
+                  "timeout",
+                  "cancelled"
+                ],
+                "description": "As it is now, not as it was at launch."
               },
               "spaceId": {
                 "type": "string"
@@ -61041,6 +62062,7 @@
             "required": [
               "id",
               "runNumber",
+              "status",
               "spaceId",
               "packageId",
               "agent_name",
@@ -61052,6 +62074,19 @@
               },
               "runNumber": {
                 "type": ["integer", "null"]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "success",
+                  "input_required",
+                  "failed",
+                  "timeout",
+                  "cancelled"
+                ],
+                "description": "As it is now, not as it was at launch."
               },
               "spaceId": {
                 "type": "string"
@@ -61069,6 +62104,14 @@
                 "description": "True for an inline run."
               }
             }
+          },
+          "answered": {
+            "type": "boolean",
+            "description": "Whether a run or a chat message continues this run's question, one the caller may not read included. False for a run that asked nothing, or whose question was abandoned."
+          },
+          "answered_by_run_id": {
+            "type": ["string", "null"],
+            "description": "On a run that ended on a question, the run that answered it: the first to continue it. Null while none does, when it was answered in a chat, and when the caller may not read that run in the spaces this request covers."
           },
           "sub_runs": {
             "type": ["object", "null"],
@@ -61115,7 +62158,7 @@
           },
           "conversation": {
             "type": ["object", "null"],
-            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
             "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
             "properties": {
               "total": {
@@ -61545,7 +62588,7 @@
         }
       },
       "RunAdmissionConflict": {
-        "description": "The run cannot start now.\n\n- `idempotency_in_progress`: a request with the same `Idempotency-Key` is still being processed. Wait, then retry.\n- `org_deleting`: the organization is being deleted. A retry will not succeed.\n- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.\n- `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.",
+        "description": "The run cannot start now.\n\n- `idempotency_in_progress`: a request with the same `Idempotency-Key` is still being processed. Wait, then retry.\n- `org_deleting`: the organization is being deleted. A retry will not succeed.\n- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`.\n- `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.",
         "headers": {
           "Request-Id": {
             "$ref": "#/components/headers/RequestId"

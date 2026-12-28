@@ -83,7 +83,10 @@ export const NOTE_TOOL = {
   integrations_configuration: { "@appstrate/platform": { tools: ["note"] } },
 };
 
-/** A published agent, active in the context's default space; `fields` are its input's. */
+/**
+ * A published agent, active in the context's default space; `fields` are its input's, `message` its
+ * message field when it is among them.
+ */
 export async function seedServedAgent(
   ctx: TestContext,
   name: string,
@@ -105,6 +108,9 @@ export async function seedServedAgent(
       type: "agent",
       schema_version: "0.2",
       input: { schema: { type: "object", properties: fields } },
+      ...("message" in fields && !manifest.input
+        ? { _meta: { "dev.appstrate/interaction": { message_field: "message" } } }
+        : {}),
       ...manifest,
     },
   });

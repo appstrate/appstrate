@@ -28,6 +28,7 @@ import {
   type MissingIntegrationFieldError,
 } from "../lib/connection-choice";
 import { refusalMessage } from "../lib/mutation-error";
+import type { ConnectionPicks } from "../lib/run-launch";
 
 interface MissingConnectionsModalProps {
   onClose: () => void;
@@ -39,8 +40,8 @@ interface MissingConnectionsModalProps {
   version: string | undefined;
   /** The agent's tools/scopes per integration, so a new connection requests exactly those. */
   integrationEntries: AgentIntegrationEntry[] | undefined;
-  /** Sends the refused launch. */
-  onRetry: () => void;
+  /** Sends the refused launch, under the sets the rows show. */
+  onRetry: (chosen: ConnectionPicks) => void;
   /** Disables the retry button while the new run is in flight. */
   retrying: boolean;
   /** Raised from the readiness before any launch was sent: the button starts the run, it does not re-run it. */
@@ -54,8 +55,8 @@ interface MissingConnectionsModalProps {
  * readiness verdict before any request): one row per
  * `errors[]` entry. An actionable row embeds `IntegrationConnectionPicker`, which shows the
  * connection the agent's resolution binds and writes the member's pin for this agent, as the
- * Connexions tab does. "Re-run" replays the launch without its own pick for the refused
- * integrations (`retryLaunch`), so a row shows exactly what the replay binds. Structural
+ * Connexions tab does. "Re-run" replays the launch with what each row shows in place of its own pick
+ * for the refused integrations (`retryLaunch`). Structural
  * failures keep a plain message: no pick fixes them.
  * Mounted only while a refusal stands, so it is always open.
  */
@@ -95,6 +96,12 @@ export function MissingConnectionsModal({
     (!readiness.isEnabled || readiness.isError) &&
     errors.some((e) => e.code === "integration_not_active");
   const allInactive = onlyAwaitingActivation(errors, activated);
+  const refused = new Set(errors.map((e) => integrationIdOfField(e.field)));
+  const chosen = Object.fromEntries(
+    (live?.integrations ?? [])
+      .filter((i) => refused.has(i.integration_package_id))
+      .map((i) => [i.integration_package_id, i.resolution.resolved_connection_ids]),
+  );
 
   return (
     <Modal
@@ -105,7 +112,7 @@ export function MissingConnectionsModal({
         <div className="flex items-center gap-2">
           {(showRetry || retryWithoutVerdict) && (
             <PendingButton
-              onClick={onRetry}
+              onClick={() => onRetry(chosen)}
               pending={retrying}
               disabled={!canRetry}
               data-testid="missing-connections-retry"
@@ -191,9 +198,13 @@ export function MissingRow({
   );
   const entry = integrationEntries?.find((e) => e.id === packageId);
 
-  // Resolved = the run-kickoff gate lets this resolution through, and the replay binds this
-  // same resolution (`retryLaunch` drops the launch's own pick). No verdict is not "ready".
+  // Resolved = the run-kickoff gate lets this resolution through, and the replay names it. No
+  // verdict is not "ready".
   const resolved = !!verdict && !verdict.run_blocking;
+  // The verdict knows nothing of the connection that can serve no more: said, not to go unseen.
+  const replaced =
+    resolved &&
+    (err.code === "override_connection_unavailable" || err.code === "override_outranked");
   const unbound = unboundLabel(verdict?.resolution.warning ?? null);
   // The picker needs the manifest + first verdict to render fully wired; a
   // non-structural row holds a spinner until both land. Both reads gate on
@@ -211,8 +222,9 @@ export function MissingRow({
   // Once activated, a row the live verdict still blocks says why, in the same words as any refusal.
   const verdictCode = verdict?.resolution.error_code;
   const activatedMessage = verdictCode ? refusalMessage({ code: verdictCode }) : null;
-  const Icon = resolved ? Check : isStructural ? XCircle : AlertTriangle;
-  const colorClass = resolved
+  const settled = resolved && !replaced;
+  const Icon = settled ? Check : isStructural ? XCircle : AlertTriangle;
+  const colorClass = settled
     ? "text-emerald-600"
     : isStructural
       ? "text-destructive"
@@ -233,7 +245,7 @@ export function MissingRow({
                 <span className="min-w-0 break-words">
                   {unbound ??
                     (resolved
-                      ? t("missingConnections.resolved")
+                      ? t(replaced ? "missingConnections.replaced" : "missingConnections.resolved")
                       : activated
                         ? (activatedMessage ?? t("missingConnections.activated"))
                         : message)}

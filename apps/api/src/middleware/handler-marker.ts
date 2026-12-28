@@ -15,7 +15,9 @@
  * wrapping because {@link hasHandlerMarker} explicitly unwraps.
  */
 
+import type { Context, MiddlewareHandler } from "hono";
 import { findTargetHandler } from "hono/utils/handler";
+import type { AppEnv } from "../types/index.ts";
 
 /** Stamp `marker` on `handler` and return it, for a factory to `return` directly. */
 export function markHandler<T extends object>(
@@ -25,6 +27,19 @@ export function markHandler<T extends object>(
 ): T {
   Object.defineProperty(handler, marker, { value });
   return handler;
+}
+
+/** Mount `guard` on the requests `applies` to alone: its markers are read off the route all the same. */
+export function guardWhen(
+  applies: (c: Context<AppEnv>) => boolean,
+  guard: MiddlewareHandler<AppEnv>,
+): MiddlewareHandler<AppEnv> {
+  const conditional: MiddlewareHandler<AppEnv> = async (c, next) =>
+    applies(c) ? guard(c, next) : next();
+  for (const marker of Object.getOwnPropertySymbols(guard)) {
+    markHandler(conditional, marker, readHandlerMarker(guard, marker));
+  }
+  return conditional;
 }
 
 /**

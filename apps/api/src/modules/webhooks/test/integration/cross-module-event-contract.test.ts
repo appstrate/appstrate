@@ -25,7 +25,13 @@ import { db } from "@appstrate/db/client";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../test/helpers/auth.ts";
 import webhooksModule from "../../index.ts";
-import { createWebhook, initWebhookWorker, shutdownWebhookWorker } from "../../service.ts";
+import {
+  createWebhook,
+  initWebhookWorker,
+  shutdownWebhookWorker,
+  webhookEventSchema,
+} from "../../service.ts";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { webhookDeliveries } from "@appstrate/db/schema";
 import { seedPackage, seedSpace } from "../../../../../test/helpers/seed.ts";
 import { seedWebhook } from "../helpers/seed.ts";
@@ -71,6 +77,12 @@ describe("cross-module contract — onRunStatusChange → webhook delivery", () 
     const { org, defaultSpaceId } = await createTestOrg(userId, { slug: "cross-mod-test" });
     orgId = org.id;
     spaceId = defaultSpaceId;
+  });
+
+  it("has an event a webhook can take for every status a run ends with", () => {
+    for (const status of terminalRunStatusValues) {
+      expect(webhookEventSchema.safeParse(`run.${status}`).success).toBe(true);
+    }
   });
 
   it("the handler persists a webhook_deliveries row for a matching event", async () => {

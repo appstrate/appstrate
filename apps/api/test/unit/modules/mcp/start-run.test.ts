@@ -134,10 +134,7 @@ function makeStartRun(opts: {
       connectOffers: req.headers.get(RUN_CONNECT_OFFERS_HEADER),
     });
 
-    if (
-      req.method === "POST" &&
-      (url.pathname.endsWith("/run") || url.pathname.endsWith("/inline"))
-    ) {
+    if (req.method === "POST" && /\/(run|inline|answer)$/.test(url.pathname)) {
       return (opts.launch ?? (() => jsonResponse({ id: "run_1", status: "pending" })))();
     }
     if (req.method === "GET" && /\/api\/runs\/[^/]+$/.test(url.pathname)) {
@@ -212,7 +209,7 @@ describe("start_run", () => {
   it("promises the launch warnings in its result shape", () => {
     const { tool } = makeStartRun({});
     expect(tool.descriptor.description).toContain(
-      "`{ id, packageId, status, done:true, result?, error?, warnings, files? }`",
+      "`{ id, packageId, status, done:true, result?, question?, error?, warnings, files? }`",
     );
     for (const code of [...CONNECTION_RESOLUTION_WARNING_CODES, ...RUN_LAUNCH_WARNING_CODES]) {
       expect(tool.descriptor.description).toContain(`\`${code}\``);
@@ -381,8 +378,8 @@ describe("start_run", () => {
           makeStartRun({ permissions: [...LAUNCHES, ...permissions] }).tool.descriptor.inputSchema
             .properties as Record<string, { enum?: string[] }>
         ).kind!.enum;
-      expect(kinds(["agents:run"])).toEqual(["agent"]);
-      expect(kinds(COMPOSER)).toEqual(["agent", "inline"]);
+      expect(kinds(["agents:run"])).toEqual(["agent", "answer"]);
+      expect(kinds(COMPOSER)).toEqual(["agent", "inline", "answer"]);
     });
 
     it("declares none of the inline-only arguments", () => {
@@ -406,9 +403,23 @@ describe("start_run", () => {
       expect(parseResult(res)).toMatchObject({
         code: "invalid_argument",
         arguments: ["kind"],
-        accepted: ["agent"],
+        accepted: ["agent", "answer"],
       });
       expect(calls).toHaveLength(0);
+    });
+
+    it("answers a run by its own route, which the log of the call names", async () => {
+      const { tool, calls, events } = makeStartRun({ permissions: [...LAUNCHES, "agents:run"] });
+      await tool.handler(
+        { kind: "answer", previous_response_id: "run_0", answer: "Monthly" },
+        noExtra,
+      );
+      expect(calls[0]).toMatchObject({
+        method: "POST",
+        path: "/api/runs/run_0/answer",
+        body: { answers: [{ text: "Monthly" }] },
+      });
+      expect(events[0]).toMatchObject({ tool: "start_run", operationId: "answerRun" });
     });
 
     it("mentions inline runs nowhere in the descriptor", () => {

@@ -459,7 +459,7 @@
   visibility: hidden;
 }
 
-/* The chat's working indicator (`ThinkingStatus`), the Appstrate spark: four
+/* A running turn's indicator (`WorkingStatus`), the Appstrate spark: four
    coral balls in a square. The two balls of one diagonal swap places, then
    the two of the other diagonal, and so on: one pair moves while the other
    rests, each swap surging and easing out, so the motion never stops, except

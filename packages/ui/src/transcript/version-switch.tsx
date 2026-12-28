@@ -2,8 +2,8 @@
 
 /**
  * « 1 / 2 » under a message that shares its place in the thread with others: the one before, the
- * one after. The host draws the one asked for and what followed it, the message staying where it was
- * on screen, then puts the focus back (`focusVersionStep`).
+ * one after. The host draws the one asked for and what followed it, the switch staying where it was on
+ * screen, then puts the focus back (`focusVersionStep`).
  */
 
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";

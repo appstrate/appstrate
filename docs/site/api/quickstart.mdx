@@ -107,7 +107,7 @@ The `Idempotency-Key` header is optional and makes the call safe to retry: see [
 
 ### Wait for the result
 
-Long-poll the run. The request returns as soon as the run is `success`, `failed`, `timeout`, or `cancelled`, or after at most 55 seconds. If the status is still `running`, run the same command again.
+Long-poll the run. The request returns as soon as the run is over (`success`, `input_required`, `failed`, `timeout` or `cancelled`), or after at most 55 seconds. If the status is still `running`, run the same command again.
 
 ```bash
 curl "$APPSTRATE_URL/api/runs/$RUN_ID?wait=true" \

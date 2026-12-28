@@ -2,12 +2,13 @@
 
 /**
  * An assistant reply, drawn by the shared transcript renderer (`TranscriptBlocks`) over its items
- * (`replyItems`), inside assistant-ui's message: the same lines, activities, step groups and nested
- * runs as a run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
+ * (`replyItems`), inside assistant-ui's message: the same lines, activities and nested runs as a
+ * run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
  * a text renders through assistant-ui's part at its index (streamed markdown, copy); a call's line
  * opens it in the context panel and says its space; a call keeps its card in view (connect,
- * created package, skill read); a question to the person is its card (`QuestionCard`); a run is followed live (`ChatRunBlock`), its agent's answer under it
- * when the platform shows it as it is; the activity or the run the turn is on holds its status region.
+ * created package, skill read); a question to the person is its card (`OwnQuestionCard`); a run is
+ * followed live (`ChatRunBlock`), under it its agent's answer when the platform shows it as it is, or
+ * its question to the person as a card. That the turn works is said under it (`ReplyFooter`).
  *
  * An activity opens as the reader sets it and when the context panel reveals one of its calls;
  * left alone, it follows the transcript's own rule (`openBlocks`), the one a run's Journal and a
@@ -25,14 +26,10 @@ import {
 import type { RunTranscriptPageReader } from "@appstrate/ui/transcript/run-transcript";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { ToolCallLine, type ToolCallLineProps } from "@appstrate/ui/transcript/tool-call-line";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import {
-  activityStep,
-  blockInHand,
   transcriptBlocks,
-  type ToolCallItem,
   type TranscriptBlock,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
@@ -41,7 +38,7 @@ import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
 import { readTranscriptPage } from "./chat-route.ts";
 import { MarkdownText, WholeMarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
-import { orgSpaceFromHeaders, requestInSpace, shownAnswerOf } from "./run-events.ts";
+import { orgSpaceFromHeaders, requestInSpace, shownRunOf } from "./run-events.ts";
 import {
   forgetRevealedToolCalls,
   REVEAL_RING_CLASS,
@@ -52,11 +49,10 @@ import { CallBreakout } from "./call-breakouts.tsx";
 import { callSpaceOf } from "./chat-call.ts";
 import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
-import { QuestionCard } from "./question-card.tsx";
+import { OwnQuestionCard } from "./question-card.tsx";
 import { useRunFacts } from "./use-run-status.ts";
 import { ProposalNoticeBlock, RunNoticeBlock } from "./run-notice.tsx";
 import { knownAgentGlyph } from "./known-agent-glyph.ts";
-import { LoadingLine, ThinkingStatus, TurnClock } from "./thinking-status.tsx";
 
 /** A page of a run's transcript through the chat's transport, asked in the run's space. */
 function transportPageReader(transport: ChatTransport): RunTranscriptPageReader {
@@ -127,24 +123,13 @@ function callIdsOf(block: TranscriptBlock): string[] {
     : [];
 }
 
-/** The run's agent answers the person itself ({@link shownAnswerOf}). */
-const answersPerson = (item: ToolCallItem) => shownAnswerOf(item.response?.response) !== null;
-
 export function ChatReply() {
-  const { t, lang } = useChatHost();
+  const { t } = useChatHost();
   const source = useAuiState((s) => chatSourceOf(s.message));
   const reply = source?.role === "assistant" ? source : null;
   const items = React.useMemo(() => (reply ? replyItems(reply) : []), [reply]);
-  const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
+  const blocks = React.useMemo(() => transcriptBlocks(items), [items]);
   const running = reply?.running ?? false;
-  const inHand = blockInHand(blocks);
-  // An activity or a run the turn is on holds its status region; an answer, the model's being
-  // written or an agent's shown whole, needs none.
-  const showsProgress =
-    inHand.call !== undefined ||
-    inHand.block?.kind === "activity" ||
-    inHand.block?.kind === "message" ||
-    (inHand.block?.kind === "runs" && inHand.block.items.every(answersPerson));
   const contentIndex = React.useMemo(
     () => new Map(items.map((item, index) => [item.id, index])),
     [items],
@@ -158,13 +143,8 @@ export function ChatReply() {
     for (const block of blocks) {
       if (callIdsOf(block).some((id) => opened.has(id))) state[block.id] = true;
     }
-    for (const item of items) {
-      // A reasoning reads open while it is written; the reader's click takes it. A call (a run
-      // among them) keeps its own default until the reader toggles it.
-      if (item.kind === "reasoning") state[item.id] = readerOpen[item.id] ?? item.live;
-    }
     return state;
-  }, [blocks, items, readerOpen, opened]);
+  }, [blocks, readerOpen, opened]);
   const onOpenChange = React.useCallback(
     (id: string, next: boolean) => {
       setReaderOpen((prev) => ({ ...prev, [id]: next }));
@@ -187,24 +167,19 @@ export function ChatReply() {
       text: (item) => textOf(item, MarkdownText),
       toolLine: (props) => <ChatToolLine {...props} />,
       breakout: (item) => <CallBreakout item={item} />,
-      question: (item) => <QuestionCard item={item} />,
-      activity: (block, waitedOn) =>
-        waitedOn
-          ? {
-              lead: <ThinkingStatus label={activityStep(block.items, t).label} />,
-              runningTrailing: <TurnClock />,
-            }
-          : { lead: null },
-      run: (props, waitedOn) => (
+      question: (item) => <OwnQuestionCard item={item} />,
+      run: (props) => (
         <ChatRunBlock
           props={props}
-          waitedOn={waitedOn}
-          answer={answersPerson(props.item) ? textOf(props.item, WholeMarkdownText) : null}
+          answer={
+            shownRunOf(props.item.response?.response).answer !== null
+              ? textOf(props.item, WholeMarkdownText)
+              : null
+          }
         />
       ),
     };
-  }, [contentIndex, t]);
-  const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
+  }, [contentIndex]);
   const calls = React.useMemo(
     () => items.flatMap((item) => (item.kind === "tool" ? (runCallOf(item) ?? []) : [])),
     [items],
@@ -217,32 +192,29 @@ export function ChatReply() {
 
   if (!reply) return null;
   return (
-    <TranscriptTextContext value={text}>
-      <NestedRunHostContext value={host}>
-        <TranscriptBlocks
-          blocks={blocks}
-          open={open}
-          onOpenChange={onOpenChange}
-          running={running}
-          agentGlyph={knownAgentGlyph}
-          slots={slots}
-        />
-        {running && !showsProgress ? <LoadingLine /> : null}
-        {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
-        {proposalNotice ? <ProposalNoticeBlock notice={proposalNotice} /> : null}
-        {cancelled ? (
-          <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
-            <InfoIcon className="size-3.5 shrink-0" />
-            <span>{t("turn.notice.cancelled")}</span>
-          </div>
-        ) : null}
-        {stepLimit ? (
-          <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
-            <InfoIcon className="size-3.5 shrink-0" />
-            <span>{t("turn.notice.stepLimit")}</span>
-          </div>
-        ) : null}
-      </NestedRunHostContext>
-    </TranscriptTextContext>
+    <NestedRunHostContext value={host}>
+      <TranscriptBlocks
+        blocks={blocks}
+        open={open}
+        onOpenChange={onOpenChange}
+        running={running}
+        agentGlyph={knownAgentGlyph}
+        slots={slots}
+      />
+      {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
+      {proposalNotice ? <ProposalNoticeBlock notice={proposalNotice} /> : null}
+      {cancelled ? (
+        <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
+          <InfoIcon className="size-3.5 shrink-0" />
+          <span>{t("turn.notice.cancelled")}</span>
+        </div>
+      ) : null}
+      {stepLimit ? (
+        <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
+          <InfoIcon className="size-3.5 shrink-0" />
+          <span>{t("turn.notice.stepLimit")}</span>
+        </div>
+      ) : null}
+    </NestedRunHostContext>
   );
 }

@@ -122,11 +122,13 @@ export function buildRunTaskStore(ctx: McpToolContext, surface: McpSurface): Tas
       );
       return { ...task(run, "completed", endedAt), status: "completed", result };
     },
-    // A run asks its client for no input: every key is unknown, and ignored.
+    // A run that asks a question has ended: no task takes input, and every key is ignored.
     update: async (taskId) => (await readRun(runPath(taskId))) !== undefined,
     cancel: async (taskId) => {
       const path = runPath(taskId);
       if (!path) return false;
+      // A completed task stays so: the route would abandon the question its run may have ended on.
+      if (isStartRunTerminalStatus((await readRun(path))?.status)) return true;
       const response = await request(`${path}/cancel`, "POST");
       if (response.ok) return true;
       if (response.status === 404) return false;

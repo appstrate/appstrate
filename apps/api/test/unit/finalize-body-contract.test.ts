@@ -52,6 +52,10 @@ describe("finalize body contract", () => {
     expect(parsed.usage).toEqual({ usage: USAGE, tiersDropped: false });
   });
 
+  it("refuses a run that says it ended on a question: only the platform's own loop asks", () => {
+    expect(issuePaths({ status: "input_required", usage: USAGE })).toEqual(["status"]);
+  });
+
   it("accepts a non-success status without usage", () => {
     for (const status of ["failed", "timeout", "cancelled"]) {
       expect(issuePaths({ status, error: { message: "x" } })).toEqual([]);

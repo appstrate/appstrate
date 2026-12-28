@@ -10,8 +10,10 @@
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { ASK_USER_TOOL_NAME, type QuestionOutcome } from "@appstrate/core/question";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { prefixedId } from "@appstrate/db/ids";
-import type { ResolutionFieldError } from "../lib/errors.ts";
+import { invalidRequest, type ResolutionFieldError } from "../lib/errors.ts";
 import { assertConnectionOverridesAllowed } from "../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
@@ -38,13 +40,20 @@ import { toLaunchOverrides } from "./integration-connection-resolver.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { getPackageSettingsInForce } from "./package-settings.ts";
-import type { RunContinuation } from "./run-continuation.ts";
+import { notAwaitingAnswer } from "./run-answer.ts";
+import {
+  continuedTurn,
+  previousContextUnavailable,
+  type ConversationTurn,
+  type RunContinuation,
+} from "./run-continuation.ts";
 import { filesConsumedEvents } from "./run-input-files.ts";
 import {
   prepareAndExecuteRun,
   resolveRunPreflight,
   type RunPipelineParams,
 } from "./run-pipeline.ts";
+import { openingResponse, questionOf } from "./run-question.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { assertAssistantLaunch } from "./assistant/launch.ts";
 
@@ -82,10 +91,6 @@ export interface LaunchOptions {
    * resolution; any other value replaces the manifest's pin.
    */
   dependencyOverrides?: Record<string, string>;
-}
-
-export function presentOrUndefined<T extends object>(value: T | undefined): T | undefined {
-  return value && Object.keys(value).length > 0 ? value : undefined;
 }
 
 /** What a preflight is told of a remote run, which is not launched here. */
@@ -182,6 +187,38 @@ interface RunRequest extends Pick<
   /** The input of the run it replays, in place of `input`. */
   replayed?: Record<string, unknown>;
   continuation?: RunContinuation | undefined;
+  /**
+   * How it answers the run it continues, which asked. A reply stands for an input; without one, the
+   * input is the answer.
+   */
+  answer?: QuestionOutcome | undefined;
+}
+
+/** What the run opens on for the question of the run it continues, if that one waits for an answer. */
+async function answerTo(
+  orgId: string,
+  turn: ConversationTurn | undefined,
+  answer: QuestionOutcome | undefined,
+  answersAlone: boolean,
+): Promise<TranscriptEntryBody | undefined> {
+  if (!turn) return undefined;
+  const id = turn.runId;
+  if (turn.status !== "input_required") {
+    if (answer) throw notAwaitingAnswer({ id, status: turn.status });
+    return undefined;
+  }
+  const question = await questionOf({ orgId }, id);
+  if (!question) {
+    if (answer) throw previousContextUnavailable(id);
+    return undefined;
+  }
+  if (answersAlone && (!answer || "in_message" in answer)) {
+    throw invalidRequest(
+      `Run '${id}' also asked a question, which the results do not answer: send the output of its \`${ASK_USER_TOOL_NAME}\` call with them, or a message.`,
+      "input",
+    );
+  }
+  return openingResponse(question, answer);
 }
 
 /** Resolves once the run's row exists and its loop is dispatched; a refusal leaves nothing behind. */
@@ -196,11 +233,19 @@ export async function launchRun(
   const { orgId, spaceId, actor } = caller;
   const { inputOptions, warnings, ...launched } = definition;
   const { agent } = launched;
-  const { input, replayed, ...asked } = request;
+  const { input, replayed, answer, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
-  // The agent's input schema is for a message: results alone bring none.
-  const answersAlone = !!asked.openingEntries?.length && input === undefined && !replayed;
+  // The agent's input schema is for a message: results or a reply alone bring none.
+  const replies = answer !== undefined && !("in_message" in answer);
+  const answersAlone =
+    (!!asked.openingEntries?.length || replies) && input === undefined && !replayed;
+  const response = await answerTo(
+    orgId,
+    asked.continuation && continuedTurn(asked.continuation),
+    answer,
+    answersAlone,
+  );
   const inputSchema =
     agent.manifest.input?.schema && !answersAlone
       ? asJSONSchemaObject(agent.manifest.input.schema)
@@ -227,6 +272,7 @@ export async function launchRun(
       ...recorded,
       ...launched,
       ...asked,
+      ...(response ? { openingEntries: [...(asked.openingEntries ?? []), response] } : {}),
       runId,
       orgId,
       spaceId,

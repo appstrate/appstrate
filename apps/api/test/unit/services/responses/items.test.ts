@@ -290,6 +290,16 @@ describe("a call to a tool of the application", () => {
     expect(events.some(({ type }) => type.includes("call"))).toBe(false);
   });
 
+  it("is no item either when it is the agent's question, until it was handed over", () => {
+    const question = { ...call("q1", "ask_user", { questions: [] }), question: true };
+    const entries = [wrote("m1", [question, text("Asking.")], "tool_call")];
+    expect(play(entries).output.map(({ type }) => type)).toEqual(["message"]);
+    expect(
+      play(entries, undefined, [{ id: "q1", name: "ask_user", arguments: { questions: [] } }])
+        .output,
+    ).toMatchObject([{ type: "message" }, { type: "function_call", call_id: "q1" }]);
+  });
+
   it("is an item after all the others once it was handed over, its arguments in one piece", () => {
     const { events, output } = play(
       [wrote("m1", [asked("c1"), text("Asking."), asked("c2")], "tool_call")],

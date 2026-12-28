@@ -78,7 +78,7 @@ export function usePackageNameColumn(holds?: PackageType, spanning = false): Dat
           name={item.displayName}
           marks={
             <>
-              <ConversationBadge mode={item.interactionMode} compact />
+              <ConversationBadge messageField={item.messageField} compact />
               <PackageSharedFrom homeSpaceId={item.homeSpaceId} system={item.source === "system"} />
               <CountBadge
                 count={item.unreadCount ?? 0}
@@ -171,7 +171,7 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
             packageId={item.id}
             spaceIds={item.spaceIds}
             displayName={item.displayName}
-            interactionMode={item.interactionMode}
+            messageField={item.messageField}
             published={item.published}
             homeSpaceId={item.homeSpaceId}
             variant="ghost"

@@ -36,6 +36,8 @@
     "./transcript/nested-run-host": "./src/transcript/nested-run-host.ts",
     "./transcript/published-files": "./src/transcript/published-files.ts",
     "./transcript/activity-auto-open": "./src/transcript/activity-auto-open.ts",
+    "./transcript/question-drafts": "./src/transcript/question-drafts.ts",
+    "./transcript/transcript-scroll": "./src/transcript/transcript-scroll.ts",
     "./transcript/version-step": "./src/transcript/version-step.ts",
     "./transcript/*": "./src/transcript/*.tsx",
     "./local-storage": "./src/local-storage.ts",

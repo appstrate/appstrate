@@ -26,6 +26,8 @@ const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, runsSummaryKey } =
   await import("../../test/run-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
+const { assistantKey } = await import("../../hooks/use-assistant.ts");
+const { entryLink } = await import("../../lib/run-trace.ts");
 const { ACROSS_SPACES, agentsKeys } = await import("../../lib/query-keys.ts");
 const { ConversationOverview } = await import("./conversation-overview.tsx");
 const { AssistantCallsPage } = await import("./assistant-calls-page.tsx");
@@ -551,6 +553,32 @@ describe("the page of a call", () => {
     expect(text).not.toContain(i18n.t("common:status.failed"));
     expect(text).not.toContain(i18n.t("chat:context.calls.notInThread"));
     expect(text).not.toContain(i18n.t("chat:context.calls.agent"));
+  });
+
+  it("leads to its line in the Trace of the run that made it, while its agent exists", () => {
+    const client = stored([{}, { calls: [toolPart("a")] }]);
+    const label = `aria-label="${i18n.t("agents:run.viewInTrace")}"`;
+    const madeBy = (packageId: string | null) =>
+      client.setQueryData(
+        [
+          "get",
+          "/api/orgs/{orgId}/runs/{id}",
+          { params: { path: { orgId: "org_1", id: "trn_1" } } },
+        ],
+        { id: "trn_1", packageId, spaceId: "spc_a" },
+      );
+    expect(callPage("a", client)).not.toContain(label);
+    // Of an assistant deleted since, whichever is the reader's now.
+    client.setQueryData(assistantKey("org_1"), { id: "@acme/assistant-2", spaceId: "spc_a" });
+    madeBy(null);
+    expect(callPage("a", client)).not.toContain(label);
+    madeBy("@acme/assistant-1");
+    const link = callPage("a", client).match(new RegExp(`<a[^>]*${label}[^>]*>`))?.[0];
+    const href = /href="([^"]*)"/.exec(link ?? "")?.[1]?.replace(/&amp;/g, "&");
+    // The assistant's message of the second turn is the fifth entry.
+    expect(href).toBe(entryLink("/o/acme/s/spc_a/agents/@acme/assistant-1/runs/trn_1", "5", "a"));
+    // One the transcript does not hold has no line there.
+    expect(callPage("gone", client)).not.toContain(label);
   });
 
   it("draws a failed call, and one cut before its answer, with why", () => {

@@ -36,10 +36,13 @@ export function RunWork({
   externalTool,
   slots,
   around,
+  failure,
 }: {
   work: ReturnType<typeof useRunWork>;
   /** Stands for the lines until the first ones are read. Default: a line saying so. */
   loading?: React.ReactNode;
+  /** Says that they could not be read, or not all when some are `held`. Default: a line, and a retry. */
+  failure?: ((held: boolean) => React.ReactNode) | undefined;
   /** Around the lines (what the host knows of the runs inside the run). */
   around?: ((content: React.ReactNode) => React.ReactNode) | undefined;
 } & Pick<BlockRendering, "agentGlyph" | "externalTool" | "slots">) {
@@ -55,6 +58,7 @@ export function RunWork({
   if (!work.alreadyOpen && reading.status === "loading" && !held && loading !== undefined) {
     return loading;
   }
+  if (!work.alreadyOpen && failed && !held && failure) return failure(false);
   // What is said in place of the run's lines.
   const note = work.alreadyOpen
     ? t("transcript.run.alreadyOpen")
@@ -86,7 +90,9 @@ export function RunWork({
         externalTool={externalTool}
         slots={slots}
       />
-      {failed ? (
+      {failed && failure ? (
+        failure(true)
+      ) : failed ? (
         <ActivityLine lead={null} className="text-destructive">
           <ActivityLabel>{t("transcript.run.partial")}</ActivityLabel>
           <RetryReadButton onRetry={reading.retry} />

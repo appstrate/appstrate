@@ -25,7 +25,9 @@ import {
   manifestToSchemaFields,
   manifestToMetadata,
   metadataToManifestPatch,
+  withSchemaFields,
 } from "../utils";
+import { readAgentMessageField } from "@appstrate/core/validation";
 import type { SchemaField } from "../types";
 import type { JSONSchema7, JSONSchemaObject } from "@appstrate/core/form";
 import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
@@ -413,6 +415,45 @@ const fieldOf = (
   required: false,
   prop,
   ...extra,
+});
+
+describe("withSchemaFields", () => {
+  const text: JSONSchema7 = { type: "string" };
+  const manifest = {
+    name: "@acme/writer",
+    input: fieldsToSchema([fieldOf("file", text), fieldOf("request", text)], "input"),
+    _meta: { "dev.appstrate/interaction": { message_field: "request" } },
+  };
+  /** The message field once the input fields are these, by name. */
+  const after = (...names: string[]) =>
+    readAgentMessageField(
+      withSchemaFields(
+        manifest,
+        "input",
+        names.map((name) => fieldOf(name, text)),
+      ),
+    );
+
+  it("keeps the message field while its input field is there", () => {
+    expect(after("request", "file")).toBe("request");
+    expect(after("file", "request", "tone")).toBe("request");
+    expect(after("document", "request")).toBe("request");
+    expect(after("request")).toBe("request");
+  });
+
+  it("follows a renamed field, and names none once it is removed", () => {
+    expect(after("file", "question")).toBe("question");
+    expect(after("file")).toBeNull();
+    const emptied = withSchemaFields(manifest, "input", []);
+    expect(JSON.parse(JSON.stringify(emptied))).toEqual({ name: "@acme/writer" });
+  });
+
+  it("leaves it alone when an output field takes or loses its name", () => {
+    const next = withSchemaFields(manifest, "output", [fieldOf("request", text)]);
+    expect(next._meta).toBe(manifest._meta);
+    expect(next.input).toBe(manifest.input);
+    expect(withSchemaFields(next, "output", [])).toEqual(manifest);
+  });
 });
 
 describe("schemaToFields / fieldsToSchema", () => {

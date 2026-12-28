@@ -36,7 +36,7 @@ import { setActivityAutoOpenEnabled } from "../src/transcript/activity-auto-open
 import { ActivityRail } from "../src/transcript/activity-line.tsx";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
-import { TranscriptBlocks, TranscriptView } from "../src/transcript/transcript-view.tsx";
+import { TranscriptBlocks } from "../src/transcript/transcript-view.tsx";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${Object.values(params).join("/")}`;
@@ -236,6 +236,14 @@ describe("runCallOf", () => {
       expect(
         runSummary(TEXT, { ...base, status: "failed", facts: facts({ duration: 2600 }) }),
       ).toEqual(["common:status.failed", "2.6 sec"]);
+      // It waits for an answer: neither « terminé » nor a failure.
+      expect(runSummary(TEXT, { ...base, status: "input_required" })).toEqual([
+        "common:status.input_required",
+      ]);
+      const answered = facts({ answered: true });
+      expect(runSummary(TEXT, { ...base, status: "input_required", facts: answered })).toEqual([
+        "common:status.answered",
+      ]);
     });
 
     it("names the runs below it as the page does", () => {
@@ -305,9 +313,7 @@ describe("a run among a transcript's blocks", () => {
         ],
       },
     ];
-    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: true }), {
-      fold: true,
-    });
+    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: true }));
     expect(blocks.map((block) => block.kind)).toEqual(["activity", "runs", "activity"]);
   });
 
@@ -447,7 +453,7 @@ describe("a run among a transcript's blocks", () => {
     );
     const runs = items.filter((item) => item.kind === "tool" && isRunCall(item));
     expect(runs.map((item) => (item as ToolCallItem).callId)).toEqual(["c1"]);
-    const blocks = transcriptBlocks(items, { fold: true });
+    const blocks = transcriptBlocks(items);
     expect(blocks.map((block) => block.kind)).toEqual(["runs", "activity"]);
   });
 });
@@ -549,6 +555,10 @@ describe("NestedRunBlock", () => {
     const failed = render(block(launched("failed")));
     expect(failed).toContain("common:status.failed");
     expect(failed).toContain("text-destructive");
+    const asks = render(block(launched("input_required")));
+    expect(asks).toContain("common:status.input_required");
+    expect(asks).not.toContain("text-destructive");
+    expect(asks).not.toContain("transcript.run.ended");
   });
 
   it("takes the end the host tells over a launch's `pending`, never undoing one the call tells", () => {
@@ -738,12 +748,11 @@ describe("NestedRunBlock", () => {
       { running: false },
     );
     const html = render(
-      <TranscriptView
-        blocks={transcriptBlocks(items, { fold: true })}
+      <TranscriptBlocks
+        blocks={transcriptBlocks(items)}
         open={{ "tool:c1": true }}
         onOpenChange={() => {}}
         running={false}
-        aria-label="Journal"
       />,
     );
     expect(html).toContain('data-run-id="run_1"');
@@ -788,8 +797,8 @@ describe("NestedRunBlock", () => {
     );
     const view = (open: Record<string, boolean>, running: boolean) =>
       render(
-        <TranscriptView
-          blocks={transcriptBlocks(items, { fold: true })}
+        <TranscriptBlocks
+          blocks={transcriptBlocks(items)}
           open={open}
           onOpenChange={() => {}}
           running={running}
@@ -851,7 +860,7 @@ describe("what an open run draws", () => {
     const rail = (
       <ActivityRail>
         <TranscriptBlocks
-          blocks={transcriptBlocks(items, { fold: true })}
+          blocks={transcriptBlocks(items)}
           open={{}}
           onOpenChange={() => {}}
           running={false}

@@ -16,6 +16,7 @@ import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { apiAccessValue } from "@appstrate/core/api-access";
 import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
 import { canComposeInline, packagePermission } from "@appstrate/core/permissions";
+import type { QuestionReply } from "@appstrate/core/question";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import {
@@ -38,13 +39,15 @@ import {
 import { issuingMessageReader } from "../lib/named-run.ts";
 import { ceilingReach } from "../lib/run-bearer.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
-import { continuesRun } from "../lib/run-visibility.ts";
-import { connectionOverridesSchema } from "../lib/launch-schemas.ts";
+import { continuesRun, type JudgedRun } from "../lib/run-visibility.ts";
+import { connectionOverridesSchema, presentOrUndefined } from "../lib/launch-schemas.ts";
 import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
+import { askedVersion, continuedManifest, optionsInForce, readAskedRun } from "./asked-run.ts";
 import type { RunInputCaller } from "./input-parser.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
+import { assertAwaits } from "./run-answer.ts";
 import {
   resolveRunContinuation,
   type RunContinuation,
@@ -53,8 +56,8 @@ import {
 import {
   inlineDefinition,
   launchRun,
-  presentOrUndefined,
   savedAgentDefinition,
+  type LaunchOptions,
   type RunLaunchDoor,
 } from "./run-launch.ts";
 import { recordAudit } from "./audit.ts";
@@ -62,6 +65,8 @@ import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { listOrgModels, loadModel } from "./org-models.ts";
 import { readPlatformCeiling } from "./platform-ceiling.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
+import type { LoadedPackage } from "../types/index.ts";
+import { runAgentIdentity } from "./state/runs.ts";
 import { getInlineRunLimits, getPlatformRunLimits } from "./run-limits.ts";
 import {
   childDeadline,
@@ -407,22 +412,24 @@ function imposeApiAccess(
   return { ...manifest, integrations_configuration: configuration };
 }
 
+/** Who continues a run as a child, and which: beside what its actor may, those its parent launched. */
+const childContinuer = ({ caller, parent: { actor }, place: { held } }: LaunchContext) => ({
+  mayContinue: (run: JudgedRun & { originRunId: string | null }) =>
+    run.originRunId === caller.runId || continuesRun(held, actor, run),
+  by: { actor, runId: caller.runId },
+});
+
 /** The conversation a child joins, of `saved` or, without it, of an inline run. */
 async function childContinuation(
-  { caller, parent, place: { spaceId, held } }: LaunchContext,
-  { previousResponseId }: ChildRunRequest,
+  launch: LaunchContext,
+  previousRunId: string | undefined,
   saved?: SavedAgentLaunch,
 ): Promise<RunContinuation | undefined> {
-  if (previousResponseId === undefined) return undefined;
+  if (previousRunId === undefined) return undefined;
+  const { caller, place } = launch;
   return resolveRunContinuation(
-    { orgId: caller.orgId, spaceId },
-    {
-      saved,
-      previousRunId: previousResponseId,
-      // Beside what its actor may continue: the runs its parent launched itself.
-      mayContinue: (run) =>
-        run.originRunId === caller.runId || continuesRun(held, parent.actor, run),
-    },
+    { orgId: caller.orgId, spaceId: place.spaceId },
+    { saved, previousRunId, ...childContinuer(launch) },
   );
 }
 
@@ -436,25 +443,20 @@ async function launchChild(
   return { ...launched, spaceId: launch.place.spaceId };
 }
 
-async function launchNamedChild(
-  launch: LaunchContext,
-  request: Extract<ChildRunRequest, { kind: "agent" }>,
-): Promise<LaunchedChild> {
-  const { caller, parent, place, connectionOverrides } = launch;
-  const { orgId } = caller;
-  const { actor } = parent;
-  const { spaceId } = place;
-  const where = place.reach ? `space '${spaceId}'` : "this run's space";
-  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, place.held);
-
-  const agent = await getPlacedPackage(request.packageId, orgId, spaceId);
+/** The saved agent a child runs, where it runs. */
+async function childAgent(
+  { caller: { orgId }, place: { spaceId, reach } }: LaunchContext,
+  packageId: string,
+): Promise<LoadedPackage> {
+  const where = reach ? `space '${spaceId}'` : "this run's space";
+  const agent = await getPlacedPackage(packageId, orgId, spaceId);
   const block = agent ? await agentExecutionBlock({ orgId, spaceId }, agent.id) : "not_placed";
   if (!agent || block === "not_placed") {
     throw new ApiError({
       status: 404,
       code: "agent_not_found",
       title: "Agent Not Found",
-      detail: `Agent '${request.packageId}' not found in ${where}`,
+      detail: `Agent '${packageId}' not found in ${where}`,
     });
   }
   if (block) {
@@ -465,6 +467,16 @@ async function launchNamedChild(
       detail: `Agent '${agent.id}' is placed in ${where} but not active there.`,
     });
   }
+  return agent;
+}
+
+async function launchNamedChild(
+  launch: LaunchContext,
+  request: Extract<ChildRunRequest, { kind: "agent" }>,
+): Promise<LaunchedChild> {
+  const { caller, parent, place, connectionOverrides } = launch;
+  await assertChildModel(request.modelId, caller.orgId, parent.hosted.payerUserId, place.held);
+  const agent = await childAgent(launch, request.packageId);
   // A working copy is opted into by a caller who can write the agent; a run proves no such thing.
   if (request.version === VERSION_SELECTOR_DRAFT) {
     throw invalidRequest(
@@ -472,28 +484,55 @@ async function launchNamedChild(
       "version",
     );
   }
-  const { agent: effective, overrideVersionLabel } = await resolveAgentRunVersion(
-    agent,
-    request.version,
-  );
-  const continuation = await childContinuation(launch, request, {
+  return launchChildOfAgent(launch, request, agent, {
+    version: request.version,
+    options: {
+      modelIdOverride: request.modelId,
+      generationConfigOverride: request.generation,
+      connectionOverrides,
+    },
+    input: request.input,
+  });
+}
+
+/** Launch `agent` at `version`, under its own settings and `options`. */
+async function launchChildOfAgent(
+  launch: LaunchContext,
+  request: ChildRunRequest,
+  agent: LoadedPackage,
+  {
+    version,
+    options,
+    ...asked
+  }: {
+    version: string | undefined;
+    options: LaunchOptions;
+    input?: Record<string, unknown> | undefined;
+    answer?: QuestionReply;
+  },
+): Promise<LaunchedChild> {
+  const { caller, parent, place } = launch;
+  const { agent: effective, overrideVersionLabel } = await resolveAgentRunVersion(agent, version);
+  const continuation = await childContinuation(launch, request.previousResponseId, {
     agent: effective,
     overrideVersionLabel,
   });
   const definition = await savedAgentDefinition({
     agent: effective,
     overrideVersionLabel,
-    options: {
-      modelIdOverride: request.modelId,
-      generationConfigOverride: request.generation,
-      connectionOverrides,
-    },
-    orgId,
-    spaceId,
-    actor,
+    options: await optionsInForce(
+      caller,
+      continuation,
+      effective.manifest as unknown as Record<string, unknown>,
+      options,
+    ),
+    orgId: caller.orgId,
+    spaceId: place.spaceId,
+    actor: parent.actor,
   });
   return launchChild(launch, treeLaunch(launch, request, null), definition, {
-    input: request.input,
+    input: undefined,
+    ...asked,
     continuation,
   });
 }
@@ -502,16 +541,20 @@ async function launchNamedChild(
 function inheritedScope(
   { parent, connectionOverrides }: LaunchContext,
   written: Record<string, unknown>,
+  inheritedBefore: Record<string, string>,
 ) {
   const { hosted: parentScope } = parent;
   const drafts = Object.entries(parent.dependencyOverrides ?? {}).filter(
     ([, version]) => version === VERSION_SELECTOR_DRAFT,
   );
   const completed = inheritDependencies(written, parentScope, new Set(drafts.map(([id]) => id)));
-  // What the child inherits of its parent's working copies, it runs as its parent does.
+  // What the child inherits of its parent's working copies, it runs as its parent does: its stored
+  // manifest names what the run it answers inherited.
   const inherited = (["integrations", "skills"] as const).flatMap((kind) => {
     const named = dependencyIds(written, kind);
-    return dependencyIds(completed, kind).filter((id) => !named.includes(id));
+    return dependencyIds(completed, kind).filter(
+      (id) => !named.includes(id) || inheritedBefore[id] === VERSION_SELECTOR_DRAFT,
+    );
   });
   return {
     parentScope,
@@ -605,10 +648,28 @@ async function launchInlineChild(
   request: Extract<ChildRunRequest, { kind: "inline" }>,
 ): Promise<LaunchedChild> {
   const { caller, parent, place } = launch;
+  await assertChildModel(request.modelId, caller.orgId, parent.hosted.payerUserId, place.held);
+  return launchComposedChild(launch, request);
+}
+
+/** Launch the inline child of `request`, which may answer a run. */
+async function launchComposedChild(
+  context: LaunchContext,
+  request: Extract<ChildRunRequest, { kind: "inline" }>,
+  answer?: QuestionReply,
+): Promise<LaunchedChild> {
+  const { caller, parent, place } = context;
   const { orgId } = caller;
-  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, place.held);
-  const continuation = await childContinuation(launch, request);
-  const scope = (place.reach ? ownScope : inheritedScope)(launch, request.manifest);
+  const continuation = await childContinuation(context, request.previousResponseId);
+  const options = await optionsInForce(caller, continuation, request.manifest, {
+    modelIdOverride: request.modelId,
+    generationConfigOverride: request.generation,
+    connectionOverrides: context.connectionOverrides,
+  });
+  const launch = { ...context, connectionOverrides: options.connectionOverrides };
+  const scope = place.reach
+    ? ownScope(launch, request.manifest)
+    : inheritedScope(launch, request.manifest, options.dependencyOverrides ?? {});
   const body: InlineRunBody = {
     manifest: {
       // A child that states no `timeout` has all the time its parent has left to give.
@@ -622,7 +683,6 @@ async function launchInlineChild(
     ...(request.input ? { input: request.input } : {}),
     context_files: request.contextFiles,
     connection_overrides: scope.connectionOverrides,
-    modelId: request.modelId ?? parent.modelId,
   };
   const definition = await inlineDefinition(
     {
@@ -634,16 +694,54 @@ async function launchInlineChild(
       authorizeDependencies: scope.authorizeDependencies,
     },
     {
-      modelIds: [body.modelId].filter((id) => id != null),
+      modelIds: [options.modelIdOverride, parent.modelId].filter((id) => id != null),
       generationConfig: parent.generationConfig,
-      generationConfigOverride: request.generation,
+      generationConfigOverride: options.generationConfigOverride,
       runSize: parent.runSize,
     },
   );
   return launchChild(launch, treeLaunch(launch, request, scope.parentScope), definition, {
     input: request.input,
     continuation,
+    answer,
   });
+}
+
+/** Launch the child that answers one that asked: the saved agent, or the inline run, it was. */
+async function launchAnswerChild(
+  launch: LaunchContext,
+  request: Extract<ChildRunRequest, { kind: "answer" }>,
+): Promise<LaunchedChild> {
+  const { caller, place } = launch;
+  const { answer, workspace, previousResponseId } = request;
+  const { mayContinue, by } = childContinuer(launch);
+  const scope = { orgId: caller.orgId, spaceId: place.spaceId };
+  const asked = await readAskedRun(scope, previousResponseId);
+  if (!asked || !mayContinue(asked)) throw notFound("Run not found");
+  await assertAwaits(db, caller.orgId, asked, by);
+  if (!asked.inline) {
+    const { connectionOverrides } = launch;
+    const agent = await childAgent(launch, runAgentIdentity(asked));
+    const version = askedVersion(asked);
+    return launchChildOfAgent(launch, request, agent, {
+      version,
+      answer,
+      options: { connectionOverrides },
+    });
+  }
+  // The time the run that asked had left says nothing of what this one has.
+  const { timeout: _past, ...manifest } = continuedManifest(asked.manifest);
+  return launchComposedChild(
+    launch,
+    {
+      kind: "inline",
+      manifest,
+      prompt: asked.prompt,
+      previousResponseId,
+      ...(workspace ? { workspace } : {}),
+    },
+    answer,
+  );
 }
 
 /**
@@ -677,7 +775,12 @@ export async function launchChildRun(
       ? { spaceId, held: await runnerPermissions(caller, parent) }
       : await otherSpace(caller, parent, request.spaceId);
   const launch: LaunchContext = { caller, parent, place, connectionOverrides, signal };
-  return request.kind === "agent"
-    ? launchNamedChild(launch, request)
-    : launchInlineChild(launch, request);
+  switch (request.kind) {
+    case "agent":
+      return launchNamedChild(launch, request);
+    case "inline":
+      return launchInlineChild(launch, request);
+    case "answer":
+      return launchAnswerChild(launch, request);
+  }
 }

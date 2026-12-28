@@ -11,7 +11,7 @@ import {
   unblockedApprovedToolNames,
   type ToolSnapshotView,
 } from "../../../src/services/integration-tool-catalog.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.6.0/manifest.json";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { fillerApprovals } from "../../helpers/tool-policy.ts";
 

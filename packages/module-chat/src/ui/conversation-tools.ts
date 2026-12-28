@@ -23,6 +23,8 @@ import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 
 export interface ConversationToolCall {
   item: ToolCallItem;
+  /** The run that made it: the message of the wire it belongs to. */
+  runId: string | null;
   /** 1-based: the conversation's assistant turn the call belongs to. */
   turn: number;
   /** `running` only while the call's turn runs: a call left without an outcome after it failed. */
@@ -80,11 +82,12 @@ const byMessages = new WeakMap<
   { running: boolean; tools: ConversationTools }
 >();
 
-function toolCall(turn: number, item: ToolCallItem): ConversationToolCall {
+function toolCall(runId: string | null, turn: number, item: ToolCallItem): ConversationToolCall {
   const status = callPhase(item);
   const spaceId = callSpaceOf(item);
   return {
     item,
+    runId,
     turn,
     status,
     lookup: isPanelLookup(item.lookup, item.presentation, status),
@@ -102,7 +105,7 @@ function messageCalls(
   if (cached && cached.turn === turn && cached.turnRuns === turnRuns) return cached.calls;
   const calls = transcriptItems(message.entries, [], { running: turnRuns }).flatMap((item) =>
     item.kind === "tool" && !item.question && item.entryId !== item.responseEntryId
-      ? [toolCall(turn, item)]
+      ? [toolCall(message.turnId, turn, item)]
       : [],
   );
   byMessage.set(message, { turn, turnRuns, calls });

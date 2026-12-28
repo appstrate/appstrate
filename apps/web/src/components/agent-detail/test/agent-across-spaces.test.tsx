@@ -66,6 +66,13 @@ const SPACES = [
 ];
 
 const DETAIL = reporter({ active: true });
+const LAST_RUN = {
+  id: "run_1",
+  status: "success",
+  answered: false,
+  started_at: "2026-11-01T00:00:00Z",
+  duration: 1,
+};
 
 function schedule(id: string, spaceId: string, nextRunAt: string): EnrichedSchedule {
   return {
@@ -229,6 +236,17 @@ describe("the overview's figures", () => {
     expect(nextRun).toMatch(/^(dans|maintenant) /);
     expect(nextRun).toEndWith(formatDateField("2026-12-01T09:00:00Z", "datetime", "UTC"));
     expect(nextRun).not.toEndWith(formatDateField("2026-12-02T09:00:00Z", "datetime", "UTC"));
+  });
+
+  it("say of a last run that asked whether it still waits", () => {
+    const badge = (answered: boolean) => {
+      const last_run = { ...LAST_RUN, status: "input_required", answered };
+      const detail = { ...DETAIL, last_run };
+      return renderIn(false, <AgentOverviewTab packageId={PACKAGE_ID} detail={detail} />);
+    };
+    expect(badge(false)).toContain("en attente de réponse");
+    expect(badge(true)).toContain("question posée");
+    expect(badge(true)).not.toContain("en attente de réponse");
   });
 
   it("CONTROL: count the working space's in one space", () => {

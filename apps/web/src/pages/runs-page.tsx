@@ -34,6 +34,7 @@ const FILTER_PARAMS = [
   "agent",
   "kind",
   "status",
+  "todo",
   "period",
   "read",
   "messages",
@@ -116,6 +117,7 @@ export function RunsPage() {
         status={statuses}
         period={facets.period}
         unread={facets.unread}
+        awaitingAnswer={facets.awaitingAnswer}
         messages={facets.messages}
         spanning={spanning}
         spaces={spaceFilter.runs}

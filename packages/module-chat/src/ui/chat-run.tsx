@@ -3,9 +3,10 @@
 /**
  * A run the conversation launched, as the thread draws it: the shared nested run
  * (`NestedRunBlock`) with what the chat adds to it: its row kept current (`useRunStatus`), which the
- * reply hands to the renderer (`useRunFacts`), its agent, link and files, and the turn's spark. A
- * live run the reader may not read says so rather than running forever. An answer the platform shows
- * the person as it is stands under the run's line, in a frame ({@link AgentAnswer}).
+ * reply hands to the renderer (`useRunFacts`), its agent, link and files. A live run the reader may
+ * not read says so rather than running forever. An answer the platform shows the person as it is
+ * stands under the run's line, in a frame ({@link AgentAnswer}), and so does a question the agent
+ * asks them (`QuestionCard`).
  */
 
 import * as React from "react";
@@ -25,11 +26,11 @@ import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { runReadAccess, useRunsBelow, useRunStatus } from "./use-run-status.ts";
-import { extractRunFiles, mergeRunFiles, type ChatRunFile } from "./run-events.ts";
+import { extractRunFiles, mergeRunFiles, shownRunOf, type ChatRunFile } from "./run-events.ts";
+import { QuestionCard } from "./question-card.tsx";
 import { FileAttachment } from "./file-attachment.tsx";
 import { AgentGlyph } from "./agent-glyph.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
-import { ThinkingStatus } from "./thinking-status.tsx";
 
 function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string | undefined }) {
   if (files.length === 0) return null;
@@ -80,12 +81,9 @@ function AgentAnswer({ title, children }: { title: string; children: React.React
 
 export function ChatRunBlock({
   props,
-  waitedOn,
   answer = null,
 }: {
   props: NestedRunBlockProps;
-  /** The turn waits on it: its line holds the turn's status region. */
-  waitedOn: boolean;
   /** The agent's answer, drawn, when the person reads it as it is. */
   answer?: React.ReactNode;
 }) {
@@ -97,6 +95,7 @@ export function ChatRunBlock({
   const result = item.response?.response;
   // Stable per result: the file union below memoizes on it.
   const initialFiles = React.useMemo(() => extractRunFiles(result), [result]);
+  const { question } = shownRunOf(result);
   const label = runCallLabel(item.arguments, call.packageId);
   const host = React.useContext(NestedRunHostContext);
   const facts = runId ? host?.runs?.get(runId) : undefined;
@@ -125,7 +124,7 @@ export function ChatRunBlock({
   const anchor = useRevealAnchor(item.callId, runId);
   const launchEnd = launchEndKey(item, call);
   const announcement = terminal
-    ? runStatusLabel(t, status)
+    ? runStatusLabel(t, status, facts)
     : launchEnd
       ? t(launchEnd)
       : denied
@@ -140,11 +139,7 @@ export function ChatRunBlock({
       slot={{
         title,
         unreadable: denied,
-        lead: waitedOn ? (
-          <ThinkingStatus label={title} />
-        ) : (
-          <AgentGlyph agent={agent} label={title} />
-        ),
+        lead: <AgentGlyph agent={agent} label={title} />,
         trailing: href ? <RunPageLink href={href} /> : null,
         under: (
           <>
@@ -159,6 +154,7 @@ export function ChatRunBlock({
             ) : (
               fileChips
             )}
+            {question && <QuestionCard {...question} agent={title} facts={facts} />}
           </>
         ),
         around: runId

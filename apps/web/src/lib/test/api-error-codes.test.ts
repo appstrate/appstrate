@@ -113,6 +113,8 @@ const NOT_SURFACED = new Set([
   "run_tree_skill_not_held",
   "run_tree_tool_not_held",
   "run_tree_version_mismatch",
+  // A refusal of `continue_run`, which the tool answers to the chat's model (`run-tools.ts`).
+  "invalid_argument",
   // Request headers only an API client sets (Idempotency-Key, Appstrate-Version, Appstrate-User).
   "header_not_allowed",
   "idempotency_conflict",

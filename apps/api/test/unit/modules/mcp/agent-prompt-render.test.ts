@@ -89,6 +89,27 @@ describe("renderAgentPrompt", () => {
     expect(text).not.toContain("STORED-VALUE");
   });
 
+  it("names the field of the user's words where the agent names one", () => {
+    expect(renderAgentPrompt(view())).not.toContain("message_field");
+    const { input } = view();
+    const text = renderAgentPrompt(view({ input: { ...input, message_field: "topic" } }));
+    expect(text).toContain('"message_field": "topic"');
+    expect(text).toContain("- `message_field`: the field that holds what the user says");
+  });
+
+  it("leaves out a message field that takes no words of a launch", () => {
+    const { input } = view();
+    const locked = { ...input, message_field: "topic", locked_fields: ["topic"] };
+    expect(renderAgentPrompt(view({ input: locked }))).not.toContain("message_field");
+    const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
+    const schema = { type: "object", properties: { document: file } } as const;
+    const text = renderAgentPrompt(
+      view({ input: { ...input, schema, message_field: "document" } }),
+    );
+    expect(text).not.toContain("message_field");
+    expect(text).toContain("File fields");
+  });
+
   it("names this server's tools bare and the agent's space in every call", () => {
     const text = renderAgentPrompt(view());
     expect(text).not.toContain("mcp__");

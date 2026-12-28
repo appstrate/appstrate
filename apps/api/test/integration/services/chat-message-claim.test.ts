@@ -23,6 +23,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { messageClaim, seedConversation } from "../../helpers/message-fixtures.ts";
 import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
+import { seedRun } from "../../helpers/seed.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 
 describe("taking a conversation's turn", () => {
@@ -69,24 +70,6 @@ describe("taking a conversation's turn", () => {
       spaceId: assistant.scope.spaceId,
     });
     expect((await conversation()).headRunId).toBe(claim.runId);
-  });
-
-  it("records the Conversation mark of the saved assistant, and of no agent none", async () => {
-    await db
-      .update(packages)
-      .set({ draftManifest: { _meta: { "dev.appstrate/interaction": { mode: "conversation" } } } })
-      .where(eq(packages.id, assistant.packageId));
-    const marked = message();
-    await claimMessage(marked);
-    await end(marked.runId);
-    await claimMessage(message({ read: readAt(marked.runId), packageId: null }));
-    const modes = (await messages()).map((run) => [run.id === marked.runId, run.interactionMode]);
-    expect(new Map(modes as [boolean, string | null][])).toEqual(
-      new Map([
-        [true, "conversation"],
-        [false, null],
-      ]),
-    );
   });
 
   it("continues the head once it has ended", async () => {
@@ -209,6 +192,22 @@ describe("taking a conversation's turn", () => {
     expect(await claimMessage(next)).toEqual({ claimed: true });
     const run = (await messages()).find(({ id }) => id === next.runId);
     expect(run!.previousRunId).toBe(first.runId);
+  });
+
+  it("keeps a message a run was launched from: that run has what the message gave it", async () => {
+    const claim = message();
+    await claimMessage(claim);
+    const { spaceId } = assistant.scope;
+    const child = await seedRun({
+      orgId: ctx.orgId,
+      spaceId,
+      packageId: null,
+      originRunId: claim.runId,
+    });
+    await releaseMessage(claim, null);
+    expect((await conversation()).headRunId).toBe(claim.runId);
+    const [kept] = await db.select().from(runs).where(eq(runs.id, child.id));
+    expect(kept!.originRunId).toBe(claim.runId);
   });
 
   it("leaves the conversation where it was among the others until something is stored of a message", async () => {

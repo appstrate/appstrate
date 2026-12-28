@@ -127,6 +127,7 @@ describe("what the address asks for", () => {
           "connection_scopes_requested",
           "connection_requested",
           "run_failed",
+          "run_input_required",
         ],
         unread: true,
       },

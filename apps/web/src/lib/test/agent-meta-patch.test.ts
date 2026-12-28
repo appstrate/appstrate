@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { readAgentInteractionMode } from "@appstrate/core/validation";
-import { agentAppearancePatch, agentInteractionPatch } from "../agent-meta-patch.ts";
+import { readAgentMessageField } from "@appstrate/core/validation";
+import { agentAppearancePatch, agentMessageFieldPatch } from "../agent-meta-patch.ts";
 
 describe("agentAppearancePatch", () => {
   it("writes a picked icon and nothing else", () => {
@@ -57,35 +57,39 @@ describe("agentAppearancePatch", () => {
   });
 });
 
-describe("agentInteractionPatch", () => {
+describe("agentMessageFieldPatch", () => {
   const KEY = "dev.appstrate/interaction";
 
-  it("writes the mark core reads, and nothing else", () => {
-    const patch = agentInteractionPatch({}, "conversation");
-    expect(patch).toStrictEqual({ _meta: { [KEY]: { mode: "conversation" } } });
-    expect(readAgentInteractionMode(patch)).toBe("conversation");
+  it("writes the name core reads, and nothing else", () => {
+    const patch = agentMessageFieldPatch({}, "request");
+    expect(patch).toStrictEqual({ _meta: { [KEY]: { message_field: "request" } } });
+    const input = { schema: { type: "object", properties: { request: { type: "string" } } } };
+    expect(readAgentMessageField({ ...patch, input })).toBe("request");
   });
 
   it("keeps the other _meta entries and the other fields of its own", () => {
     const manifest = {
-      _meta: { "dev.appstrate/ui": { color: "rose" }, [KEY]: { mode: "form", other: 1 } },
+      _meta: { "dev.appstrate/ui": { color: "rose" }, [KEY]: { message_field: "topic", other: 1 } },
     };
-    expect(agentInteractionPatch(manifest, "conversation")).toStrictEqual({
-      _meta: { "dev.appstrate/ui": { color: "rose" }, [KEY]: { mode: "conversation", other: 1 } },
+    expect(agentMessageFieldPatch(manifest, "request")).toStrictEqual({
+      _meta: {
+        "dev.appstrate/ui": { color: "rose" },
+        [KEY]: { message_field: "request", other: 1 },
+      },
     });
-    expect(agentInteractionPatch(manifest, null)).toStrictEqual({
+    expect(agentMessageFieldPatch(manifest, null)).toStrictEqual({
       _meta: { "dev.appstrate/ui": { color: "rose" }, [KEY]: { other: 1 } },
     });
   });
 
-  it("removes the mark and prunes the _meta objects it leaves empty", () => {
-    const marked = { _meta: { [KEY]: { mode: "conversation" } } };
-    expect(agentInteractionPatch(marked, null)).toStrictEqual({ _meta: undefined });
+  it("removes the name and prunes the _meta objects it leaves empty", () => {
+    const named = { _meta: { [KEY]: { message_field: "request" } } };
+    expect(agentMessageFieldPatch(named, null)).toStrictEqual({ _meta: undefined });
   });
 
   it("does not change the manifest it reads", () => {
-    const marked = { _meta: { [KEY]: { mode: "conversation" } } };
-    agentInteractionPatch(marked, null);
-    expect(marked).toStrictEqual({ _meta: { [KEY]: { mode: "conversation" } } });
+    const named = { _meta: { [KEY]: { message_field: "request" } } };
+    agentMessageFieldPatch(named, null);
+    expect(named).toStrictEqual({ _meta: { [KEY]: { message_field: "request" } } });
   });
 });

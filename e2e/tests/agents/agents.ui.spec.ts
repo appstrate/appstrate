@@ -71,7 +71,8 @@ test.describe("Agent visibility in UI", () => {
         version: "0.1.0",
         type: "agent",
         description: "Talks",
-        _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+        _meta: { "dev.appstrate/interaction": { message_field: "request" } },
+        input: { schema: { type: "object", properties: { request: { type: "string" } } } },
       },
       content: "You are a test agent.",
     });

@@ -8,7 +8,11 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import {
+  handsOverCalls,
+  isFailedRunStatus,
+  isTerminalRunStatus,
+} from "@appstrate/ui/transcript/run-call";
 import { cn } from "@appstrate/ui/cn";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { Button } from "@appstrate/ui/components/button";
@@ -147,14 +151,14 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const running = !isTerminalRunStatus(run.status);
-  const succeeded = run.status === "success";
+  const handsOver = handsOverCalls(run);
   const transcript = useRunTranscriptIn(active ? run : null);
   const calls = useMemo(
     () =>
-      transcriptItems(transcript.entries, [], { running, succeeded }).filter(
+      transcriptItems(transcript.entries, [], { running, handsOver }).filter(
         (item): item is ToolCallItem => item.kind === "tool",
       ),
-    [transcript.entries, running, succeeded],
+    [transcript.entries, running, handsOver],
   );
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [all, setAll] = useState(false);

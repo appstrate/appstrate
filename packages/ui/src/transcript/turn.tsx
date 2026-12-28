@@ -7,12 +7,15 @@
  */
 
 import * as React from "react";
+import { TextCursorInputIcon } from "lucide-react";
 import { cn } from "../cn.ts";
+import { ActivityChevron, ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
+import { FoldedLine } from "./folded-line.tsx";
 
 /** The column a thread is read in. */
 export const THREAD_WIDTH_CLASS = "w-full max-w-2xl";
 
-/** The person's side: their files ({@link UserTurnFiles}), then their words ({@link UserBubble}). */
+/** The person's side: their files ({@link UserTurnFiles}), then their words ({@link UserBubble}) or a run's input ({@link InputLine}). */
 export function UserTurn({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -35,7 +38,24 @@ export function UserBubble({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The agent's side: what it did and answered ({@link AgentTurnBody}), then what a host adds. */
+/** What a run was given in place of words, on one line; its values open elsewhere. */
+export function InputLine({ label, onOpen }: { label: string; onOpen: () => void }) {
+  return (
+    <ActivityLine lead={<TextCursorInputIcon aria-hidden />}>
+      <ActivityTrigger onClick={onOpen}>
+        <ActivityLabel>{label}</ActivityLabel>
+        <ActivityChevron />
+      </ActivityTrigger>
+    </ActivityLine>
+  );
+}
+
+/** {@link InputLine} where its values unfold under it. */
+export function InputFold(props: Omit<React.ComponentProps<typeof FoldedLine>, "lead">) {
+  return <FoldedLine {...props} lead={<TextCursorInputIcon aria-hidden />} />;
+}
+
+/** The agent's side: what it did and answered ({@link AgentTurnBody}), then its row (`turn-footer.tsx`). */
 export function AgentTurn({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div {...props} className={cn(THREAD_WIDTH_CLASS, "group flex flex-col py-2", className)} />

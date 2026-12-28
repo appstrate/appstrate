@@ -27,7 +27,8 @@ const MAX_RUN_NUMBER = 2_147_483_647;
 /**
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
- * type error. `inline_manifest`, `inline_prompt`, `final_message` and `can_reply` only exist on the detail read.
+ * type error. `inline_manifest`, `inline_prompt`, `final_message`, `can_reply` and
+ * `question` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -76,7 +77,8 @@ const RUN_LIST_FIELD_FLAGS = {
   previous_response_id: true,
   conversation_id: true,
   message_session_id: true,
-  interaction_mode: true,
+  message_field: true,
+  of_assistant: true,
   tool_call_count: true,
   user_name: true,
   end_user_name: true,
@@ -91,11 +93,16 @@ const RUN_LIST_FIELD_FLAGS = {
   file_counts: true,
   origin_run: true,
   previous_run: true,
+  answered: true,
+  answered_by_run_id: true,
   sub_runs: true,
   conversation: true,
   package_ephemeral: true,
 } satisfies Record<
-  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message" | "can_reply">,
+  Exclude<
+    keyof EnrichedRun,
+    "inline_manifest" | "inline_prompt" | "final_message" | "can_reply" | "question"
+  >,
   true
 >;
 
@@ -124,6 +131,8 @@ export interface RunListFilters {
   inConversation?: boolean;
   /** Only the runs of this conversation, named by the run that opened it. */
   conversationId?: string;
+  /** Only the runs that wait for the actor's answer (`awaitsAnswerOf`, which each list asks). */
+  awaitingAnswer?: boolean;
 }
 
 export const runListFilterParams = {
@@ -132,6 +141,7 @@ export const runListFilterParams = {
   q: z.string().optional(),
   in_conversation: closedSet(["true", "false"]),
   conversation_id: z.string().optional(),
+  awaiting_answer: closedSet(["me"]),
 };
 
 /** `?fold=conversation`: one row per conversation, the latest run the filters keep of it. */
@@ -181,6 +191,7 @@ export function parseRunListFilters(
     search: query.q?.trim() || undefined,
     inConversation: query.in_conversation && query.in_conversation === "true",
     conversationId: query.conversation_id || undefined,
+    awaitingAnswer: query.awaiting_answer === "me" || undefined,
   };
 }
 

@@ -21,12 +21,14 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const SPACES = [testSpace("spc_a", ["runs:read", "agents:read"])];
 
 const named = (id: string): RelatedRun => ({
   id,
   runNumber: 4,
+  status: "success",
   spaceId: "spc_a",
   packageId: "@acme/reporter",
   agent_name: id,

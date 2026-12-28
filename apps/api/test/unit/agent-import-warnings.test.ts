@@ -56,7 +56,7 @@ describe("collectAgentImportWarnings", () => {
         type: "agent",
         _meta: {
           [AGENT_UI_META_KEY]: { color: "emerald" },
-          [AGENT_INTERACTION_META_KEY]: { mode: "conversation" },
+          [AGENT_INTERACTION_META_KEY]: { message_field: "request" },
           "com.example/anything": {},
         },
       }),
@@ -105,7 +105,7 @@ describe("the platform integration's default tools", () => {
   it("list `log`", async () => {
     const manifestPath = join(
       import.meta.dir,
-      "../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json",
+      "../../../../scripts/system-packages/integration-platform-1.6.0/manifest.json",
     );
     const manifest = (await Bun.file(manifestPath).json()) as { default_tools: string[] };
     expect(manifest.default_tools).toContain("log");

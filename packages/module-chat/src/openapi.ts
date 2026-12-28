@@ -8,7 +8,6 @@
 
 import { catalogueSources } from "@appstrate/shared-types/chat/commands";
 import { SESSION_ID_PATTERN } from "./session-id.ts";
-import { ANSWER_TEXT_MAX_CHARS } from "@appstrate/core/question";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
@@ -35,6 +34,17 @@ const sessionIdPath = {
   in: "path",
   required: true,
   schema: { type: "string" },
+} as const;
+
+/** A reply to the questions a card shows. */
+const replyFields = {
+  answers: {
+    type: "array",
+    description:
+      "One item per question, in their order, `{}` for one left without an answer; one of them at least says something.",
+    items: { $ref: "#/components/schemas/QuestionAnswer" },
+  },
+  skipped: { type: "boolean", enum: [true], description: "The person chose not to answer." },
 } as const;
 
 /** The person's new message: the composer's parts, resolved by the server into the user entry. */
@@ -95,40 +105,21 @@ const submittedMessage = {
   additionalProperties: true,
 } as const;
 
-/** What the person answered to a question of the assistant, on its card. */
+/** What the person answered on the card of a question. */
 const questionReply = {
   type: "object",
-  required: ["turn_id", "call_id"],
+  required: ["runId"],
   additionalProperties: false,
   description:
-    "The answer to the question the last message ended on (its `tool_call` part marked `question`), in place of `message`. Either `answers` or `skipped`. Writing a plain `message` instead answers the whole question in one's own words.",
+    "The answer to a question of the assistant or of an agent it launched, in place of `message`. Either `answers` or `skipped`. A plain `message` instead answers the assistant's whole question in one's own words.",
   properties: {
-    turn_id: { type: "string", minLength: 1, description: "The message that asked." },
-    call_id: { type: "string", minLength: 1, description: "The `id` of its call." },
-    answers: {
-      type: "array",
+    runId: {
+      type: "string",
+      minLength: 1,
       description:
-        "One item per question, in their order, `{}` for one left without an answer; one of them at least says something.",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          choices: {
-            type: "array",
-            items: { type: "string" },
-            minItems: 1,
-            description: "Labels the question offers; one, unless it is `multiple`.",
-          },
-          text: {
-            type: "string",
-            minLength: 1,
-            maxLength: ANSWER_TEXT_MAX_CHARS,
-            description: "The person's own words, alone or beside their choices.",
-          },
-        },
-      },
+        "The run that asked: the last message (its `turn_id`), the run of the assistant this conversation replies to (`reply_to_run_id`), or a run this conversation launched.",
     },
-    skipped: { type: "boolean", enum: [true], description: "The person chose not to answer." },
+    ...replyFields,
   },
 } as const;
 
@@ -937,6 +928,7 @@ export const chatPaths = {
         "Stores the person's new message and launches the run of their assistant that answers it. Answers `202` at once, with that run's id (`turn_id`) and the stored entry's id. The run goes on on the server, whether or not the client stays connected. The first message of an unknown `id` creates the conversation.",
         "Read the answer on `GET /api/realtime/transcript?chat_session_id=` (live) or `getChatSessionTranscript` (pages). `stopChatStream` stops it. An answer lasts 10 minutes at most and makes at most 30 model calls; runs it launched keep going.",
         "**Questions.** The assistant may end a message on a question to the person: a `tool_call` part marked `question`, with no response. The next message answers it: `answer` holds what they answered on its card, and a plain `message` is an answer in their own words. A question takes one answer: a later one stores nothing and is answered `200` with the first.",
+        "**A question of an agent.** An agent the assistant launched may end on a question to the person (a run whose status is `input_required`). `answer` replies to it the same way, `runId` being that run. It is one that the current path of this conversation launched for the person (else a 400). The run that answers it is launched with the reply as sent, before this answers `202`: when that launch is refused, the message is refused the same way, nothing is written, and the question still waits. A question takes one reply on a path: a later one stores nothing and is answered `200` with the first.",
         "**Another version of a message.** `replaces_turn_id` names a message of the person on the current path, which this one takes the place of: the conversation goes on from the message before it, and the replaced one is kept as another version (`showChatMessageVersion` goes back to it). With `message`, it says something else; with `answer`, it answers a question otherwise; with neither, it is sent again as it was. Only the conversation goes back: what the replaced messages did stays done.",
         "**Model.** The message is answered by the model chosen for the conversation, else for the caller's assistant, else the organization's default. `modelId` and `generation` choose the conversation's, as PATCH /api/orgs/{orgId}/chat/sessions/{id} does; absent, its choice stands. An API-key model goes through the llm-proxy (key added server-side). An OAuth-subscription model is called at the provider's own base URL. Usage is metered server-side.",
         "**Spaces.** A tool call acts only in a space where the caller holds `chat:write`, `chat:read` and `mcp:read` together. With no such space, the message is refused (403). A limited conversation (`restricted`) acts in its origin space alone, and is refused (403) once the caller can no longer act there. When the request names no space, the act goes to: the only space it can act in; else, for an inline run or a new package, the caller's personal space; else the conversation's origin space.\n\nWith no origin space, a new connection and `getIntegration` go to the personal space, and any other act is refused with the eligible spaces, for the assistant to ask the user which one. When the chosen space cannot serve the request, the assistant stops and asks: it never activates, connects or switches space on its own.",
@@ -1053,10 +1045,9 @@ export const chatPaths = {
                     type: "object",
                     additionalProperties: false,
                     description:
-                      "How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message.",
+                      "How: `answers` or `skipped`, as `answer` takes them, or `in_message`, by the text of that message (a question of the assistant only).",
                     properties: {
-                      answers: questionReply.properties.answers,
-                      skipped: { type: "boolean", enum: [true] },
+                      ...replyFields,
                       in_message: { type: "boolean", enum: [true] },
                     },
                   },
@@ -1111,7 +1102,7 @@ export const chatPaths = {
         "400": {
           $ref: "#/components/responses/ValidationError",
           description:
-            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
+            "No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
         },
         "402": {
           description:
@@ -1122,7 +1113,7 @@ export const chatPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.\n\nOr `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.\n\nOr `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.\n\nOr `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.\n\nOr `missing_integration_connection`: an integration the assistant requires has no account that serves it, is switched off in the person's personal space or cannot be loaded; the body is the one a run launch answers (`errors[]` names each integration, with a `connect_url` when the request asked for one with `X-Appstrate-Connect-Offers: 1`). Or `sandbox_backend_missing`: one it requires runs in a sandbox, and the instance has none. Or `agent_launch_not_held`: the message launches an agent (`data-agent-prompt`) and the assistant's page does not give it the `start_run` tool. Nothing was written.\n\nOr `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the message that asked was stopped or failed. Nothing was written.",
+            "`org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. Refused whatever modules the deployment loads.\n\nOr `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.\n\nOr `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.\n\nOr `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.\n\nOr `missing_integration_connection`: an integration the assistant requires has no account that serves it, is switched off in the person's personal space or cannot be loaded; the body is the one a run launch answers (`errors[]` names each integration, with a `connect_url` when the request asked for one with `X-Appstrate-Connect-Offers: 1`). Or `sandbox_backend_missing`: one it requires runs in a sandbox, and the instance has none. Or `agent_launch_not_held`: the message launches an agent (`data-agent-prompt`) or replies to one, and the assistant's page does not give it the `start_run` tool. Nothing was written.\n\nOr `chat_head_moved`: the conversation goes on from another message than `head_turn_id`, or the question is on another path. Or `chat_question_closed`: the question was abandoned, or the message that asked it was stopped or failed. Nothing was written.\n\nOr, for a reply to an agent, `run_already_answered`: the run was answered otherwise than by a reply, by `answered_by_run_id`. Or `run_not_awaiting_answer`: it waits for no answer. Or what `answerRun` refuses the launch with, `missing_integration_connection` among them: `errors[]` then names the agent's integrations. Nothing was written.",
           content: problem,
         },
         "422": {
@@ -1133,7 +1124,7 @@ export const chatPaths = {
         "429": {
           $ref: "#/components/responses/RateLimited",
           description:
-            "Rate limited (20/min per caller), or `chat_capacity` — the instance is answering as many messages as it can at once. Both carry `Retry-After`.",
+            "Rate limited (20/min per caller), or `chat_capacity` — the instance is answering as many messages as it can at once. Both carry `Retry-After`. Or, for a reply to an agent, a limit on runs (`org_run_rate_limited`, `org_run_concurrency_exceeded`).",
         },
         "502": {
           description:

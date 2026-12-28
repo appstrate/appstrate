@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test"
 import { eq, inArray, sql } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, createTestUser, type TestContext } from "../../helpers/auth.ts";
-import { seedEndUser, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedEndUser, seedPackage, seedRun, seedSpace } from "../../helpers/seed.ts";
 import {
   localIntegrationManifest,
   httpHeaderDelivery,
@@ -30,6 +30,9 @@ import {
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { RESOURCE_TYPES } from "@appstrate/shared-types";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
+import { abandonRun } from "../../../src/services/run-abandon.ts";
+import { markNotificationRead } from "../../../src/services/state/notifications.ts";
+import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 
 interface Frame {
   type: string;
@@ -382,6 +385,32 @@ describe("notify_resource_change trigger", () => {
       .where(eq(notifications.id, idOf("eu_nobody")));
     await settle();
     expect(ofOrg()).toEqual([]);
+  });
+
+  it("tells whoever a run waits for that it asks, then that it was settled, and no read between", async () => {
+    const actor = { type: "user" as const, id: ctx.user.id };
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const asked = {
+      packageId: null,
+      ...scope,
+      userId: actor.id,
+      status: "input_required" as const,
+    };
+    const { id: runId } = await seedRun(asked);
+    await recordRunFinished(scope, runId);
+    const [notice] = await db.select({ id: notifications.id }).from(notifications);
+    await markNotificationRead(scope, notice!.id, actor);
+    await settle();
+    const frame = {
+      type: "notification",
+      org_id: ctx.orgId,
+      ids: [notice!.id],
+      user_ids: [actor.id],
+    };
+    expect(ofOrg()).toEqual([{ ...frame, operation: "INSERT" }]);
+    await abandonRun(scope, runId, { actor, runId: null });
+    await settle();
+    expect(ofOrg().slice(1)).toEqual([{ ...frame, operation: "UPDATE" }]);
   });
 
   it("emits nothing for a statement touching no row", async () => {

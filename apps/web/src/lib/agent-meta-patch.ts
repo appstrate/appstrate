@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { asRecord } from "@appstrate/core/safe-json";
-import {
-  AGENT_INTERACTION_META_KEY,
-  AGENT_UI_META_KEY,
-  type AgentInteractionMode,
-} from "@appstrate/core/validation";
+import { AGENT_INTERACTION_META_KEY, AGENT_UI_META_KEY } from "@appstrate/core/validation";
 
 /**
  * The manifest patch (`updateManifest`'s shallow merge) that writes one `field` of the object held
@@ -45,10 +41,10 @@ export function agentAppearancePatch(
   };
 }
 
-/** The agent's mark, the `mode` under `_meta[AGENT_INTERACTION_META_KEY]`; `null` takes it off. */
-export function agentInteractionPatch(
+/** Names the input field that holds what a person says to the agent; `null` names none. */
+export function agentMessageFieldPatch(
   manifest: Record<string, unknown>,
-  mode: AgentInteractionMode | null,
+  name: string | null,
 ): Record<string, unknown> {
-  return agentMetaPatch(manifest, AGENT_INTERACTION_META_KEY, "mode", mode);
+  return agentMetaPatch(manifest, AGENT_INTERACTION_META_KEY, "message_field", name);
 }

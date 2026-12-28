@@ -111,6 +111,7 @@ describe("the trigger column", () => {
   const ORIGIN: RelatedRun = {
     id: "run_p",
     runNumber: 42,
+    status: "success",
     spaceId: "spc_a",
     packageId: "@acme/watch",
     agent_name: "Veille concurrentielle",

@@ -112,14 +112,19 @@ continue a run of any tree, or of none.
   before the `system` and `user` messages. Only the Responses API brings them, and owes them; another
   door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
+- **A run that ended on a question** (`input_required`) opens the run that continues it on the
+  question's response, after the results above: `launchRun` writes it for every door, as answered by
+  the message of the new run (`in_message`) unless the launch brings the reply. Results that do not
+  hold the reply leave the question without an answer, and are refused alone (400 on `input`).
+
 ### A conversation in the run lists
 
 The key of a run's conversation is `coalesce(conversation_id, id)`. The opener is the earliest run of
 its conversation, so a later one always carries `conversation_id`. The conditions are in
 `lib/run-conversation.ts`, and mean nothing to a chat session (`chat_session_id`).
 
-- **A message** is a run whose agent carried the conversation mark (`runs.interaction_mode`), that
-  continues another, or that a run the caller may read continues (`inConversation`).
+- **A message** is a run whose version named a message field (`runs.message_field`), that continues
+  another, or that a run the caller may read continues (`inConversation`).
   `in_conversation=true|false` splits any list in two on it; `conversation_id=<key>` keeps one
   conversation. Both also filter the summary.
 - **`fold=conversation`** keeps a run when no later run of its conversation passes the same filter
@@ -141,21 +146,43 @@ its conversation, so a later one always carries `conversation_id`. The condition
   acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
   says so on the folded row.
 
-### A conversation on its page
+### A conversation in the Journal
 
-The web app draws a conversation from the reads above, with no route of its own
-(`apps/web/src/pages/run-conversation.tsx`).
+The web app draws a conversation from the reads above, in the Journal of each of its runs
+(`apps/web/src/components/run-thread/`): that run alone as it opens, then, each side at a click, the runs
+it continues and those that continue it. What was drawn stays while the reader moves along the
+conversation (`RunThread`), and a run is drawn the same whether the page is its own or not: what the
+platform wrote to the agent and its routine steps are in the Trace of each run, never here.
 
-- **One list read gives the order, the statuses and the figures** (`conversation_id=<key>`). It is made
+- **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
   again whenever a run of the organization moves, so it never asks for an input or a result. What was
-  asked and the transcript are read message by message, one screen ahead of the reader; the whole
-  conversation's cost, from the detail of its latest run.
+  asked and the transcript are read run by run, one screen ahead of the reader.
+- **A transcript is read once for as long as the reader moves along the conversation**
+  (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview, the
+  Journal and the Trace share it, and going to the next run, to another branch or to any run by its link reads what
+  is new alone. The page holds the run it shows until the other one is read (`RunRead`,
+  `apps/web/src/pages/run-detail.tsx`).
+- **A run drawn beside the page's own is read once it is settled, and never again** (`onceSettled` of
+  `useRun`): the end of a run re-reads every run on screen, and the settled ones did not move. A frame
+  that says one ended says little of what it came to: it is read again before it is patched, or
+  forgotten when nothing on screen reads it (`handleSSEMessage`).
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
-- **The opener is never looked up**: it may be deleted, or not the reader's. The space is the one of
-  the messages, and the key is only a filter.
-- **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`). The parent
-  of a message is the run it continues, when the reader may read it; else the message just before it in
-  the order of the lists, with a gap between the two. Messages that continue the same unreadable run
+- **The answer to a question is drawn by the run it opens**, as what the person gave it: off that run's
+  own transcript, under the questions, which the run that asked holds and the thread reads once. The
+  card of the question holds it too, for its form to stay filled: off the detail of the run that asked
+  (`question.answer`), which only names to a reader the run they may read.
+- **The message box follows the last run of the branch**, drawn or not, so that it neither moves nor goes
+  when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
+  its answer: the launch carries it as `previous_response_id` alone.
+- **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
+- **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
+  under the failure, and nothing is said of the one it continues.
+- **A message of the chat has its run alone there**, and a link to the chat, which is where its
+  conversation is read.
+- **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
+  the page's run is on, by the newest side at each fork under it. The parent of a message is the run it
+  continues, when the reader may read it; else the message just before it in the order of the lists,
+  with a gap between the two. Messages that continue the same unreadable run
   still compete for one place, since `previous_response_id` names it.
 - **Known limit: a deletion takes the edge with it.** `previous_run_id` is nulled, so two messages that
   continued the same deleted run no longer say so: they follow each other, each under its own gap,
@@ -359,6 +386,9 @@ holds what it declares.
 - **What its manifest leaves out is its launcher's** (`apartScope`, `services/run-tree-launch.ts`):
   tools, `api_call` limit and connections, written before the judgment. A manifest that names no
   integration holds none.
+- **One that answers a question is held the same way**, by the loop that answers. It keeps what the
+  run that asked was launched with (`optionsInForce`, `services/asked-run.ts`), a connection its
+  launcher is not bound to now included: that one refuses the launch, which names the launcher's.
 - **Two things a launcher goes without cannot be written, and refuse the launch where the run would
   have them**: a tool withheld from a launcher that holds every other, in a space that does not
   withhold it (`run_tree_tool_not_held`: the manifest lists the tools the run needs), and the
@@ -491,6 +521,62 @@ A member that outlives its parent anyway (the parent's process died before its c
 cancel failed) is cancelled by the watchdog's tick (`runWatchdogTick`): it lists the living members
 whose `origin_run_id` row is terminal under its sweep lock (`listOrphanedTreeRuns`), and cancels
 them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLivingChildren` uses too).
+
+## A run that ends on a question
+
+`ask_user` lets a run ask the person it acts for (`services/run-question.ts`).
+
+- **Who is given it.** Every run whose loop this platform hosts, whatever launched it, when its agent
+  selects the tool by name (`holdsAskUser`, on what the run holds once the space's blocks are taken
+  off): neither `"*"` nor the default selection holds it, and an inline child does not inherit it. A
+  run outside the platform goes without.
+- **The loop serves it**, not the run MCP server: `PiRunner` takes it as `question`, offers it last
+  under its bare name, and ends the run on the call as on a client tool's. The other calls of the
+  step answer first. The run is `input_required` and owes no `output`.
+- **What launched the run** with `start_run` reads the questions in its result, never an error, with
+  the one sentence that says how to answer (`START_RUN_HOW_TO_ANSWER`,
+  `@appstrate/core/start-run-client`). A child's end notice and its `run-result` say the same, and an
+  MCP task completes with it. It answers with `start_run`'s `kind: "answer"`: over MCP and from the
+  chat that is the route below; for a child, `launchAnswerChild` (`services/run-tree-launch.ts`)
+  launches in process the saved agent or the inline definition the child was.
+- **An answered child is judged as a new one**, by what the run that answers holds: it may be a later
+  run of its parent's exchange, and hold less. An inline child keeps its model when it still loads,
+  its new parent's otherwise, and takes the time its new parent has left.
+- **The answer** is what the run that continues it brings ("Continuing a run"), or a reply sent to
+  the run itself (`POST /api/runs/{id}/answer`, `launchAnswer`). `answered` is stored nowhere: a run
+  continues it.
+- **It goes on as it was launched**, by a reply or by a message, at every door, a child's included
+  (`optionsInForce`, `services/asked-run.ts`): the model, the generation settings, the connections and
+  the dependency overrides of the run that asked hold wherever the launch states none. Its connections
+  are those it was bound to (`runs.resolved_connections`), whatever layer chose them, for a cascade
+  read again could bind another account. One that is gone, or outside what an administrator imposes
+  now, is never replaced by another: the launch is refused as any that names it
+  (`override_connection_unavailable`, `override_outranked`), the question stays open, and the answer
+  comes again with the connection to use. An integration bound to none goes through the cascade again,
+  unless `[]` was picked for it. A model that is gone falls back to the agent's. A run that asked nothing is
+  continued under what the new launch states alone. A message of the chat that answers the assistant itself,
+  whether a message or a run of it asked, is outside this rule: it holds what the assistant's settings
+  select by then ([CHAT.md](CHAT.md#replying-to-a-run)).
+- **Who answers** is one rule, narrower than who may continue a run. It is written once, in SQL
+  (`askingColumns.awaits`, `services/run-answer.ts`), and read by the doors (`mayAnswer`), the run
+  itself (`question.awaiting`), its notice and `awaiting_answer=me`. In this order: a message of the
+  chat waits for the next message of its conversation; a child, for the exchange of the run that
+  launched it; a run a conversation launched, for a message of that conversation; any other run, for
+  the person or the end-user it acts for, themselves or in a message of theirs, never through another
+  run. A launcher that was deleted leaves the run to its own person. Every door that continues a run
+  passes the rule in `resolveRunContinuation`. What a launch comes from is the origin the server set
+  on the dispatch, never a field of the request.
+- **Once**, whatever the version of the conversation. The run that asked is locked and judged again in
+  the transaction that settles it (`settleAskingRun`): a launch, a message of the chat, or a cancel
+  (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
+  answered continues it again, and so does an application that sends the same request again
+  (`assertSameRequest`), when its answer started a run that did not succeed and that nothing continues
+  (`AnswerDoor.resends`). Another answer, or the same one with other results or another message, is
+  refused: a failure takes nothing of the first one back.
+- **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
+  it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
+  good: once the message that answered is taken back, or deleted with its conversation, the run waits
+  again and `awaiting_answer=me` lists it, with no new notice.
 
 ## Waiting
 

@@ -12,13 +12,21 @@ import { rowActionsColumn } from "../row-actions-column";
 import { useLocalListParams } from "../../lib/list-params";
 import { matchesSearch } from "../../lib/strings";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
-import { scopedAuthKeys, toolStatusBadge, toolStatusFilter } from "../../lib/tool-status";
+import {
+  scopedAuthKeys,
+  toolStatusBadge,
+  toolStatusFilter,
+  type ToolStatus,
+} from "../../lib/tool-status";
 
 type Permissions = Readonly<Record<string, readonly string[]>>;
 
 /** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
-  Partial<Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "block_level">> & {
+  Partial<Pick<ToolCatalogEntry, "origin" | "modified" | "block_level">> & {
+    status?: ToolStatus;
+    /** An available tool that acts in Appstrate with the reader's rights. */
+    actsForReader?: boolean;
     permissions?: Permissions;
     /** Required scopes are unknown on an authenticated integration. */
     scopesUnknown?: boolean;
@@ -73,13 +81,11 @@ export function ToolName({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-foreground font-mono text-sm font-medium break-words">{name}</span>
+    // An address in a description gives way to the cell: `break-words` would keep its width.
+    <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
+      <span className="text-foreground font-mono text-sm font-medium">{name}</span>
       {description && (
-        <span
-          className="text-muted-foreground line-clamp-2 text-xs break-words"
-          title={description}
-        >
+        <span className="text-muted-foreground line-clamp-2 text-xs" title={description}>
           {description}
         </span>
       )}
@@ -119,6 +125,9 @@ function ToolStatusCell({
         <span className="text-muted-foreground text-xs" data-testid={`tool-reason-${tool.name}`}>
           {badge.detail}
         </span>
+      )}
+      {tool.actsForReader && (
+        <span className="text-muted-foreground text-xs">{t("packageTools.actsForReader")}</span>
       )}
       {/* A signal only: the tool stays available, and nothing acknowledges it. */}
       {tool.status === "available" && tool.modified && (

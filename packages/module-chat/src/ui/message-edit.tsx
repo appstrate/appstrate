@@ -11,9 +11,7 @@ import * as React from "react";
 import {
   ComposerPrimitive,
   unstable_useComposerInput,
-  useAui,
   useAuiState,
-  useThreadViewportStore,
   type Attachment,
   type CompleteAttachment,
 } from "@assistant-ui/react";
@@ -23,10 +21,9 @@ import { cn } from "@appstrate/ui/cn";
 import type { PendingTurn } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useComposerAttach } from "./composer-attach.ts";
-import { focusThreadComposer } from "./composer-focus.ts";
 import { ComposerEditor } from "./composer-input.tsx";
 import { CommandPopover, CommandTriggers } from "./composer-popover.tsx";
-import { useConversationPath, useDraftKeptWhenGone } from "./conversation-path.ts";
+import { useConversationPath } from "./conversation-path.ts";
 import { useConversationScope } from "./conversation-scope.ts";
 import { namesSeveralAgents } from "./directive-send.ts";
 import { IconButton } from "./icon-button.tsx";
@@ -39,8 +36,7 @@ import {
   useConversationSkillsContext,
   useDraftSkillsOf,
 } from "./use-conversation-skills.ts";
-import { useLatest } from "./use-latest.ts";
-import { PlaceContext } from "./version-place.ts";
+import { useEditPlace } from "./use-message-edit.ts";
 
 const isComplete = (attachment: Attachment): attachment is CompleteAttachment =>
   attachment.status.type === "complete";
@@ -56,9 +52,8 @@ export function MessageEdit({
   onClosed: () => void;
 }) {
   const { t } = useChatHost();
-  const aui = useAui();
   const composer = unstable_useComposerInput();
-  const { locked, dismiss } = useConversationPath();
+  const { locked } = useConversationPath();
   const text = useAuiState((s) => s.composer.text);
   const attachments = useAuiState((s) => s.composer.attachments);
   const limitPending = useConversationScope().pending;
@@ -69,32 +64,16 @@ export function MessageEdit({
   const blocked = locked || limitPending || severalAgents || empty;
   const issueId = React.useId();
 
-  // Sent: anything else that takes the field away with its message is the thread leaving it.
-  const left = React.useRef(false);
-  const root = React.useRef<HTMLFormElement>(null);
-  const getHeld = useLatest({ text, attachments: attachments.filter(isComplete) });
-  const getDraft = React.useCallback(() => (left.current ? null : getHeld()), [getHeld]);
-  useDraftKeptWhenGone(getDraft);
-
-  // Taller than the message it replaces: seen from its first line, in a thread at its bottom too.
-  const { showHead } = React.useContext(PlaceContext);
-  const viewport = useThreadViewportStore();
-  React.useLayoutEffect(() => {
-    if (!root.current) return;
-    if (viewport.getState().isAtBottom) showHead(root.current, issueId);
-    else void root.current.scrollIntoView({ block: "nearest" });
-  }, [viewport, showHead, issueId]);
+  const { root, cancel, leave, onKeyDown } = useEditPlace<HTMLFormElement>(
+    { text, attachments: attachments.filter(isComplete) },
+    refused,
+    onClosed,
+  );
 
   const send = () => {
     if (blocked) return;
-    left.current = true;
-    focusThreadComposer(root.current);
+    leave();
     composer.send();
-  };
-  const cancel = () => {
-    if (refused) dismiss(refused.localId);
-    aui.composer().cancel();
-    onClosed();
   };
 
   return (
@@ -106,11 +85,7 @@ export function MessageEdit({
         event.preventDefault();
         send();
       }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        event.preventDefault();
-        cancel();
-      }}
+      onKeyDown={onKeyDown}
     >
       <DraftSkillsProvider value={draftSkills}>
         <CommandTriggers>

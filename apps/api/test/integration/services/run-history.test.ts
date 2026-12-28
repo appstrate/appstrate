@@ -6,10 +6,12 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { isEmbeddedDb } from "@appstrate/db/client";
 import { transcriptEntries } from "@appstrate/db/schema";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ConversationTurn, RunContinuation } from "../../../src/services/run-continuation.ts";
 import { loadRunHistory } from "../../../src/services/run-launcher/run-history.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
+import { openingResponse } from "../../../src/services/run-question.ts";
 import {
   appendTranscriptEntries,
   appendTranscriptEntry,
@@ -79,7 +81,7 @@ describe("loadRunHistory", () => {
       const answer = await append(previous.id, said(text));
       await ending({ at, runId: previous.id, answer });
       answers.push(answer);
-      turns.push({ ...previous, runId: previous.id, fileValues: [] });
+      turns.push({ ...previous, runId: previous.id, abandoned: false, fileValues: [] });
     }
     return { answers, turns: turns as unknown as RunContinuation["turns"] };
   }
@@ -216,12 +218,40 @@ describe("loadRunHistory", () => {
       const { runId, entry } = await next(turns[2]!.runId, "Blue.");
       const opened = await load(turns, MODEL, runId);
       expect(opened.history.entries.at(-1)!.id).toBe(entry);
-      expect(opened.continues.answered).toBe(true);
-      expect((await load(turns)).continues).not.toHaveProperty("answered");
+      expect(opened.continues.results).toBe(true);
+      expect(opened.continues).not.toHaveProperty("question");
+      expect((await load(turns)).continues).not.toHaveProperty("results");
       const answered = await conversation({}, async ({ at, runId }) =>
         at === 1 ? append(runId, result("Red.")) : undefined,
       );
-      expect((await load(answered.turns)).continues).not.toHaveProperty("answered");
+      expect((await load(answered.turns)).continues).not.toHaveProperty("results");
+    });
+
+    it("are told from the response to a question, given there or by the message", async () => {
+      const { turns } = await conversation();
+      const question = { callId: "call_q", questions: [{ question: "Which?" }] };
+      const told: [QuestionOutcome, "answered" | "in_message"][] = [
+        [{ in_message: true }, "in_message"],
+        [{ answers: [{ text: "A" }] }, "answered"],
+        [{ skipped: true }, "answered"],
+      ];
+      for (const [outcome, said] of told) {
+        const response = openingResponse(question, outcome);
+        const alone = await seedTurn(ctx, agentId, {
+          previous: { id: turns[2]!.runId, conversationId: null },
+          taskStored: false,
+        });
+        await append(alone.id, response);
+        const { continues } = await load(turns, MODEL, alone.id);
+        expect(continues.question).toBe(said);
+        expect(continues).not.toHaveProperty("results");
+        const both = await next(turns[2]!.runId, "Blue.");
+        await append(both.runId, response);
+        expect((await load(turns, MODEL, both.runId)).continues).toMatchObject({
+          results: true,
+          question: said,
+        });
+      }
     });
 
     it("are never what the size of the conversation leaves out", async () => {

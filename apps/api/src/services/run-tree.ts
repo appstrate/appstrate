@@ -48,7 +48,7 @@ import type { RunTreeWatch } from "./run-tree-watch.ts";
  * from it (`specTools`).
  */
 type HeldTools = ReadonlySet<string> | { withheld: ReadonlySet<string> };
-type ToolHoldings = ReadonlyMap<string, HeldTools>;
+export type ToolHoldings = ReadonlyMap<string, HeldTools>;
 
 /** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
 type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
@@ -481,8 +481,8 @@ export function childScopeRefusal(parent: ParentScope, child: RunTreeScope): Api
         title: "Forbidden",
         detail:
           `The run is bound to the connection '${foreign.label}' of '${id}', which you are not: ` +
-          "an inline run uses its launcher's connections. Remove it from " +
-          `\`connection_overrides["${id}"]\`.` +
+          "an inline run uses its launcher's connections. Yours: " +
+          `\`connection_overrides["${id}"]\` = ${JSON.stringify([...held])}.` +
           (apart
             ? " If you did not name it there, its space binds it to every run: launch it in " +
               "another space."

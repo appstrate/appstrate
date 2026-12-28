@@ -3,8 +3,8 @@
 /**
  * What a transcript draws, line by line: pure, no React. {@link transcriptItems} turns the stored
  * entries and the messages in progress into items (a message's text, a reasoning, a tool call with
- * its response, a step); {@link transcriptBlocks} folds them by the one rule the chat and the run
- * Journal share:
+ * its response, a step); {@link transcriptBlocks} makes them the blocks of a thread, by the one rule
+ * the chat and the run Journal share:
  *
  * - reasoning and tool calls that follow one another are one activity ({@link ActivityBlock}),
  *   which a text, a user message or a step ends;
@@ -12,28 +12,30 @@
  *   none runs before its message is whole, and only then is each known by its name;
  * - the calls of one assistant message that launched runs are one block ({@link RunsBlock}), where
  *   the first stands: runs launched together, never a step of an activity;
- * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
- *   warning, an error, and what the agent did itself (its words, a file it published, its output)
- *   stay in view, a line each;
+ * - a step of level info or debug is the run's own record, and no line; a warning, an error, and
+ *   what the agent did itself (its words, a file it published, its output) are a line each;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
  * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
  *   a step telling runs ended gives that call how its run ended;
  * - a call that wrote a step of its own is no line, the step says it: the platform's `log` (its
  *   words), `publish_file` (the file's name), `output`. One that failed wrote none, and is drawn;
- * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
- * - a question the assistant asks the person is a block of its own too, and the step opening the
- *   message their answer starts is no line: the answer says it.
+ * - a question the agent asks is a block of its own too, and the step opening the run its answer
+ *   starts is no line: the answer says it.
  *
- * A filter or a search in force folds and hides nothing: the reader is looking for lines.
+ * A run's Trace draws the items themselves, each a block of its own.
  */
 
 import { platformToolName } from "@appstrate/core/integration";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { questionOutcome, type QuestionOutcome } from "@appstrate/core/question";
+import {
+  ASK_USER_TOOL_NAME,
+  questionOutcome,
+  type QuestionOutcome,
+} from "@appstrate/core/question";
 import {
   PROPOSAL_ACCEPTED_REASON,
   QUESTION_ANSWERED_REASON,
@@ -59,7 +61,7 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall, isTerminalRunStatus, runCallOf } from "./run-call.ts";
+import { isRunCall, isTerminalRunStatus, runCallLabel, runCallOf } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -67,8 +69,8 @@ export type UserPart = Extract<MessageEntry, { role: "user" }>["parts"][number];
 export type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
 
 /**
- * A text a user or the model wrote: a run of consecutive text parts, or a user's message; or a
- * run's system instructions, drawn folded (`system-instructions-block.tsx`).
+ * A text the model wrote, a run of consecutive text parts; or what the run was given to read, drawn
+ * folded (`instructions-block.tsx`).
  */
 export interface MessageItem {
   kind: "message";
@@ -78,8 +80,6 @@ export interface MessageItem {
   role: "system" | "user" | "assistant";
   parts: readonly UserPart[];
   live: boolean;
-  /** Of the system instructions: the platform's own launch message, which ends their parts. */
-  launchEntryId?: string;
 }
 
 export interface ReasoningItem {
@@ -114,7 +114,7 @@ export interface ToolCallItem {
   lookup: boolean;
   /** The tool is external: the run's caller executes it. */
   client?: true;
-  /** The assistant asks the person. */
+  /** The agent asks the person. */
   question?: true;
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
@@ -165,13 +165,6 @@ export interface ActivityBlock {
   items: ActivityItem[];
 }
 
-/** Consecutive steps of level info or debug. */
-export interface StepsBlock {
-  kind: "steps";
-  id: string;
-  items: StepItem[];
-}
-
 /** The runs one assistant message launched, one or several (`runs-together.tsx`). */
 export interface RunsBlock {
   kind: "runs";
@@ -180,7 +173,7 @@ export interface RunsBlock {
   items: ToolCallItem[];
 }
 
-export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock | RunsBlock;
+export type TranscriptBlock = TranscriptItem | ActivityBlock | RunsBlock;
 
 /**
  * Whether a stored response says its call failed, read once per stored part: the items are rebuilt
@@ -192,26 +185,19 @@ const responseFailed = new WeakMap<ToolResponsePart, boolean>();
 interface TranscriptProgress {
   /** It still grows: a call without its response is still running. */
   running: boolean;
-  /**
-   * Its run ended `success`, the one end that hands over the unanswered calls of external tools and
-   * the assistant's question.
-   */
-  succeeded?: boolean;
-  /**
-   * Its run was launched on results of external tools and nothing else: its first message is the
-   * platform's alone, and is read with the instructions.
-   */
-  resultsAlone?: boolean;
+  /** Its run's end hands over the external calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
+  handsOver?: boolean;
 }
 
 function callState(
   call: Pick<ToolCallItem, "client" | "question">,
   response: ToolResponsePart | undefined,
-  { running, succeeded }: TranscriptProgress,
+  { running, handsOver }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
     if (running) return "running";
-    return (call.client || call.question) && succeeded ? "handed_over" : "interrupted";
+    // However the run ended since, its question was put.
+    return call.question || (call.client && handsOver) ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
@@ -223,6 +209,7 @@ function callState(
 }
 
 const LOG_CALL = platformToolName("log");
+const QUESTION_CALL = platformToolName(ASK_USER_TOOL_NAME);
 
 /** The runner's own tools whose success writes a step, by the step's type. */
 const RUNNER_CALL_STEPS: ReadonlyMap<string, string> = new Map([
@@ -240,11 +227,6 @@ function saidByItsStep(item: TranscriptItem): boolean {
   if (item.kind !== "tool" || item.client) return false;
   if (item.name === LOG_CALL) return item.state === "running" || item.state === "success";
   return RUNNER_CALL_STEPS.has(item.name) && item.state === "success";
-}
-
-/** The run's launch timings: a record to look up, which tells the reader of a run nothing. */
-function isLaunchRecord(item: TranscriptItem): boolean {
-  return item.kind === "step" && item.step.type === "runtime_ready";
 }
 
 /**
@@ -267,7 +249,7 @@ function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
 }
 
 /** Whether `step` opens the message that a person's answer to a question starts. */
-export function opensOnAnswer(step: StepEntry): boolean {
+function opensOnAnswer(step: StepEntry): boolean {
   return step.type === "reprompt" && asRecordOrNull(step.data)?.reason === QUESTION_ANSWERED_REASON;
 }
 
@@ -354,20 +336,8 @@ export function transcriptItems(
         // instructions are read first.
         let results = items.length;
         while (items[results - 1]?.kind === "client_result") results -= 1;
-        const before = items[results - 1];
         if (item.role === "system") items.splice(results, 0, item);
-        else if (
-          progress.resultsAlone &&
-          before?.kind === "message" &&
-          before.role === "system" &&
-          !before.launchEntryId
-        ) {
-          items[results - 1] = {
-            ...before,
-            parts: [...before.parts, ...item.parts],
-            launchEntryId: entry.id,
-          };
-        } else items.push(item);
+        else items.push(item);
         break;
       }
       case "assistant": {
@@ -466,8 +436,9 @@ export function transcriptItems(
           });
           break;
         case "tool_call": {
-          // A `log` call is never counted: its step says it.
-          if ((part.id && calls.has(part.id)) || part.name === LOG_CALL) break;
+          // Never counted: a `log` call, which its step says, and a question, which is its card.
+          if (part.id && calls.has(part.id)) break;
+          if (part.name === LOG_CALL || part.name === QUESTION_CALL) break;
           preparing ??= {
             kind: "preparing",
             id: part.id ? `tool:${part.id}` : id,
@@ -508,8 +479,8 @@ export function isAgentLog(item: TranscriptItem): boolean {
   return item.kind === "step" && item.step.type === "log";
 }
 
-/** A step folds among its neighbours unless it warns, fails or is the agent's own act. */
-function foldable(item: TranscriptItem): item is StepItem {
+/** A step that neither warns, fails nor is the agent's own act. */
+function isRoutineStep(item: TranscriptItem): boolean {
   return (
     item.kind === "step" &&
     !AGENT_STEPS.has(item.step.type) &&
@@ -517,16 +488,12 @@ function foldable(item: TranscriptItem): item is StepItem {
   );
 }
 
-/** `items` folded into activities and step groups (the module's rule); `fold: false` keeps them flat. */
-export function transcriptBlocks(
-  items: readonly TranscriptItem[],
-  { fold }: { fold: boolean },
-): TranscriptBlock[] {
-  if (!fold) return [...items];
+/** What a thread draws of `items` (the module's rule). */
+export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   const runsByEntry = new Map<string, RunsBlock>();
   for (const item of items) {
-    if (saidByItsStep(item) || isLaunchRecord(item)) continue;
+    if (saidByItsStep(item) || isRoutineStep(item)) continue;
     const last = blocks[blocks.length - 1];
     if (item.kind === "tool" && isRunCall(item)) {
       const together = runsByEntry.get(item.entryId);
@@ -544,10 +511,6 @@ export function transcriptBlocks(
     ) {
       if (last?.kind === "activity") last.items.push(item);
       else blocks.push({ kind: "activity", id: `activity:${item.id}`, items: [item] });
-    } else if (foldable(item) && last?.kind === "steps") {
-      last.items.push(item);
-    } else if (foldable(item) && last?.kind === "step" && foldable(last)) {
-      blocks[blocks.length - 1] = { kind: "steps", id: `steps:${last.id}`, items: [last, item] };
     } else {
       blocks.push(item);
     }
@@ -577,26 +540,13 @@ export function blockInHand(blocks: readonly TranscriptBlock[]): {
   return held ?? { block: blocks[blocks.length - 1], call: undefined };
 }
 
-/** The item stands for entry `entryId`: its own, a call's response, the message it was joined by. */
-export function itemHoldsEntry(item: TranscriptItem, entryId: string): boolean {
-  return (
-    item.entryId === entryId ||
-    (item.kind === "tool" && item.responseEntryId === entryId) ||
-    (item.kind === "message" && item.launchEntryId === entryId)
-  );
-}
-
-/** The index of the block holding entry `entryId`, or -1. */
-export function blockIndexOfEntry(blocks: readonly TranscriptBlock[], entryId: string): number {
-  return blocks.findIndex((block) =>
-    blockItems(block).some((item) => itemHoldsEntry(item, entryId)),
-  );
-}
+export const blockHoldsItem = (block: TranscriptBlock, itemId: string): boolean =>
+  blockItems(block).some((item) => item.id === itemId);
 
 /**
  * The blocks drawn open. A block is as the reader set it (`open`); left alone, it is open while it
  * is the one a transcript still growing is on ({@link blockInHand}), for a reader who follows the
- * work (`autoOpen`, `activity-auto-open.ts`), and while it holds the entry a link names.
+ * work (`autoOpen`, `activity-auto-open.ts`), and while it holds the item a link names.
  */
 export function openBlocks(
   blocks: readonly TranscriptBlock[],
@@ -604,18 +554,16 @@ export function openBlocks(
     open: Readonly<Record<string, boolean>>;
     running: boolean;
     autoOpen: boolean;
-    focusEntryId?: string | null | undefined;
+    focusItemId?: string | null | undefined;
   },
 ): Set<string> {
   const inHand = state.autoOpen && state.running ? blockInHand(blocks).block : undefined;
   const ids = new Set<string>();
   for (const block of blocks) {
-    if (block.kind !== "activity" && block.kind !== "steps") continue;
+    if (block.kind !== "activity") continue;
     const open =
       state.open[block.id] ??
-      (block === inHand ||
-        (!!state.focusEntryId &&
-          block.items.some((item) => itemHoldsEntry(item, state.focusEntryId!))));
+      (block === inHand || (!!state.focusItemId && blockHoldsItem(block, state.focusItemId)));
     if (open) ids.add(block.id);
   }
   return ids;
@@ -884,7 +832,17 @@ function userPartText(part: UserPart): string {
       return part.title;
     case "integration_resumed":
       return part.name ?? part.packageId ?? "";
+    case "agent_answer":
+      return agentAnswerText(part);
   }
+}
+
+/** What a reply to an agent says: the choices taken and the person's own words. */
+export function agentAnswerText({ reply }: Extract<UserPart, { type: "agent_answer" }>): string {
+  if ("skipped" in reply) return "";
+  return reply.answers
+    .flatMap(({ choices = [], text }) => [...choices, text ?? []].flat())
+    .join("\n");
 }
 
 /** The line of the calls being written. */
@@ -906,51 +864,98 @@ export function toolCallText(item: ToolCallItem, t: TranscriptTranslate) {
   );
 }
 
-/** What a search reads of an item: its text, a call by every name it goes by, a step's data. */
-function itemSearchText(item: TranscriptItem, t: TranscriptTranslate): string {
+interface Search {
+  /** Trimmed and lower-cased in `locale`. */
+  query: string;
+  locale: string;
+  t: TranscriptTranslate;
+}
+
+const lowered = (locale: string, ...parts: (string | undefined)[]): string =>
+  parts.filter(Boolean).join(" ").toLocaleLowerCase(locale);
+
+/**
+ * What a response says, lower-cased, read once per stored part: a search goes through every one of
+ * them at each keystroke, and one can be large.
+ */
+const responseTexts = new WeakMap<ToolResponsePart, { locale: string; text: string }>();
+
+function responseText(item: ToolCallItem | ClientResultItem, locale: string): string {
+  const { response } = item;
+  if (!response) return "";
+  const read = responseTexts.get(response);
+  if (read?.locale === locale) return read.text;
+  let text: string;
+  if (item.kind === "tool") {
+    const { output, error } = toolCallOutcome(item);
+    text = lowered(locale, jsonOf(output), error);
+  } else {
+    text = lowered(locale, jsonOf(externalToolResult(item)));
+  }
+  responseTexts.set(response, { locale, text });
+  return text;
+}
+
+/** What an item's line says while folded, lower-cased; a call by every name it goes by. */
+function shownText(item: TranscriptItem, { locale, t }: Search): string {
   switch (item.kind) {
     case "message":
-      return item.parts.map(userPartText).join(" ");
+      return item.role === "system"
+        ? lowered(locale, t("transcript.system.label"))
+        : lowered(locale, ...item.parts.map(userPartText));
     case "reasoning":
-      return item.content;
+      return lowered(locale, reasoningTitle(item.content));
     case "tool": {
-      const shown = toolCallText(item, t);
-      const { error } = toolCallOutcome(item);
-      return [item.name, shown.label, shown.idText, jsonOf(item.arguments), error]
-        .filter(Boolean)
-        .join(" ");
+      const { label, idText } = toolCallText(item, t);
+      return lowered(locale, item.name, label, idText);
     }
     case "client_result":
-      return `${item.name} ${jsonOf(externalToolResult(item))}`;
+      return `${lowered(locale, item.name)} ${responseText(item, locale)}`;
     case "preparing":
-      return preparingText(item, t);
+      return lowered(locale, preparingText(item, t));
     case "step": {
       const { label, detail } = stepText(item.step, t);
-      return [item.step.type, label, detail, jsonOf(item.step.data)].filter(Boolean).join(" ");
+      return lowered(locale, item.step.type, label, detail);
     }
   }
+}
+
+/** What else an item holds, lower-cased. */
+function heldText(item: TranscriptItem, { locale }: Search): string {
+  switch (item.kind) {
+    case "message":
+      return item.role === "system" ? lowered(locale, ...item.parts.map(userPartText)) : "";
+    case "reasoning":
+      return lowered(locale, item.content);
+    case "tool":
+      return `${lowered(locale, jsonOf(item.arguments))} ${responseText(item, locale)}`;
+    case "step":
+      return lowered(locale, jsonOf(item.step.data));
+    default:
+      return "";
+  }
+}
+
+/**
+ * Whether opening an item shows a query its line does not: a call's arguments, response or error, a
+ * reasoning, the system instructions. Never a call drawn as its run, which opens onto the run's work.
+ */
+export function foundInside(item: TranscriptItem, search: Search): boolean {
+  const { query } = search;
+  if (!query || item.kind === "step" || (item.kind === "tool" && isRunCall(item))) return false;
+  return !shownText(item, search).includes(query) && heldText(item, search).includes(query);
 }
 
 /** The items a filter set and a search keep, in order; an empty set and query keep every item. */
 export function filterTranscriptItems(
   items: readonly TranscriptItem[],
-  {
-    filters,
-    query,
-    locale,
-    t,
-  }: {
-    filters: readonly TranscriptFilter[];
-    /** Trimmed and lower-cased in `locale`. */
-    query: string;
-    locale: string;
-    t: TranscriptTranslate;
-  },
+  { filters, ...search }: Search & { filters: readonly TranscriptFilter[] },
 ): TranscriptItem[] {
+  const { query } = search;
   return items.filter(
     (item) =>
       (filters.length === 0 || filters.some((filter) => matchesFilter(item, filter))) &&
-      (!query || itemSearchText(item, t).toLocaleLowerCase(locale).includes(query)),
+      (!query || shownText(item, search).includes(query) || heldText(item, search).includes(query)),
   );
 }
 
@@ -1010,23 +1015,38 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
 /**
  * What a running activity is on, read off its last item: the reasoning it writes (its first line
  * once that line is whole: a label growing word by word would push what follows it), the calls it
- * writes, the call in progress, or the model thinking after a call's response.
+ * writes or the call in progress; `undefined` while the model thinks and says nothing of it yet.
  */
 export function activityStep(
   items: readonly ActivityItem[],
   t: TranscriptTranslate,
-): { label: string; idText?: string } {
+): { label: string; idText?: string } | undefined {
   const last = items[items.length - 1];
   if (last?.kind === "reasoning") {
     const text = last.content.trimStart();
-    return { label: (text.includes("\n") && reasoningTitle(text)) || t("reasoning.running") };
+    const label = text.includes("\n") && reasoningTitle(text);
+    return label ? { label } : undefined;
   }
   if (last?.kind === "preparing") return { label: preparingText(last, t) };
   if (last?.kind === "tool" && last.state === "running") {
     const { label, idText } = toolCallText(last, t);
     return idText ? { label, idText } : { label };
   }
-  return { label: t("reasoning.running") };
+  return undefined;
+}
+
+/**
+ * The step a transcript still growing is on: its running activity's, or the run it waits on, by its
+ * name; `undefined` when it has none to tell.
+ */
+export function stepInHand(
+  blocks: readonly TranscriptBlock[],
+  t: TranscriptTranslate,
+): string | undefined {
+  const { block, call } = blockInHand(blocks);
+  if (block?.kind === "activity") return activityStep(block.items, t)?.label;
+  if (block?.kind !== "runs" || !call) return undefined;
+  return runCallLabel(call.arguments, runCallOf(call)?.packageId) ?? t("run.fallbackLabel");
 }
 
 /** The activity still moves: a reasoning or calls being written, a call unanswered. */

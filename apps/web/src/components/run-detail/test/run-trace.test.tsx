@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** The Trace of a run's page: its lines, what opens them, what searches and filters them, their detail. */
+
+import { describe, expect, it } from "bun:test";
+import { act, type ComponentProps, type ReactElement } from "react";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import {
+  elementsOf,
+  installPlainDocument,
+  propsOf,
+} from "../../../../../../packages/ui/test/plain-document.ts";
+import { installSpaStorage } from "../../../test/fake-storage.ts";
+
+const container = installPlainDocument();
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
+
+const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
+const { CopyButton } = await import("@appstrate/ui/components/copy-button");
+const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { message, runPage, said } = await import("../../../test/run-page.tsx");
+const { nameOf } = await import("../../../test/mount-node.tsx");
+const { findElement } = await import("../../../test/testid-walker.tsx");
+const { DetailSheet } = await import("../../detail-sheet.tsx");
+const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
+const { RunActionDetail } = await import("../run-action-detail.tsx");
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+
+const { view } = runPage(container);
+
+const step = (id: string, type: string, level: string, data: object) => ({
+  ...{ id, turn_id: "t", kind: "step" },
+  type,
+  level,
+  data,
+});
+const called = (id: string, callId: string, name: string, args: object) => ({
+  ...said("", id),
+  parts: [{ type: "tool_call", id: callId, name, arguments: args }],
+});
+const answered = (id: string, callId: string, response: unknown) => ({
+  ...said("", id),
+  role: "tool",
+  parts: [{ type: "tool_call_response", id: callId, response, is_error: false }],
+});
+const TRANSCRIPT = [
+  { ...said("Tu es un agent."), role: "system" },
+  { ...said("Résume la boîte", "2"), role: "user" },
+  step("3", "compaction", "info", {}),
+  { ...said("", "4"), parts: [{ type: "reasoning", content: "Je réfléchis\nau tri" }] },
+  called("5", "c1", "crm__find", { q: "affaires" }),
+  answered("6", "c1", { deals: "quarante-deux" }),
+  called("7", "c2", "appstrate_platform__start_run", { scope: "@acme", name: "fiche" }),
+  answered("8", "c2", { id: "run_c", status: "success" }),
+  step("9", "error", "error", { message: "quota dépassé" }),
+  said("Fini.", "10"),
+];
+
+/** The Trace of `run_1`, at `search`. */
+const trace = (search = "", over: Partial<EnrichedRun> = {}, transcript: unknown[] = TRANSCRIPT) =>
+  view([message(1, null, { input: null, ...over })], {
+    rest: `${search}#trace`,
+    transcripts: { run_1: transcript, run_c: [said("Fiche faite.")] },
+  });
+type Page = Awaited<ReturnType<typeof trace>>;
+
+const lines = (page: Page) =>
+  page.elements().flatMap(({ attributes }) => attributes.get("data-item-id") ?? []);
+const marked = (page: Page) =>
+  page
+    .elements()
+    .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"))
+    .map(({ attributes }) => attributes.get("data-item-id"));
+/** The folds that are open, by their name: one closing keeps its content while it goes. */
+const unfolded = (page: Page) =>
+  page
+    .buttons()
+    .filter(({ attributes }) => attributes.get("aria-expanded") === "true")
+    .map(nameOf);
+const sheet = (page: Page) => page.propsOf(DetailSheet).find(({ open }) => open);
+/** Presses « Détails » of the line `at`. */
+const detailOf = (page: Page, at: string) => {
+  const line = page.elements().find(({ attributes }) => attributes.get("data-item-id") === at)!;
+  const button = elementsOf(line).find(
+    ({ attributes }) => attributes.get("aria-label") === "Détails",
+  )!;
+  return act(async () => propsOf(button).onClick({ preventDefault() {}, currentTarget: button }));
+};
+
+const INSTRUCTIONS = "Instructions système";
+const RECEIVED = "Message reçu par l’agent";
+const REASONING = "Je réfléchis";
+const REASONED = "au tri";
+const ANSWERED = "quarante-deux";
+const LAUNCHED = "Fiche faite.";
+
+describe("a run's Trace", () => {
+  it("draws each entry on its line, open on what was asked and said alone", async () => {
+    const page = await trace();
+    expect(lines(page)).toHaveLength(8);
+    for (const read of ["Résume la boîte", "Fini.", "quota dépassé"]) {
+      expect(page.said()).toContain(read);
+    }
+    for (const folded of ["Tu es un agent.", REASONED, ANSWERED, LAUNCHED]) {
+      expect(page.said()).not.toContain(folded);
+    }
+    expect(marked(page)).toEqual([]);
+  });
+
+  it("unfolds every line but the runs it launched, then folds them all", async () => {
+    const page = await trace();
+    expect(unfolded(page)).toEqual([RECEIVED]);
+    await page.press("Tout déplier");
+    await page.settle();
+    expect(unfolded(page)).toEqual([INSTRUCTIONS, RECEIVED, REASONING, "crm__find"]);
+    for (const read of ["Tu es un agent.", REASONED, ANSWERED]) expect(page.said()).toContain(read);
+    expect(page.reads).not.toContain("transcript run_c");
+    await page.press("Tout replier");
+    expect(unfolded(page)).toEqual([]);
+    expect(page.said()).toContain("Fini.");
+  });
+
+  it("keeps what the reader opened or closed until all are unfolded again", async () => {
+    const page = await trace();
+    await page.press("Tout déplier");
+    await page.press(INSTRUCTIONS);
+    expect(unfolded(page)).toEqual([RECEIVED, REASONING, "crm__find"]);
+    await page.press("Tout replier");
+    await page.press("Tout déplier");
+    expect(unfolded(page)).toHaveLength(4);
+  });
+
+  it("starts with the input it was launched with, whatever field the agent names", async () => {
+    const INPUT = "Entrée · 2 champs";
+    const input = { message: "Le bilan", period: "octobre" };
+    for (const message_field of [null, "message"]) {
+      const page = await trace("", { input, message_field });
+      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
+      expect(unfolded(page)).toEqual([INPUT, RECEIVED]);
+      await page.press("Tout déplier");
+      await page.press("Tout replier");
+      expect(unfolded(page)).toEqual([]);
+      await page.press(INPUT);
+      expect(unfolded(page)).toEqual([INPUT]);
+      // Its message received is what a search finds.
+      await page.type("quarante");
+      expect(page.names()).not.toContain(INPUT);
+      await page.type("");
+      expect(page.names()).toContain(INPUT);
+    }
+    // With no transcript kept, it is still known.
+    expect((await trace("", { input }, [])).said()).toMatch(/octobre.*Aucun transcript/);
+    expect((await trace()).said()).not.toContain("Entrée ·");
+  });
+
+  it("says that a run kept no transcript, or has written nothing yet", async () => {
+    expect((await trace("", {}, [])).said()).toBe("Aucun transcript n’est conservé pour ce run.");
+    expect((await trace("", { status: "running" }, [])).said()).toBe(
+      "Ce run n’a encore rien écrit.",
+    );
+  });
+});
+
+describe("a search of the Trace", () => {
+  it("opens the lines found by what they hold, unless their reader closes them", async () => {
+    const page = await trace();
+    await page.type("Quarante");
+    expect(lines(page)).toEqual(["tool:c1"]);
+    expect(page.said()).toContain(ANSWERED);
+    await page.press("crm__find");
+    expect(unfolded(page)).toEqual([]);
+    await page.type("");
+    expect(lines(page)).toHaveLength(8);
+    // Closed before, it is found again all the same.
+    await page.type("quarante");
+    expect(unfolded(page)).toEqual(["crm__find"]);
+    // One found by its name says it already.
+    const named = await trace();
+    await named.type("crm__find");
+    expect(named.said()).not.toContain(ANSWERED);
+  });
+
+  it("opens what it finds once all lines were folded too", async () => {
+    const page = await trace();
+    await page.press("Tout déplier");
+    await page.press("Tout replier");
+    await page.type("quarante");
+    expect(unfolded(page)).toEqual(["crm__find"]);
+    await page.press("Tout déplier");
+    await page.press("Tout replier");
+    expect(unfolded(page)).toEqual([]);
+  });
+
+  it("says that nothing matches, with the way to see all again", async () => {
+    const page = await trace("?traceFilter=errors");
+    expect(page.said()).toContain("quota dépassé");
+    expect(lines(page)).toHaveLength(1);
+    await page.type("introuvable");
+    expect(page.said()).toContain("Aucune entrée correspondante");
+    await page.press("Tout effacer");
+    expect(lines(page)).toHaveLength(8);
+  });
+
+  it("and its filter are one run's: the next starts whole", async () => {
+    const page = await view([message(1, null), message(2, 1)], {
+      at: "run_1",
+      rest: "?traceFilter=errors#trace",
+      transcripts: { run_1: TRANSCRIPT, run_2: TRANSCRIPT },
+    });
+    await page.type("quota");
+    expect(lines(page)).toHaveLength(1);
+    await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2#trace");
+    await page.settle();
+    expect(lines(page)).toHaveLength(8);
+  });
+});
+
+describe("the line an address names", () => {
+  it("is marked and unfolded, with no panel over it", async () => {
+    const page = await trace("?entry=5&action=c1");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(page.said()).toContain(ANSWERED);
+    expect(sheet(page)).toBeUndefined();
+    await page.press("Tout déplier");
+    await page.press("Tout replier");
+    expect(unfolded(page)).toEqual([]);
+    // Named by its response too.
+    expect(marked(await trace("?entry=6&action=c1"))).toEqual(["tool:c1"]);
+  });
+
+  it("is that of a run it launched, opened", async () => {
+    const page = await trace("?entry=7&action=c2");
+    expect(marked(page)).toEqual(["tool:c2"]);
+    expect(page.said()).toContain(LAUNCHED);
+  });
+
+  it("is hidden by no filter, and follows the address", async () => {
+    const page = await trace("?entry=5&action=c1&traceFilter=errors");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    const at = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
+    await page.type("Fini");
+    await page.go(`${at}?entry=4#trace`);
+    expect(marked(page)).toHaveLength(1);
+    expect(page.said()).toContain(REASONED);
+    expect(page.said()).not.toContain(ANSWERED);
+    await page.go(`${at}?entry=gone#trace`);
+    expect(marked(page)).toEqual([]);
+    expect(lines(page)).toHaveLength(8);
+  });
+});
+
+describe("the detail of a line", () => {
+  it("is an action with its calls, or the entry as it is stored, each with its link", async () => {
+    const page = await trace();
+    const shown = () => {
+      const { title, actions, children } = sheet(page)!;
+      const link = findElement<ComponentProps<typeof CopyButton>>(
+        actions,
+        (el) => el.type === CopyButton && "getValue" in el.props,
+      )!;
+      const body = children as ReactElement<{ action?: { callId: string }; value?: unknown }>;
+      return { title, body, link: link.props.getValue!() };
+    };
+    expect(sheet(page)).toBeUndefined();
+    await detailOf(page, "tool:c1");
+    const action = shown();
+    expect([action.title, action.body.type]).toEqual(["crm__find", RunActionDetail]);
+    expect(action.body.props.action!.callId).toBe("c1");
+    expect(action.link).toMatch(/\/runs\/run_1\?entry=5&action=c1#trace$/);
+    await act(async () => sheet(page)!.onClose());
+    expect(sheet(page)).toBeUndefined();
+    const last = lines(page)[7]!;
+    await detailOf(page, last);
+    expect(shown().title).toBe("Détail de l’événement");
+    expect(shown().body.props.value).toMatchObject({ id: "10", role: "assistant" });
+    expect(shown().link).toMatch(/\/runs\/run_1\?entry=10#trace$/);
+  });
+});
+
+describe("a Trace that still grows", () => {
+  it("is followed to its end until its reader leaves it, with the way back", async () => {
+    const page = await trace("", { status: "running" });
+    const auto = () =>
+      findElement<ComponentProps<typeof DropdownMenuCheckboxItem>>(
+        page.propsOf(PageActionsMenu)[0]!.children,
+        (el) => el.type === DropdownMenuCheckboxItem,
+      )!.props;
+    const state = () => [auto().checked, page.names().includes("Aller au plus récent")];
+    const log = page.elements().find((at) => at.attributes.get("role") === "log")!;
+    const getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0 });
+    for (const at of [log, log.firstChild!]) Object.assign(at, { getBoundingClientRect });
+    Object.assign(document, { elementFromPoint: () => log.firstChild });
+    const leave = () => act(async () => auto().onCheckedChange!(false, null as never));
+    expect(state()).toEqual([true, false]);
+    await leave();
+    expect(state()).toEqual([false, true]);
+    await page.press("Aller au plus récent");
+    expect(state()).toEqual([true, false]);
+    await leave();
+    // Nothing to go to.
+    await page.type("introuvable");
+    expect(state()).toEqual([false, false]);
+  });
+});

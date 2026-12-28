@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { APIRequestContext, Page } from "@playwright/test";
-import type { SpaceRolePreset } from "@appstrate/core/permissions";
+import type { Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
-import { createAgent, registerUser, type AuthResult } from "../../helpers/seed.ts";
-import { createApiClient, createOrgOnlyClient } from "../../helpers/api-client.ts";
+import { createAgent, joinSpace, registerUser, type AuthResult } from "../../helpers/seed.ts";
+import { createApiClient } from "../../helpers/api-client.ts";
 import { openRowMenuItem } from "../../helpers/table.ts";
 import { seedModel } from "../../helpers/models.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
@@ -279,31 +278,6 @@ test("a pending guest invitation shows in the space and a second invite for the 
   expect(pending).toHaveLength(1);
   expect(pending[0]).toMatchObject({ id: invitation.id, token: invitation.token });
 });
-
-/**
- * Invite `user` into `org` and have them accept, so the member exists with the
- * space role the caller names. Every delegated-member test above open-codes
- * this pair of calls; the two below need it with a preset and a run to follow.
- */
-async function joinSpace(
-  request: APIRequestContext,
-  orgOnlyClient: ReturnType<typeof createOrgOnlyClient>,
-  orgId: string,
-  user: AuthResult,
-  spaceAssignments: Array<{ spaceId: string; preset_role: SpaceRolePreset }>,
-): Promise<void> {
-  const invited = await orgOnlyClient.post(`/orgs/${orgId}/members`, {
-    email: user.email,
-    role: "member",
-    space_assignments: spaceAssignments,
-  });
-  expect(invited.status()).toBe(201);
-  const { token } = await invited.json();
-  const accepted = await request.post(`/invite/${token}/accept`, {
-    headers: { Cookie: user.cookie, Origin: E2E_BASE_URL },
-  });
-  expect(accepted.status()).toBe(200);
-}
 
 test("a runner lands on the agents page, can run, and cannot read what it runs", async ({
   request,

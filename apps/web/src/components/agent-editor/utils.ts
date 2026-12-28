@@ -15,7 +15,11 @@ import {
   type UIHint,
   type SchemaWrapper,
 } from "@appstrate/core/form";
-import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
+import {
+  AFPS_SCHEMA_URLS,
+  AFPS_SCHEMA_VERSION,
+  readAgentMessageField,
+} from "@appstrate/core/validation";
 import {
   parseManifestIntegrations,
   parseManifestSkills,
@@ -24,6 +28,7 @@ import {
 } from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "@appstrate/core/integration";
 import { fieldSchemas } from "../integration-connect/credential-schema";
+import { agentMessageFieldPatch } from "../../lib/agent-meta-patch";
 
 // ─── Version ranges ─────────────────────────────────────────
 
@@ -215,7 +220,7 @@ type ManifestSchemaWrapper = {
 };
 
 /** Narrow `manifest[key]` (`input` | `output`) to its schema wrapper. */
-export function manifestSchemaWrapper(
+function manifestSchemaWrapper(
   manifest: Record<string, unknown>,
   key: "input" | "output",
 ): ManifestSchemaWrapper | undefined {
@@ -486,4 +491,27 @@ export function fieldsToSchema(
     ...(Object.keys(ui_hints).length > 0 ? { ui_hints } : {}),
     property_order: filtered.map((f) => f.key.trim()),
   };
+}
+
+/**
+ * The manifest with its input or output `fields` replaced. The message field follows its input field:
+ * a change that keeps the number of fields keeps their places, so the one at its place is its new name.
+ */
+export function withSchemaFields(
+  manifest: Record<string, unknown>,
+  key: "input" | "output",
+  fields: SchemaField[],
+): Record<string, unknown> {
+  const { [key]: _, ...rest } = manifest;
+  const wrapper = fieldsToSchema(fields, key, manifestSchemaWrapper(manifest, key)?.schema);
+  const next = wrapper ? { ...manifest, [key]: wrapper } : rest;
+
+  const named = key === "input" ? readAgentMessageField(manifest) : null;
+  if (named === null || fields.some((f) => f.key.trim() === named)) return next;
+  const before = manifestToSchemaFields(manifest).input ?? [];
+  const renamed =
+    fields.length === before.length
+      ? fields[before.findIndex((f) => f.key === named)]?.key.trim()
+      : undefined;
+  return { ...next, ...agentMessageFieldPatch(next, renamed || null) };
 }

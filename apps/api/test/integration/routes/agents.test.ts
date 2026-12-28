@@ -509,15 +509,19 @@ describe("Agents API", () => {
       }
     });
 
-    it("carries interaction_mode: the Conversation mark, null without one or for an unknown value", async () => {
-      const marked = (mode: unknown) => ({ _meta: { "dev.appstrate/interaction": { mode } } });
+    it("carries message_field: the input field the agent names, null for one that names none", async () => {
+      const naming = (message_field?: string) => ({
+        input: { schema: { type: "object", properties: { message: { type: "string" } } } },
+        _meta: { "dev.appstrate/interaction": { message_field } },
+      });
       for (const [name, extra, expected] of [
-        ["talked-to-agent", marked("conversation"), "conversation"],
-        ["unmarked-agent", {}, null],
-        ["unknown-mark-agent", marked("form"), null],
+        ["talked-to-agent", naming("message"), "message"],
+        // Declaring `message` is not naming it.
+        ["task-agent", naming(), null],
+        ["undeclared-field-agent", naming("topic"), null],
       ] as const) {
         for (const body of await readIdentity(name, extra)) {
-          expect(body).toHaveProperty("interaction_mode", expected);
+          expect(body).toHaveProperty("message_field", expected);
         }
       }
     });

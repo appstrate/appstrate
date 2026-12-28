@@ -7,12 +7,16 @@ import { createAjv } from "@appstrate/core/ajv";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { RUN_OWN_TOOLS } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { compileClientToolParameters } from "@appstrate/runner-pi/harness-tools";
 import { invalidRequest } from "../../lib/errors.ts";
 import { MAX_TOOL_DECLARATIONS_BYTES } from "../../lib/tool-limits.ts";
 
 const MAX_TOOLS = 128;
+
+/** The names the platform gives the tools of a run without an integration's namespace. */
+const PLATFORM_NAMES: ReadonlySet<string> = new Set([...RUN_OWN_TOOLS, ASK_USER_TOOL_NAME]);
 
 const functionToolSchema = z.strictObject({
   type: z.literal("function"),
@@ -23,7 +27,7 @@ const functionToolSchema = z.strictObject({
       "1 to 64 letters, digits, `-` and `_`, without `__`, which names an integration's tool",
     )
     .describe(
-      "1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool every agent may hold, whatever the case.",
+      "1 to 64 letters, digits, `-` and `_`, without `__`. Unique in the request, and not the name of a tool the platform gives an agent, whatever the case.",
     ),
   description: z.string().nullish().describe("What the tool does, for the model."),
   parameters: z
@@ -68,7 +72,7 @@ export function readTools(tools: z.output<typeof functionToolsSchema>): ClientTo
   return tools.map(({ name, description, parameters, strict }, position) => {
     const param = `tools[${position}]`;
     const key = name.toLowerCase();
-    if (RUN_OWN_TOOLS.has(key) || taken.has(key)) {
+    if (PLATFORM_NAMES.has(key) || taken.has(key)) {
       const reason = taken.has(key)
         ? "is declared twice"
         : "is the name of a tool the platform gives an agent";

@@ -22,6 +22,7 @@ import { dispatchEnv, internalDispatchHeader } from "../../../src/lib/internal-d
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { holdRunTreeScope, specApiAccess, specTools } from "../../../src/services/run-tree.ts";
 import { upsertSpaceDefault } from "../../../src/services/space-integration-defaults-service.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { assistantOf, runHeaders, writeSkill } from "../../helpers/assistant.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -39,9 +40,11 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
-import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { PERIOD } from "../../helpers/conversation-fixtures.ts";
+import { askedCall, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { runEnded } from "../../helpers/scripted-model.ts";
 import { insertToolBlocks } from "../../helpers/tool-policy.ts";
 import { seedAgent, seedApiKey, seedPublishedVersion } from "../../helpers/seed.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
@@ -347,6 +350,57 @@ describe("an inline run launched by a request", () => {
     expect(
       await launch(byMessage, team, manifest, { connection_overrides: { [CRM]: [other] } }),
     ).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
+  });
+
+  it("answered by a loop, is held to what that one holds, and never moves to its account unsaid", async () => {
+    const other = await account(CRM, "other");
+    holds([apiSpec()]);
+    const { id: asked } = await launch(byMessage, team, manifestOf({ [CRM]: {} }), {
+      connection_overrides: { [CRM]: [crmAccount] },
+    });
+    await runEnded(asked!);
+    await db.update(runs).set({ status: "input_required" }).where(eq(runs.id, asked!));
+    await appendTranscriptEntry(
+      { orgId: ctx.orgId },
+      { runId: asked! },
+      askedCall("call_ask", PERIOD),
+    );
+    const answer = async ({ headers, env }: Awaited<ReturnType<Door>>, extra = {}) => {
+      const response = await app.request(
+        `/api/runs/${asked}/answer`,
+        {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ answers: [{ choices: ["Monthly"] }], ...extra }),
+        },
+        env,
+      );
+      return {
+        status: response.status,
+        ...((await response.json()) as { id?: string; code?: string; detail?: string }),
+      };
+    };
+
+    holds([spec(DOCS, ["search"])]);
+    expect(await answer(await byMessage(team))).toMatchObject({
+      status: 403,
+      code: "run_tree_integration_not_held",
+    });
+    holds([apiSpec()], { [CRM]: boundTo(other) });
+    for (const picked of [{}, { connection_overrides: { [CRM]: [crmAccount] } }]) {
+      const refused = await answer(await byMessage(team), picked);
+      expect(refused).toMatchObject({ status: 403, code: "run_tree_connection_not_held" });
+      expect(refused.detail).toContain(`\`connection_overrides["${CRM}"]\` = ["${other}"]`);
+    }
+    const chosen = { connection_overrides: { [CRM]: [other] } };
+    const { id: byLoop } = await answer(await byMessage(team), chosen);
+    expect((await launched(byLoop)).accounts).toEqual({ [CRM]: [other] });
+    await runEnded(byLoop!);
+
+    // Its person's own answer goes on as they launched it.
+    await db.delete(runs).where(eq(runs.id, byLoop!));
+    const { id: byPerson } = await answer({ headers: authHeaders(ctx) });
+    expect((await launched(byPerson)).accounts).toEqual({ [CRM]: [crmAccount] });
   });
 
   it("is validated as it is launched", async () => {

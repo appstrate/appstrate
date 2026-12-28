@@ -23,6 +23,7 @@ import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agen
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
@@ -124,12 +125,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const active = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
   const latestRun = latest.data?.data[0];
   const lastRun = spanning
-    ? latestRun && {
-        id: latestRun.id,
-        status: latestRun.status,
-        started_at: latestRun.started_at,
-        spaceId: latestRun.spaceId,
-      }
+    ? latestRun
     : detail.last_run && { ...detail.last_run, spaceId: undefined };
   const runningRuns = spanning ? active.total : detail.running_runs;
   const {
@@ -181,7 +177,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               label={
                 <span className="flex flex-wrap items-center gap-2">
                   {t("detail.overview.lastRun")}
-                  {lastRun && <RunStatusBadge status={lastRun.status} compact />}
+                  {lastRun && <RunStatusBadge status={shownRunStatus(lastRun)} compact />}
                 </span>
               }
               value={

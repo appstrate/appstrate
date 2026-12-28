@@ -32,7 +32,7 @@ import type {
 } from "@appstrate/core/module";
 import type { ChatConversationState } from "@appstrate/core/chat-contract";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
-import { questionReplySchema } from "@appstrate/core/question";
+import { chatQuestionReplySchema } from "@appstrate/core/question";
 import {
   modelGenerationSettingsSchema,
   type ModelGenerationSettings,
@@ -117,7 +117,7 @@ export const chatSendSchema = z
       .string()
       .regex(SESSION_ID_PATTERN, { error: "Must be a chat session id (chs_ + 32 hex)" }),
     message: submittedChatMessageSchema.overwrite(toPgSafe).optional(),
-    answer: questionReplySchema.overwrite(toPgSafe).optional(),
+    answer: chatQuestionReplySchema.overwrite(toPgSafe).optional(),
     replaces_turn_id: z.string().min(1).optional(),
     head_turn_id: z.string().min(1).optional(),
     /** Kept by the conversation, with its settings, for the messages after it. */

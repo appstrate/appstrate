@@ -60,7 +60,7 @@ describe("chat session read state", () => {
     await storeOpening(
       { orgId: ctx.orgId, sessionId, runId, userId: ctx.user.id },
       { kind: "message", role: "user", parts: [{ type: "text", content: text }] },
-      {},
+      { words: text, model: {} },
     );
     return runId;
   }
