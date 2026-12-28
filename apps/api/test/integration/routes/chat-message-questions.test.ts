@@ -190,6 +190,10 @@ describe("a question of the assistant", () => {
     });
     expect(systemTextOf(requests[0]!)).toContain("`ask_user`");
     expect(systemTextOf(requests[0]!)).toContain("A missing connection has a card of its own");
+    // The manual of the tools names it where it leaves the user a choice.
+    expect(systemTextOf(requests[0]!)).toContain(
+      "Then ask with your own `ask_user` tool, never in",
+    );
   });
 
   it("past its bounds is refused to the model, which goes on in the same message", async () => {

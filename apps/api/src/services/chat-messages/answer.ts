@@ -100,6 +100,7 @@ export function openMessageRights({
     run: {
       id: runId,
       ceiling,
+      asksQuestions: tools.names.has(ASK_USER_TOOL_NAME),
       message: { chatSessionId: sessionId, injectedSkills: { skills: injectedSkills(skills) } },
     },
     ceiling,

@@ -55,13 +55,14 @@ export function appstrateToolsOf(selected: readonly string[]): string[] {
 /** The access of a run, under a bearer valid until `close`. Rejects with nothing left open. */
 export async function openRunConnection(input: {
   run: { id: string; orgId: string; spaceId: string; userId: string };
+  asksQuestions: boolean;
   ceiling: RunPlatformCeiling;
   signal: AbortSignal;
   connectDeadlineMs: number;
 }): Promise<AppstrateConnection> {
-  const { run, ceiling } = input;
+  const { run, ceiling, asksQuestions } = input;
   const opening = AbortSignal.any([input.signal, AbortSignal.timeout(input.connectDeadlineMs)]);
-  const bearer = await openRunBearer({ run: { id: run.id, ceiling }, ...run });
+  const bearer = await openRunBearer({ ...run, run: { id: run.id, ceiling, asksQuestions } });
   let client: AppstrateMcpClient | undefined;
   const close = async () => {
     bearer.close();

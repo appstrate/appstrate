@@ -29,6 +29,8 @@ const RUN_EXTRA = "issuingRun";
 export interface IssuingRun {
   id: string;
   ceiling: RunPlatformCeiling;
+  /** It holds `ask_user`: the instructions of the MCP server have it ask with that tool. */
+  asksQuestions?: boolean;
   /** Set for a conversation's message. */
   message?: {
     chatSessionId: string;
