@@ -554,7 +554,9 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   (`override_connection_unavailable`, `override_outranked`), the question stays open, and the answer
   comes again with the connection to use. An integration bound to none goes through the cascade again,
   unless `[]` was picked for it. A model that is gone falls back to the agent's. A run that asked nothing is
-  continued under what the new launch states alone.
+  continued under what the new launch states alone. A message of the chat that answers the assistant itself,
+  whether a message or a run of it asked, is outside this rule: it holds what the assistant's settings
+  select by then ([CHAT.md](CHAT.md#replying-to-a-run)).
 - **Who answers** is one rule, narrower than who may continue a run. It is written once, in SQL
   (`askingColumns.awaits`, `services/run-answer.ts`), and read by the doors (`mayAnswer`), the run
   itself (`question.awaiting`), its notice and `awaiting_answer=me`. In this order: a message of the

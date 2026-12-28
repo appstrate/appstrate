@@ -788,7 +788,7 @@ A write may store `[]` on an admin pin, a member pin and a run or schedule `conn
 
 What the write itself refuses is a key the manifest does not declare: `400 validation_failed` with an `errors[]` item `{ field: "connection_overrides.<id>", code: "undeclared_connection_override" }` (the tuple `OVERRIDE_REFUSAL_CODES` holds it, with `undeclared_dependency_override` for a `dependency_overrides` key). Org defaults stay 1..20, and only an explicit write produces `[]`: a connection deletion that empties a set removes it (see below).
 
-The launch override is ONE layer fed by whichever launched the run — the run body's `connection_overrides` or the firing schedule's (a scheduled fire carries no run override) — and the bound set records which in its `source` (`run_override` / `schedule_override`) for the audit trail in `runs.resolved_connections`. The run keeps the override itself in `runs.connection_overrides`, whichever launched it: the run that answers its question holds to it, `[]` included, whatever the schedule says by then.
+The launch override is ONE layer fed by whichever launched the run — the run body's `connection_overrides` or the firing schedule's (a scheduled fire carries no run override) — and the bound set records which in its `source` (`run_override` / `schedule_override`) for the audit trail in `runs.resolved_connections`. The run keeps the override itself in `runs.connection_overrides`, whichever launched it: the run launched to answer its question holds to it, `[]` included, whatever the schedule says by then. A message of the chat does not ([CHAT.md](CHAT.md#replying-to-a-run)).
 
 ### Governed: the floor and additions
 
