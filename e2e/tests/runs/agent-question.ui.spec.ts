@@ -348,7 +348,7 @@ test("an answer never moves to another account by itself: its reader sees which 
     await form(page).getByText("Clients", { exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Connexions d'intégration requises" });
     await expect(dialog.getByTestId(`member-picker-${integration}`)).toBeVisible();
-    await expect(dialog).toContainText("La connexion choisie n'est plus accessible");
+    await expect(dialog).toContainText("La connexion d'avant ne peut plus servir ici");
     const sent = page.waitForRequest((request) => request.url().endsWith(`/runs/${asking}/answer`));
     await dialog.getByTestId("missing-connections-retry").click();
     expect((await sent).postDataJSON()).toEqual({
