@@ -32,9 +32,8 @@ import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
-import { usePackagePagePath } from "../../hooks/use-sheet-opens";
+import { useReachablePackageLink } from "../../hooks/use-sheet-opens";
 import { ALL_SPACES, runRest } from "../../lib/addresses";
-import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
 import { ResourceErrorState } from "../../components/page-states";
@@ -250,14 +249,7 @@ export function ChatModulePage() {
       reachableLink(studio(runRest(packageId, runId)), spaceId),
     [reachableLink, studio],
   );
-  const packagePage = usePackagePagePath();
-  const packageHref = useCallback(
-    (type: PackageType, packageId: string, spaceId: string | undefined) => {
-      const page = packagePage(type, packageId);
-      return page ? reachableLink(page, spaceId) : undefined;
-    },
-    [reachableLink, packagePage],
-  );
+  const packageHref = useReachablePackageLink();
   // The very same uploader every SchemaForm file field uses — including its
   // refresh of the org storage gauge — into the space the chat names for each file.
   const uploadFile = useUploadInSpace();

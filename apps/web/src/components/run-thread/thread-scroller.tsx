@@ -58,7 +58,7 @@ export function ThreadScroller({
         aria-label={t("log.listLabel")}
         className={cn(
           "absolute inset-0 overflow-x-hidden overflow-y-auto [overflow-anchor:none]",
-          !wide && "[scrollbar-gutter:stable_both-edges]",
+          !wide && "scroll-pb-14 [scrollbar-gutter:stable_both-edges]",
         )}
       >
         {wide ? (
@@ -71,7 +71,7 @@ export function ThreadScroller({
         <Button
           variant="secondary"
           size="sm"
-          className="absolute right-3 bottom-3 shadow-md"
+          className={cn("absolute right-3 shadow-md", wide ? "bottom-3" : "bottom-14")}
           onClick={() => (start === "question" ? scroll.toQuestion(runId) : scroll.follow(true))}
         >
           <ArrowDown />

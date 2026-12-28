@@ -17,7 +17,7 @@ import type { TriggerAdapter, TriggerItem } from "@assistant-ui/core";
 import { BookOpenIcon, CheckIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { AGENT_DIRECTIVE } from "@appstrate/shared-types/chat/directives";
-import { AgentGlyph, type AgentAppearance } from "./agent-glyph.tsx";
+import { AgentIcon, type AgentAppearance } from "@appstrate/ui/transcript/agent-icon";
 import { commandList, noCommandMatch, searchCommands, slashMatch } from "./composer-commands.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { useConversationSkillsContext, useDraftSkills } from "./use-conversation-skills.ts";
@@ -222,7 +222,7 @@ function Row({ item, index, homonym }: { item: TriggerItem; index: number; homon
     >
       {agent ? (
         <>
-          <AgentGlyph agent={appearance} label={item.label} className="mt-0.5" />
+          <AgentIcon agent={appearance} label={item.label} className="mt-0.5" />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline gap-1.5">
               <span className="truncate text-sm font-medium">{item.label}</span>

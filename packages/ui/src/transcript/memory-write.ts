@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What a call of the assistant's memory tools wrote. */
+/** What a call of the platform's memory tools wrote. */
 
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import type { ToolCallItem } from "./transcript-rows.ts";
 
 export interface MemoryWrite {
   id: number;
@@ -29,3 +29,13 @@ export function memoryWriteOf(item: Pick<ToolCallItem, "arguments" | "response">
 }
 
 const write = (value: unknown) => JSON.stringify(value) ?? null;
+
+/** `text` when it is words: a structured value, which an agent may keep, has none. */
+export function memoryWords(text: string | null): string | null {
+  if (text === null) return null;
+  try {
+    return typeof JSON.parse(text) === "object" ? null : text;
+  } catch {
+    return text;
+  }
+}

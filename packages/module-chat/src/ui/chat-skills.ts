@@ -4,7 +4,6 @@
 // selection written over them, and what each row and gauge shows.
 
 import { parseScopedName } from "@appstrate/core/naming";
-import { parseSkillUri } from "@appstrate/core/skill-address";
 import type { ChatSkillCommand } from "@appstrate/shared-types/chat/commands";
 import { SKILL_DIRECTIVE, directivesOf } from "@appstrate/shared-types/chat/directives";
 import {
@@ -15,7 +14,6 @@ import {
   type ChatSkillStatus,
   type PinnedSkill,
 } from "@appstrate/shared-types/chat/skills";
-import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 
 /** A conversation's skills as the session routes serve them (`skill_discovery`, `pins`). */
 export interface StoredSkills {
@@ -158,24 +156,4 @@ export function skillBudget(
 /** Whether pinning a skill of `bytes` would take the budget past its limit. */
 export function exceedsBudget(budget: SkillBudget, bytes: number | null): boolean {
   return bytes !== null && budget.used + bytes > budget.max;
-}
-
-const SKILL_DEFINITION = "SKILL.md";
-
-/** The skill a read of its `SKILL.md` reads (`read_resource` or `read`); `null` for any other read. */
-export function skillLoadOf(
-  args: Record<string, unknown> | undefined,
-): { packageId: string; name: string } | null {
-  const uri = args?.uri;
-  const address = typeof uri === "string" ? parseSkillUri(uri) : null;
-  if (!address || address.path !== SKILL_DEFINITION) return null;
-  return { packageId: address.packageId, name: address.name };
-}
-
-/** What a `SKILL.md` read did: it serves the turn that read it, and pins nothing. */
-export type SkillLoadState = "running" | "read" | "error";
-
-export function skillLoadState(phase: ToolPhase): SkillLoadState {
-  if (phase === "error") return "error";
-  return phase === "success" ? "read" : "running";
 }

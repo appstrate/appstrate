@@ -16,7 +16,7 @@ import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/row
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
-import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
+import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { runRest } from "../lib/addresses";
@@ -154,6 +154,17 @@ function useRefreshPublishedFiles(runId: string | undefined, spaceId: string | n
     void invalidatePaths(qc, ["/api/files"]);
     void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
     void invalidateOrgDetail(qc);
+  };
+}
+
+/** {@link useRefreshPublishedFiles} for a run another one launched: the row it is listed by counts them. */
+export function useRefreshSubRunFiles(runId: string | undefined, spaceId: string | undefined) {
+  const qc = useQueryClient();
+  const refresh = useRefreshPublishedFiles(runId, spaceId);
+  return () => {
+    refresh();
+    void qc.invalidateQueries({ queryKey: runTreeKeys.all });
+    void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
   };
 }
 

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The package a chat tool call created, read from its result: a type's create
- * operation through `invoke_operation`, or `import_package_file`. The chat
- * links it the way the editor and the import dialog open what they made, so a
- * package written by the assistant is one click away whatever its type.
+ * The package a tool call created, read from its result: a type's create operation through
+ * `invoke_operation`, or `import_package_file`.
  */
 
+import { platformOwnName } from "@appstrate/core/integration";
 import { packageTypeEnum, type PackageType } from "@appstrate/core/validation";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { callPhase } from "./call-outcome.ts";
+import { unwrapToolResult } from "./tool-result.ts";
+import type { ToolCallItem } from "./transcript-rows.ts";
 
 /** The create operation of each package type, as the MCP catalog names it. */
 const CREATE_OPERATIONS: Readonly<Record<string, PackageType>> = {
@@ -44,4 +46,15 @@ export function packageCreatedByImport(unwrapped: unknown): CreatedPackage | nul
   const packageId = nonEmpty(record?.root_package_id);
   const type = packageTypeEnum.safeParse(record?.root_type);
   return packageId && type.success ? { packageId, type: type.data } : null;
+}
+
+/** The package `item` created, once it did; `null` for any other call. */
+export function packageCreatedBy(item: ToolCallItem): CreatedPackage | null {
+  const tool = platformOwnName(item.name);
+  if (tool !== "invoke_operation" && tool !== "import_package_file") return null;
+  if (callPhase(item) !== "success") return null;
+  const result = unwrapToolResult(item.response?.response);
+  if (tool === "import_package_file") return packageCreatedByImport(result);
+  const operation = asRecordOrNull(item.arguments)?.operation_id;
+  return typeof operation === "string" ? packageCreatedByOperation(operation, result) : null;
 }

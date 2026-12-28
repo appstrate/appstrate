@@ -11,7 +11,7 @@ import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type { ChatCommands } from "@appstrate/shared-types/chat/commands";
-import { AgentGlyph } from "../src/ui/agent-glyph.tsx";
+import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import { ComposerDirectiveChip, DirectiveText } from "../src/ui/directive-chip.tsx";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
@@ -58,10 +58,10 @@ describe("the composer's chip", () => {
 
 describe("an agent's glyph", () => {
   it("is the bot icon without an entry, the tile with one", () => {
-    const bot = renderToString(<AgentGlyph agent={undefined} label="Weekly report" />);
+    const bot = renderToString(<AgentIcon agent={undefined} label="Weekly report" />);
     expect(bot).toContain("lucide-bot");
     expect(bot).not.toContain("data-slot");
-    const tile = renderToString(<AgentGlyph agent={commands.agents[0]} label="Weekly report" />);
+    const tile = renderToString(<AgentIcon agent={commands.agents[0]} label="Weekly report" />);
     expect(tile).not.toContain("lucide-bot");
     expect(tile).toContain("size-4");
   });

@@ -10,9 +10,11 @@ const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
 
 /**
  * Where the reader stands: at the end, or with an element at a height of what they see. Until it is
- * drawn they do not move, or are at the end (`or`).
+ * drawn they do not move, or are at the end (`or`). What they read is held at a height of the screen
+ * (`onScreen`): the header above may grow over it.
  */
-type Stand = "end" | { find: () => Element | null; at: number | "center"; or?: "end" };
+type Stand =
+  "end" | { find: () => Element | null; at: number | "center"; onScreen?: number; or?: "end" };
 
 /** What of the thread a run holds: its part, its line, the switch between its versions, the card of the question it asked. */
 export const threadPartId = (runId: string) => `part-${runId}`;
@@ -118,6 +120,9 @@ export function createThreadScroll() {
     if (!scroller) return;
     const el = stand === "end" ? null : stand.find();
     if (stand !== "end" && el?.isConnected) {
+      if (stand.onScreen !== undefined) {
+        stand.at = stand.onScreen - scroller.getBoundingClientRect().top;
+      }
       const at =
         stand.at === "center"
           ? Math.max(0, (scroller.clientHeight - el.getBoundingClientRect().height) / 2)
@@ -134,7 +139,8 @@ export function createThreadScroll() {
   };
 
   /** On `el`, where it is now. */
-  const holdElement = (el: Element) => take({ find: () => el, at: top(el) });
+  const holdElement = (el: Element) =>
+    take({ find: () => el, at: top(el), onScreen: el.getBoundingClientRect().top });
   const holdWhatIsRead = () => {
     const { left, top: edge, width } = scroller!.getBoundingClientRect();
     const el = document.elementFromPoint(left + width / 2, edge + 1);

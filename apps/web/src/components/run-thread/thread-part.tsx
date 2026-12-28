@@ -59,9 +59,12 @@ import { RunsReadError } from "../runs-read-error";
 import type { OpenFile } from "../side-panel/file-page";
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
+import { agentGlyph } from "./agent-glyph";
+import { CallCard } from "./call-cards";
 import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
+import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
 import { ThreadRule } from "./thread-rule";
 
 /** The tint of the page's own run: drawn behind it and past the column, so that nothing moves. */
@@ -187,6 +190,8 @@ export function ThreadPart({
       />
     ),
     question,
+    run: (props) => <SubRunBlock props={props} onOpenFile={openFile} />,
+    breakout: (item) => <CallCard item={item} spaceId={row.spaceId} />,
   };
   const asksInWork = blocks.some(
     (block) => block.kind === "tool" && block.question && block.state !== "error",
@@ -263,9 +268,14 @@ export function ThreadPart({
               )}
               externalTool={externalTool}
               slots={slots}
+              agentGlyph={agentGlyph}
               around={(content) => (
                 <RunTranscriptScope run={run} entries={entries}>
                   {content}
+                  <SubRunFilesRefusal
+                    runId={row.id}
+                    saidFor={counts && counts.output > 0 ? row.spaceId : undefined}
+                  />
                 </RunTranscriptScope>
               )}
             />

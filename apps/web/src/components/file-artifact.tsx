@@ -23,8 +23,8 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   LinkIcon,
-  Maximize2Icon,
-  Minimize2Icon,
+  MaximizeIcon,
+  MinimizeIcon,
 } from "lucide-react";
 import { formatBytes } from "../lib/format-bytes";
 import {
@@ -156,7 +156,7 @@ export function FileArtifact({
             />
           )}
           <ArtifactAction
-            icon={fullscreen ? Minimize2Icon : Maximize2Icon}
+            icon={fullscreen ? MinimizeIcon : MaximizeIcon}
             label={fullscreen ? t("artifact.exitFullscreen") : t("artifact.fullscreen")}
             onClick={() =>
               void (fullscreen ? document.exitFullscreen() : frameRef.current?.requestFullscreen())

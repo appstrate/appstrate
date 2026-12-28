@@ -46,7 +46,7 @@ import {
   useRevealedToolCalls,
 } from "./reveal-tool-call.ts";
 import { CallBreakout } from "./call-breakouts.tsx";
-import { callSpaceOf } from "./chat-call.ts";
+import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
 import { OwnQuestionCard } from "./question-card.tsx";

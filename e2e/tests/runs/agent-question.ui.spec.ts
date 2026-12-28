@@ -93,7 +93,7 @@ test("from the notification to the answer, then to the next run and the next mes
     await page.unroute(launch);
     await page.keyboard.press("Enter");
     await expect(parts(page)).toHaveCount(3);
-    await expect(page.getByText("Je continue.", { exact: true })).toBeInViewport();
+    await expect(parts(page).last().getByText("Je continue.", { exact: true })).toBeInViewport();
     await expect(box).toHaveValue("");
     // The next message is typed at once, where this one was.
     await expect(box).toBeFocused();

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { packageCreatedByImport, packageCreatedByOperation } from "../src/ui/package-created.ts";
+import {
+  packageCreatedByImport,
+  packageCreatedByOperation,
+} from "../src/transcript/package-created.ts";
 
 describe("packageCreatedByOperation", () => {
   it.each([

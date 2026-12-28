@@ -334,10 +334,13 @@ function MemoryTabBlocks() {
   );
 }
 
-/** The column a run's thread is read in, its parts one under the other. */
+/**
+ * The column a run's thread is read in, its parts one under the other. Its end keeps the room of the
+ * band that may come over it (`run-thread/running-sub-runs.tsx`), whether it is there or not.
+ */
 export function ThreadColumn({ children }: { children: ReactNode }) {
   return (
-    <div className={cn("mx-auto flex flex-col gap-8 px-4 py-4", THREAD_WIDTH_CLASS)}>
+    <div className={cn("mx-auto flex flex-col gap-8 px-4 pt-4 pb-14", THREAD_WIDTH_CLASS)}>
       {children}
     </div>
   );

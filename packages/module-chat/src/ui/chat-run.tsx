@@ -22,6 +22,7 @@ import {
   runCallStatus,
   runStatusLabel,
 } from "@appstrate/ui/transcript/run-call";
+import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
@@ -29,7 +30,6 @@ import { runReadAccess, useRunsBelow, useRunStatus } from "./use-run-status.ts";
 import { extractRunFiles, mergeRunFiles, shownRunOf, type ChatRunFile } from "./run-events.ts";
 import { QuestionCard } from "./question-card.tsx";
 import { FileAttachment } from "./file-attachment.tsx";
-import { AgentGlyph } from "./agent-glyph.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
 
 function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string | undefined }) {
@@ -139,7 +139,7 @@ export function ChatRunBlock({
       slot={{
         title,
         unreadable: denied,
-        lead: <AgentGlyph agent={agent} label={title} />,
+        lead: <AgentIcon agent={agent} label={title} />,
         trailing: href ? <RunPageLink href={href} /> : null,
         under: (
           <>

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { conversationTurnCan } from "../src/ui/conversation-scope.ts";
-import { callSpaceOf } from "../src/ui/chat-call.ts";
+import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { toolResponsePart } from "./thread-fixture.tsx";
 
 describe("callSpaceOf", () => {

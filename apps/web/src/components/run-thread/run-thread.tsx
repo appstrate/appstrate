@@ -30,6 +30,8 @@ export interface JournalPanel {
   page: RunPanelPage | null;
   /** Selects `run`, when it is another than the page's, and opens `page`, which is of it. */
   onOpen: (run: MessageRun, page: RunPanelPage) => void;
+  /** Selects `run` the same way, and opens the Overview, where its tree is; `undefined` when it has no page. */
+  onOpenTree: (run: MessageRun) => (() => void) | undefined;
 }
 
 /**

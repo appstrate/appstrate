@@ -13,7 +13,7 @@ import {
   invalidatePaths,
   invalidateRunDetails,
 } from "../lib/query-keys";
-import { useListScope, useOrgScope } from "./use-org-scope";
+import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
 import { useAllSpaces, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { fileContextHeader, otherSpaceFileContext, type FileContext } from "../lib/file-link";
 import { usePermissions } from "./use-permissions";
@@ -31,11 +31,10 @@ export interface FileListFilters {
   enabled?: boolean;
 }
 
-/** The current space's files, one page; scope headers ride in the query key. */
-export function useFiles(filters: FileListFilters = {}) {
-  const scope = useOrgScope();
+/** One page of the files of the current space, or of `spaceId`; scope headers ride in the query key. */
+export function useFiles(filters: FileListFilters & { spaceId?: string } = {}) {
   // A run shows its files incidentally: it does not imply `files:read`.
-  const { can } = usePermissions();
+  const scope = useSpaceReadScope("files:read", filters.spaceId);
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
@@ -46,7 +45,7 @@ export function useFiles(filters: FileListFilters = {}) {
     "get",
     "/api/files",
     { params: { query, header: scope.header } },
-    { enabled: can("files:read") && scope.enabled && filters.enabled !== false },
+    { enabled: scope.enabled && filters.enabled !== false },
   );
 }
 

@@ -398,6 +398,14 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             const hash = tabHash(state.open ? panel.tab : "overview");
             void navigate(href + hash, { state: { runNumber: opened.runNumber } });
           },
+          onOpenTree: (opened) => {
+            if (opened.id === addressed) return () => panel.selectTab("overview");
+            const href = runHref(opened);
+            // Named, the tab opens a panel that is closed.
+            return href
+              ? () => void navigate(`${href}#overview`, { state: { runNumber: opened.runNumber } })
+              : undefined;
+          },
         }}
       />
       <RunSidePanel

@@ -9,7 +9,7 @@ import {
   type FileDto,
   type useFiles,
 } from "../../hooks/use-files";
-import { usePermissions } from "../../hooks/use-permissions";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
 import { ownFileContext } from "../../lib/file-link";
@@ -26,6 +26,7 @@ export function MessageFiles({
   direction,
   count,
   order,
+  spaceId,
   query,
   onOpen,
 }: {
@@ -34,17 +35,16 @@ export function MessageFiles({
   count: number;
   /** The ids of its files in the order to draw them; the others keep the API's, latest first. */
   order?: readonly string[];
-  /** The run's whole file container. */
+  /** The space they are read in, when it is not the current one. */
+  spaceId?: string;
+  /** The run's files, every one of `direction` at least. */
   query: ReturnType<typeof useFiles>;
   onOpen: OpenFile | undefined;
 }) {
   const { t } = useTranslation("agents");
-  const denied = !usePermissions().can("files:read");
-  const refusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, denied && count > 0);
+  const readable = useRowSpaceGrants()(spaceId, "files:read");
   if (count === 0) return null;
-  if (denied) {
-    return <p className={NOTE_CLASS}>{roleRefusalText(t, "files:run.noAccess", refusal)}</p>;
-  }
+  if (!readable) return <FilesRefusal spaceId={spaceId} />;
   if (!query.data) {
     return query.error ? (
       <RunsReadError
@@ -76,6 +76,14 @@ export function MessageFiles({
       )}
     </>
   );
+}
+
+/** Why the files of `spaceId`, the current space by default, are not the reader's to see. */
+export function FilesRefusal({ spaceId }: { spaceId?: string | undefined }) {
+  const { t } = useTranslation("agents");
+  const current = useCurrentSpaceId();
+  const refusal = useRoleRefusal(spaceId ?? current, FILES_READ);
+  return <p className={NOTE_CLASS}>{roleRefusalText(t, "files:run.noAccess", refusal)}</p>;
 }
 
 /** Opens the file, or downloads one that cannot open (no preview, or no `onOpen`). */

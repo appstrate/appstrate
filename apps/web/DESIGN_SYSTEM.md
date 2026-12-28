@@ -933,8 +933,10 @@ picks a model uses this component.
   les 2 runs précédents » at the top and « Afficher le run suivant » at the bottom draw one side each,
   for good: what was drawn stays while the reader moves along the exchange. It is drawn as the chat's
   exchange and never as a second one: the thread's column (`ThreadColumn`), one `ThreadPart` per run,
-  32px apart. **Every run is drawn alike**: which one the page is of changes its line and nothing else,
-  so that going from one to the other moves nothing. What only one of them would show goes to its Trace.
+  32px apart. What one shows of a thread, the other shows, but for the list of « The Journal and the
+  chat », in the chat's section. **Every run is drawn alike**: which one the page is of changes its line
+  and nothing else, so that going from one to the other moves nothing. What only one of them would show
+  goes to its Trace.
   - A part opens on its run's line, a rule across the column (`ThreadRule`) with its words in the
     middle, breaking between two of them: « Run #42 » (the one link to that run), status, duration. The
     page's own run is not linked: it is marked « Ce run », its rule thicker and `primary`. A run alone
@@ -950,6 +952,10 @@ picks a model uses this component.
     chat, the output, the files, and a failure as an `Alert` where the answer would be, said once.
   - An action, or that line, opens in the panel on the right (`DetailSheet`), whichever run it is of:
     the thread stays as it is. « Voir dans la Trace » leads from an action to its line there.
+  - A run it launched leads with its agent's tile and keeps the files it published under its line, folded
+    or not (`sub-run.tsx`); a call keeps its card in view (`call-cards.tsx`): the package it created, the
+    skill it read, the memory it wrote, one line each and nothing to act on. A structured value kept in
+    a memory is named by its key alone.
   - The row under the reply (`TurnFooter`) is always there, at one height: « Réflexion en cours… 12 s »
     while the run goes, « Copier » and the model once it ended, as in the chat.
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
@@ -978,6 +984,10 @@ picks a model uses this component.
     when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
     question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
     two sides.
+  - While sub-runs of the exchange's last run go, a band at the foot (`running-sub-runs.tsx` over
+    `RunningBand`) says how many, the title's own number for that run, on the message box or alone where
+    there is none. The thread always keeps the room for it at its end (`ThreadColumn`) and the band lies
+    over it: it comes and goes without moving a line.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
     with an exchange of theirs, whichever of its runs the page is of: the message follows the last one,
     which a note names while it is not drawn. The note has its row, said or not. A question that waits
@@ -1515,6 +1525,18 @@ holds the schedules alone. Which lists show the assistant: `docs/architecture/AS
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
 
+### The Journal and the chat
+
+What one shows of a thread, the other shows, but for this list:
+
+| Difference                                                                               | Where          | Why                                                                                               |
+| ---------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
+| « sous-run » / « sous-agent »                                                            | Journal / chat | Each page's own word                                                                              |
+| The line « Run #58, status, duration »                                                   | Journal        | A thread there is made of runs                                                                    |
+| An agent's answer in a frame                                                             | Chat           | In a run, the parent agent reads it, not the person                                               |
+| The line saying what the conversation waits for, under the last reply                    | Chat           | A run does not end before its sub-runs                                                            |
+| The cards that take the conversation up again: a connection to make, a settings proposal | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
+
 ### The thread
 
 A reply is drawn by the run Journal's own renderer (`ChatReply`, `chat-reply.tsx`, over
@@ -1561,7 +1583,7 @@ routine steps are in the run's Trace alone. The turn's own failure is the messag
 step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
 `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
 view under the line whatever the fold: a connect card, a launched run's offers, a created package's
-link, a read skill's chip, a memory written, changed or deleted (`memory-line.tsx`: one line, «
+link, a read skill's chip, a memory written, changed or deleted (`MemoryLine`: one line, «
 Supprimer » beside a memory the latest reply wrote), a change the assistant proposes.
 
 The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
@@ -1650,8 +1672,9 @@ jump).
 Agents outlive the turn that launched them, so a conversation has two states that never share a
 sign: the assistant answers (the spark, in the thread) and agents go (primary, `active_runs` of the
 conversation, those it launched itself). The second shows wherever the reader is, the panel closed
-or not: a band stands on the composer (`running-agents-band.tsx`) with how many go and since when, «
-Détails » unfolding three of them, then a link to the Agents tab; the panel's closed toggle counts
+or not: a band (`RunningBand`, `components/running-band.tsx`, the Journal's too) stands on the composer
+with how many go and since when, « Détails » unfolding three of them, then a link to the Agents tab
+(`running-agents-band.tsx`); the panel's closed toggle counts
 them; the conversation's row in the list counts them once no turn runs (its spinner is a turn's, its
 dot an unread reply's). Under the last reply a line says what the conversation waits for, while no
 turn runs. The composer sends all along.

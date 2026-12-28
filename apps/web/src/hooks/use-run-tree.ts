@@ -40,6 +40,7 @@ export const RUN_TREE_FIELDS = [
   "cost",
   "cost_pricing_status",
   "tool_call_count",
+  "file_counts",
   "sub_runs",
 ] as const satisfies readonly (keyof EnrichedRun)[];
 

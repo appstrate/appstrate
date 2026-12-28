@@ -16,6 +16,8 @@ let heights: Record<string, number> = {};
 let listeners = new Map<string, (event: object) => void>();
 let resized = () => {};
 let scrollTop = 0;
+/** How far down the screen the thread starts: the header above it. */
+let header = 0;
 /** The lines drawn, by their entry: how far in their part, and how tall. */
 let entries: Record<string, { part: string; at: number; height: number }> = {};
 
@@ -40,7 +42,7 @@ const elementAt = (offset: () => number, height: () => number, isConnected: () =
   get isConnected() {
     return isConnected();
   },
-  getBoundingClientRect: () => ({ top: offset() - scrollTop, height: height() }),
+  getBoundingClientRect: () => ({ top: header + offset() - scrollTop, height: height() }),
   querySelectorAll: () => steps.filter(({ enabled }) => enabled),
 });
 const partOf = (id: string) =>
@@ -99,7 +101,7 @@ const card = {
     scrollTop = Math.max(0, Math.min(top, this.scrollHeight - 500));
   },
   contains: () => true,
-  getBoundingClientRect: () => ({ top: 0, left: 0, width: 100 }),
+  getBoundingClientRect: () => ({ top: header, left: 0, width: 100 }),
   addEventListener: (name: string, listen: (event: object) => void) => listeners.set(name, listen),
   removeEventListener: (name: string) => listeners.delete(name),
 };
@@ -156,6 +158,7 @@ afterAll(() => {
 beforeEach(() => {
   listeners = new Map();
   scrollTop = 0;
+  header = 0;
   entries = {};
   focused = "";
   steps = [button("previous"), button("next")];
@@ -189,6 +192,30 @@ const foldAt = (offset: number) =>
     () => 20,
     () => true,
   );
+
+describe("a header that grows over the thread", () => {
+  const headerTakes = (height: number) => {
+    header = height;
+    resized();
+  };
+
+  it("leaves what is read where it is on screen, and gives it back its place", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    scrollTo(700);
+    headerTakes(12);
+    expect(scrollTop).toBe(712);
+    headerTakes(0);
+    expect(scrollTop).toBe(700);
+  });
+
+  it("keeps a run it opened on at the head, under it", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "head");
+    headerTakes(12);
+    expect(scrollTop).toBe(1000);
+  });
+});
 
 describe("a thread opened at its end", () => {
   it("stays there until the reader leaves it, and again once they are back", () => {

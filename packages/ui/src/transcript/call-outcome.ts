@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What the chat's cards read off a call of the shared transcript rows. Pure. */
+/** What the cards of a transcript read off a call. Pure. */
 
-import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import type { ToolPhase } from "./tool-result.ts";
+import type { ToolCallItem } from "./transcript-rows.ts";
 
-/** A call's phase as the chat's cards read it: interrupted is a failure. */
+/** A call's phase as a card reads it: interrupted is a failure. */
 export function callPhase(item: ToolCallItem): ToolPhase {
   switch (item.state) {
     case "running":
@@ -20,8 +20,8 @@ export function callPhase(item: ToolCallItem): ToolPhase {
 
 /**
  * The space the call acted in, as its response says it (`acted_space_ids`, the last being the
- * target): read from the call, never from the conversation's present limit, which can change
- * afterwards. `undefined` while it runs, and for a call that acts in no space.
+ * target): read from the call, never from what holds it, whose space can change afterwards.
+ * `undefined` while it runs, and for a call that acts in no space.
  */
 export function callSpaceOf(item: Pick<ToolCallItem, "response">): string | undefined {
   const acted = item.response?.acted_space_ids;

@@ -18,6 +18,7 @@ import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
+import { AgentFacts, AgentTile } from "../../components/agent-line";
 import { ErrorState } from "../../components/page-states";
 import { TextSkeleton, Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -33,7 +34,7 @@ import { producedRunFiles } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
 import { runReference } from "../../lib/run-title";
 import { CallLineSkeleton } from "./call-line-skeleton";
-import { AgentFacts, AgentTile, SubAgents } from "./conversation-agents-tab";
+import { SubAgents } from "./conversation-agents-tab";
 import { ConversationFileRow } from "./conversation-file-row";
 import type { StoredPanelFile } from "../../components/side-panel/file-page";
 import {
@@ -311,7 +312,13 @@ export function ConversationAgentPage({
             lead={<AgentTile run={run} names={names} className="size-10" />}
             title={title}
           >
-            <AgentFacts run={run} name={title} onOpen={openAgent} onPage spaced={names.spanning} />
+            <AgentFacts
+              run={run}
+              name={title}
+              opening={{ onOpen: openAgent }}
+              onPage
+              spaced={names.spanning}
+            />
           </PanelPageTitle>
         </div>
         {whole ? <AgentOutcome run={whole} /> : null}

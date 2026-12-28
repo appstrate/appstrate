@@ -15,9 +15,10 @@ import { MessageProvider, type ThreadMessage } from "@assistant-ui/react";
 
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
-import { skillLoadOf, type StoredSkills } from "../src/ui/chat-skills.ts";
+import type { StoredSkills } from "../src/ui/chat-skills.ts";
 import { SkillReadBreakout } from "../src/ui/skill-load.tsx";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { skillLoadOf } from "@appstrate/ui/transcript/skill-read";
 import {
   ConversationSkillsProvider,
   type ConversationSkillsState,

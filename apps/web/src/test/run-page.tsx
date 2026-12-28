@@ -74,7 +74,14 @@ interface Shown {
   rest?: string;
   /** By run; a function answers instead, whole (a failure, an answer that waits, one page of several). */
   transcripts?: Record<string, unknown[] | (() => unknown)>;
-  files?: unknown[];
+  /** Those of a run (`runId`) answer its reads alone. */
+  files?: { runId?: string | null }[];
+  /** The runs below those of the exchange, in one tree. */
+  tree?: EnrichedRun[];
+  /** The agents of every space the reader reaches. */
+  agents?: { id: string; icon?: string; color?: string }[];
+  /** What the reader may do in the other space, when it is not `permissions`. */
+  elsewhere?: string[];
   /** The runs of the exchange cannot be read. */
   exchange?: "failed";
   /** The runs that cannot be read by themselves, and why; read at each read. */
@@ -194,6 +201,14 @@ export function runPage(container: () => HTMLElement) {
             Object.fromEntries(Object.entries(run).filter(([name]) => fields.includes(name)));
           return list([...messages].reverse().map(row));
         }
+        if (path === "/api/orgs/{orgId}/runs" && params.query?.root_run_id) {
+          reads.push(`tree ${params.query.root_run_id}`);
+          return list(shown.tree ?? []);
+        }
+        if (path === "/api/orgs/{orgId}/agents") {
+          reads.push("agents");
+          return list(shown.agents ?? []);
+        }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
           await shown.held?.[id];
@@ -212,7 +227,7 @@ export function runPage(container: () => HTMLElement) {
         }
         if (path === "/api/files") {
           reads.push(`files ${params.query?.runId}`);
-          return list(files);
+          return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));
         }
         if (path === "/api/packages/agents/{scope}/{name}") {
           return {
@@ -288,7 +303,7 @@ export function runPage(container: () => HTMLElement) {
           <HeaderSlotOutlet slot="panel" />
         </ShellFrameProvider>
       </TooltipProvider>,
-      [testSpace("spc_a", permissions), testSpace("spc_b", permissions)],
+      [testSpace("spc_a", permissions), testSpace("spc_b", shown.elsewhere ?? permissions)],
       studioPath({ org: "acme", space }, runRest("@acme/reporter", at)) + rest,
     );
     leave = () => {

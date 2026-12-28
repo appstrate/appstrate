@@ -9,8 +9,8 @@
  */
 
 import * as React from "react";
-import { ArrowUpRightIcon } from "lucide-react";
-import { ActivityId, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { CreatedPackageLine } from "@appstrate/ui/transcript/call-cards";
+import { packageCreatedBy } from "@appstrate/ui/transcript/package-created";
 import { unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { platformOwnName } from "@appstrate/core/integration";
@@ -18,13 +18,8 @@ import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { useChatHost } from "./runtime-context.ts";
 import { OAuthConnectCard } from "./oauth-connect-card.tsx";
 import { extractAuthOffers, isStartedRunResult } from "./auth-offer.ts";
-import {
-  packageCreatedByImport,
-  packageCreatedByOperation,
-  type CreatedPackage,
-} from "./package-created.ts";
 import { connectPackageIdOf, isConnectOperation } from "@appstrate/core/connect-offer";
-import { callPhase, callSpaceOf } from "./chat-call.ts";
+import { callPhase, callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { SkillReadBreakout } from "./skill-load.tsx";
 import { MemoryBreakout } from "./memory-line.tsx";
 
@@ -53,55 +48,25 @@ function InvokeOperationBreakout({ item }: { item: ToolCallItem }) {
     );
   }
 
-  const created =
-    phase === "success" ? packageCreatedByOperation(operation, unwrapToolResult(result)) : null;
-  return created ? (
-    <CreatedPackageLink created={created} toolCallId={item.callId} spaceId={callSpaceOf(item)} />
-  ) : null;
+  return <CreatedPackageBreakout item={item} />;
 }
 
 /** Tool calls whose package write the host was already told about, this page life. */
 const announcedPackageWrites = new Set<string>();
 
-/** The package a call created, one click away; mounting it tells the host once per call. */
-function CreatedPackageLink({
-  created,
-  toolCallId,
-  spaceId,
-}: {
-  created: CreatedPackage;
-  toolCallId: string;
-  spaceId: string | undefined;
-}) {
-  const { t, onPackagesChanged, packageHref } = useChatHost();
+/** The package a call created, one click away; drawing it tells the host once per call. */
+function CreatedPackageBreakout({ item }: { item: ToolCallItem }) {
+  const { onPackagesChanged, packageHref } = useChatHost();
+  const created = packageCreatedBy(item);
+  const { callId } = item;
+  const isCreated = created !== null;
   React.useEffect(() => {
-    if (announcedPackageWrites.has(toolCallId)) return;
-    announcedPackageWrites.add(toolCallId);
+    if (!isCreated || announcedPackageWrites.has(callId)) return;
+    announcedPackageWrites.add(callId);
     onPackagesChanged();
-  }, [toolCallId, onPackagesChanged]);
-  const href = packageHref(created.type, created.packageId, spaceId);
-  if (!href) return null;
-  return (
-    <ActivityLine lead={<ArrowUpRightIcon aria-hidden className="text-primary" />}>
-      <a
-        href={href}
-        className="text-primary flex min-w-0 items-center gap-1.5 font-medium hover:underline"
-      >
-        {t("tool.packageCreated.open")}
-        <ActivityId>{created.packageId}</ActivityId>
-      </a>
-    </ActivityLine>
-  );
-}
-
-function ImportPackageBreakout({ item }: { item: ToolCallItem }) {
-  const created =
-    item.state === "success"
-      ? packageCreatedByImport(unwrapToolResult(item.response?.response))
-      : null;
-  return created ? (
-    <CreatedPackageLink created={created} toolCallId={item.callId} spaceId={callSpaceOf(item)} />
-  ) : null;
+  }, [isCreated, callId, onPackagesChanged]);
+  const href = created && packageHref(created.type, created.packageId, callSpaceOf(item));
+  return href ? <CreatedPackageLine packageId={created.packageId} href={href} /> : null;
 }
 
 /**
@@ -144,7 +109,7 @@ const MemoryWriteBreakout = React.memo(MemoryBreakout);
 
 const BREAKOUTS: Partial<Record<string, React.ComponentType<{ item: ToolCallItem }>>> = {
   invoke_operation: React.memo(InvokeOperationBreakout),
-  import_package_file: React.memo(ImportPackageBreakout),
+  import_package_file: React.memo(CreatedPackageBreakout),
   start_run: RunConnectOffersBreakout,
   continue_run: RunConnectOffersBreakout,
   read_resource: React.memo(SkillReadBreakout),
