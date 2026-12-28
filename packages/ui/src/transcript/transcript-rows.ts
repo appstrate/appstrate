@@ -44,7 +44,6 @@ import {
   type PublicTranscriptEntry,
   type RunLaunchedStepData,
 } from "@appstrate/core/transcript";
-import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
@@ -714,22 +713,8 @@ function endedRunsText(
 }
 
 /**
- * The simple values of a structured output, each after its key: its lists, its objects and what a
- * line has no room for are read where the whole of it is.
- */
-function outputPreview(output: unknown): string | undefined {
-  if (isTruncationMarker(output)) return undefined;
-  const values = Object.entries(asRecordOrNull(output) ?? {}).flatMap(([key, value]) => {
-    if (!["string", "number", "boolean"].includes(typeof value)) return [];
-    const text = String(value).slice(0, 200).replace(/\s+/g, " ").trim();
-    return text ? [`${key} ${text}`] : [];
-  });
-  return values.join(" · ") || undefined;
-}
-
-/**
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
- * warning's or an error's message, a published file's name, {@link outputPreview}), but the warnings of
+ * warning's or an error's message, a published file's name), but the warnings of
  * {@link WARNING_KEYS}; an error leads with its category, a step telling runs ended reads as those
  * runs ({@link endedRunsText}), and one opening on an accepted change of settings says so.
  */
@@ -778,8 +763,6 @@ export function stepText(
       break;
     }
     case "output":
-      detail = outputPreview(data.output);
-      break;
     case "compaction":
     case "runtime_ready":
       detail = undefined;

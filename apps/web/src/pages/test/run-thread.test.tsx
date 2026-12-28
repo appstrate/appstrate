@@ -207,14 +207,14 @@ describe("the parts of a thread", () => {
   it("open the Results from the line of their output, another run's by selecting that run", async () => {
     const output = {
       ...{ id: "5", turn_id: "t", kind: "step", type: "output", level: "info" },
-      data: { output: { total_ttc: 42, lignes: ["a"] } },
+      data: { output: { total_ttc: 42 } },
     };
     const page = await view([message(1, null), message(2, 1)], {
       whole: true,
       transcripts: { run_1: [said("Fini.", "4"), output] },
     });
-    expect(page.said()).toMatch(/Fini\..*total_ttc 42/);
-    expect(page.said()).not.toContain("lignes");
+    expect(page.said()).toMatch(/Fini\.Sortie enregistrée/);
+    expect(page.said()).not.toContain("total_ttc");
     expect(panelOf(page)).toBeNull();
     await page.press("Sortie enregistrée");
     await page.settle();
@@ -531,6 +531,44 @@ describe("the side panel of the page", () => {
     await page.press("Afficher les détails du run");
     await page.settle();
     expect(memory(page).sort()).toEqual(["persistence memory", "persistence pinned"]);
+  });
+
+  it("leads from an output to the page of its call, over the Trace", async () => {
+    docked = true;
+    const recorded = [
+      {
+        ...said("", "4"),
+        parts: [{ type: "tool_call", id: "c9", name: "output", arguments: { data: { n: 42 } } }],
+      },
+      {
+        ...{ id: "5", turn_id: "t", kind: "step", type: "output", level: "info" },
+        data: { output: { n: 42 } },
+      },
+      {
+        ...said("", "6"),
+        role: "tool",
+        parts: [{ type: "tool_call_response", id: "c9", response: "ok", is_error: false }],
+      },
+    ];
+    const page = await view([message(1, null)], {
+      rest: "#results",
+      transcripts: { run_1: recorded },
+    });
+    await page.follow("Voir le JSON");
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_1#trace");
+    expect(window.location.search).toBe("?entry=4&action=c9");
+    expect(shows(page)).toEqual(["trace", "line"]);
+    await page.press("Retour : Trace");
+    expect(shows(page)).toEqual(["trace", null]);
+    await page.go(-1);
+    expect(shows(page)).toEqual(["results", null]);
+    // Closed there, its address names no tab: opened again, the panel shows no page.
+    await page.follow("Voir le JSON");
+    await panelOf(page)!.close();
+    await page.settle();
+    await page.press("Afficher les détails du run");
+    expect(shows(page)).toEqual(["overview", null]);
   });
 
   it("keeps its tab on the run selected, whose name and marks follow", async () => {
@@ -1135,10 +1173,10 @@ describe("what the page holds of the run shown", () => {
     expect(page.written()).toEqual(["Et là ?"]);
   });
 
-  it("leaves with it: the connections a re-run asked for, and how its results were shown", async () => {
+  it("leaves with it: the connections a re-run asked for, and which of its results was shown", async () => {
     docked = true;
-    const output = { result: { output: { total_ttc: 42 } } };
-    const task = { ...TASK, ...output };
+    const results = { final_message: "Fini.", result: { output: { total_ttc: 42 } } };
+    const task = { ...TASK, ...results };
     const page = await view([message(1, null, task), message(2, 1, task)], {
       permissions: WRITER,
       post: () => {
@@ -1147,19 +1185,21 @@ describe("what the page holds of the run shown", () => {
     });
     const refused = () =>
       page.propsOf(RunLaunchRecovery).some(({ launcher }) => launcher.refusal !== null);
-    const results = (id: string) => `${agentPage(id)}#results`;
-    await page.go(results("run_2"));
+    const resultsOf = (id: string) => `${agentPage(id)}#results`;
+    await page.go(resultsOf("run_2"));
     await page.settle();
-    await page.press("Voir le JSON");
+    await page.press("Sortie structurée");
+    expect(page.text()).toContain("total_ttc");
     await page.press("Relancer");
     await page.settle();
     expect(page.propsOf(RunModal).map(({ open }) => open)).toEqual([true]);
     await act(async () => page.propsOf(RunModal)[0]!.onSubmit({}));
     await page.settle();
     expect(refused()).toBe(true);
-    await page.go(results("run_1"));
+    await page.go(resultsOf("run_1"));
     await page.settle();
-    expect(page.names()).toContain("Voir le JSON");
+    expect(page.names()).toContain("Sortie structurée");
+    expect(page.text()).not.toContain("total_ttc");
     expect(refused()).toBe(false);
     expect(page.propsOf(RunModal).map(({ open }) => open)).toEqual([false]);
   });

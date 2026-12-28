@@ -61,6 +61,9 @@ type Pages = readonly StackedPage<RunPanelPage>[];
 
 export const NO_PAGES: Pages = [];
 
+const pageOfLine = (id: string | undefined): Pages =>
+  id === undefined ? NO_PAGES : [{ page: { kind: "line", id } }];
+
 export interface RunPanelState {
   open: boolean;
   /** Over the whole page; the desktop's alone. */
@@ -79,6 +82,8 @@ interface Arrival {
   runId: string;
   /** Its address names a tab ({@link namedTab}). */
   named: boolean;
+  /** The line of the Trace it leads to the page of. */
+  line?: string | undefined;
   /** The panel is docked beside the page, not a sheet over it. */
   docked: boolean;
 }
@@ -100,6 +105,7 @@ export function initialRunPanel({
   entry,
   runId,
   named,
+  line,
   docked,
   remembered,
 }: Arrival & { remembered: boolean }): RunPanelState {
@@ -108,7 +114,7 @@ export function initialRunPanel({
     enlarged: false,
     entry,
     runId,
-    pages: NO_PAGES,
+    pages: pageOfLine(line),
     pagesOf: runId,
   };
 }
@@ -129,7 +135,7 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
     case "back":
       return { ...state, pages: state.pages.slice(0, -1) };
     case "arrive": {
-      const { entry, runId, named, docked } = action;
+      const { entry, runId, named, line, docked } = action;
       const another = runId !== state.runId;
       // Pressed in the Journal, the page of the run it leads to.
       const awaited = another && state.open && state.pagesOf === runId;
@@ -139,7 +145,7 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
         enlarged: open && state.enlarged,
         entry,
         runId,
-        pages: awaited || !open ? state.pages : NO_PAGES,
+        pages: awaited || !open ? state.pages : pageOfLine(line),
         pagesOf: awaited || !open ? state.pagesOf : runId,
       };
     }

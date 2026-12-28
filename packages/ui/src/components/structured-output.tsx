@@ -10,8 +10,8 @@ import { Fact, FactGrid } from "./fact-grid.tsx";
  * fields come first, in schema order, then whatever else the run returned.
  *
  * Deliberately shallow: a nested object or array of objects is shown as
- * indented JSON inside its cell. The raw JSON of the whole output stays one
- * toggle away at every call site, so nothing is ever hidden here.
+ * indented JSON inside its cell. The whole output as JSON is in the run's
+ * Trace, on the call that recorded it.
  */
 
 interface FieldDoc {
@@ -36,14 +36,24 @@ function schemaFields(schema: unknown): Record<string, FieldDoc> {
   return out;
 }
 
-function isPrimitive(value: unknown): value is string | number | boolean | null {
-  return value === null || ["string", "number", "boolean"].includes(typeof value);
+/** Null, or a text, a list or an object that holds nothing. */
+function isEmpty(value: unknown): boolean {
+  if (typeof value === "string") return value.trim() === "";
+  return value == null || (typeof value === "object" && Object.keys(value).length === 0);
+}
+
+function isPrimitive(value: unknown): value is string | number | boolean {
+  return ["string", "number", "boolean"].includes(typeof value);
 }
 
 function FactValue({ value }: { value: unknown }) {
+  // Returned empty is an answer too: its field stays, and says so.
+  if (isEmpty(value)) return <span className="text-muted-foreground">—</span>;
   if (typeof value === "string") return <span className="whitespace-pre-wrap">{value}</span>;
   if (typeof value === "number") return <span className="tabular-nums">{value}</span>;
-  if (Array.isArray(value) && value.every(isPrimitive)) return <span>{value.join(", ")}</span>;
+  if (Array.isArray(value) && value.every((item) => isPrimitive(item) && !isEmpty(item))) {
+    return <span>{value.join(", ")}</span>;
+  }
   if (isPrimitive(value)) return <code className="font-mono text-xs">{String(value)}</code>;
   return (
     <pre className="bg-muted overflow-x-auto rounded-md p-2 font-mono text-xs">
@@ -66,18 +76,15 @@ export function StructuredOutput({
     ...Object.keys(value).filter((key) => !(key in fields)),
   ];
   return (
-    // Two columns where its place holds them: a panel is narrow on a wide screen too.
-    <div className="@container">
-      <FactGrid columns={1} className="gap-x-8 gap-y-4 @md:grid-cols-2">
-        {keys.map((key) => (
-          <Fact key={key} label={fields[key]?.title ?? key}>
-            <FactValue value={value[key]} />
-            {fields[key]?.description && (
-              <p className="text-muted-foreground mt-1 text-xs">{fields[key].description}</p>
-            )}
-          </Fact>
-        ))}
-      </FactGrid>
-    </div>
+    <FactGrid columns={1} className="gap-y-4">
+      {keys.map((key) => (
+        <Fact key={key} label={fields[key]?.title ?? key}>
+          <FactValue value={value[key]} />
+          {fields[key]?.description && (
+            <p className="text-muted-foreground mt-1 text-xs">{fields[key].description}</p>
+          )}
+        </Fact>
+      ))}
+    </FactGrid>
   );
 }

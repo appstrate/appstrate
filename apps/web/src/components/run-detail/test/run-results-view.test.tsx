@@ -53,6 +53,7 @@ function results(
       run={run}
       packageId="@inline/reporter"
       output={null}
+      outputCall={undefined}
       hasRunMemory={false}
       isRunning={false}
       handedOver={extra.handedOver ?? false}

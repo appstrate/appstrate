@@ -54,7 +54,12 @@ import { RunChatLink } from "../components/run-chat-link";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
 import { transcriptCounts, transcriptItems } from "@appstrate/ui/transcript/rows";
-import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
+import {
+  runLaunches,
+  runTurnRows,
+  transcriptOutput,
+  transcriptOutputCall,
+} from "../lib/run-transcript-facts";
 import { OVERVIEW_HASH, type RunPanelTab } from "../lib/run-panel";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
@@ -86,7 +91,7 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   const [last, setLast] = useState<EnrichedRun | null>(null);
   if (data && !isPlaceholderData && data !== last) setLast(data);
   const inFlight = isQueryInFlight(query);
-  const { exchange } = (useLocation().state ?? {}) as Partial<RunPageState>;
+  const { exchange } = (useLocation().state ?? {}) as RunPageState;
   const isOfExchange = (key: string) =>
     exchange === key ||
     !!qc
@@ -178,6 +183,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     });
     return {
       structuredOutput: transcriptOutput(transcript.entries),
+      outputCall: transcriptOutputCall(items),
       turnRows: runTurnRows(transcript.entries),
       counts: transcriptCounts(items),
       handedOver: items.some(
@@ -190,7 +196,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     };
   }, [transcript.entries, isRunning, handsOver]);
   const { structuredOutput, turnRows, counts, handedOver } = facts;
-  const { externalResults, launches } = facts;
+  const { externalResults, launches, outputCall } = facts;
 
   // An unreadable transcript cannot say what the run launched.
   const launched = transcript.status === "error" ? null : launches;
@@ -330,6 +336,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             run={enrichedRun}
             packageId={packageId}
             output={finalOutput}
+            outputCall={outputCall}
             hasRunMemory={hasRunMemory}
             isRunning={isRunning}
             handedOver={handedOver}

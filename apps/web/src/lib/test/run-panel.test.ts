@@ -54,6 +54,12 @@ describe("the panel as a page opens", () => {
     const at = { entry: "e1", runId: "r1", named, docked, remembered };
     expect(initialRunPanel(at).open).toBe(open);
   });
+
+  it("is on the page of the line it was led to", () => {
+    const at = { entry: "e1", runId: "r1", named: true, docked: true, remembered: true };
+    expect(shownPage(initialRunPanel(at).pages)).toBeNull();
+    expect(shownPage(initialRunPanel({ ...at, line: "l" }).pages)).toEqual(LINE);
+  });
 });
 
 describe("the panel of a run's page", () => {
@@ -104,6 +110,18 @@ describe("the panel of a run's page", () => {
       state({ enlarged: true }),
       [arrive()],
       { enlarged: true },
+    ],
+    [
+      "a way to a line shows its page, over no other",
+      state({ pages: [{ page: ACTION }, { page: ACTION }] }),
+      [arrive({ runId: "r1", named: true, line: "l" }), { type: "back" }],
+      { page: null },
+    ],
+    [
+      "and until the way back",
+      state(),
+      [arrive({ runId: "r1", named: true, line: "l" })],
+      { page: LINE },
     ],
     ["another run leaves it closed", state({ open: false }), [arrive()], { open: false }],
     [

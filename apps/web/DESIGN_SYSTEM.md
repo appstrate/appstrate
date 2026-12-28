@@ -962,8 +962,10 @@ picks a model uses this component.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
-  - A structured output is one line, « Sortie enregistrée », then its simple values (`outputPreview`;
-    never a list nor an object), cut at the line's end: it opens the Results, where it is whole.
+  - A structured output is one line, « Sortie enregistrée », and nothing of what it holds: it opens the
+    Results, where its fields are read on one column at every width (`StructuredOutput`), a dash for
+    one returned empty. « Voir le JSON », under them, leads to the call that recorded it: its page,
+    over the Trace.
   - An action or a file opens as a page of the side panel; one of another run selects that run, as
     the line of its output does. « Voir dans la Trace » leads from an action to its line there.
   - A run it launched leads with its agent's tile and keeps the files it published under its line, folded
@@ -1743,9 +1745,10 @@ of the run's page and of the chat's, follows it without a reload.
 The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address: « Vue d’ensemble »
 (no hash), « Résultats » (`#results`), « Trace » (`#trace`, `?entry=`). It opens as the reader last
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
-without changing that choice, and once it has slid out the address names none. Its pages are an action, a line of
-the Trace, the input, a file. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn
-from the first frame when it will be open, with the blocks of the tab it opens on.
+without changing that choice, and once it has slid out the address names none. Its pages are an
+action, a line of the Trace, a file; a link to a line opens its page too when it says so
+(`RunPageState`). `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first
+frame when it will be open, with the blocks of the tab it opens on.
 
 The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has three tabs, each named by
 its text and followed by how many it holds: Agents (and how many of them go), Files, Conversation.

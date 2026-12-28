@@ -14,10 +14,12 @@ type RunPageTarget = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 /** The tab the side panel of a run's page shows; `null` while it is closed, and on any other page. */
 export const ShownRunTabContext = createContext<RunPanelTab | null>(null);
 
-/** What a navigation to a run's page tells it of the run before it is read. */
+/** What a navigation to a run's page tells it beside its address. */
 export interface RunPageState {
-  /** The `conversationKey` of its exchange. */
-  exchange: string;
+  /** The `conversationKey` of its exchange, before the run is read. */
+  exchange?: string;
+  /** To its Trace: the id of the line whose page opens over it. */
+  line?: string;
 }
 
 /**

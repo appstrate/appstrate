@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { BrainCircuit, Braces, FileOutput, LoaderCircle, MessageSquareText } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
@@ -9,16 +10,17 @@ import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { useFile, useFilesPaged, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
+import { useTraceLink, type RunPageState } from "../../hooks/use-run-page-href";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { classifyRunResults } from "../../lib/run-results";
 import { SettingsHeading } from "../settings/settings-heading";
 import { DocumentListPanel } from "../document-list-panel";
-import { JsonView } from "../json-view";
 import { Markdown } from "../markdown";
 import { EmptyState } from "../page-states";
 import { RunResultsSkeleton } from "../loading-skeletons";
@@ -35,6 +37,8 @@ interface RunResultsProps {
   run: EnrichedRun;
   packageId: string;
   output: Record<string, unknown> | null;
+  /** The call that recorded it, when the transcript holds one. */
+  outputCall: ToolCallItem | undefined;
   hasRunMemory: boolean;
   isRunning: boolean;
   /** The run ended on the call of an external tool. */
@@ -90,6 +94,7 @@ export function RunResultsContent({
   run,
   packageId,
   output,
+  outputCall,
   hasRunMemory,
   isRunning,
   handedOver,
@@ -259,7 +264,7 @@ export function RunResultsContent({
     if (activeSection.id === "structured") {
       return output ? (
         <div className={PANEL_TEXT_CLASS}>
-          <StructuredOutputBody output={output} schema={outputSchema} />
+          <StructuredOutputBody run={run} output={output} schema={outputSchema} call={outputCall} />
         </div>
       ) : null;
     }
@@ -305,28 +310,35 @@ export function RunResultsContent({
   );
 }
 
-/** The output as labelled facts, its raw JSON one toggle away. */
+/** The output as labelled facts, then the way to the call that recorded it, which has its JSON. */
 function StructuredOutputBody({
+  run,
   output,
   schema,
+  call,
 }: {
+  run: EnrichedRun;
   output: Record<string, unknown>;
   schema: unknown;
+  call: ToolCallItem | undefined;
 }) {
   const { t } = useTranslation("agents");
-  const [showJson, setShowJson] = useState(false);
+  const trace = useTraceLink();
+  const href = call && trace(run, call);
   return (
     <div className="flex flex-col gap-4">
-      {showJson ? <JsonView data={output} /> : <StructuredOutput value={output} schema={schema} />}
-      <Button
-        variant="outline"
-        size="sm"
-        className="self-start"
-        onClick={() => setShowJson((v) => !v)}
-      >
-        <Braces />
-        {showJson ? t("run.outputShowFields") : t("run.outputShowJson")}
-      </Button>
+      <StructuredOutput value={output} schema={schema} />
+      {href && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          render={<Link to={href} state={{ line: call.id } satisfies RunPageState} />}
+        >
+          <Braces />
+          {t("run.outputShowJson")}
+        </Button>
+      )}
     </div>
   );
 }
