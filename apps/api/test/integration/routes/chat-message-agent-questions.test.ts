@@ -6,19 +6,27 @@
  * scripted, the assistant's and the agent's apart.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
+import * as rights from "../../../src/services/chat-messages/answer.ts";
+import * as claims from "../../../src/services/chat-messages/claim.ts";
+import * as conversations from "../../../src/services/chat-messages/conversation.ts";
+import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
+import * as background from "../../../src/services/run-launcher/execute-background.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
+import { getTestApp } from "../../helpers/app.ts";
 import type { TestContext } from "../../helpers/auth.ts";
 import { createTestUser, addOrgMember } from "../../helpers/auth.ts";
 import { changePlatformTools } from "../../helpers/assistant.ts";
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { seedConnectionTestIntegration } from "../../helpers/run-connection-fixtures.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
+import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
   chatOf,
@@ -32,6 +40,7 @@ import {
   type ModelRequest,
 } from "../../helpers/chat.ts";
 import { db } from "../../helpers/db.ts";
+import { bearerOauthAuth } from "../../helpers/credential-proxy-fixtures.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
@@ -54,12 +63,12 @@ describe("a question of an agent the assistant launched", () => {
   let ctx: TestContext;
   let chat: ReturnType<typeof chatOf>;
   let id: string;
+  let modelId: string;
   let agentId: string;
   let uninstall: () => void;
   const script = useChatScript();
 
   beforeEach(async () => {
-    let modelId: string;
     ({ ctx, chat, id, modelId } = await seedChat());
     uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
@@ -292,14 +301,10 @@ describe("a question of an agent the assistant launched", () => {
         door: ReturnType<typeof chatOf> = chat,
       ) {
         const before = { row: await chat.row(id), entries: await chat.transcript(id) };
-        const refused = await refusalOf(await door.post(id, { answer: replyTo(runId) }));
+        const refused = await refusalOf(await door.post(id, { modelId, answer: replyTo(runId) }));
         expect(refused).toMatchObject(refusal);
-        const { headRunId, modelId, title } = (await chat.row(id))!;
-        expect({ headRunId, modelId, title }).toEqual({
-          headRunId: before.row!.headRunId,
-          modelId: before.row!.modelId,
-          title: before.row!.title,
-        });
+        // The model it chose included, and the place of the conversation among the others.
+        expect(await chat.row(id)).toEqual(before.row);
         expect(await chat.transcript(id)).toEqual(before.entries);
         expect(await chat.session(id)).toMatchObject({ generating: false });
         expect(await launched()).toHaveLength(1);
@@ -310,7 +315,17 @@ describe("a question of an agent the assistant launched", () => {
         const { agent, run } = await asked([PERIOD]);
         const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
         await deactivatePackage(scope, agentId);
-        await expectRefused(run.id, { status: 404 });
+        const opened = spyOn(rights, "openMessageRights");
+        try {
+          await expectRefused(run.id, { status: 404 });
+          // Nor does what it acted with outlive it.
+          const { access } = opened.mock.results[0]!.value as rights.MessageRights;
+          const { headers } = access;
+          const { status } = await getTestApp().request(`/api/runs/${run.id}`, { headers });
+          expect(status).toBe(401);
+        } finally {
+          opened.mockRestore();
+        }
         await activatePackage(scope, agentId);
         _setRunLimitsForTesting({ max_concurrent_per_org: 1 });
         const other = await seedTurn(ctx, agentId, { status: "running" });
@@ -326,7 +341,8 @@ describe("a question of an agent the assistant launched", () => {
 
       it("for a connection the person has to make", async () => {
         const INTEGRATION = "@acme/service";
-        await seedConnectionTestIntegration(ctx, INTEGRATION);
+        const auth = bearerOauthAuth(["https://api.example.com/**"]);
+        await seedConnectionTestIntegration(ctx, INTEGRATION, auth);
         const turn = await chat.say(id, "bonjour");
         agentId = await seedServedAgent(ctx, "releves", {
           dependencies: { integrations: { [INTEGRATION]: "^1.0.0" } },
@@ -337,12 +353,21 @@ describe("a question of an agent the assistant launched", () => {
           originChatSessionId: id,
         });
         const answers = [{ choices: ["Monthly"] }];
-        const refused = await chat.post(id, { answer: replyTo(run.id, { answers }) });
-        expect(await refusalOf(refused)).toMatchObject({
-          status: 409,
-          code: "missing_integration_connection",
-          errors: [{ field: `integrations.${INTEGRATION}`, code: "not_connected" }],
-        });
+        const missing = { field: `integrations.${INTEGRATION}`, code: "not_connected" };
+        const screen = chatOf(ctx, { [RUN_CONNECT_OFFERS_HEADER]: "1" });
+        for (const door of [chat, screen]) {
+          const refused = await refusalOf(
+            await door.post(id, { answer: replyTo(run.id, { answers }) }),
+          );
+          expect(refused).toMatchObject({
+            status: 409,
+            code: "missing_integration_connection",
+            errors: [missing],
+          });
+          // Only for whoever asks for it: a client with a screen.
+          const [error] = refused.errors as { connect_url?: string }[];
+          expect(!!error!.connect_url?.startsWith("http")).toBe(door === screen);
+        }
         expect((await chat.row(id))!.headRunId).toBe(turn.id);
       });
 
@@ -350,6 +375,108 @@ describe("a question of an agent the assistant launched", () => {
         const { run } = await asked([PERIOD]);
         await changePlatformTools(ctx, (tools) => tools.filter((name) => name !== "start_run"));
         await expectRefused(run.id, { status: 409, code: "agent_launch_not_held" });
+      });
+    });
+
+    /** What a stopped process leaves of the message answered last: the watchdog closes it. */
+    async function closeLast() {
+      const { headRunId } = (await chat.row(id))!;
+      const [closed] = await db
+        .update(runs)
+        .set({ lastHeartbeatAt: new Date(Date.now() - 600_000) })
+        .where(eq(runs.id, headRunId!))
+        .returning({ id: runs.id });
+      const limits = { intervalSeconds: 1, stallThresholdSeconds: 60, maxFinalizesPerTick: 9 };
+      await runWatchdogTick(limits);
+      expect(await runEnded(closed!.id)).toMatchObject({ status: "failed" });
+      return closed!.id;
+    }
+
+    it("is taken again when the process stopped before the agent had it, and no model is told of it", async () => {
+      const { assistant, agent, run } = await asked([PERIOD]);
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      await deactivatePackage(scope, agentId);
+      const release = spyOn(claims, "releaseMessage").mockRejectedValue(new Error("stopped"));
+      try {
+        expect((await chat.post(id, { answer: replyTo(run.id) })).status).toBe(404);
+      } finally {
+        release.mockRestore();
+      }
+      await activatePackage(scope, agentId);
+      await closeLast();
+
+      await chat.say(id, "alors ?");
+      expect(JSON.stringify(assistant.at(-1)!.messages)).not.toContain("replied on the card");
+      expect(await launched()).toHaveLength(1);
+      await chat.open(id, { answer: replyTo(run.id) });
+      expect(readByAgent(agent)).toEndWith("Written: depuis janvier");
+    });
+
+    it("goes to no agent when its message is over before the launch", async () => {
+      const open = rights.openMessageRights;
+      const stop = (runId: string) =>
+        db
+          .update(runs)
+          .set({ status: "cancelled", sinkClosedAt: new Date() })
+          .where(eq(runs.id, runId));
+      const over = [
+        [stop, { status: 409, code: "chat_turn_scope_changed" }],
+        [() => deleteConversation(ctx.orgId, id), { status: 403, code: "run_answer_not_yours" }],
+      ] as const;
+      const { run } = await asked([PERIOD]);
+      for (const [end, refusal] of over) {
+        const opened = spyOn(rights, "openMessageRights").mockImplementation((acting) => {
+          const { access, close } = open(acting);
+          const fetch = async (...request: Parameters<typeof access.fetch>) => {
+            await end(acting.run.id);
+            return access.fetch(...request);
+          };
+          return { access: { ...access, fetch: fetch as typeof access.fetch }, close };
+        });
+        try {
+          const refused = await refusalOf(await chat.post(id, { answer: replyTo(run.id) }));
+          expect(refused).toMatchObject(refusal);
+        } finally {
+          opened.mockRestore();
+        }
+        expect(await db.select().from(runs).where(eq(runs.previousRunId, run.id))).toEqual([]);
+      }
+    });
+
+    const launch = background.executeAgentInBackground;
+    it.each([
+      [
+        "the launch",
+        () =>
+          spyOn(background, "executeAgentInBackground").mockImplementation((input) => {
+            launch(input);
+            throw new Error("after the run was created");
+          }),
+      ],
+      [
+        "the message",
+        () => spyOn(conversations, "storeOpening").mockRejectedValue(new Error("no database")),
+      ],
+    ])("keeps its message once the agent has it, though %s failed next", async (_, fail) => {
+      const { run } = await asked([PERIOD]);
+      const failing = fail();
+      try {
+        expect((await chat.post(id, { answer: replyTo(run.id) })).status).toBe(500);
+      } finally {
+        failing.mockRestore();
+      }
+      const answering = (await launched()).at(-1)!;
+      const kept = await closeLast();
+      expect(answering).toMatchObject({ previousRunId: run.id, originRunId: kept });
+      expect((await entriesOf(kept)).slice(0, 2)).toMatchObject([
+        { role: "user", parts: [{ type: "agent_answer", reply: REPLY }] },
+        { type: "run_launched", data: { runId: answering.id } },
+      ]);
+      expect(await runEnded(answering.id)).toMatchObject({ status: "success" });
+      expect(await refusalOf(await chat.post(id, { answer: replyTo(run.id) }))).toEqual({
+        status: 200,
+        turn_id: kept,
+        answered: REPLY,
       });
     });
 

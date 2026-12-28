@@ -3,7 +3,7 @@
 /**
  * The reply of the person to a question of an agent their conversation launched, given on its card. It
  * is what their message holds, which goes on from the conversation like any other. The platform gives it
- * to the agent itself before anything answers the message (`giveReply`, `run-tools.ts`): a reply is
+ * to the agent itself, and stores it with the run that has it (`giveReply`, `run-tools.ts`): a reply is
  * passed on as the person gave it, or refused with its message, and none waits for a model to send it.
  *
  * A message is judged on one path of the conversation (`path.ts`); the question is answered once

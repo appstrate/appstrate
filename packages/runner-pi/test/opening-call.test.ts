@@ -13,7 +13,7 @@ import {
   stubGatewayModel,
   type StubRequest,
 } from "./helpers.ts";
-import { wireResponse } from "./wire-answers.ts";
+import { wireResponse, type WireFormat } from "./wire-answers.ts";
 
 const OPENING = { id: "call_host", name: "launch", arguments: { run: "run_1", words: "Café ☕" } };
 
@@ -35,12 +35,16 @@ async function openedOn(
     stop,
     made = [],
     sink = createCaptureSink(),
+    format = "openai-completions",
+    model,
   }: {
     runner?: Partial<PiRunnerOptions>;
     contextWindow?: number;
     stop?: AbortController;
     made?: Made;
     sink?: CaptureSink;
+    format?: WireFormat;
+    model?: string;
   } = {},
 ) {
   let ending: LoopEnding | undefined;
@@ -64,10 +68,11 @@ async function openedOn(
   const { requests } = await runAgainstStub({
     sink,
     model: (origin) => ({
-      ...stubGatewayModel("openai-completions")(origin),
+      ...stubGatewayModel(format)(origin),
       ...(contextWindow ? { contextWindow } : {}),
+      ...(model ? { id: model } : {}),
     }),
-    respond: () => wireResponse("openai-completions", { text: "Told." }),
+    respond: () => wireResponse(format, { text: "Told." }),
     ...(stop ? { signal: stop.signal } : {}),
     runner: {
       noWorkspace: true,
@@ -124,6 +129,22 @@ describe("PiRunner openingCall", () => {
     expect(ending).toMatchObject({ finishReason: "stop", modelCalls: 1 });
   });
 
+  it("is taken by Gemini, which refuses a call of its turn that carries no signature", async () => {
+    const { requests } = await openedOn(
+      { ends: false },
+      { format: "google-generative-ai", model: "gemini-4-neon" },
+    );
+    const { contents } = JSON.parse(requests[0]!.body) as { contents: { parts: object[] }[] };
+    const [call, result] = contents.slice(-2);
+    expect(call!.parts).toEqual([
+      {
+        functionCall: { id: "call_host", name: "launch", args: OPENING.arguments },
+        thoughtSignature: "skip_thought_signature_validator",
+      },
+    ]);
+    expect(result!.parts).toMatchObject([{ functionResponse: { id: "call_host" } }]);
+  });
+
   it("leaves the model's calls their whole limit", async () => {
     const { requests } = await openedOn({ ends: false }, { runner: { maxModelCalls: 2 } });
     expect(messagesOf(requests[0]!).at(-1)).toMatchObject({ role: "tool" });
@@ -157,7 +178,7 @@ describe("PiRunner openingCall", () => {
         finish_reason: "stop",
       },
     ]).flat();
-    const { made, requests, messages } = await openedOn(
+    const { made, requests, messages, ending } = await openedOn(
       { ends: true },
       {
         runner: { history: { entries: history, host: { byRunningModel: () => true } } },
@@ -167,5 +188,7 @@ describe("PiRunner openingCall", () => {
     expect(requests.length).toBeGreaterThan(0);
     expect(made).toHaveLength(1);
     expect(messages).toHaveLength(1);
+    // The context is what that summary left: the opening asked for none.
+    expect(ending.context?.tokens).toBeGreaterThan(0);
   });
 });

@@ -244,10 +244,13 @@ export function providedByMembers(
 
 /** What the app says of the refusal `err`; the generic failure for an internal fault, or a code it does not know. */
 function sentenceOf(err: unknown, t: ChatTranslate): string {
-  const { status, code, message = "" } = turnRefusalOf(err) ?? {};
+  const { status, code, message = "", param } = turnRefusalOf(err) ?? {};
   const generic = t("turn.error.unknown");
   if (!code || status === 500) return generic;
-  return t(`common:apiError.${code}`, { message, defaultValue: generic });
+  // As the app words it: a launch's `input.` is wire, and some sentences have a form with no field.
+  const field = param?.replace(/^input\./, "");
+  const blamed: Record<string, string> = field ? { field } : { context: "nofield" };
+  return t(`common:apiError.${code}`, { message, ...blamed, defaultValue: generic });
 }
 
 /** What a send the server refused, or never answered, says. `ofAgent`: it answered an agent. */

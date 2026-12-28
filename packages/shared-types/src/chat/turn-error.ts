@@ -91,6 +91,8 @@ export interface TurnRefusal {
   code?: string;
   /** Its detail, in English: what a sentence of the app may quote. */
   message?: string;
+  /** The request member it blames. */
+  param?: string;
   requestId?: string;
   /** RFC 9457 `errors`, unread: they name what the refusal is about, and may link its fix. */
   errors?: readonly unknown[];
@@ -98,12 +100,13 @@ export interface TurnRefusal {
 
 export function turnRefusalOf(error: unknown): TurnRefusal | undefined {
   if (!error || typeof error !== "object") return undefined;
-  const { status, code, message, requestId, errors } = error as Record<string, unknown>;
+  const { status, code, message, param, requestId, errors } = error as Record<string, unknown>;
   if (typeof status !== "number") return undefined;
   return {
     status,
     ...(typeof code === "string" && code ? { code } : {}),
     ...(typeof message === "string" && message ? { message } : {}),
+    ...(typeof param === "string" && param ? { param } : {}),
     ...(typeof requestId === "string" && REQUEST_ID.test(requestId) ? { requestId } : {}),
     ...(Array.isArray(errors) ? { errors } : {}),
   };

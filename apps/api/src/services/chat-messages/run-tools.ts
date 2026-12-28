@@ -36,10 +36,12 @@ import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { unsafeSchema, untilAborted, type ExtensionFactory } from "@appstrate/runner-pi";
 import { offerScopeOf } from "@appstrate/core/connect-offer";
 import { ApiError, forbidden, type ProblemDetail } from "../../lib/errors.ts";
+import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
 import { continuedManifest } from "../asked-run.ts";
 import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
 import { fieldValue } from "../responses/request.ts";
+import { RunClosedError } from "../state/transcript.ts";
 import type { AgentReply, AskedOfConversation } from "./agent-answer.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
@@ -190,18 +192,16 @@ function launchSpace(
   return { space, eligible };
 }
 
-/** The client of a launch the call `toolCallId` of the run `runId` makes in `spaceId`. */
+/** The client of a launch in `spaceId`, whose run records `from`. */
 const launchClient = (
   { url, headers, fetch }: AppstrateMcpAccess,
-  runId: string,
-  toolCallId: string,
+  from: LaunchOrigin,
   spaceId: string,
 ) => ({
   origin: new URL(url).origin,
   headers: { ...headers, "x-space-id": spaceId },
-  // The launch records this call as the run's origin.
   fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    withLaunchOrigin(runId, toolCallId, () => fetch(input, init))) as typeof fetch,
+    withLaunchOrigin(from, () => fetch(input, init))) as typeof fetch,
 });
 
 /** The refusal of a launch, as the platform words it. */
@@ -227,14 +227,15 @@ function launchRefusal(payload: Payload): ApiError {
 
 /**
  * Gives the agent that asked, in `spaceId`, what the person replied on its card: the run that
- * answers is launched as they gave it, by the message `runId` that holds the reply, before its loop
- * opens on the call. No model has a say in it. Throws the platform's refusal, which is the person's
- * to read: the message is then not sent, and the question still open.
+ * answers is launched as they gave it, by the message that holds the reply, before its loop opens on
+ * the call. No model has a say in it. `message.opening`, which holds the reply, is stored by the
+ * transaction that creates that run: neither is there without the other. Throws the platform's
+ * refusal, which is the person's to read: the message is then not sent, and the question still open.
  */
 export async function giveReply(
   access: AppstrateMcpAccess,
   organization: TurnSpaces,
-  runId: string,
+  message: Required<Pick<LaunchOrigin, "runId" | "opening">>,
   { part, spaceId }: AgentReply,
   connectOffers: boolean,
 ): Promise<OpeningRun> {
@@ -244,10 +245,15 @@ export async function giveReply(
   const toolCallId = prefixedId("call");
   const args = { kind: "answer", previous_response_id: part.runId, answer: part.reply };
   const launched = await launchStartRun(args, {
-    ...launchClient(access, runId, toolCallId, spaceId),
+    ...launchClient(access, { ...message, toolCallId }, spaceId),
     connectOffers,
   });
-  if (!launched.ok) throw launchRefusal(launched.step.payload);
+  if (!launched.ok) {
+    const refusal = launchRefusal(launched.step.payload);
+    // The message itself, stopped or deleted meanwhile.
+    if (refusal.code === "run_tree_parent_ended") throw new RunClosedError(message.runId);
+    throw refusal;
+  }
   return { toolCallId, args: { ...args, answer_to: "user" }, at, launch: launched.launch };
 }
 
@@ -670,7 +676,7 @@ function runToolExtension(
         await organization.touch(space.id);
         let finalPayload: Payload = { error: `${tool.name} produced no result` };
         for await (const step of startRunStepsWithinTurnBudget(planned.args, {
-          ...launchClient(ctx.access, turnBudget.runId, toolCallId, space.id),
+          ...launchClient(ctx.access, { runId: turnBudget.runId, toolCallId }, space.id),
           ...(opening ? { launched: opening.launch } : {}),
           signal,
           // The chat holds the connect capability itself — the link goes to a

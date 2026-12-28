@@ -94,12 +94,7 @@ import {
 } from "../chat-messages/is-chat-message.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import {
-  appendTranscriptEntries,
-  appendTranscriptEntry,
-  readFinalMessage,
-  type TranscriptOwner,
-} from "./transcript.ts";
+import { appendTranscriptEntries, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -993,7 +988,8 @@ interface ResolvedLaunchOrigin {
  * check and the INSERT. A launcher deleted meanwhile leaves the launch with no origin
  * and no note, never a failed insert. A launching run of another organization (it may launch
  * through that organization's MCP server) is noted in its own transcript, but not recorded: the
- * origin columns reference rows of the run's own organization.
+ * origin columns reference rows of the run's own organization. A launcher whose opening the launch
+ * stores has to be there and open: one stopped or deleted meanwhile launches nothing.
  */
 async function resolveLaunchOrigin(
   tx: DbOrTx,
@@ -1007,10 +1003,17 @@ async function resolveLaunchOrigin(
   };
   if (!origin) return gone;
   const [launcher] = await tx
-    .select({ orgId: runs.orgId, messageSessionId: runs.messageSessionId })
+    .select({
+      orgId: runs.orgId,
+      messageSessionId: runs.messageSessionId,
+      sinkClosedAt: runs.sinkClosedAt,
+    })
     .from(runs)
     .where(eq(runs.id, origin.runId))
     .for("key share");
+  if (origin.opening && launcher?.sinkClosedAt !== null) {
+    throw conflict("run_tree_parent_ended", `Run '${origin.runId}' has ended: it launches no run`);
+  }
   if (!launcher) return gone;
   const own = launcher.orgId === scope.orgId;
   return {
@@ -1022,21 +1025,22 @@ async function resolveLaunchOrigin(
 
 /**
  * Record a run a tool call launched in its launcher's transcript (a `run_launched` step), in the
- * transaction creating the run, so a reader knows the call's run before the call returns. Nothing
- * without a tool call.
+ * transaction creating the run, so a reader knows the call's run before the call returns. What the
+ * launcher opens on goes with it, when nothing of the launcher is stored yet. Nothing without a tool
+ * call.
  */
 async function recordRunLaunched(
   tx: DbOrTx,
   resolved: ResolvedLaunchOrigin,
-  toolCallId: string | null | undefined,
+  { toolCallId, opening }: Partial<LaunchOrigin> = {},
   run: Omit<RunLaunchedStepData, "tool_call_id">,
 ): Promise<void> {
   if (!toolCallId || !resolved.launcher) return;
   const data: RunLaunchedStepData = { tool_call_id: toolCallId, ...run };
-  await appendTranscriptEntry(
+  await appendTranscriptEntries(
     resolved.launcher.scope,
     resolved.launcher.owner,
-    transcriptStep("run_launched", "info", data),
+    [...(opening ? [opening] : []), transcriptStep("run_launched", "info", data)],
     tx,
   );
 }
@@ -1218,7 +1222,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       await appendTranscriptEntries(scope, { runId: id }, params.openingEntries, tx);
     }
 
-    await recordRunLaunched(tx, origin, params.launchOrigin?.toolCallId, {
+    await recordRunLaunched(tx, origin, params.launchOrigin, {
       runId: id,
       spaceId: scope.spaceId,
       packageId,
