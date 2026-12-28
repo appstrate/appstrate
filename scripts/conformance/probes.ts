@@ -87,10 +87,10 @@ export const AUTH_PROBES: Record<string, AuthProbe> = {
  * whole catalog to any key of the right shape and only a few tools without one, or none. Without
  * it, every other declared tool would read as removed. A key in `CONFORMANCE_TOKENS` takes
  * precedence. Checked by hand: Firecrawl lists 41 tools to this key, 3 without a key, and refuses
- * every call made with it; PayPal lists 46 and Intercom 19, and both refuse a request without a key.
+ * every call made with it; Intercom lists 19 and refuses a request without a key. The listing must
+ * be the one an account gets: PayPal lists 46 tools to such a key and 10 to an OAuth connection.
  */
 export const LISTING_KEYS: Record<string, string> = {
   "@appstrate/firecrawl-mcp": `fc-${"0".repeat(32)}`,
   "@appstrate/intercom-mcp": "0".repeat(32),
-  "@appstrate/paypal-mcp": "0".repeat(32),
 };
