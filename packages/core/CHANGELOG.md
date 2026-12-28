@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `@appstrate/core/permissions` exports `END_USER_WITHHELD_PERMISSIONS`: the permissions no end-user principal carries, through its own token or through an API key acting for it (`runs:read-all`).
 - `@appstrate/core/run-branch` (new subpath): `branchEnd`, the run a branch ends on when several runs continue the same one, which the chat and the Journal of a run both follow (#2892).
 - `@appstrate/core/transcript` exports `PROPOSAL_ACCEPTED_REASON`: the `reason` of the `reprompt` step a chat turn opens on when the platform starts it because the person accepted a change of settings that gives their assistant more on an integration (#2884).
 - `@appstrate/core/integration` exports `platformOwnName`: the platform's own name of a tool, given that name or the exposed one that `platformToolName` builds; another integration's tool keeps its whole name (#2884).

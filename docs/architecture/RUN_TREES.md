@@ -299,8 +299,8 @@ dropped, one the call sets is a 400. A run holds no tool that lists models, so t
 
 A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
 now (`findLiveApiKey`, `effectivePermissions`): its creator's role in the space under the key's
-scopes. For an end-user the key names (`Appstrate-User`), who must still belong to the space, it is the
-key's ceiling under that name (`endUserKeyCeiling`), without `runs:read-all`. A
+scopes, for an end-user the key names (`Appstrate-User`) too, who must still belong to the space and
+never holds `runs:read-all` (`apiKeyCeiling`). A
 key revoked or expired since holds nothing. The scopes of an OAuth or MCP token are not stored on a
 run, so a child of a run launched with one is judged on its actor's role alone.
 

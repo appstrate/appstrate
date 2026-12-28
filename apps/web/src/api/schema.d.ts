@@ -35872,15 +35872,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
@@ -39275,15 +39267,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -39318,15 +39302,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
@@ -39370,15 +39346,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -39426,15 +39394,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -39487,15 +39447,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `header_not_allowed` (`param: Appstrate-User`): a stream takes no `Appstrate-User` header, with any credential it accepts. `invalid_view_as` or `view_as_unsupported`: the role preview was refused, as the `ViewAsRefused` response describes. `invalid_request`: the query names neither or both of `runId` and `chat_session_id`, or a malformed resume position (`after` or `Last-Event-ID`). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

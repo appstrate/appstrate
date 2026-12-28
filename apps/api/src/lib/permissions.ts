@@ -42,6 +42,7 @@
 
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
+import type { Actor } from "./actor.ts";
 import { invalidRequest } from "./errors.ts";
 import { getSpaceScope } from "./scope.ts";
 import {
@@ -55,7 +56,6 @@ import {
   type OrgRoleWithFullAccess,
   type SpaceLevelPermission,
   type SpaceRolePreset,
-  END_USER_WITHHELD_PERMISSIONS,
   ORG_LEVEL_PERMISSIONS,
   ORG_ROLES_WITH_FULL_ACCESS,
   RUNS_READ_PERMISSIONS,
@@ -515,23 +515,25 @@ export function spaceLevelVocabulary(): SpaceVocabularyGroup[] {
  * A credential's scope ceiling as the request context holds it: its scope list
  * closed under the core implications (`withImpliedPermissions`), so a key
  * scoped `runs:read-all` reaches what `runs:read` gates. Every writer of
- * `scopeCeiling` builds it here, or from it for a key acting for an end-user
- * ({@link endUserKeyCeiling}), and every reader (`effectivePermissions`,
- * `ceilingAllows`, the MCP catalog) takes it as it is.
+ * `scopeCeiling` builds it here (for an API key, {@link apiKeyCeiling}), and
+ * every reader (`effectivePermissions`, `ceilingAllows`, the MCP catalog)
+ * takes it as it is.
  */
 export function toScopeCeiling(scopes: Iterable<string>): ReadonlySet<string> {
   return withImpliedPermissions(scopes);
 }
 
 /**
- * The ceiling of an API key acting for an end-user (`Appstrate-User`), on its requests and in the
- * runs they launch: the key loses what no end-user carries (`END_USER_WITHHELD_PERMISSIONS`) and
- * keeps the rest of the scopes chosen for it. Closed under the implications first, it loses
- * `runs:read-all` and keeps the `runs:read` that one implied.
+ * {@link toScopeCeiling} of an API key, by the kind of actor it acts for. No end-user holds
+ * `runs:read-all`, the space-wide read: a key naming one keeps the `runs:read` it implies.
  */
-export function endUserKeyCeiling(scopes: Iterable<string>): ReadonlySet<string> {
-  const withheld: ReadonlySet<string> = END_USER_WITHHELD_PERMISSIONS;
-  return new Set([...toScopeCeiling(scopes)].filter((permission) => !withheld.has(permission)));
+export function apiKeyCeiling(
+  scopes: Iterable<string>,
+  actorType: Actor["type"],
+): ReadonlySet<string> {
+  const ceiling = withImpliedPermissions(scopes);
+  if (actorType === "end_user") ceiling.delete("runs:read-all");
+  return ceiling;
 }
 
 /**

@@ -3,7 +3,7 @@
 import { describe, it, expect, spyOn, afterEach } from "bun:test";
 import { scopesToPermissions } from "../../auth/claims.ts";
 import { logger } from "../../../../lib/logger.ts";
-import { orgPermissions, presetPermissions } from "../../../../lib/permissions.ts";
+import { apiKeyCeiling, orgPermissions, presetPermissions } from "../../../../lib/permissions.ts";
 import {
   getAppstrateScopes,
   getAppstrateScopeSet,
@@ -216,6 +216,11 @@ describe("dashboard-only scopes", () => {
       expect(getEndUserScopeSet().has(scope)).toBe(false);
       expect(getSelfServiceScopes()).not.toContain(scope);
     }
+  });
+
+  it("are withheld from an API key acting for an end-user, as from the end-user's own token", () => {
+    const ceiling = apiKeyCeiling(OIDC_DASHBOARD_ONLY_SCOPES, "end_user");
+    for (const scope of OIDC_DASHBOARD_ONLY_SCOPES) expect(ceiling.has(scope)).toBe(false);
   });
 
   it("reach a dashboard token whose role carries them", () => {

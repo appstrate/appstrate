@@ -20,6 +20,8 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
+import { invokeOperation } from "../../helpers/mcp.ts";
+import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { db } from "../../helpers/db.ts";
 import { eq } from "drizzle-orm";
@@ -41,6 +43,7 @@ import {
 } from "../../helpers/seed.ts";
 
 const app = getTestApp();
+await registerTestPlatformApp();
 
 /**
  * Fixed launch timestamps, strictly increasing, so "the caller's latest run" is
@@ -183,6 +186,17 @@ describe("run read isolation between members", () => {
       ...attribution,
     });
     return id;
+  }
+
+  /** Headers of a key created by the owner: it is bound to its space, so it names none. */
+  async function keyHeaders(scopes: string[]): Promise<Record<string, string>> {
+    const key = await seedApiKey({
+      orgId: owner.orgId,
+      spaceId: owner.defaultSpaceId,
+      createdBy: owner.user.id,
+      scopes,
+    });
+    return { Authorization: `Bearer ${key.rawKey}` };
   }
 
   /** Ids the global list returns, newest first, for one set of headers. */
@@ -474,25 +488,15 @@ describe("run read isolation between members", () => {
   });
 
   it("keys an API key on its own scopes, not on its creator's preset", async () => {
-    const headersFor = async (scopes: string[]) => {
-      const key = await seedApiKey({
-        orgId: owner.orgId,
-        spaceId: owner.defaultSpaceId,
-        createdBy: owner.user.id,
-        scopes,
-      });
-      return { Authorization: `Bearer ${key.rawKey}`, "X-Space-Id": owner.defaultSpaceId };
-    };
-
     // The key's principal is its creator (the owner), who launched nothing.
-    expect(await listedRuns(await headersFor(["runs:read"]))).toEqual([]);
-    expect((await listedRuns(await headersFor(["runs:read", "runs:read-all"]))).sort()).toEqual(
+    expect(await listedRuns(await keyHeaders(["runs:read"]))).toEqual([]);
+    expect((await listedRuns(await keyHeaders(["runs:read", "runs:read-all"]))).sort()).toEqual(
       [runA, runB, runAScheduled, runEndUser, runActorless].sort(),
     );
 
     // `read-all` is the wider of the two, not a companion to `read`: a key
     // minted with it alone opens every surface `read` opens.
-    const readAllOnly = await headersFor(["runs:read-all"]);
+    const readAllOnly = await keyHeaders(["runs:read-all"]);
     expect((await listedRuns(readAllOnly)).sort()).toEqual(
       [runA, runB, runAScheduled, runEndUser, runActorless].sort(),
     );
@@ -511,21 +515,37 @@ describe("run read isolation between members", () => {
     expect(res.status).toBe(404);
   });
 
-  it("leaves an end-user principal on its own run", async () => {
-    const key = await seedApiKey({
-      orgId: owner.orgId,
-      spaceId: owner.defaultSpaceId,
-      createdBy: owner.user.id,
-      scopes: ["runs:read"],
-    });
-    const headers = {
-      Authorization: `Bearer ${key.rawKey}`,
-      "X-Space-Id": owner.defaultSpaceId,
-      "Appstrate-User": endUserId,
+  it("leaves an end-user on its own run, whatever run read the key naming it holds", async () => {
+    for (const read of ["runs:read", "runs:read-all"]) {
+      const key = await keyHeaders([read, "runs:cancel", "runs:delete"]);
+      const headers = { ...key, "Appstrate-User": endUserId };
+      expect(await listedRuns(headers)).toEqual([runEndUser]);
+      const hidden = { detail: 404, transcript: 404, progress: 404, cancel: 404 };
+      for (const runId of [runA, runActorless]) {
+        expect(await statusesFor(headers, runId)).toEqual(hidden);
+      }
+      const own = { detail: 200, transcript: 200, progress: 200, cancel: 409 };
+      expect(await statusesFor(headers, runEndUser)).toEqual(own);
+      // The span of the bulk delete is the space's runs, which no end-user reads.
+      const bulk = await app.request(`/api/agents/${AGENT_PATH}/runs`, {
+        method: "DELETE",
+        headers,
+      });
+      expect(bulk.status).toBe(403);
+    }
+  });
+
+  it("leaves an end-user on its own run through the MCP endpoint", async () => {
+    const key = await keyHeaders(["runs:read-all", "mcp:read", "mcp:invoke"]);
+    const listed = async (headers: Record<string, string>) => {
+      const { status, body } = await invokeOperation(app, `/api/mcp/o/${owner.orgId}`, headers, {
+        operation_id: "listRuns",
+      });
+      expect(status).toBe(200);
+      return (body as unknown as RunList).data.map((r) => r.id);
     };
-    expect(await listedRuns(headers)).toEqual([runEndUser]);
-    const foreign = await app.request(`/api/runs/${runA}`, { headers });
-    expect(foreign.status).toBe(404);
+    expect(await listed({ ...key, "Appstrate-User": endUserId })).toEqual([runEndUser]);
+    expect(await listed(key)).toHaveLength(5);
   });
 
   it("refuses rerun_from on a run the caller may not read", async () => {
@@ -629,26 +649,17 @@ describe("run read isolation between members", () => {
     // The bulk delete is the one run mutation with no row to check: it spans
     // every run of the agent in the space, so the space-wide read authorizes
     // the span. A key scoped `runs:delete` alone would erase what it cannot see.
-    const headersFor = async (scopes: string[]) => {
-      const key = await seedApiKey({
-        orgId: owner.orgId,
-        spaceId: owner.defaultSpaceId,
-        createdBy: owner.user.id,
-        scopes,
-      });
-      return { Authorization: `Bearer ${key.rawKey}`, "X-Space-Id": owner.defaultSpaceId };
-    };
     const path = `/api/agents/${AGENT_PATH}/runs`;
 
     const denied = await app.request(path, {
       method: "DELETE",
-      headers: await headersFor(["runs:delete"]),
+      headers: await keyHeaders(["runs:delete"]),
     });
     expect(denied.status).toBe(403);
 
     const allowed = await app.request(path, {
       method: "DELETE",
-      headers: await headersFor(["runs:delete", "runs:read-all"]),
+      headers: await keyHeaders(["runs:delete", "runs:read-all"]),
     });
     expect(allowed.status).toBe(200);
     expect((await allowed.json()) as { deleted_count: number }).toMatchObject({ deleted_count: 5 });

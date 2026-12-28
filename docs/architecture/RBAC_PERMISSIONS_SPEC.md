@@ -787,9 +787,7 @@ The effective set in a space is `ceiling(orgPermissions ∪ spacePermissions(ref
 - `orgPermissions` = `ORG_ROLE_PERMISSIONS[orgRole]` ∪ module org-level grants ∪
   `principalPermissions(user, org)` (a `user` principal only, §7).
 - `ceiling(S)` = `implied(S) ∩ implied(scopeCeiling)` when there is a scope ceiling (API-key scopes or
-  the OIDC scope claim), else `implied(S)`. A cookie session has none. An API key acting for an end-user
-  (`Appstrate-User`) has its scopes less `END_USER_WITHHELD_PERMISSIONS` (`runs:read-all`), on its
-  requests and in the runs they launch (`endUserKeyCeiling`). `implied` closes a set under the
+  the OIDC scope claim), else `implied(S)`. A cookie session has none. `implied` closes a set under the
   core implications (`withImpliedPermissions`: `runs:read-all` implies `runs:read`,
   `credential-proxy:call` implies `credential-proxy:call-own`).
 
@@ -2090,17 +2088,19 @@ Three other inputs answer other questions, and none is an identity signal:
   `scopes ∩ orgPermissions`, nearly nothing: a live ceiling, with no revocation sweep. Leaving the
   **organization** revokes their keys (§3.6), or a re-invite would revive them.
 - **Kind** `delegate`: a key never reaches a personal space and takes no per-principal grant.
+- **Acting for an end-user** (`Appstrate-User`), it loses `runs:read-all` and keeps `runs:read`, on the
+  request and in the runs it launches (`apiKeyCeiling`). Its other scopes stand.
 
 Grantability:
 
-| Permission                                                                     | API key             | Note                                                                                    |
-| ------------------------------------------------------------------------------ | ------------------- | --------------------------------------------------------------------------------------- |
-| `api-keys:*`                                                                   | never               | held by preset `admin`, which mints keys; a `builder` cannot                            |
-| `integrations:configure`, `org-integrations:configure`, `org-agents:configure` | never               | "a key cannot do this even if its creator can" lives in the vocabulary                  |
-| `connection-requests:read` / `:write`                                          | never               | a request notifies members, so it stays a person's act                                  |
-| `credential-proxy:call`, `call-own`                                            | yes                 | from a creator who holds it (§3.4)                                                      |
-| `runs:read-all`                                                                | yes, never end-user | a headless supervisor needs the space-wide view; absent from `OIDC_ALLOWED_SCOPES`      |
-| `oauth-clients:*` (oidc)                                                       | yes                 | org-level admin authority for headless client administration, unnarrowed by a space pin |
+| Permission                                                                     | API key             | Note                                                                                                                                           |
+| ------------------------------------------------------------------------------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api-keys:*`                                                                   | never               | held by preset `admin`, which mints keys; a `builder` cannot                                                                                   |
+| `integrations:configure`, `org-integrations:configure`, `org-agents:configure` | never               | "a key cannot do this even if its creator can" lives in the vocabulary                                                                         |
+| `connection-requests:read` / `:write`                                          | never               | a request notifies members, so it stays a person's act                                                                                         |
+| `credential-proxy:call`, `call-own`                                            | yes                 | from a creator who holds it (§3.4)                                                                                                             |
+| `runs:read-all`                                                                | yes, never end-user | a headless supervisor needs the space-wide view; an end-user's token (`OIDC_ALLOWED_SCOPES`) and a key naming one (`apiKeyCeiling`) go without |
+| `oauth-clients:*` (oidc)                                                       | yes                 | org-level admin authority for headless client administration, unnarrowed by a space pin                                                        |
 
 - `connection-requests` create and cancel also need `requireDashboardSession` and are absent from the
   MCP catalog. The recipient routes are `integrations:connect`, so any credential that can connect for a

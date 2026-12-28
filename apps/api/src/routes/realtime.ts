@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -29,9 +29,9 @@ import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { getOrgMember, getUserOrganizations } from "../services/organizations.ts";
 import {
   CHAT_READ_PERMISSION,
+  apiKeyCeiling,
   ceilingAllows,
   effectivePermissions,
-  toScopeCeiling,
 } from "../lib/permissions.ts";
 import {
   resolveSpaceRole,
@@ -80,13 +80,10 @@ import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { DRAIN_LOW_WATER, MAX_WAITING_FRAMES, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
-import { END_USER_HEADER, refuseHeader } from "../lib/auth-pipeline.ts";
+import { END_USER_HEADER, headerNotAllowed } from "../lib/auth-pipeline.ts";
 import { authorizationOf, beginAuthorization } from "../middleware/stream-authorization.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
-
-/** Why a stream refuses {@link END_USER_HEADER}: it takes none, with any credential it accepts. */
-const END_USER_HEADER_ON_STREAMS = `${END_USER_HEADER} is not supported on Server-Sent-Events routes.`;
 
 /**
  * How long a single frame write may stay unsettled before the connection is
@@ -184,7 +181,6 @@ async function resolveSpaceGrants(
 async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null> {
   const viewAsRaw = c.req.query(VIEW_AS_QUERY);
   refuseViewAsHeader(c);
-  refuseHeader(c, END_USER_HEADER, END_USER_HEADER_ON_STREAMS);
 
   // 1. Try API key auth via ?token= query param
   const token = c.req.query("token");
@@ -225,7 +221,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
       throw forbidden("The key's creator is not a member of the key's space");
     }
     // On the context too, so ceiling-capped reads below answer as on HTTP.
-    const scopeCeiling = toScopeCeiling(keyInfo.scopes);
+    const scopeCeiling = apiKeyCeiling(keyInfo.scopes, "user");
     c.set("scopeCeiling", scopeCeiling);
     const permissions = effectivePermissions({ orgPermissions: grants, scopeCeiling });
 
@@ -312,7 +308,6 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
  */
 async function validateChangeFeedAuth(c: Context<AppEnv>): Promise<StreamIdentity> {
   refuseNonCookieCredential(c, "The change feed accepts the dashboard session cookie only");
-  refuseHeader(c, END_USER_HEADER, END_USER_HEADER_ON_STREAMS);
   const viewAsParam =
     c.req.header(VIEW_AS_HEADER) !== undefined
       ? VIEW_AS_HEADER
@@ -418,7 +413,6 @@ async function enterOrgBySessionCookie(
 ): Promise<{ user: SessionUser; orgId: string; credential: StreamCredential }> {
   refuseNonCookieCredential(c, refusal);
   refuseViewAsHeader(c);
-  refuseHeader(c, END_USER_HEADER, END_USER_HEADER_ON_STREAMS);
   const session = await sseSession(c);
   if (!session) throw unauthorized("Invalid or missing session");
   if (!orgId) throw invalidRequest("orgId is required with a session cookie", "orgId");
@@ -972,9 +966,17 @@ function transcriptSubscription(
   };
 }
 
+/** A stream acts for no end-user: the header is refused, never ignored. */
+const refuseEndUserHeader: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.req.header(END_USER_HEADER) !== undefined) {
+    throw headerNotAllowed(END_USER_HEADER, `${END_USER_HEADER} is not supported on streams.`);
+  }
+  await next();
+};
+
 export function createRealtimeRouter() {
   const router = new Hono<AppEnv>();
-  router.use("*", beginAuthorization);
+  router.use("*", refuseEndUserHeader, beginAuthorization);
 
   // These streams are pipeline-exempt and mount no guard at all —
   // `validateSSEAuth` resolves the principal and its grants in the space from
@@ -1170,7 +1172,7 @@ export function createRealtimeRouter() {
  */
 export function createOrgRealtimeRouter() {
   const router = new Hono<AppEnv>();
-  router.use("/:orgId/realtime", beginAuthorization);
+  router.use("/:orgId/realtime", refuseEndUserHeader, beginAuthorization);
   router.get("/:orgId/realtime", async (c) => {
     const { user, orgId, credential } = await enterOrgBySessionCookie(
       c,

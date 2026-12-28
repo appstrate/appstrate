@@ -174,16 +174,6 @@ export function canReadRuns(has: (permission: CorePermission) => boolean): boole
   return RUNS_READ_PERMISSIONS.some((permission) => has(permission));
 }
 
-/**
- * Permissions no end-user principal carries, whatever its credential: its own token (the OIDC
- * module's end-user allowlist leaves them out) or an API key acting for it (`Appstrate-User`,
- * whose ceiling loses them). `runs:read-all` is the space-wide run read; an end-user reads its
- * own runs (`runs:read`).
- */
-export const END_USER_WITHHELD_PERMISSIONS: ReadonlySet<CorePermission> = new Set<CorePermission>([
-  "runs:read-all",
-]);
-
 /** `credential-proxy:call` implies `credential-proxy:call-own` ({@link withImpliedPermissions}). */
 const PROXY_CALL_PERMISSIONS = [
   "credential-proxy:call-own",
