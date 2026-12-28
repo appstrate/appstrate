@@ -1,9 +1,10 @@
 {
   "name": "@appstrate/firecrawl-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Firecrawl",
+  "icon": "logos:firecrawl-icon",
   "description": "Firecrawl's hosted MCP server (mcp.firecrawl.dev): scrape a page, search the web, list a site's URLs and crawl it. Connect with an API key from the Firecrawl dashboard; calls consume the credits of its team. The default selection is these web tools. The others are selected per agent: live browser sessions, batches, monitors, the research, developer and government indexes, and the people, company, jobs, shopping and Alexandria tools, which are charged at their data provider's price. Three tools that only serve Firecrawl's own sidebar are hidden.",
   "keywords": ["web-scraping", "data-extraction", "ai"],
   "license": "Apache-2.0",
