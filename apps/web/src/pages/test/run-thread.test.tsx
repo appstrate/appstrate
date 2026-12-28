@@ -40,6 +40,8 @@ const { RunModal } = await import("../../components/run-modal.tsx");
 const { DetailSheet } = await import("../../components/detail-sheet.tsx");
 const { RunActionDetail } = await import("../../components/run-detail/run-action-detail.tsx");
 const { RunInput } = await import("../../components/run-detail/run-input.tsx");
+const { ThreadPart } = await import("../../components/run-thread/thread-part.tsx");
+const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
 const { ACTION_ROW_CLASS } = await import("@appstrate/ui/transcript/turn-footer");
 
 await i18nReady;
@@ -1050,13 +1052,14 @@ describe("the message box", () => {
 
   describe("keeps to the side being read while something is written", () => {
     /** The page of run 1, which runs 2 then 3 go on from, all drawn; what was sent, and after which run. */
-    const reading = async (last = message(3, 2)) => {
+    const reading = async (last = message(3, 2), held: Record<string, Promise<unknown>> = {}) => {
       const runs = [message(1, null), message(2, 1), last];
       const sent: unknown[] = [];
       const page = await view(runs, {
         at: "run_1",
         whole: true,
         permissions: WRITER,
+        held,
         transcripts: last.question ? { run_3: ASKS } : {},
         post: (path, { params, body }) => {
           sent.push(body.previous_response_id ?? [path, params.path]);
@@ -1157,6 +1160,77 @@ describe("the message box", () => {
       expect(page.sent).toEqual(["run_4"]);
     });
 
+    const mute = (n: number, after: number) => message(n, after, { can_message: false });
+
+    it("unless no message may follow its last run: the box is where one may", async () => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await page.moves(() => void page.runs.push(mute(4, 3)));
+      // Nowhere else to go.
+      expect(page.said()).toMatch(/Réponse 3Afficher le run suivant$/);
+      expect(page.written()).toEqual([]);
+      await page.arrive([5, 2]);
+      expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+      expect(page.written()).toEqual(["Et là ?"]);
+      await page.arrive([6, 4]);
+      await page.submit();
+      expect(page.sent).toEqual(["run_5"]);
+    });
+
+    it("until its last run, once read, says that no message may follow", async () => {
+      const read = Promise.withResolvers<void>();
+      const page = await reading(message(3, 2), { run_4: read.promise });
+      await page.type("Et là ?", field(page));
+      page.runs.push(mute(4, 3));
+      const { queryClient } = page;
+      const exchange = { queryKey: runConversationKeys.all };
+      await act(() => queryClient.invalidateQueries(exchange));
+      page.runs.push(message(5, 2));
+      await act(() => queryClient.invalidateQueries(exchange));
+      await act(() => Bun.sleep(10));
+      expect(note(page)).toContain("Part à la suite du run #4");
+      read.resolve();
+      await page.settle();
+      expect(note(page)).toContain("Part à la suite du run #5");
+    });
+
+    it("without its last run read again for it", async () => {
+      const page = await reading();
+      await page.queryClient.invalidateQueries({ queryKey: runKeys.all, refetchType: "none" });
+      page.reads.length = 0;
+      await page.type("E", field(page));
+      await page.settle();
+      expect(page.reads).toEqual([]);
+    });
+
+    it("while its reader is on another of its runs, until the one it launched is read", async () => {
+      const answer = Promise.withResolvers<void>();
+      const runs = [message(1, null), message(2, 1), message(3, 2)];
+      const page = await view(runs, {
+        at: "run_1",
+        whole: true,
+        permissions: WRITER,
+        post: async () => {
+          await answer.promise;
+          const next = message(5, 3, { status: "running" });
+          runs.push(next);
+          return launched(next);
+        },
+      });
+      await page.type("Question 5", page.area());
+      await page.moves(() => void runs.push(message(4, 2)));
+      await page.submit();
+      await page.follow("Run #2");
+      await page.settle();
+      answer.resolve();
+      await page.settle();
+      expect(page.address()).toBe("PUSH run_2#journal");
+      expect(page.written()).toEqual([""]);
+      expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+      expect(note(page)).toContain("L’agent travaille");
+      expect(page.reads).not.toContain("run run_4");
+    });
+
     it("to the run it launched, the other side never read meanwhile", async () => {
       const runs = [message(1, null), message(2, 1), message(3, 2)];
       const page = await view(runs, {
@@ -1196,11 +1270,19 @@ describe("the message box", () => {
         expect(page.sent).toEqual([["/api/runs/{id}/answer", { id: "run_3" }]]);
       });
 
+      it("the answer goes there though no message may", async () => {
+        const over = { question: question({ can_answer: true }), can_message: false };
+        const page = await reading(asking(over, 3, 2));
+        await page.type("En A4", page.area());
+        await page.arrive([4, 2]);
+        expect(page.written()).toEqual(["En A4"]);
+      });
+
       it("not for an answer that says nothing", async () => {
         const page = await waiting();
         await page.type("  ", page.area());
         await page.arrive([4, 2]);
-        expect(page.byTestId("run-question")).toEqual([]);
+        expect(page.byTestId("run-question")).toHaveLength(0);
       });
 
       it("not for one kept for another side", async () => {
@@ -1234,6 +1316,45 @@ describe("the message box", () => {
         expect(page.reads).not.toContain("run run_4");
       });
     });
+  });
+
+  it("draws again what is written in, and nothing else, at each character", async () => {
+    const page = await view(
+      [
+        asking(settled),
+        message(2, 1, { input: null }),
+        asking({ question: question({ can_answer: true }) }, 3, 2),
+      ],
+      {
+        whole: true,
+        permissions: WRITER,
+        transcripts: { run_1: ASKS, run_2: ANSWERS, run_3: ASKS },
+      },
+    );
+    // A component drawn again by its parent is given new props.
+    const given = () => ({ parts: page.propsOf(ThreadPart), cards: page.propsOf(QuestionForm) });
+    const [settledCard, card, box] = page
+      .elements()
+      .filter(({ tagName }) => tagName === "TEXTAREA");
+    expect(settledCard!.attributes.has("disabled")).toBe(true);
+    for (const [area, redrawn] of [
+      [box, [false, false]],
+      [card, [false, true]],
+    ] as const) {
+      await page.type("E", area);
+      for (const text of ["En", "En ", "En A4"]) {
+        const before = given();
+        await page.type(text, area);
+        const after = given();
+        expect(after.parts.map((props, at) => props !== before.parts[at])).toEqual([
+          false,
+          false,
+          false,
+        ]);
+        expect(after.cards.map((props, at) => props !== before.cards[at])).toEqual([...redrawn]);
+      }
+    }
+    expect(page.written().slice(1)).toEqual(["En A4", "En A4"]);
   });
 
   it("says nothing of a last run that is on screen", async () => {

@@ -1,63 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createContext, useContext, useEffect } from "react";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
 import type { QuestionAnswer } from "@appstrate/core/question";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
+import { usePermissions } from "../../hooks/use-permissions";
 import type { MessageRun } from "../../hooks/use-run-conversation";
+import { useRun } from "../../hooks/use-runs";
 
 /** What the reader writes in a thread, and the run it goes after. */
-export interface ThreadDrafts {
+interface ThreadDrafts {
   message: string;
   /** By the id of the run that asks. */
   answers: Readonly<Record<string, readonly QuestionAnswer[]>>;
-  /** The run the thread was last drawn to end on: what is written goes after it. */
+  /** The run the thread was last drawn to end on. */
   end: string | null;
   /** The run a message was just sent after, until the thread is drawn to end on another. */
   sent: string | null;
 }
 
-export const NO_THREAD_DRAFTS: ThreadDrafts = { message: "", answers: {}, end: null, sent: null };
+export const createThreadDrafts = () =>
+  createStore<ThreadDrafts>()(() => ({ message: "", answers: {}, end: null, sent: null }));
 
 /** Held by the page: its Journal comes and goes with its tab. */
-export const ThreadDraftsContext = createContext<
-  readonly [ThreadDrafts, (change: (drafts: ThreadDrafts) => ThreadDrafts) => void]
->([NO_THREAD_DRAFTS, () => {}]);
+export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadDrafts> | null>(
+  null,
+);
+
+const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
 
 export function useMessageDraft() {
-  const [{ message }, change] = useContext(ThreadDraftsContext);
-  const write = (next: string) => change((drafts) => ({ ...drafts, message: next }));
-  /** It went after the run `after`: the thread stays there until the run it launched opens. */
-  const clear = (after: string) => change((drafts) => ({ ...drafts, message: "", sent: after }));
+  const drafts = useThreadDrafts();
+  const message = useStore(drafts, (held) => held.message);
+  const write = (next: string) => drafts.setState({ message: next });
+  const clear = (after: string) => drafts.setState({ message: "", sent: after });
   return [message, write, clear] as const;
 }
 
 const NO_ANSWERS: readonly QuestionAnswer[] = [];
 
 export function useAnswerDraft(runId: string) {
-  const [{ answers }, change] = useContext(ThreadDraftsContext);
+  const drafts = useThreadDrafts();
+  const answers = useStore(drafts, (held) => held.answers[runId] ?? NO_ANSWERS);
   const write = (next: readonly QuestionAnswer[]) =>
-    change((drafts) => ({ ...drafts, answers: { ...drafts.answers, [runId]: next } }));
-  return [answers[runId] ?? NO_ANSWERS, write] as const;
+    drafts.setState((held) => ({ answers: { ...held.answers, [runId]: next } }));
+  return [answers, write] as const;
 }
 
 /**
- * The run of `runs` whose side the thread keeps to: the end last drawn, while a message or the answer
- * it waits on is being written after it.
+ * The run of `runs` whose side the thread keeps to, the end last drawn: while a message is written
+ * that may follow it, or the answer it waits on, or until the run a message launched after it is there.
  */
 export function useHeldEnd(runs: readonly MessageRun[]): string | null {
-  const [{ message, answers, end, sent }] = useContext(ThreadDraftsContext);
+  const drafts = useThreadDrafts();
+  const end = useStore(drafts, (held) => held.end);
+  const writes = useStore(drafts, (held) => held.message.trim() !== "");
+  const answers = useStore(
+    drafts,
+    (held) => held.end !== null && answersOf([], held.answers[held.end] ?? NO_ANSWERS) !== null,
+  );
+  const sent = useStore(drafts, (held) => held.sent === held.end);
+  // Followed from the start, as the box does: from the first character on, it would be read again.
+  const mayLaunch = usePermissions().can("agents:run");
+  const { data } = useRun((mayLaunch && end) || undefined);
+
   const run = runs.find(({ id }) => id === end);
   if (!run) return null;
-  const waits = run.status === "input_required" && !run.answered;
-  const answering = waits && answersOf([], answers[run.id] ?? NO_ANSWERS) !== null;
-  return message.trim() || answering || sent === run.id ? run.id : null;
+  const follows = writes && data?.can_message !== false;
+  const replies = answers && run.status === "input_required" && !run.answered;
+  return follows || replies || sent ? end : null;
 }
 
 /** Records the run the thread is drawn to end on; `null` while its exchange is not known. */
 export function useDrawnEnd(id: string | null) {
-  const [, change] = useContext(ThreadDraftsContext);
+  const drafts = useThreadDrafts();
   useEffect(() => {
-    if (id === null) return;
-    change((drafts) => (drafts.end === id ? drafts : { ...drafts, end: id, sent: null }));
-  }, [id, change]);
+    if (id !== null && id !== drafts.getState().end) drafts.setState({ end: id, sent: null });
+  }, [id, drafts]);
 }

@@ -33,7 +33,7 @@ import { shownRunStatus } from "../lib/shown-run-status";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
-import { NO_THREAD_DRAFTS, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
+import { createThreadDrafts, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
 import { RunTrace } from "../components/run-detail/run-trace";
@@ -115,7 +115,7 @@ function RunRead({ runId }: { runId: string }) {
  */
 function ExchangeScope({ children }: { children: ReactNode }) {
   const [transcripts] = useState(createTranscriptHolder);
-  const drafts = useState(NO_THREAD_DRAFTS);
+  const [drafts] = useState(createThreadDrafts);
   return (
     <TranscriptHolderContext value={transcripts}>
       <ThreadDraftsContext value={drafts}>{children}</ThreadDraftsContext>

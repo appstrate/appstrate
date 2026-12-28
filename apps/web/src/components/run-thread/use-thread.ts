@@ -9,8 +9,6 @@ import { useDrawnEnd, useHeldEnd } from "./thread-drafts";
 /**
  * The branch `run` is on in its exchange, from the first run to the last (`turns`), and what of it is
  * drawn (`start` to `end`): `run` alone as the page opens, then all there is between the runs shown.
- * While something is written, it goes on from the end it had: a run started on another branch does not
- * take what is written there.
  */
 export function useThread(run: EnrichedRun) {
   const exchange = useExchange(run);

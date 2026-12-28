@@ -193,10 +193,11 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
   conversation is read.
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
   the page's run is on, down to the run started last under it, as in the chat (`branchEnd`,
-  `@appstrate/core/run-branch`). The parent of a message is the run it continues, when the reader may
-  read it; else the message just before it in the order of the lists, with a gap between the two.
-  Messages that continue the same unreadable run still compete for one place, since
-  `previous_response_id` names it.
+  `@appstrate/core/run-branch`), or under the end it had while something is written after it
+  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). The parent of a message is the run it
+  continues, when the reader may read it; else the message just before it in the order of the lists,
+  with a gap between the two. Messages that continue the same unreadable run still compete for one
+  place, since `previous_response_id` names it.
 - **Known limit: a deletion takes the edge with it.** `previous_run_id` is nulled, so two messages that
   continued the same deleted run no longer say so: they follow each other, each under its own gap,
   instead of competing. A message may likewise land after one of another branch.
