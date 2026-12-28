@@ -60,14 +60,8 @@ export const SEARCH_TOGGLE_CLASS =
 export const SEARCH_INPUT_CLASS =
   "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-12 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
 
-/**
- * The conversation's side padding. The host's context panel floats over the thread's right side and
- * publishes the width it takes as `--chat-context-inset` (unset while it is closed): the thread keeps
- * its full width, so its scrollbar stays at the window's right edge, and reserves that width on its
- * right, so the column stays centered in what the panel leaves.
- */
-export const THREAD_SIDE_PADDING_CLASS =
-  "pl-4 pr-[calc(1rem+var(--chat-context-inset,0px))] duration-base ease-surface transition-[padding]";
+/** The conversation's side padding, one for the thread, its bands and its skeleton. */
+export const THREAD_SIDE_PADDING_CLASS = "px-4";
 
 /**
  * The transcript scroller: it keeps its scroll to itself (no rubber-band or pull-to-refresh of the

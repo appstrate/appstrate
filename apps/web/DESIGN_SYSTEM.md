@@ -187,8 +187,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs », « Moi ici › Mon
   accès », « Compte › Sécurité », « Connexion », « Configuration › Modèle IA ».
 
-  **The role preview's banner** (`ViewAsBanner`) opens the page column of every shell that names an
-  organization (Work and Organization), on every route.
+  **The role preview's banner** (`ViewAsBanner`) stands in every shell that names an organization
+  (Work and Organization), on every route: at the head of the page column in Organization, above the
+  page and its side panel in Work, so that an enlarged panel never covers it.
 
 ### Header
 
@@ -216,7 +217,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     44 px on touch.
   - In the chat the trail is the conversation's name on every format: the chat page publishes it,
     not the list, whose phone drawer is unmounted while closed.
-  - The controls are the conversation's « … » then the context panel toggle. For a writer the « … »
+  - The controls are the conversation's « … » then, while it is closed, the button of the context
+    panel. For a writer the « … »
     is the same menu as its row (its spaces, Renommer, Supprimer); a reader's « … » opens a small
     panel listing the conversation's spaces.
 - A detail page that draws its title in the header (the agent, skill, run, schedule and integration
@@ -230,6 +232,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   leading control, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
   ancestors, then its title) like any page, and the lead, its actions and the tabs are rows under
   it.
+- A fourth slot, `panel`, stands beside the page and its header (`ShellPanel`, the Work shell
+  alone): the page's side panel, never filled but through `SidePanel` (§13 « Context panel »).
 - Outside that, the header's right end stays personal (the notification bell, from `md` up). A
   page's controls reach it only through a slot, never by drawing in it.
 
@@ -871,7 +875,7 @@ picks a model uses this component.
      the declared one, and the table works without it (`stores/column-widths-store.ts`). Fixed-size
      ticks and the row's end have no handle.
 - **List state lives in the URL** (`lib/list-params.ts`: `useListParams` on a page,
-  `useLocalListParams` in a panel that floats over a page): filters are pushed, the search is
+  `useLocalListParams` in a panel over or beside a page): filters are pushed, the search is
   replaced, a reset is one update. Runs and schedules are tables; files, integrations and the
   package indexes (agents, skills, MCP) let the reader choose cards or table (`ListViewTabs`,
   `stores/list-view-store.ts`, one preference per screen: a preference, not a location). Files and
@@ -1651,23 +1655,42 @@ or not: a band stands on the composer (`running-agents-band.tsx`) with how many 
 Détails » unfolding three of them, then a link to the Agents tab; the panel's closed toggle counts
 them; the conversation's row in the list counts them once no turn runs (its spinner is a turn's, its
 dot an unread reply's). Under the last reply a line says what the conversation waits for, while no
-turn runs. The composer sends all along. ### Context panel
+turn runs. The composer sends all along.
 
-The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that canvas and floats
-beside the thread as ONE block (`rounded-2xl shadow-xs`), whatever it shows, the one place a card
-takes a shadow outside what floats over the page. It has three tabs, each named by its text and
-followed by how many it holds: Agents (and how many of them go), Files, Conversation. Nobody having
-chosen, it opens on the first that holds something; what happens while it is open never moves the
-reader to another tab. Past the panel's width the tabs scroll sideways.
+### Context panel
 
-A line opens a PAGE over its tab (`PanelPage`, `conversation-panel-page.tsx`): an agent of any
-level, a file, the assistant's calls, one call, the reader's access. Its band holds the way back,
-named after what is under it, and the page's actions; its title and its sections scroll under it.
-Pages stack; what they cover stays mounted and hidden (`<Activity>`), so the way back finds the
-search, the unfolded lines, the scroll and the focus as they were. What the thread opens (a call, a
-run, a file) is the same page, over its own tab. « Voir dans le fil » is for what the thread draws:
-a call, an agent the conversation launched itself. On the phone the panel is a sheet and each band
-ends on its close button; on the desktop the header's toggle closes it.
+A page's side panel is one component (`components/side-panel/`): the page brings its tabs, its pages
+and its state, never a frame of its own.
+
+- **Docked** (`SidePanel`, from `lg` up): at the right of the window, its whole height, on `bg-card`
+  behind a `border-l`, no radius, no shadow, no margin. The shell's header and the page stand in what
+  it leaves. Closed, it takes no room and stays mounted for its movement: its reads wait until it is
+  open.
+- **Band** (`PanelBand`): `h-header` high, level with the shell's header. The tabs (`PanelContent`: a
+  muted pill under the selected one, the count beside the name), or a page's way back and its
+  actions; then Enlarge and Close. Past the panel's width the tabs scroll sideways.
+- **Enlarged**, it covers the whole page beside the sidebar, header included. The page keeps its
+  layout and its scroll under it and is `inert`; the band first says what the panel is about, since
+  it covers the page's title; Enlarge becomes « Réduire ». Text and lines keep to a centred column
+  (`PANEL_COLUMN`), a file takes the whole width (`wide`). It is never remembered.
+- **On a phone** the same content is a sheet, whose band ends on Close alone.
+- **Its button** (`SidePanelToggle`) is in the header only while the panel is closed. The focus goes
+  to the panel as it opens from it, and back to the button as the panel closes.
+- **From the panel to the page** (`reachPage`): what a control of the panel does in the page waits
+  for the page to be in reach, the panel back to its normal size or the sheet closed.
+
+A line opens a PAGE over its tab (`PanelPage`). Its band holds the way back, named after what is
+under it, and the page's actions; its title and its sections scroll under it. Pages stack; what they
+cover stays mounted and hidden (`<Activity>`), so the way back finds the search, the unfolded lines,
+the scroll and the focus as they were.
+
+The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has three tabs, each named by
+its text and followed by how many it holds: Agents (and how many of them go), Files, Conversation.
+Nobody having chosen, it opens on the first that holds something; what happens while it is open never
+moves the reader to another tab. Its pages are an agent of any level, a file, the assistant's calls,
+one call, the reader's access. What the thread opens (a call, a run, a file) is the same page, over
+its own tab. « Voir dans le fil » is for what the thread draws: a call, an agent the conversation
+launched itself. Going to another conversation ends the enlargement: its thread is what is asked for.
 
 On a line the chevron (`UnfoldLead`) only ever unfolds, the rest of the line only ever opens its
 page. Agents (`conversation-agents-tab.tsx`) lists the runs the conversation launched, five
@@ -1697,13 +1720,13 @@ agent it launched; its band leads to its line in the thread, and to the one in t
 that made it (« Voir dans la Trace ») for a reader who has an assistant. An unsaved conversation has
 the access alone.
 
-The panel's height follows its content (the conversation's whole height for a file); its width is
-one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered per browser
-(`appstrate:chat:contextWidth`), so switching tabs never changes it. Both widths, the sidebar's and
-this one, are a `createPanelWidthStore` (`stores/panel-width-store.ts`). `PanelResizeHandle`
+The panel's width is one for every tab and page, from 300 px to 60% of what is beside the sidebar,
+remembered per browser for each user of the panel (`createPanelWidth`; the chat's is 400 px by
+default, under `appstrate:chat:contextWidth`). Every such width, the sidebar's included, is a
+`createPanelWidthStore` (`stores/panel-width-store.ts`). `PanelResizeHandle`
 (`components/panel-resize.tsx`) is the one resize handle for a panel's edge: `edge="left"` for a
-panel that grows leftward (this context panel), `edge="right"` for one that grows rightward (the
-shell's sidebar). The arrow pointing past the edge widens the panel, Home and End go to the bounds,
+panel that grows leftward (a side panel), `edge="right"` for one that grows rightward (the shell's
+sidebar). The arrow pointing past the edge widens the panel, Home and End go to the bounds,
 a double-click restores the default.
 
 ## 14. Modules and feature gating

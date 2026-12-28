@@ -163,6 +163,55 @@ test("Conversation divides its cost, and a share leads to its agents", async ({
   await expect(agents).toBeFocused();
 });
 
+test("the panel stands beside the page, covers it once enlarged, and gives the focus back", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { panel, line } = await openPanel({ page, browserCtx, orgOnlyClient }, "Agrandi");
+  const main = page.locator("main");
+  const box = async (at: typeof main) => (await at.boundingBox())!;
+  const open = page.getByRole("button", { name: "Afficher le contexte" });
+  // Its button is gone, and the focus is in the panel.
+  await expect(open).toHaveCount(0);
+  await expect(panel).toBeFocused();
+
+  // From the top of the window to its bottom, the page in what it leaves.
+  const viewport = page.viewportSize()!;
+  const docked = { x: viewport.width - 400, y: 0, width: 400, height: viewport.height };
+  await expect.poll(() => box(panel)).toEqual(docked);
+  await expect.poll(async () => (await box(main)).x + (await box(main)).width).toBe(docked.x);
+  const page0 = await box(main);
+
+  // Enlarged: the page under it does not move, and is out of reach.
+  await line("Agrandir le panneau").click();
+  await expect.poll(async () => (await box(panel)).x).toBe(page0.x);
+  expect(await box(main)).toEqual(page0);
+  await expect(main).toHaveAttribute("inert");
+  await expect(panel.getByText("Agrandi", { exact: true })).toBeVisible();
+
+  // "See in the thread" goes back to the normal size first.
+  await line("Réduire").click();
+  await expect(line("Agrandir le panneau")).toBeFocused();
+  await main.getByRole("button", { name: "1 action", exact: true }).click();
+  const call = main.getByRole("button", { name: /read_page/ });
+  await call.click();
+  await line("Agrandir le panneau").click();
+  await expect(main).toHaveAttribute("inert");
+  await line("Voir dans le fil").click();
+  await expect(line("Agrandir le panneau")).toBeVisible();
+  await expect(main).not.toHaveAttribute("inert");
+  await expect(call).toBeInViewport();
+
+  // Closed from its enlarged size, the button that opens it is back with the focus.
+  await line("Agrandir le panneau").click();
+  await line("Fermer le panneau").click();
+  await expect(open).toBeFocused();
+  await expect.poll(async () => (await box(main)).width).toBe(viewport.width - page0.x);
+  await open.click();
+  await expect(line("Agrandir le panneau")).toBeVisible();
+});
+
 test("an agent takes two lines, whatever its name and its facts, down to a phone", async ({
   authedPage: page,
   browserCtx,

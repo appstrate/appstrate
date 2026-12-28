@@ -2,8 +2,8 @@
 
 /**
  * A resize handle's keys, 16 px a press: the arrow pointing past its edge widens the panel, so the
- * right edge (the shell bars) answers the arrows the other way round from the left one (the chat's
- * context panel).
+ * right edge (the shell bars) answers the arrows the other way round from the left one (a page's
+ * side panel).
  */
 
 import { describe, expect, it } from "bun:test";

@@ -134,7 +134,7 @@ export function ChatModulePage() {
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
   const translate = useChatTranslate();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation("common");
   // A conversation outside the address's scope is not found, unless it left it while open: it then
   // follows to « Tous les espaces » (`useConversationScope`).
   const space = useStudioSpace();
@@ -284,10 +284,8 @@ export function ChatModulePage() {
   //
   // The shell hands the chat a definite height (its inset never scrolls), so
   // the thread scrolls internally and the composer stays pinned at the bottom.
-  // The context panel opens over the thread's right side, INSIDE the shell's
-  // content area: it belongs to the conversation, and it opens in a sheet on narrow screens.
-  // The open conversation's « … » and the context toggle sit in the shell's header, portaled
-  // there for the page's lifetime; the tabs live in the panel's own header.
+  // The open conversation's « … » and the context panel's button sit in the shell's header, and the
+  // panel beside the page, portaled there for the page's lifetime.
   return (
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange}>
@@ -308,44 +306,46 @@ export function ChatModulePage() {
         </ShellHeaderActions>
         <ConversationSidebar
           conversationId={conversationId ?? null}
+          title={
+            conversation ? (conversation.title ?? translate("threads.new")) : t("products.chat")
+          }
           state={sidebarState}
           dispatch={dispatchSidebar}
-        >
-          <ChatPage
-            transport={transport}
-            conversationId={conversationId ?? null}
-            newChatKey={location.key}
-            handoff={handoff}
-            onConversationChange={onConversationChange}
-            composerBand={runningAgents}
-            onOpenFile={presentFile}
-            onOpenThreadItem={presentThreadItem}
-            useFileImageSrc={useFileImageSrc}
-            useConversationFiles={useReplyFiles}
-            uploadFile={uploadFile}
-            t={translate}
-            can={can}
-            canIn={canIn}
-            actingSpaceIds={actingSpaceIds}
-            attachTarget={attachTarget}
-            modelConfigs={modelConfigs}
-            assistantModel={assistantModel}
-            modelCredentials={modelCredentials}
-            formatBytes={formatBytes}
-            lang={i18n.language}
-            modelCompaction={modelCompaction}
-            onPackagesChanged={onPackagesChanged}
-            deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
-            ProposalCard={ProposalCard}
-            firstName={firstName || null}
-            renderSpaces={renderSpaces}
-            runHref={runHref}
-            packageHref={packageHref}
-            orgHref={orgHref}
-            assistantSettings={assistantSettings}
-            useSpaceLabelOf={useSpaceLabelOf}
-          />
-        </ConversationSidebar>
+        />
+        <ChatPage
+          transport={transport}
+          conversationId={conversationId ?? null}
+          newChatKey={location.key}
+          handoff={handoff}
+          onConversationChange={onConversationChange}
+          composerBand={runningAgents}
+          onOpenFile={presentFile}
+          onOpenThreadItem={presentThreadItem}
+          useFileImageSrc={useFileImageSrc}
+          useConversationFiles={useReplyFiles}
+          uploadFile={uploadFile}
+          t={translate}
+          can={can}
+          canIn={canIn}
+          actingSpaceIds={actingSpaceIds}
+          attachTarget={attachTarget}
+          modelConfigs={modelConfigs}
+          assistantModel={assistantModel}
+          modelCredentials={modelCredentials}
+          formatBytes={formatBytes}
+          lang={i18n.language}
+          modelCompaction={modelCompaction}
+          onPackagesChanged={onPackagesChanged}
+          deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
+          ProposalCard={ProposalCard}
+          firstName={firstName || null}
+          renderSpaces={renderSpaces}
+          runHref={runHref}
+          packageHref={packageHref}
+          orgHref={orgHref}
+          assistantSettings={assistantSettings}
+          useSpaceLabelOf={useSpaceLabelOf}
+        />
       </SelectConversationProvider>
     </ChatTransportProvider>
   );

@@ -152,14 +152,12 @@ function panel(
       conversationId={conversationId}
       state={actions.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE)}
       dispatch={noop}
-      closable={false}
-      onShowInThread={noop}
     />,
     queryClient,
   );
 }
 
-const TOGGLE: Action = { type: "toggle" };
+const OPEN: Action = { type: "open" };
 const tabsOf = (html: string) =>
   [...html.matchAll(/<button[^>]*role="tab"[^>]*>.*?<\/button>/g)].map(([tab]) => ({
     text: sentenceOf(tab),
@@ -177,24 +175,24 @@ describe("the panel's tabs", () => {
   ];
 
   it("count what each holds, the agents that go beside theirs", () => {
-    const html = panel([TOGGLE], counts({ total: 214, active: 5 }, 340));
+    const html = panel([OPEN], counts({ total: 214, active: 5 }, 340));
     expect(tabsOf(html)).toEqual([
       { text: "Agents21455 en cours", selected: true },
       { text: "Fichiers340", selected: false },
       { text: "Conversation", selected: false },
     ]);
-    const idle = panel([TOGGLE], counts({ total: 0 }, 2));
+    const idle = panel([OPEN], counts({ total: 0 }, 2));
     expect(tabsOf(idle).map(({ text }) => text)).toEqual(["Agents0", "Fichiers2", "Conversation"]);
   });
 
   it("open on the first that holds something, else on Conversation", () => {
-    expect(selected(panel([TOGGLE], counts({ total: 0 }, 2)))).toEqual(["Fichiers2"]);
-    expect(selected(panel([TOGGLE], counts({ total: 0 }, 0)))).toEqual(["Conversation"]);
-    expect(selected(panel([TOGGLE], [], null))).toEqual(["Conversation"]);
+    expect(selected(panel([OPEN], counts({ total: 0 }, 2)))).toEqual(["Fichiers2"]);
+    expect(selected(panel([OPEN], counts({ total: 0 }, 0)))).toEqual(["Conversation"]);
+    expect(selected(panel([OPEN], [], null))).toEqual(["Conversation"]);
   });
 
   it("select none while that is not known, over lines on their way and without a count", () => {
-    const html = panel([TOGGLE]);
+    const html = panel([OPEN]);
     expect(tabsOf(html)).toEqual(
       ["Agents", "Fichiers", "Conversation"].map((text) => ({ text, selected: false })),
     );
@@ -240,19 +238,19 @@ describe("a page over the tabs", () => {
     );
   });
 
-  it("covers the tabs and carries no close button beside the header's toggle", () => {
-    const html = panel([{ type: "show-page", page: agentPage }]);
-    expect(html).not.toContain('role="tab"');
-    expect(html).not.toContain(i18n.t("chat:context.collapse"));
+  it("covers the tabs", () => {
+    expect(panel([{ type: "show-page", page: agentPage }])).not.toContain('role="tab"');
   });
 
-  it("draws a file in its own header, over the whole height", () => {
+  it("draws a file in its own header, over the whole height and width of the panel", () => {
     const html = panel([{ type: "show-page", page: { kind: "file", file: FILE } }]);
     expect(wayBack(html)).toBe("Retour : Fichiers");
     expect(html).toContain("rapport.pdf");
-    const whole = "min-h-0 flex-col p-3 flex-1";
-    expect(html).toContain(whole);
-    expect(panel([{ type: "show-page", page: agentPage }])).not.toContain(whole);
+    // Any other page keeps to a column once the panel is enlarged.
+    const column = '<div class="mx-auto w-full max-w-4xl">';
+    expect(html.split(column).length).toBe(
+      panel([{ type: "show-page", page: agentPage }]).split(column).length - 1,
+    );
   });
 });
 

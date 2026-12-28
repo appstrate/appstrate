@@ -5,6 +5,7 @@
  * product does not remount the realtime stream or the sidebar's queries (a chat turn runs agents).
  */
 
+import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { cn } from "@appstrate/ui/cn";
 import { SidebarInset, SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -12,11 +13,12 @@ import { KEYBOARD_VIEWPORT_CLASS, useKeyboardViewport } from "@appstrate/ui/use-
 import { AppSidebar, WorkHeader } from "../components/app-shell";
 import { ErrorBoundary } from "../components/error-boundary";
 import { OrgPagesOutlet } from "../components/route-gate";
-import { ShellFrameProvider } from "../components/shell-header-slots";
+import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots";
 import { ViewAsBanner } from "../components/view-as-banner";
 import { useHome, useStudioReach } from "../hooks/use-can-reach";
 import { useWorkScope } from "../hooks/use-current-space";
 import { useGlobalRunSync } from "../hooks/use-global-run-sync";
+import { usePageCovered } from "../hooks/use-page-covered";
 import { useAddress } from "../hooks/use-scope";
 import { isChatAddress } from "../lib/addresses";
 import { PAGE_COLUMN } from "../lib/page-column";
@@ -26,6 +28,32 @@ import {
   useSidebarStore,
   useSidebarWidthStore,
 } from "../stores/sidebar-store";
+
+/**
+ * The page under its header and, beside them, the side panel a page may dock (`ShellPanel`), which
+ * is placed over this row and may cover the page whole. Studio: the scroll lives on the inset, not
+ * on an inner div (which would narrow the content by the scrollbar width and misalign it with the
+ * header). Chat owns its height.
+ */
+function WorkPage({ product, children }: { product: "studio" | "chat"; children: ReactNode }) {
+  const covered = usePageCovered();
+  return (
+    // The closed panel waits past the right edge.
+    <div className="relative flex min-h-0 flex-1 overflow-x-clip">
+      <SidebarInset
+        inert={covered}
+        // `isolate`: the page's raised layers (its header, a line's controls) stay under the panel.
+        className={cn(
+          "bg-canvas isolate min-h-0",
+          product === "chat" ? "overflow-hidden" : "overflow-y-auto",
+        )}
+      >
+        {children}
+      </SidebarInset>
+      <HeaderSlotOutlet slot="panel" className="shrink-0" />
+    </div>
+  );
+}
 
 export function WorkShell() {
   const studioSidebar = useSidebarStore();
@@ -60,26 +88,23 @@ export function WorkShell() {
         )}
       >
         <AppSidebar product={navProduct} />
-        {/* Studio: the scroll lives HERE, not on an inner div (which would narrow the content
-            by the scrollbar width and misalign it with the header). Chat owns its height. */}
-        <SidebarInset
-          className={
-            product === "chat"
-              ? "bg-canvas min-h-0 overflow-hidden"
-              : "bg-canvas h-dvh overflow-y-auto"
-          }
+        <div
+          className={cn("flex min-w-0 flex-1 flex-col", product === "chat" ? "min-h-0" : "h-dvh")}
         >
-          <WorkHeader />
-          {/* Must stay visible on every route, permission-denied pages included. */}
+          {/* Above the page and its panel: visible on every route, permission-denied pages
+              included, and whatever the panel covers. */}
           <ViewAsBanner />
-          <div
-            className={product === "chat" ? "flex min-h-0 min-w-0 flex-1 *:flex-1" : PAGE_COLUMN}
-          >
-            <ErrorBoundary resetKey={pathname}>
-              <OrgPagesOutlet />
-            </ErrorBoundary>
-          </div>
-        </SidebarInset>
+          <WorkPage product={product}>
+            <WorkHeader />
+            <div
+              className={product === "chat" ? "flex min-h-0 min-w-0 flex-1 *:flex-1" : PAGE_COLUMN}
+            >
+              <ErrorBoundary resetKey={pathname}>
+                <OrgPagesOutlet />
+              </ErrorBoundary>
+            </div>
+          </WorkPage>
+        </div>
       </SidebarProvider>
     </ShellFrameProvider>
   );

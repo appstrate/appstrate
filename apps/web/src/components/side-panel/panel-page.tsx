@@ -1,66 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useId, type ReactNode } from "react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { Button } from "@appstrate/ui/components/button";
-import { AgentDetailPaneHeader } from "../../components/agent-detail/agent-detail-split";
+import { PanelBand } from "./panel-band";
+
+/** The column the panel's text and lines keep once it is enlarged; a narrower panel is all column. */
+export const PANEL_COLUMN = "mx-auto w-full max-w-4xl";
 
 /** What a page of the panel needs to know of the stack: where its way back leads, and how to go. */
 export interface PanelNav {
   back: { label: string; onClick: () => void };
-  /** The phone's sheet alone. */
-  onClose?: (() => void) | undefined;
-}
-
-/** The phone's sheet has no toggle beside it: the panel's band carries its close button. */
-export function PanelCloseButton({ onClose }: { onClose: () => void }) {
-  const { t } = useTranslation("chat");
-  return (
-    <ArtifactAction
-      icon={XIcon}
-      label={t("context.collapse")}
-      className="shrink-0"
-      onClick={onClose}
-    />
-  );
 }
 
 /**
  * A page over a tab of the panel: the way back to what is under it and the page's own actions in the
- * band, then the page, which scrolls, edge to edge ({@link PanelPageTitle} first).
+ * band, then the page, which scrolls, edge to edge ({@link PanelPageTitle} first). `wide`: it takes
+ * the enlarged panel's whole width, and its height (a file).
  */
 export function PanelPage({
   nav,
   actions,
+  wide = false,
   children,
 }: {
   nav: PanelNav;
   actions?: ReactNode;
+  wide?: boolean;
   children: ReactNode;
 }) {
-  const { t } = useTranslation("chat");
+  const { t } = useTranslation("common");
   return (
     <>
-      <AgentDetailPaneHeader className="gap-1">
+      <PanelBand actions={actions}>
         <Button
           variant="ghost"
           size="sm"
           data-panel-back=""
           className="text-muted-foreground hover:text-foreground desktop-pointer:h-8 h-11 min-w-0 px-2"
-          aria-label={t("context.back", { to: nav.back.label })}
+          aria-label={t("sidePanel.back", { to: nav.back.label })}
           onClick={nav.back.onClick}
         >
           <ArrowLeftIcon />
           <span className="truncate">{nav.back.label}</span>
         </Button>
-        <div className="ml-auto flex shrink-0 items-center">
-          {actions}
-          {nav.onClose ? <PanelCloseButton onClose={nav.onClose} /> : null}
-        </div>
-      </AgentDetailPaneHeader>
-      <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+      </PanelBand>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {wide ? children : <div className={PANEL_COLUMN}>{children}</div>}
+      </div>
     </>
   );
 }

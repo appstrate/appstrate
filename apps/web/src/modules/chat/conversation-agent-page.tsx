@@ -40,7 +40,7 @@ import {
   PanelPageSection,
   PanelPageTitle,
   type PanelNav,
-} from "./conversation-panel-page";
+} from "../../components/side-panel/panel-page";
 import { PanelListFooter } from "./panel-list-toolbar";
 import type {
   ConversationSidebarAction,

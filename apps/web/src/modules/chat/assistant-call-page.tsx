@@ -20,7 +20,7 @@ import {
   PanelPageSection,
   PanelPageTitle,
   type PanelNav,
-} from "./conversation-panel-page";
+} from "../../components/side-panel/panel-page";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import { useConversationAgent } from "./use-conversation-lists";

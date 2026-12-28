@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
+import type { StackedPage } from "../../components/side-panel/panel-content";
 
 const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation"] as const;
 
@@ -52,27 +53,25 @@ export type PanelPage =
   | { kind: "call"; id: string }
   | { kind: "access" };
 
-/** A page of the stack; `back` names what is under it (absent: the tab's name). */
-export interface StackedPage {
-  page: PanelPage;
-  back?: string | undefined;
-}
-
 export interface ConversationSidebarState {
   expanded: boolean;
+  /** Over the whole page, thread included; the desktop's alone. */
+  enlarged: boolean;
   /** Null: nobody chose, the panel opens on the first tab that holds something. */
   activeTab: ConversationSidebarTab | null;
   /** The pages open over the tab, the shown one last. */
-  pages: readonly StackedPage[];
+  pages: readonly StackedPage<PanelPage>[];
   /** "See in the thread" looked for the shown page's item in the thread and did not find it. */
   revealMissed: boolean;
 }
 
 export type ConversationSidebarAction =
-  | { type: "toggle" }
+  | { type: "open" }
+  | { type: "close" }
+  | { type: "enlarge"; enlarged: boolean }
   | { type: "select-tab"; tab: ConversationSidebarTab }
   /** From inside the panel: over what it shows, whose title is `back`. */
-  | ({ type: "open-page" } & StackedPage)
+  | ({ type: "open-page" } & StackedPage<PanelPage>)
   /** From the thread: over its own tab. */
   | { type: "show-page"; page: PanelPage }
   | { type: "back" }
@@ -81,6 +80,7 @@ export type ConversationSidebarAction =
 
 export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
   expanded: false,
+  enlarged: false,
   activeTab: null,
   pages: [],
   revealMissed: false,
@@ -141,10 +141,12 @@ export function conversationSidebarReducer(
   action: ConversationSidebarAction,
 ): ConversationSidebarState {
   switch (action.type) {
-    case "toggle":
-      return state.expanded
-        ? { ...state, expanded: false }
-        : { ...state, ...ON_TAB, expanded: true };
+    case "open":
+      return state.expanded ? state : { ...state, ...ON_TAB, expanded: true };
+    case "close":
+      return { ...state, expanded: false, enlarged: false };
+    case "enlarge":
+      return { ...state, enlarged: action.enlarged };
     case "select-tab":
       return { ...state, ...ON_TAB, expanded: true, activeTab: action.tab };
     case "open-page":
@@ -168,7 +170,8 @@ export function conversationSidebarReducer(
       };
     }
     case "conversation-change":
-      return { ...state, ...ON_TAB };
+      // The thread is what was asked for: the panel no longer covers it.
+      return { ...state, ...ON_TAB, enlarged: false };
   }
 }
 

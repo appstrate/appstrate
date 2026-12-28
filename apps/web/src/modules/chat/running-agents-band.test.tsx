@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The band on the composer and the panel's toggle, over the runs a conversation has going. */
+/** The band on the composer and the panel's button, over the runs a conversation has going. */
 
 import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
@@ -104,15 +104,15 @@ describe("the band on the composer", () => {
   });
 });
 
-describe("the context panel's toggle", () => {
+describe("the context panel's button", () => {
   const toggle = (expanded: boolean, activeRuns: number) =>
     render(
       <ConversationContextToggle expanded={expanded} activeRuns={activeRuns} dispatch={() => {}} />,
     );
 
-  it("counts the agents that go while the panel is closed", () => {
+  it("counts the agents that go, and is not drawn while the panel is open", () => {
     expect(toggle(false, 3)).toContain('aria-label="Afficher le contexte · 3 agents en cours"');
     expect(toggle(false, 0)).toContain('aria-label="Afficher le contexte"');
-    expect(toggle(true, 3)).toContain('aria-label="Masquer le contexte"');
+    expect(toggle(true, 3)).toBe("");
   });
 });

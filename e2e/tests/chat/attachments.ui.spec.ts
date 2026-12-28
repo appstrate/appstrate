@@ -140,7 +140,7 @@ test.describe("staged attachment touch targets", () => {
         0,
       );
       await expect(
-        page.getByRole("button", { name: "Replier le contexte de la conversation", exact: true }),
+        page.getByRole("button", { name: "Fermer le panneau", exact: true }),
       ).toBeHidden();
       await preview.focus();
       await page.keyboard.press("Tab");
@@ -156,10 +156,7 @@ test.describe("staged attachment touch targets", () => {
       await preview.getByText(/\d+ o$/).tap();
       await expect(page.getByText(contents, { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("preview.png"), animations: "disabled" });
-      await page
-        .getByRole("button", { name: "Replier le contexte de la conversation", exact: true })
-        .last()
-        .tap();
+      await page.getByRole("button", { name: "Fermer le panneau", exact: true }).last().tap();
       await expect(preview).toBeVisible();
       await remove.tap();
       await expect(preview).toHaveCount(0);

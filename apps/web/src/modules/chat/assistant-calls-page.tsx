@@ -20,7 +20,7 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { RowSpaceName } from "../../components/run-row";
 import { formatDuration } from "../../lib/format-duration";
 import { CallLineSkeleton } from "./call-line-skeleton";
-import { PanelPage, PanelPageTitle, type PanelNav } from "./conversation-panel-page";
+import { PanelPage, PanelPageTitle, type PanelNav } from "../../components/side-panel/panel-page";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { PanelGroupHeading, PanelListToolbar } from "./panel-list-toolbar";
 import { useConversationRunsSummary } from "./use-conversation-lists";
