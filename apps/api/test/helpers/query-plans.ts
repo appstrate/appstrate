@@ -5,6 +5,7 @@
  * query that answers the same rows after walking the whole table differs in nothing else.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spyOn } from "bun:test";
 import { sql } from "drizzle-orm";
 import type { PgSession } from "drizzle-orm/pg-core";
@@ -24,14 +25,24 @@ const nodesOf = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).fla
 export const sessionOf = (database: object) =>
   (database as { _: { session: PgSession } })._.session;
 
-/** The statements `run` prepares on the root client, in order. */
+/**
+ * The statements `run` prepares on the root client, in order. Not those of the process's periodic
+ * jobs, which come at any moment.
+ */
 export async function statementsOf(
   run: () => Promise<unknown>,
 ): Promise<{ sql: string; params: unknown[] }[]> {
-  const prepared = spyOn(sessionOf(db), "prepareQuery");
+  const session = sessionOf(db);
+  const prepare = session.prepareQuery.bind(session);
+  const within = new AsyncLocalStorage<true>();
+  const statements: Parameters<typeof prepare>[0][] = [];
+  const prepared = spyOn(session, "prepareQuery").mockImplementation((...given) => {
+    if (within.getStore()) statements.push(given[0]);
+    return prepare(...given);
+  });
   try {
-    await run();
-    return prepared.mock.calls.map(([query]) => query);
+    await within.run(true, run);
+    return statements;
   } finally {
     prepared.mockRestore();
   }
