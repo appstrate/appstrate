@@ -33,14 +33,41 @@ describe("auth-conditional header guard (Appstrate-User)", () => {
   });
 
   it("rejects Appstrate-User under cookie/session auth with 400 header_not_allowed", async () => {
-    const res = await app.request("/api/runs", {
-      headers: { ...authHeaders(ctx), "Appstrate-User": "eu_anything" },
-    });
+    for (const value of ["eu_anything", ""]) {
+      const res = await app.request("/api/runs", {
+        headers: { ...authHeaders(ctx), "Appstrate-User": value },
+      });
 
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { code?: string; param?: string };
-    expect(body.code).toBe("header_not_allowed");
-    expect(body.param).toBe("Appstrate-User");
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code?: string; param?: string };
+      expect(body.code).toBe("header_not_allowed");
+      expect(body.param).toBe("Appstrate-User");
+    }
+  });
+
+  it("rejects Appstrate-User on every stream, for a key as for a session", async () => {
+    const { rawKey } = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["runs:read-all"],
+    });
+    const { id: endUserId } = await seedEndUser({ spaceId: ctx.defaultSpaceId, orgId: ctx.orgId });
+    for (const path of [
+      `/api/realtime/runs?token=${rawKey}`,
+      `/api/realtime/runs?orgId=${ctx.orgId}&spaceId=${ctx.defaultSpaceId}`,
+      "/api/realtime/changes",
+      `/api/orgs/${ctx.orgId}/realtime`,
+    ]) {
+      const res = await app.request(path, {
+        headers: { Cookie: ctx.cookie, "Appstrate-User": endUserId },
+      });
+      expect(`${path}: ${res.status}`).toBe(`${path}: 400`);
+      expect(await res.json()).toMatchObject({
+        code: "header_not_allowed",
+        param: "Appstrate-User",
+      });
+    }
   });
 
   it("does not preempt the API-key branch: a bad-prefix header is handled there, not by the guard", async () => {
@@ -52,19 +79,22 @@ describe("auth-conditional header guard (Appstrate-User)", () => {
       scopes: ["runs:read"],
     });
 
-    const res = await app.request("/api/runs", {
-      headers: {
-        Authorization: `Bearer ${apiKey.rawKey}`,
-        "X-Space-Id": ctx.defaultSpaceId,
-        "Appstrate-User": "not-an-eu-id",
-      },
-    });
+    // An empty value names no one: it is refused, never read as an absent header.
+    for (const value of ["not-an-eu-id", ""]) {
+      const res = await app.request("/api/runs", {
+        headers: {
+          Authorization: `Bearer ${apiKey.rawKey}`,
+          "X-Space-Id": ctx.defaultSpaceId,
+          "Appstrate-User": value,
+        },
+      });
 
-    // The API-key branch validates the eu_ prefix itself and rejects first —
-    // the guard must NOT shadow it with header_not_allowed.
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { code?: string };
-    expect(body.code).not.toBe("header_not_allowed");
+      // The API-key branch validates the eu_ prefix itself and rejects first —
+      // the guard must NOT shadow it with header_not_allowed.
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code?: string };
+      expect(body.code).toBe("invalid_end_user_id");
+    }
   });
 
   it("does NOT reject unrecognized headers (HTTP robustness, RFC 9110 §5.1)", async () => {

@@ -31,9 +31,9 @@ import { actorFromIds } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import {
+  apiKeyCeiling,
   effectivePermissions,
   orgPermissions,
-  toScopeCeiling,
   type SpaceGrant,
 } from "../lib/permissions.ts";
 import { issuingMessageReader } from "../lib/named-run.ts";
@@ -192,7 +192,7 @@ async function actorPermissions(
   return effectivePermissions({
     orgPermissions: orgPermissions(snapshot.orgRole),
     spacePermissions: spacePermissions(role),
-    ...(key ? { scopeCeiling: toScopeCeiling(key.scopes) } : {}),
+    ...(key ? { scopeCeiling: apiKeyCeiling(key.scopes, actor.type) } : {}),
   });
 }
 

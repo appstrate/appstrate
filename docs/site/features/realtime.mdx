@@ -27,6 +27,8 @@ A browser `EventSource` cannot send headers, so these routes take credentials in
 - **API key**: `?token=apst_...`. The space is the key's own.
 - **Browser session** (cookie): `?orgId=<org id>&spaceId=<space id>`.
 
+The streams take no `Appstrate-User` header: it is refused with `400 header_not_allowed`.
+
 ```bash
 # API key
 curl -N "https://your-instance/api/realtime/runs/run_0194...?token=$APPSTRATE_KEY"

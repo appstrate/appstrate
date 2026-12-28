@@ -87,9 +87,10 @@ curl -X POST https://your-instance/api/agents/@acme/support-triage/run \
 
 Rules:
 
-- API keys only. On a cookie session the header is refused with `400 header_not_allowed`.
+- API keys only. On a cookie session the header is refused with `400 header_not_allowed`, and the [realtime streams](/features/realtime) take none.
 - The id must start with `eu_` (`400 invalid_end_user_id`) and the end-user must belong to the key's space (`403 invalid_end_user`).
-- Under impersonation the caller is treated as an outsider, not as the key's creator. The run is attributed to the end-user (`endUserId`), uses **the end-user's connections**, reads and writes the end-user's [memory](/features/memory), and the end-user only sees its own runs.
+- Under impersonation the caller is treated as an outsider, not as the key's creator. The run is attributed to the end-user (`endUserId`), uses **the end-user's connections**, and reads and writes the end-user's [memory](/features/memory).
+- The runs, the files and the notifications the key reads are the end-user's own, whatever run permission the key holds (`runs:read` or `runs:read-all`). Which other reads of the space it may make is set by the permissions chosen for the [key](/features/api-keys).
 - An agent that selects the [`run_context`](/features/tools#run-context) tool gets the end-user's `externalId`, `name` and `email`, never their `metadata` (Preview).
 - Every impersonation is logged as a structured line with `requestId`, `apiKeyId`, `authenticatedMember`, `endUserId`, `spaceId`, `method`, `path`, `ip` and `userAgent`.
 
