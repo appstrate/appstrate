@@ -1,0 +1,140 @@
+{
+  "name": "@appstrate/notion-mcp",
+  "version": "1.1.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Notion (MCP)",
+  "icon": "logos:notion-icon",
+  "description": "Notion integration backed by Notion's official remote MCP server (mcp.notion.com/mcp). The sidecar opens a Streamable HTTP MCP client and injects the actor's OAuth2 access token as `Authorization: Bearer …`. Auth uses the MCP-spec flow — RFC 9728 protected-resource discovery + RFC 7591 dynamic client registration + PKCE, public client (no secret) — so no OAuth app is created by hand: the operator installs the connector and each member clicks Connect. The catalogue below is the documented one; what a connection is served depends on the workspace plan, on what its administrators allow and, for Notion Calendar, connected sources and Custom Agents, on whether the workspace uses them. The default covers pages, databases, files and comments: calendars, meeting notes, version history, Notion Skills, personal memories, connected sources, Custom Agent sessions and every deletion are selected by name.",
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.notion.com/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://mcp.notion.com",
+      "token_endpoint_auth_method": "none",
+      "authorized_uris": ["https://mcp.notion.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " "
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "notion-create-comment",
+    "notion-create-database",
+    "notion-create-pages",
+    "notion-create-view",
+    "notion-duplicate-page",
+    "notion-fetch",
+    "notion-get-async-task",
+    "notion-get-comments",
+    "notion-get-file-content",
+    "notion-get-self",
+    "notion-get-teams",
+    "notion-get-users",
+    "notion-list-page-backlinks",
+    "notion-list-pages",
+    "notion-move-pages",
+    "notion-query-data-sources",
+    "notion-search",
+    "notion-update-data-source",
+    "notion-update-page",
+    "notion-update-view"
+  ],
+  "tools_policy": {
+    "notion-calendar-cancel-events": {},
+    "notion-calendar-create-events": {},
+    "notion-calendar-list-calendar-resources": {},
+    "notion-calendar-list-calendars": {},
+    "notion-calendar-list-contacts": {},
+    "notion-calendar-list-coworkers-events": {},
+    "notion-calendar-list-events": {},
+    "notion-calendar-update-events": {},
+    "notion-connector-search": {},
+    "notion-convert-page-to-skill": {},
+    "notion-convert-to-meetings-database": {},
+    "notion-create-attachment": {},
+    "notion-create-comment": {},
+    "notion-create-database": {},
+    "notion-create-file-upload": {},
+    "notion-create-folder": {},
+    "notion-create-meeting-note": {},
+    "notion-create-pages": {},
+    "notion-create-suggested-edit": {},
+    "notion-create-view": {},
+    "notion-delete-comment": {},
+    "notion-delete-databases": {},
+    "notion-delete-pages": {},
+    "notion-download-attachment": {},
+    "notion-download-skill": {},
+    "notion-duplicate-page": {},
+    "notion-fetch": {},
+    "notion-get-async-task": {},
+    "notion-get-comments": {},
+    "notion-get-enabled-skills": {},
+    "notion-get-file-content": {},
+    "notion-get-file-download-urls": {},
+    "notion-get-groups": {},
+    "notion-get-self": {},
+    "notion-get-session-status": {},
+    "notion-get-suggested-edit": {},
+    "notion-get-teams": {},
+    "notion-get-tool-access": {},
+    "notion-get-users": {},
+    "notion-get-version-changes": {},
+    "notion-link-meeting-note-to-calendar-event": {},
+    "notion-list-page-backlinks": {},
+    "notion-list-pages": {},
+    "notion-list-session-events": {},
+    "notion-memory-search": {},
+    "notion-move-pages": {},
+    "notion-query-data-sources": {},
+    "notion-query-meeting-notes": {},
+    "notion-query-sessions": {},
+    "notion-read-session-event": {},
+    "notion-resolve-suggested-edit": {},
+    "notion-restore-pages": {},
+    "notion-restore-version": {},
+    "notion-search": {},
+    "notion-search-agents": {},
+    "notion-search-sessions": {},
+    "notion-send-message-to-session": {},
+    "notion-set-comment-reaction": {},
+    "notion-set-discussion-resolved": {},
+    "notion-spawn-session": {},
+    "notion-stop-session": {},
+    "notion-update-comment": {},
+    "notion-update-data-source": {},
+    "notion-update-enabled-skills": {},
+    "notion-update-folder": {},
+    "notion-update-page": {},
+    "notion-update-view": {},
+    "notion-upload-skill": {},
+    "notion-view-version": {},
+    "notion-wait-session": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
