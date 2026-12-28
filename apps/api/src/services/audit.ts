@@ -158,8 +158,9 @@ export function drainAudits(timeoutMs: number): Promise<{ pending: number; drain
  * event about a space the request never entered (a connection shared into it),
  * or null when the event belongs to the organization.
  *
- * Under a role preview the persona goes into `after.viewAs`; the actor stays
- * the administrator, which is who they were.
+ * The actor is who authenticated. Whom they stood for goes into `after`: the
+ * persona of a role preview as `viewAs`, the end-user an API key acts for
+ * (`Appstrate-User`) as `endUserId`.
  */
 export async function recordAuditFromContext(
   c: Context<AppEnv>,
@@ -187,9 +188,11 @@ export async function recordAuditsFromContext(
 
   let actorType: AuditActorType = "system";
   let actorId: string | null = null;
+  let stoodFor: AuditPayload | null = null;
   if (apiKeyId) {
     actorType = "api_key";
     actorId = apiKeyId;
+    if (endUser) stoodFor = { endUserId: endUser.id };
   } else if (endUser) {
     actorType = "end_user";
     actorId = endUser.id;
@@ -199,12 +202,13 @@ export async function recordAuditsFromContext(
   }
 
   const persona = c.get("viewAs");
+  if (persona) stoodFor = { viewAs: viewAsAudit(persona) };
   const requestSpaceId = c.get("space")?.id ?? c.get("spaceId") ?? null;
   const meta = requestAuditMeta(c);
   await recordAudit(
     inputs.map(({ spaceIdOverride, ...input }) => ({
       ...input,
-      ...(persona ? { after: { ...(input.after ?? {}), viewAs: viewAsAudit(persona) } } : {}),
+      ...(stoodFor ? { after: { ...input.after, ...stoodFor } } : {}),
       orgId,
       spaceId: spaceIdOverride === undefined ? requestSpaceId : spaceIdOverride,
       actorType,
