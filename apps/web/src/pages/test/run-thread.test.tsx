@@ -40,9 +40,8 @@ const { RunModal } = await import("../../components/run-modal.tsx");
 const { DetailSheet } = await import("../../components/detail-sheet.tsx");
 const { RunActionDetail } = await import("../../components/run-detail/run-action-detail.tsx");
 const { RunInput } = await import("../../components/run-detail/run-input.tsx");
-const { ThreadPart } = await import("../../components/run-thread/thread-part.tsx");
 const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
-const { ACTION_ROW_CLASS } = await import("@appstrate/ui/transcript/turn-footer");
+const { ACTION_ROW_CLASS, TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -1331,8 +1330,8 @@ describe("the message box", () => {
         transcripts: { run_1: ASKS, run_2: ANSWERS, run_3: ASKS },
       },
     );
-    // A component drawn again by its parent is given new props.
-    const given = () => ({ parts: page.propsOf(ThreadPart), cards: page.propsOf(QuestionForm) });
+    // What a component draws is given new props each time it is drawn: a part, its row.
+    const given = () => ({ parts: page.propsOf(TurnFooter), cards: page.propsOf(QuestionForm) });
     const [settledCard, card, box] = page
       .elements()
       .filter(({ tagName }) => tagName === "TEXTAREA");
@@ -1355,6 +1354,30 @@ describe("the message box", () => {
       }
     }
     expect(page.written().slice(1)).toEqual(["En A4", "En A4"]);
+  });
+
+  it("has the part of the last run alone drawn again as that run goes", async () => {
+    const going = message(3, 2, { status: "pending" });
+    const page = await view([message(1, null), message(2, 1), going], {
+      at: "run_1",
+      whole: true,
+      permissions: WRITER,
+    });
+    const frame = { ...ENDED, id: "run_3", previousResponseId: "run_2", status: "running" };
+    for (const startedAt of [null, "2026-12-28T10:00:00.000Z"]) {
+      const before = page.propsOf(TurnFooter);
+      await act(async () =>
+        handleSSEMessage(
+          page.queryClient,
+          { schedule() {}, dispose() {} },
+          "org_1",
+          JSON.stringify({ ...frame, startedAt }),
+        ),
+      );
+      await page.settle();
+      const after = page.propsOf(TurnFooter);
+      expect(after.map((props, at) => props !== before[at])).toEqual([false, false, true]);
+    }
   });
 
   it("says nothing of a last run that is on screen", async () => {

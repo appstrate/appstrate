@@ -63,11 +63,13 @@ export function useHeldEnd(runs: readonly MessageRun[]): string | null {
   const sent = useStore(drafts, (held) => held.sent === held.end);
   // Followed from the start, as the box does: from the first character on, it would be read again.
   const mayLaunch = usePermissions().can("agents:run");
-  const { data } = useRun((mayLaunch && end) || undefined);
+  const { data: accepts } = useRun((mayLaunch && end) || undefined, {
+    select: ({ can_message }) => can_message,
+  });
 
   const run = runs.find(({ id }) => id === end);
   if (!run) return null;
-  const follows = writes && data?.can_message !== false;
+  const follows = writes && accepts !== false;
   const replies = answers && run.status === "input_required" && !run.answered;
   return follows || replies || sent ? end : null;
 }

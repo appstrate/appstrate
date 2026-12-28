@@ -37,9 +37,13 @@ const isSettled = (run: EnrichedRun | undefined) =>
  * such reader stops the others' re-reads too: never on the last run of a branch, whose `can_message`
  * is followed.
  */
-export function useRun(
+export function useRun<T = EnrichedRun>(
   runId: string | undefined,
-  { inSpace, onceSettled = false }: { inSpace?: string; onceSettled?: boolean } = {},
+  {
+    inSpace,
+    onceSettled = false,
+    select,
+  }: { inSpace?: string; onceSettled?: boolean; select?: (run: EnrichedRun) => T } = {},
 ) {
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
@@ -49,6 +53,7 @@ export function useRun(
   const qc = useQueryClient();
   return useQuery({
     ...runDetailQuery(orgId, spaceId, runId),
+    select,
     // A run list usually holds the row already: it names the run until the detail lands. Inline
     // runs are left out: their manifest and prompt ride only on the detail ("details expired").
     placeholderData: () => {
