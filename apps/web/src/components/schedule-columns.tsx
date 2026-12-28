@@ -142,7 +142,7 @@ export function useScheduleColumns({
         <ActorLabel
           actor_type={schedule.actor_type}
           actor_name={schedule.actor_name}
-          className="text-muted-foreground min-w-0 truncate text-xs"
+          className="text-muted-foreground relative z-10 text-xs"
         />
       ),
     },

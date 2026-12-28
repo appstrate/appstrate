@@ -9,9 +9,8 @@ import type { IntegrationCall } from "./use-integration-usage";
 import { useAgentIdentities } from "./use-run-agent-identity";
 import { useSpansSpaces } from "./use-spans-spaces";
 
-/** What is recorded of a caller: one call's, or that of the calls counted together (no person). */
-type RecordedCaller = Pick<IntegrationCall, "origin" | "agent_package_id" | "agent_name"> &
-  Partial<Pick<IntegrationCall, "actor_name">>;
+/** What is recorded of a caller: one call's, or that of the calls counted together. */
+type RecordedCaller = Pick<IntegrationCall, "origin" | "agent_package_id" | "agent_name">;
 
 export interface Caller {
   name: string;
@@ -20,19 +19,16 @@ export interface Caller {
 }
 
 /**
- * Who made recorded calls, as every surface names and draws them: the agent, else the kind of
- * caller and the person behind it. `count` words that kind for one call or for several.
+ * What made recorded calls, as every surface names and draws it: the agent, else the kind of
+ * caller. `count` words that kind for one call or for several. The person is `ActorLabel`'s.
  */
 export function useCaller(): (caller: RecordedCaller, count?: number) => Caller {
   const { t } = useTranslation("settings");
   const identities = useAgentIdentities(useSpansSpaces());
 
-  return ({ origin, agent_package_id, agent_name, actor_name }, count = 1) => {
+  return ({ origin, agent_package_id, agent_name }, count = 1) => {
     const agentId = origin === "agent" ? agent_package_id : null;
-    const kind = t(CALLER_LABELS[origin], { count });
-    // « Agent supprimé · Marie » would name the agent.
-    const person = origin === "deleted_agent" ? null : actor_name;
-    const name = agent_name ?? agentId ?? (person ? `${kind} · ${person}` : kind);
+    const name = agent_name ?? agentId ?? t(CALLER_LABELS[origin], { count });
 
     if (origin === "chat" || origin === "api") {
       const Glyph = origin === "chat" ? MessageSquare : Globe;

@@ -885,6 +885,7 @@
   "integration.usage.chart.day": "{{day}}: {{figures}}",
   "integration.usage.chart.total": "Over the period: {{figures}}",
   "integration.usage.column.caller": "Caller",
+  "integration.usage.column.actor": "Runs as",
   "integration.usage.column.failed": "Failures",
   "integration.usage.column.lastCall": "Last call",
   "integration.usage.column.tool": "Tool",

@@ -237,7 +237,7 @@ describe("the rows", () => {
     expect(renderCalls({ spanning: true }).row).toContain("Atelier");
   });
 
-  it("name a conversation, who held it and a request, and show no machine code", () => {
+  it("name a conversation and a request, and show no machine code", () => {
     const { row } = renderCalls({
       calls: [
         {
@@ -247,7 +247,6 @@ describe("the rows", () => {
           origin: "chat",
           agent_package_id: null,
           agent_name: null,
-          actor_name: "Marie",
           tool_name: null,
           mcp_method: null,
           method: "GET",
@@ -257,12 +256,32 @@ describe("the rows", () => {
         },
       ],
     });
-    expect(row).toContain("Conversation · Marie");
+    expect(row).toContain(">Conversation<");
     expect(row).toContain("GET crm.acme.test");
     expect(row).toContain(">Échec</div>");
     expect(row).not.toContain("some_new_code");
     expect(row).toContain("—");
     expect(row).not.toContain("chat_1");
+  });
+
+  it("name who each call ran as, whatever made it, and no one where the name is withheld", () => {
+    const { html, row } = renderCalls({
+      calls: [
+        { ...CALL, id: 9, actor_name: "Marie" },
+        { ...API_CALL, id: 8, actor_type: "end_user", actor_name: "Client 42" },
+        { ...CALL, id: 7, actor_name: null },
+      ],
+    });
+    expect(html).toContain(">Exécuté par<");
+    const cells = [...row.matchAll(/<td[^>]*data-column="actor"[^>]*>(.*?)<\/td>/g)].map(
+      ([, cell]) => cell!,
+    );
+    expect(cells).toHaveLength(3);
+    expect(cells[0]).toContain('title="Marie"');
+    expect(cells[0]).toContain("lucide-user");
+    expect(cells[1]).toContain('title="Client 42"');
+    expect(cells[1]).toContain("lucide-building-2");
+    expect(cells[2]).toContain("—");
   });
 
   it("open the same way whatever made the call, none leading elsewhere", () => {
@@ -288,7 +307,7 @@ describe("a call", () => {
     expect(row).not.toContain("bg-success/20");
   });
 
-  it("names no one after a deleted agent, whose name it would read as", () => {
+  it("says its agent is deleted, whoever it ran as", () => {
     const deleted = { ...CALL, origin: "deleted_agent" as const, actor_name: "Marie" };
     const calls = [{ ...deleted, agent_name: null, agent_package_id: null }];
     expect(renderCalls({ calls }).row).toContain(">Agent supprimé<");
