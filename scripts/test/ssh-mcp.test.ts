@@ -2036,6 +2036,33 @@ describe("proxy-connect as a ProxyCommand subprocess", () => {
     expect(seen).toMatch(/^CONNECT target\.example:22 HTTP\/1\.1\r\n/);
     expect(out).toBe("SSH-2.0-fake\r\n");
   });
+
+  // The sidecar closes the tunnel without a status line when it cannot reach the
+  // target: the helper must say so and exit, not wait for an answer.
+  it("exits with an error when the proxy closes the tunnel without answering", async () => {
+    const silent = createServer((sock) => sock.once("data", () => sock.destroy()));
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", () => r()));
+    const silentPort = (silent.address() as { port: number }).port;
+    try {
+      const proc = Bun.spawn(
+        ["bun", join(SOURCES, serverDir, "server/proxy-connect.ts"), "target.example", "22"],
+        {
+          env: { ...process.env, HTTPS_PROXY: `http://127.0.0.1:${silentPort}` },
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const exited = await Promise.race([proc.exited, Bun.sleep(3_000).then(() => "running")]);
+      if (exited === "running") proc.kill();
+      expect(exited).toBe(1);
+      expect(await new Response(proc.stderr).text()).toBe(
+        "proxy-connect: CONNECT tunnel closed by the proxy without a response\n",
+      );
+    } finally {
+      silent.close();
+    }
+  });
 });
 
 // ───────────────────────────── session dir ───────────────────────────

@@ -136,7 +136,7 @@ The target and every hop must then match `authorized_uris` as rendered for the c
 
 An auth that declares no `authorized_uris` and not `allow_all_uris` has every call refused as well, credential or not (`refuse: "unauthorized"`; the platform proxy answers `403 unauthorized_target`) — an empty authorized set authorizes nothing (AFPS §7.9), never an SSRF-gated relay to any host.
 
-The platform refuses a value that would drop an entry when the connection is created or its credentials are updated (`unrenderableAuthorizedUriFields`, `@appstrate/afps-shared/authorized-uris`), so that state is reached only by a connection stored before the check.
+The platform refuses a value that would drop an entry when the connection is created or its credentials are updated (`unrenderableAuthorizedUriFields`, `@appstrate/afps-shared/authorized-uris`), so that state is reached only by a connection stored before the check. It refuses in the same place a credential field that gives an entry a private literal host or a malformed authority (`unreachableHostFields`, `services/connect/fields-strategy.ts`), whatever the integration's source: the literal-host pin exempts neither an `api_call` nor a runner for a host the connection names.
 
 **What this covers, and what it does not.** A TEMPLATED credential cannot leave the rendered `authorized_uris` — a host+path bound, not a tenant bound: an allowlisted multi-tenant API (`https://discord.com/api/**`) still reaches other tenants' endpoints on that path.
 

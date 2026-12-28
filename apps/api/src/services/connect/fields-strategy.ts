@@ -9,8 +9,15 @@
  * unchanged.
  */
 
-import { unrenderableAuthorizedUriFields } from "@appstrate/afps-shared/authorized-uris";
+import {
+  parseAuthorizedUriPattern,
+  renderAuthorizedUris,
+  unrenderableAuthorizedUriFields,
+} from "@appstrate/afps-shared/authorized-uris";
+import { credentialTemplateRefs } from "@appstrate/afps-shared/credential-template";
+import { isBlockedHost } from "@appstrate/afps-shared/ssrf";
 import { toCredentialStringMap } from "@appstrate/connect/integration-credentials";
+import type { ValidationFieldError } from "@appstrate/core/api-errors";
 
 import {
   extractIdentity,
@@ -33,6 +40,32 @@ import {
 import { resolveConnectionVariables } from "./connection-variables.ts";
 import type { AfpsManifestAuth } from "../integration-manifest-helpers.ts";
 
+const TITLE = "Invalid Connection Field";
+
+/**
+ * The credential fields that give an `authorized_uris` entry a host no call can reach: a private,
+ * loopback or link-local one, which no operator allowlist exempts once a connection value names it
+ * (`docs/site/self-hosting/isolation-and-security.mdx`, "Internal hosts"), or a spelling that
+ * matches no target (`https://2130706433`). A name is not resolved: the address behind it is judged
+ * at the call.
+ */
+export function unreachableHostFields(
+  patterns: readonly string[],
+  fields: Readonly<Record<string, string>>,
+): string[] {
+  const unreachable = patterns.flatMap((pattern) => {
+    const declared = parseAuthorizedUriPattern(pattern);
+    const [field] = credentialTemplateRefs(declared.kind === "url" ? declared.host : pattern);
+    if (field === undefined) return [];
+    const [uri] = renderAuthorizedUris([pattern], fields);
+    // Unrenderable: `unrenderableAuthorizedUriFields` names the field.
+    if (uri === undefined) return [];
+    const rendered = parseAuthorizedUriPattern(uri);
+    return rendered.kind === "url" && !isBlockedHost(rendered.host) ? [] : [field];
+  });
+  return [...new Set(unreachable)];
+}
+
 export class FieldsStrategy implements IntegrationConnectStrategy {
   async complete(
     ctx: ConnectContext,
@@ -52,24 +85,32 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
       auth as unknown as AfpsManifestAuth,
       ctx.variables,
     );
-    // An `authorized_uris` entry the submitted fields cannot render would refuse every
-    // later call, so the connection is refused now. Never echoes the value. Judged on the
-    // projection every read renders from, so a typed field (`port: 8443`) passes here as there.
-    const unrenderable = unrenderableAuthorizedUriFields(
-      auth.authorized_uris ?? [],
-      toCredentialStringMap(credentials),
-      variables ?? {},
-    );
-    if (unrenderable.length > 0) {
-      throw validationFailed(
-        unrenderable.map(({ root, field, expected }) => ({
+    // An `authorized_uris` entry the submitted fields cannot render, or render with a host no call
+    // can reach, would refuse every later call, so the connection is refused now. Never echoes the
+    // value. Judged on the projection every read renders from, so a typed field (`port: 8443`)
+    // passes here as there.
+    const authorizedUris = auth.authorized_uris ?? [];
+    const uriFields = toCredentialStringMap(credentials);
+    const errors: ValidationFieldError[] = [
+      ...unrenderableAuthorizedUriFields(authorizedUris, uriFields, variables ?? {}).map(
+        ({ root, field, expected }) => ({
           field: root === "variable" ? `variables.${field}` : `credentials.${field}`,
           code: root === "variable" ? "unrenderable_variable" : "unrenderable_authorized_uri",
-          title: "Invalid Connection Field",
+          title: TITLE,
           message: `must be ${expected}`,
-        })),
-      );
-    }
+        }),
+      ),
+      ...unreachableHostFields(authorizedUris, uriFields).map((field) => ({
+        field: `credentials.${field}`,
+        code: "egress_blocked",
+        title: TITLE,
+        message:
+          "must name a public host, by name or by standard IP address; a private host is reached " +
+          "only when the integration's own authorized_uris name it and the operator lists it in " +
+          "EGRESS_ALLOW_INTERNAL_HOSTS",
+      })),
+    ];
+    if (errors.length > 0) throw validationFailed(errors);
 
     const { accountId, identityLabel, identityClaims } = extractIdentity(
       manifest,

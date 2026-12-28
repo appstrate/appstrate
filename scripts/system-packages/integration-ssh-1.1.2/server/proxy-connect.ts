@@ -92,6 +92,10 @@ function dial(
     };
     socket.on("data", onData);
     socket.once("error", (err) => reject(new Error(`CONNECT dial failed: ${err.message}`)));
+    // The sidecar closes without a status line when it cannot reach the target. A no-op once settled.
+    socket.once("close", () =>
+      reject(new Error("CONNECT tunnel closed by the proxy without a response")),
+    );
   });
 }
 
