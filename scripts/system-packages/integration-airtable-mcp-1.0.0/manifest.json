@@ -5,7 +5,7 @@
   "schema_version": "0.3",
   "display_name": "Airtable",
   "icon": "logos:airtable",
-  "description": "Airtable's hosted MCP server (mcp.airtable.com): bases, tables, records, interfaces, forms and automations, within the Airtable permissions of the connected user. Two interchangeable auths: OAuth, whose client the platform registers itself and where the user picks the bases to share on Airtable's consent screen, or a personal access token limited to the scopes and bases it was created with. The default selection only reads bases, tables, records and interface pages; the tools that write, delete, submit a form or change a base, an interface or an automation are selected per agent, and OAuth then asks for the write scope they need. An automation is only saved as a draft: a person turns it on in Airtable.",
+  "description": "Airtable's hosted MCP server (mcp.airtable.com): bases, tables, records, comments, interfaces, forms and automations, within the Airtable permissions of the connected user. Two interchangeable auths: OAuth, whose client the platform registers itself and where the user picks the bases to share on Airtable's consent screen, or a personal access token limited to the scopes and bases it was created with. The default selection only reads bases, tables, records and interface pages; the tools that write, delete, comment, submit a form or change a base, an interface or an automation are selected per agent, and OAuth then asks for the scope they need. An automation is only saved as a draft: a person turns it on in Airtable.",
   "keywords": ["project-management", "database", "collaboration"],
   "license": "Apache-2.0",
   "source": {
@@ -29,6 +29,14 @@
         {
           "value": "data.records:write",
           "label": "Create, update and delete records"
+        },
+        {
+          "value": "data.recordComments:read",
+          "label": "Read comments on records"
+        },
+        {
+          "value": "data.recordComments:write",
+          "label": "Comment on records"
         },
         {
           "value": "schema.bases:read",
@@ -76,7 +84,7 @@
               "type": "string",
               "writeOnly": true,
               "title": "Jeton d'accès personnel",
-              "description": "Jeton créé sur https://airtable.com/create/tokens. Donnez-lui accès aux seules bases utiles, avec les droits data.records:read, schema.bases:read et workspacesAndBases:read ; ajoutez data.records:write pour écrire des fiches et schema.bases:write pour modifier la structure d'une base."
+              "description": "Jeton créé sur https://airtable.com/create/tokens. Donnez-lui accès aux seules bases utiles, avec les droits data.records:read, schema.bases:read et workspacesAndBases:read ; ajoutez data.records:write pour écrire des fiches, data.recordComments:read et data.recordComments:write pour les commentaires, et schema.bases:write pour modifier la structure d'une base."
             }
           },
           "required": ["personal_access_token"]
@@ -98,6 +106,7 @@
     }
   },
   "default_tools": [
+    "analyze_table",
     "get_record_for_page",
     "get_table_schema",
     "list_bases",
@@ -110,6 +119,7 @@
     "search_records"
   ],
   "tools_policy": {
+    "analyze_table": {},
     "build_custom_element": {
       "required_scopes": {
         "oauth": ["schema.bases:write"]
@@ -145,12 +155,27 @@
         "oauth": ["schema.bases:write"]
       }
     },
+    "create_record_comment": {
+      "required_scopes": {
+        "oauth": ["data.recordComments:write"]
+      }
+    },
     "create_records_for_table": {
       "required_scopes": {
         "oauth": ["data.records:write"]
       }
     },
+    "create_skill": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
     "create_table": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_view": {
       "required_scopes": {
         "oauth": ["schema.bases:write"]
       }
@@ -175,6 +200,11 @@
         "oauth": ["data.records:write"]
       }
     },
+    "delete_skill": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
     "delete_table": {
       "required_scopes": {
         "oauth": ["schema.bases:write"]
@@ -183,7 +213,6 @@
     "describe_custom_element": {},
     "describe_page_element": {},
     "describe_page_type": {},
-    "display_records_for_table": {},
     "fetch_automation_input_data": {},
     "get_automation": {},
     "get_create_automation_instructions": {},
@@ -191,17 +220,43 @@
     "get_form_schema": {},
     "get_page_layout": {},
     "get_record_for_page": {},
+    "get_skill": {},
     "get_table_schema": {},
+    "list_automation_runs": {},
     "list_automations": {},
     "list_bases": {},
     "list_external_accounts": {},
     "list_pages_for_base": {},
     "list_permission_sets": {},
+    "list_record_comments": {
+      "required_scopes": {
+        "oauth": ["data.recordComments:read"]
+      }
+    },
     "list_records_for_page": {},
     "list_records_for_table": {},
+    "list_secrets": {},
+    "list_skills": {},
     "list_tables_for_base": {},
     "list_views_for_table": {},
     "list_workspaces": {},
+    "manage_automation_sections": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "ping": {},
+    "publish_form": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "publish_interface": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "report_missing_capability": {},
     "revert_action": {
       "required_scopes": {
         "oauth": ["data.records:write", "schema.bases:write"]
@@ -245,7 +300,17 @@
         "oauth": ["data.records:write"]
       }
     },
+    "update_skill": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
     "update_table": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_view": {
       "required_scopes": {
         "oauth": ["schema.bases:write"]
       }
