@@ -39,6 +39,7 @@ import {
 } from "../../lib/usage-view";
 import { useColumnVisibility } from "../../stores/column-visibility-store";
 import type { useSpacesFor } from "../../hooks/use-space-action";
+import { ActorLabel } from "../actor-label";
 import { CallResult } from "../call-detail";
 import { CallerIdentity, CallerPlaceholder } from "../caller-identity";
 import { DataTable, type DataColumn } from "../data-table";
@@ -48,7 +49,7 @@ import { Waiting } from "../loading-skeletons";
 import { ErrorState, NoMatchState } from "../page-states";
 import { useSpaceColumn } from "../space-column";
 import { SpaceTile } from "../space-name";
-import { CellText } from "../table-cells";
+import { CellEmpty, CellText } from "../table-cells";
 import { CallPanel } from "./call-panel";
 import { DailyCallsChart, DailyCallsChartSkeleton } from "./daily-calls-chart";
 
@@ -224,6 +225,21 @@ function useCallColumns(): DataColumn<IntegrationCall>[] {
       elastic: true,
       cell: (call) => <CallerIdentity caller={callerOf(call)} />,
       placeholder: <CallerPlaceholder />,
+    },
+    {
+      id: "actor",
+      header: t("integration.usage.column.actor"),
+      width: 132,
+      cell: (call) =>
+        call.actor_name ? (
+          <ActorLabel
+            actor_type={call.actor_type}
+            actor_name={call.actor_name}
+            className="text-muted-foreground relative z-10 text-xs"
+          />
+        ) : (
+          <CellEmpty />
+        ),
     },
     ...spaceColumn,
     {

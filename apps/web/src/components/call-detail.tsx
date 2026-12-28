@@ -19,6 +19,7 @@ import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { formatDateField } from "../lib/format-date";
 import { formatDuration } from "../lib/format-duration";
 import { requestText, resultLabel, toolText } from "../lib/integration-calls";
+import { ActorLabel } from "./actor-label";
 import { CallerIdentity } from "./caller-identity";
 import { TextSkeleton } from "./loading-skeletons";
 import { ErrorState } from "./page-states";
@@ -89,6 +90,17 @@ function CallFacts({ call }: { call: IntegrationCall }) {
       </Fact>
       <Fact label={t("integration.usage.column.caller")}>
         <CallerIdentity caller={callerOf(call)} wrap />
+      </Fact>
+      <Fact label={t("integration.usage.column.actor")}>
+        {call.actor_name ? (
+          <ActorLabel
+            actor_type={call.actor_type}
+            actor_name={call.actor_name}
+            iconSize="size-3.5"
+          />
+        ) : (
+          "—"
+        )}
       </Fact>
       {call.tool_name !== null && (
         <Fact label={t("integration.usage.column.tool")}>
