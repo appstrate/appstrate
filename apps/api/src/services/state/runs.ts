@@ -814,9 +814,9 @@ interface CreateRunParams {
    */
   runnerKind?: string | null;
   /**
-   * Caller's per-integration override sets, persisted verbatim on `runs.connection_overrides`
-   * (audit + replay); the run-override layer at kickoff. Null when the run used
-   * defaults verbatim.
+   * The per-integration override sets of the caller or of the firing schedule, persisted verbatim
+   * on `runs.connection_overrides` (audit, and the run that answers this one). Null when the run
+   * used defaults verbatim.
    */
   connectionOverrides?: ConnectionOverrides | null;
   resolvedConnections?: ResolvedConnectionMap | null;

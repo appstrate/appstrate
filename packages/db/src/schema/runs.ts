@@ -223,9 +223,9 @@ export const runs = pgTable(
     // column existed), and stays NULL.
     toolCallCount: integer("tool_call_count"),
     runNumber: integer("run_number"),
-    // Per-run integration connection overrides — the caller's explicit
-    // choice at run kickoff (e.g. "for this run, use my Gmail-Boulot AND my
-    // Gmail-Perso"). Shape: { "@scope/integration": ["<connection_id>", ...] }.
+    // Per-run integration connection overrides — the explicit choice of the
+    // caller, or of the schedule that fired it, at run kickoff (e.g. "for this
+    // run, use my Gmail-Boulot AND my Gmail-Perso"). Shape: { "@scope/integration": ["<connection_id>", ...] }.
     // Under an admin pin or an enforced org default the set that layer imposes
     // is a floor, bound whole: the override only adds to it (`[]` adds
     // nothing), where the admin pin allows additions; elsewhere an id outside

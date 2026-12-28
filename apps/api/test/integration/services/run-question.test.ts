@@ -14,6 +14,7 @@ import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { ASK_USER_TOOL, openingAnswer } from "../../../src/services/run-question.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
+import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
   actingSuite,
   seedActingAgent,
@@ -21,7 +22,12 @@ import {
   type Turn,
 } from "../../helpers/acting-agent.ts";
 import type { TestContext } from "../../helpers/auth.ts";
+import {
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
 import { db } from "../../helpers/db.ts";
+import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { created, launchInlineRun, postJson, runEnded } from "../../helpers/scripted-model.ts";
 import { seedSchedule } from "../../helpers/seed.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
@@ -148,6 +154,70 @@ describe("an agent that asks a question", () => {
       expect(turns["You are parent"]!.at(-1)!.results.at(-1)).toContain("Which country?");
       // Its own agent selects no such tool.
       expect(turns["You are parent"]![0]!.offered).not.toContain("ask_user");
+    });
+  });
+
+  describe("answered, a run a schedule fired goes on under what that schedule picked", () => {
+    const SERVICE = "@acting/service";
+    const connect = () => seedProxyConnection(ctx, SERVICE, "primary", { token: "t" });
+    beforeEach(() =>
+      seedProxyIntegration(
+        ctx,
+        apiIntegrationManifest({
+          name: SERVICE,
+          apiCall: { authKey: "primary" },
+          auths: {
+            primary: { type: "api_key", authorizedUris: ["https://service.example.com/**"] },
+          },
+        }),
+      ),
+    );
+
+    /** The run a schedule holding these picks fires, once it has asked: it was bound to nothing. */
+    async function firedAndAsked(connectionOverrides?: Record<string, string[]>) {
+      serveScripts({ "You are asker": [() => ASK, () => "Done."] });
+      const { dependencies, integrations_configuration } = selecting(TOOLS);
+      const packageId = await seedAsker("asker", TOOLS, {
+        dependencies: { integrations: { ...dependencies.integrations, [SERVICE]: "^1.0.0" } },
+        integrations_configuration: {
+          ...integrations_configuration,
+          [SERVICE]: { tools: ["api_call"] },
+        },
+      });
+      const { orgId, defaultSpaceId: spaceId, user } = ctx;
+      const fired = { packageId, orgId, spaceId, userId: user.id };
+      const schedule = await seedSchedule({ ...fired, connectionOverrides });
+      await triggerScheduledRun(schedule.id);
+      const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+      const asked = await expectAsked(run!.id);
+      expect(asked.resolvedConnections).toMatchObject({ [SERVICE]: [] });
+      return asked.id;
+    }
+    async function boundOnceAnswered(runId: string) {
+      const answers = [{ choices: ["France"] }];
+      const next = await runEnded(await post(`/api/runs/${runId}/answer`, { answers }));
+      expect(next).toMatchObject({ status: "success", previousRunId: runId });
+      return next.resolvedConnections![SERVICE]!.map(({ connectionId }) => connectionId);
+    }
+
+    it("none stays none, though the person has a connection", async () => {
+      await connect();
+      expect(await boundOnceAnswered(await firedAndAsked({ [SERVICE]: [] }))).toEqual([]);
+    });
+
+    it("none stays none, though the integration was off when it fired", async () => {
+      await connect();
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      await deactivatePackage(scope, SERVICE);
+      const asked = await firedAndAsked({ [SERVICE]: [] });
+      await activatePackage(scope, SERVICE);
+      expect(await boundOnceAnswered(asked)).toEqual([]);
+    });
+
+    it("nothing picked: the connection made since is used", async () => {
+      const asked = await firedAndAsked();
+      const connected = await connect();
+      expect(await boundOnceAnswered(asked)).toEqual([connected]);
     });
   });
 
