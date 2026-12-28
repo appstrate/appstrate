@@ -167,7 +167,7 @@ The request body is strict, so an unknown top-level field is rejected, and `inpu
 
 ### Act for one of your end-users
 
-If you embed Appstrate in a product, you run agents for your own customers. Create an end-user, then add the `Appstrate-User` header to any request made with the key:
+If you embed Appstrate in a product, you run agents for your own customers. Create an end-user, then add the `Appstrate-User` header to the requests the key makes for it:
 
 ```bash
 curl -X POST "$APPSTRATE_URL/api/end-users" \

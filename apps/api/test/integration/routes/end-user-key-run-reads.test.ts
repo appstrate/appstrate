@@ -48,6 +48,8 @@ const KEY_SCOPES = [
   "runs:cancel",
   "files:read",
   "schedules:read",
+  // With `runs:read-all`, what replaying another's run takes (`continuesRun`).
+  "agents:read",
   "agents:run",
   "mcp:read",
   "mcp:invoke",

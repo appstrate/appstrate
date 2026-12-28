@@ -73,6 +73,7 @@ import { enforceSystemProxyAdmission } from "../services/system-proxy-admission.
 import { PROXIED_API_SHAPES, serveLlmProxyCall } from "../services/llm-proxy/call.ts";
 import { buildLlmProxyPrincipal } from "../services/llm-proxy/types.ts";
 import { getLlmProxyLimits, type LlmProxyLimits } from "../services/proxy-limits.ts";
+import type { Actor } from "../lib/actor.ts";
 import type { AppEnv } from "../types/index.ts";
 
 export function createLlmProxyRouter() {
@@ -112,15 +113,18 @@ async function handleProxy(
   // CRIT-07 guard — `X-Run-Id` is caller-supplied and feeds
   // `llm_usage.run_id` → `computeRunSpend` → `runs.cost`. Validate it against
   // the principal BEFORE the upstream call so a caller with `llm-proxy:call`
-  // cannot bill LLM cost onto an arbitrary (even cross-tenant) run. Only a `jwt_user` must own
-  // it: an API key's space runs legitimately carry other actors. This bounds ATTRIBUTION only;
+  // cannot bill LLM cost onto an arbitrary (even cross-tenant) run. A `jwt_user` must own it, and
+  // so must the end-user an API key names; a key naming none need not, its space's runs
+  // legitimately carrying other actors. This bounds ATTRIBUTION only;
   // `enforceSystemProxyAdmission` gates spend.
+  const endUser = c.get("endUser");
+  const keyOwner: Actor | null = endUser ? { type: "end_user", id: endUser.id } : null;
   const runAttribution = runId
     ? await requireAttributableRun({
         orgId: principal.orgId,
         runId,
         spaceId: c.get("spaceId"),
-        owner: principal.kind === "jwt_user" ? { type: "user", id: principal.userId } : null,
+        owner: principal.kind === "jwt_user" ? { type: "user", id: principal.userId } : keyOwner,
       })
     : null;
   if (runAttribution && !runAttribution.packageId) {

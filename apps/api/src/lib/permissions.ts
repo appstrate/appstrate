@@ -515,7 +515,8 @@ export function spaceLevelVocabulary(): SpaceVocabularyGroup[] {
  * A credential's scope ceiling as the request context holds it: its scope list
  * closed under the core implications (`withImpliedPermissions`), so a key
  * scoped `runs:read-all` reaches what `runs:read` gates. Every writer of
- * `scopeCeiling` builds it here, and every reader (`effectivePermissions`,
+ * `scopeCeiling` builds it here, or from it for a key acting for an end-user
+ * ({@link endUserKeyCeiling}), and every reader (`effectivePermissions`,
  * `ceilingAllows`, the MCP catalog) takes it as it is.
  */
 export function toScopeCeiling(scopes: Iterable<string>): ReadonlySet<string> {
