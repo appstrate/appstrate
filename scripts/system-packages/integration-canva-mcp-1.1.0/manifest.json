@@ -1,10 +1,10 @@
 {
   "name": "@appstrate/canva-mcp",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Canva",
-  "description": "Canva integration backed by Canva's official remote MCP server (mcp.canva.com/mcp). The sidecar opens a Streamable HTTP MCP client and injects the actor's OAuth2 access token as `Authorization: Bearer …` on every request. Authorization uses standards-based onboarding: RFC 9728 protected-resource discovery, RFC 8414 authorization-server metadata, RFC 7591 Dynamic Client Registration (public client, `token_endpoint_auth_method: none`), and RFC 7636 PKCE (S256). Canva's authorization server issues rotating one-time-use refresh tokens; the platform's token-refresh service persists each rotated refresh token. Niveau-2 scope model applies: per-tool `required_scopes` drive incremental consent — an agent only requests the Canva scopes its selected tools need. Some tools are plan-gated upstream (resize = Pro+, autofill/brand templates/brand kits = Enterprise).",
+  "description": "Canva integration backed by Canva's official remote MCP server (mcp.canva.com/mcp). The sidecar opens a Streamable HTTP MCP client and injects the actor's OAuth2 access token as `Authorization: Bearer …` on every request. Authorization uses standards-based onboarding: RFC 9728 protected-resource discovery, RFC 8414 authorization-server metadata, RFC 7591 Dynamic Client Registration (public client, `token_endpoint_auth_method: none`), and RFC 7636 PKCE (S256). Canva's authorization server issues rotating one-time-use refresh tokens; the platform's token-refresh service persists each rotated refresh token. Niveau-2 scope model applies: per-tool `required_scopes` drive incremental consent — an agent only requests the Canva scopes its selected tools need. Some tools are plan-gated upstream (resize, autofill, brand templates and brand kits: Pro and above).",
   "keywords": ["design", "marketing"],
   "license": "Apache-2.0",
   "icon": "simple-icons:canva",
@@ -113,10 +113,10 @@
     "get-design-pages",
     "get-design-content",
     "get-presenter-notes",
-    "get-design-export-formats",
-    "request-outline-review",
     "export-design",
-    "get-design-thumbnail"
+    "get-design-thumbnail",
+    "get-export-formats",
+    "resolve-shortlink"
   ],
   "tools_policy": {
     "upload-asset-from-url": {
@@ -194,27 +194,12 @@
         "oauth": ["design:content:read"]
       }
     },
-    "get-design-export-formats": {
-      "required_scopes": {
-        "oauth": ["design:meta:read"]
-      }
-    },
     "generate-design": {
       "required_scopes": {
         "oauth": ["design:content:write"]
       }
     },
     "create-design-from-candidate": {
-      "required_scopes": {
-        "oauth": ["design:content:write"]
-      }
-    },
-    "request-outline-review": {
-      "required_scopes": {
-        "oauth": ["design:content:read"]
-      }
-    },
-    "generate-design-structured": {
       "required_scopes": {
         "oauth": ["design:content:write"]
       }
@@ -277,6 +262,91 @@
     "get-design-thumbnail": {
       "required_scopes": {
         "oauth": ["design:meta:read"]
+      }
+    },
+    "copy-design": {
+      "required_scopes": {
+        "oauth": ["design:content:read", "design:content:write"]
+      }
+    },
+    "create-brand-template-draft": {
+      "required_scopes": {
+        "oauth": ["brandtemplate:content:read", "design:content:write"]
+      }
+    },
+    "create-design": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "create-design-from-brand-template": {
+      "required_scopes": {
+        "oauth": ["brandtemplate:content:read", "design:content:write"]
+      }
+    },
+    "create-upload-url": {
+      "required_scopes": {
+        "oauth": ["asset:write"]
+      }
+    },
+    "generate-image": {
+      "required_scopes": {
+        "oauth": ["asset:read", "asset:write"]
+      }
+    },
+    "get-create-design-async-job": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "get-design-dataset": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "get-export-formats": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "get-generate-image-job": {
+      "required_scopes": {
+        "oauth": ["asset:write"]
+      }
+    },
+    "get-separate-image-layers-job": {
+      "required_scopes": {
+        "oauth": ["asset:read"]
+      }
+    },
+    "help": {
+      "required_scopes": {
+        "oauth": ["help:answers:read", "help:answers:write"]
+      }
+    },
+    "merge-designs": {
+      "required_scopes": {
+        "oauth": ["design:meta:read", "design:content:write"]
+      }
+    },
+    "publish-brand-template": {
+      "required_scopes": {
+        "oauth": ["brandtemplate:content:write"]
+      }
+    },
+    "remove-background": {
+      "required_scopes": {
+        "oauth": ["asset:read", "asset:write"]
+      }
+    },
+    "resolve-shortlink": {
+      "required_scopes": {
+        "oauth": ["design:meta:read"]
+      }
+    },
+    "separate-image-layers": {
+      "required_scopes": {
+        "oauth": ["asset:read", "asset:write"]
       }
     }
   },
