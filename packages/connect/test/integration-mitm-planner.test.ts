@@ -34,8 +34,9 @@ function payload(...auths: ResolvedAuthCredentials[]): IntegrationCredentialsPay
 }
 
 const PLAIN_BEARER: HttpDeliveryPlan = {
-  headerName: "Authorization",
-  headerPrefix: "Bearer ",
+  in: "header",
+  name: "Authorization",
+  prefix: "Bearer ",
   value: "github-tok",
   allowServerOverride: false,
 };
@@ -50,7 +51,7 @@ describe("planMitmAction — no auth matches", () => {
     };
     const action = planMitmAction(ctx, p);
     expect(action.matchedAuth).toBeNull();
-    expect(action.injectedHeader).toBeNull();
+    expect(action.injection).toEqual({ kind: "none" });
     expect(action.strippedHeaderNames.map((s) => s.toLowerCase())).toEqual([
       "authorization",
       "proxy-authorization",
@@ -84,7 +85,9 @@ describe("planMitmAction — auth matches, default deny override", () => {
     };
     const action = planMitmAction(ctx, payload(a));
     expect(action.matchedAuth?.authKey).toBe("github");
-    expect(action.injectedHeader).toEqual({
+    expect(action.injection).toEqual({
+      kind: "inject",
+      in: "header",
       name: "Authorization",
       value: "Bearer github-tok",
     });
@@ -93,14 +96,15 @@ describe("planMitmAction — auth matches, default deny override", () => {
     expect(action.strippedHeaderNames.map((s) => s.toLowerCase())).toContain("proxy-authorization");
   });
 
-  it("strips the manifest headerName when it differs from Authorization", () => {
+  it("strips the manifest header when it differs from Authorization", () => {
     const a: ResolvedAuthCredentials = {
       ...auth("acme"),
       authType: "api_key",
     };
     const plan: HttpDeliveryPlan = {
-      headerName: "X-Api-Key",
-      headerPrefix: "",
+      in: "header",
+      name: "X-Api-Key",
+      prefix: "",
       value: "acme-secret",
       allowServerOverride: false,
     };
@@ -111,7 +115,12 @@ describe("planMitmAction — auth matches, default deny override", () => {
     };
     const action = planMitmAction(ctx, payload(a));
     expect(action.strippedHeaderNames.map((s) => s.toLowerCase())).toContain("x-api-key");
-    expect(action.injectedHeader).toEqual({ name: "X-Api-Key", value: "acme-secret" });
+    expect(action.injection).toEqual({
+      kind: "inject",
+      in: "header",
+      name: "X-Api-Key",
+      value: "acme-secret",
+    });
   });
 });
 
@@ -128,7 +137,11 @@ describe("planMitmAction — allowServerOverride: true", () => {
       deliveryPlans: { github: plan },
     };
     const action = planMitmAction(ctx, payload(a));
-    expect(action.injectedHeader).toBeNull();
+    expect(action.injection).toEqual({
+      kind: "caller_override",
+      in: "header",
+      name: "Authorization",
+    });
     // Authorization dropped from strip set so caller's value survives.
     expect(action.strippedHeaderNames.map((s) => s.toLowerCase())).not.toContain("authorization");
     // Proxy-Authorization always stays stripped (cross-auth boundary).
@@ -147,7 +160,9 @@ describe("planMitmAction — allowServerOverride: true", () => {
       deliveryPlans: { github: plan },
     };
     const action = planMitmAction(ctx, payload(a));
-    expect(action.injectedHeader).toEqual({
+    expect(action.injection).toEqual({
+      kind: "inject",
+      in: "header",
       name: "Authorization",
       value: "Bearer github-tok",
     });
@@ -155,7 +170,7 @@ describe("planMitmAction — allowServerOverride: true", () => {
 });
 
 describe("planMitmAction — empty delivery value", () => {
-  it("returns injectedHeader: null when the resolver produced an empty value", () => {
+  it("injects nothing when the resolver produced an empty value", () => {
     const plan: HttpDeliveryPlan = {
       ...PLAIN_BEARER,
       value: "",
@@ -167,7 +182,7 @@ describe("planMitmAction — empty delivery value", () => {
       deliveryPlans: { github: plan },
     };
     const action = planMitmAction(ctx, payload(a));
-    expect(action.injectedHeader).toBeNull();
+    expect(action.injection).toEqual({ kind: "none" });
     // Still strips so a leaked stale Bearer can't reach upstream.
     expect(action.strippedHeaderNames.map((s) => s.toLowerCase())).toContain("authorization");
   });
@@ -180,8 +195,9 @@ describe("planMitmAction — empty delivery value", () => {
     // it now would clobber the jar while protecting nothing — there is no
     // injected credential to shadow.
     const plan: HttpDeliveryPlan = {
-      headerName: "Cookie",
-      headerPrefix: "",
+      in: "header",
+      name: "Cookie",
+      prefix: "",
       value: "",
       allowServerOverride: false,
     };
@@ -192,7 +208,7 @@ describe("planMitmAction — empty delivery value", () => {
       deliveryPlans: { kijiji: plan },
     };
     const action = planMitmAction(ctx, payload(a));
-    expect(action.injectedHeader).toBeNull();
+    expect(action.injection).toEqual({ kind: "none" });
     const lower = action.strippedHeaderNames.map((s) => s.toLowerCase());
     expect(lower).not.toContain("cookie");
     // The universal pair is still stripped regardless.
@@ -204,8 +220,9 @@ describe("planMitmAction — empty delivery value", () => {
     // After capture, the session has real cookies → injection + strip resume,
     // so the integration can no longer set its own `Cookie` to shadow ours.
     const plan: HttpDeliveryPlan = {
-      headerName: "Cookie",
-      headerPrefix: "",
+      in: "header",
+      name: "Cookie",
+      prefix: "",
       value: "kj-st=abc; kj-at=def",
       allowServerOverride: false,
     };
@@ -216,7 +233,12 @@ describe("planMitmAction — empty delivery value", () => {
       deliveryPlans: { kijiji: plan },
     };
     const action = planMitmAction(ctx, payload(a));
-    expect(action.injectedHeader).toEqual({ name: "Cookie", value: "kj-st=abc; kj-at=def" });
+    expect(action.injection).toEqual({
+      kind: "inject",
+      in: "header",
+      name: "Cookie",
+      value: "kj-st=abc; kj-at=def",
+    });
     expect(action.strippedHeaderNames.map((s) => s.toLowerCase())).toContain("cookie");
   });
 });
@@ -234,15 +256,16 @@ describe("planMitmAction — no delivery plan for matched auth", () => {
     };
     const action = planMitmAction(ctx, payload(a));
     expect(action.matchedAuth?.authKey).toBe("vendor");
-    expect(action.injectedHeader).toBeNull();
+    expect(action.injection).toEqual({ kind: "none" });
   });
 });
 
 describe("planMitmAction — dedup", () => {
   it("dedupes strip list case-insensitively when manifest header collides with universal pair", () => {
     const plan: HttpDeliveryPlan = {
-      headerName: "AUTHORIZATION", // Same header, different casing.
-      headerPrefix: "Bearer ",
+      in: "header",
+      name: "AUTHORIZATION", // Same header, different casing.
+      prefix: "Bearer ",
       value: "tok",
       allowServerOverride: false,
     };
@@ -256,5 +279,52 @@ describe("planMitmAction — dedup", () => {
     const lower = action.strippedHeaderNames.map((s) => s.toLowerCase());
     const auths = lower.filter((s) => s === "authorization");
     expect(auths.length).toBe(1);
+  });
+});
+
+describe("planMitmAction — a credential in the query", () => {
+  const plan = (overrides: Partial<HttpDeliveryPlan> = {}): HttpDeliveryPlan => ({
+    in: "query",
+    name: "key",
+    prefix: "",
+    value: "secret",
+    allowServerOverride: false,
+    ...overrides,
+  });
+  const action = (p: HttpDeliveryPlan) =>
+    planMitmAction(
+      {
+        url: "https://api.maps.com/geocode",
+        headerNames: ["Authorization", "key"],
+        deliveryPlans: { maps: p },
+      },
+      payload(auth("maps", { authorizedUris: ["https://api.maps.com/geocode"] })),
+    );
+
+  it("injects under an exact entry, stripping the universal pair and no header of that name", () => {
+    expect(action(plan())).toMatchObject({
+      matchedAuth: { authKey: "maps" },
+      injection: { kind: "inject", in: "query", name: "key", value: "secret" },
+      strippedHeaderNames: ["Authorization", "Proxy-Authorization"],
+    });
+  });
+
+  it("keeps stripping Authorization for a parameter of that name the caller may override", () => {
+    const { injection, strippedHeaderNames } = action(
+      plan({ name: "Authorization", allowServerOverride: true }),
+    );
+    expect(injection.kind).toBe("inject");
+    expect(strippedHeaderNames).toContain("Authorization");
+  });
+
+  it("lets the caller's parameter win only where the manifest allows it", () => {
+    const uris = { authorizedUris: ["https://api.maps.com/**"] };
+    const decide = (p: HttpDeliveryPlan) =>
+      planMitmAction(
+        { url: "https://api.maps.com/v1?key=mine", headerNames: [], deliveryPlans: { maps: p } },
+        payload(auth("maps", uris)),
+      ).injection.kind;
+    expect(decide(plan())).toBe("inject");
+    expect(decide(plan({ allowServerOverride: true }))).toBe("caller_override");
   });
 });

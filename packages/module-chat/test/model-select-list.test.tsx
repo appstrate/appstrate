@@ -3,7 +3,7 @@
 /**
  * The composer's model list disables only a dead model. A model nothing pays
  * for yet (`billed_to: null`) stays pickable with its reason, as the store keeps
- * it selected (`model-store-generation.test.ts`): the server answers its turn
+ * it selected (`model-choice.test.ts`): the server answers its turn
  * with the "add your key" path. The dashboard's default (every blocked model
  * disabled) is pinned alongside, so the chat's option cannot leak into it.
  */

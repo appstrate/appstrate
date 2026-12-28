@@ -15,17 +15,22 @@ import { installPlainDocument } from "../../../../../packages/ui/test/plain-docu
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
-installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
 
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { HeaderSlotOutlet, ShellFrameProvider } =
   await import("../../components/shell-header-slots.tsx");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
-const { continuing, makeRun } = await import("../../test/run-fixture.ts");
+const { continuing, makeConversation, makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
+const { libraryItem } = await import("../../test/library-item.ts");
 const { RunDetailPage } = await import("../run-detail.tsx");
 
 await i18nReady;
@@ -86,6 +91,8 @@ afterEach(() => {
 
 /** The runs the page read, by the routes of one run. */
 let read: string[] = [];
+/** The agents of the organization's library. */
+let library: ReturnType<typeof libraryItem>[] = [];
 
 /** The page of `shown`, answered, for a member of `permissions` in its space. */
 async function page(
@@ -105,12 +112,14 @@ async function page(
     if (path.endsWith("/runs/{id}")) read.push(params.path!.id!);
     return {
       data: path.endsWith("/runs/{id}")
-        ? runs.find(({ id }) => id === params.path?.id)
+        ? structuredClone(runs.find(({ id }) => id === params.path?.id))
         : path === "/api/packages/agents/{scope}/{name}"
           ? { ...AGENT, ...agent }
           : path === "/api/runs/{id}/transcript"
             ? list(transcript)
-            : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
+            : path === "/api/library"
+              ? { object: "library", spaces: [], packages: { agent: library } }
+              : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
       response: new Response(),
     };
   }) as never);
@@ -149,19 +158,140 @@ const launches = () =>
     .map(([, { params, body }]) => ({ ...params.query, ...body }));
 
 describe("the head of a run's page", () => {
-  it("says which run it continues and which one continues it, a sub-run's too", async () => {
-    for (const over of [{}, { origin_run_id: "run_p", root_run_id: "run_p" }]) {
-      const mounted = await page(run({ ...TURN, ...over }));
-      expect(mounted.text()).toContain("Poursuit le run #41");
-      expect(mounted.text()).toContain("Poursuivi par le run #43");
-      // The run itself names the one before.
-      expect(read).not.toContain("run_1");
+  const conversations = (mounted: Awaited<ReturnType<typeof page>>) =>
+    mounted
+      .elements()
+      .filter((element) => element.tagName === "A")
+      .map((link) => link.attributes.get("href")!)
+      .filter((href) => href.includes("/conversations/"));
+
+  it("leads to the conversation the run is a message of, on that run, a sub-run's too", async () => {
+    const conversation = makeConversation();
+    for (const [over, id] of [
+      [{ ...TURN, conversation }, "run_1"],
+      [{ ...TURN, conversation, origin_run_id: "run_p", root_run_id: "run_p" }, "run_1"],
+      // The message that opened it, whose id is the conversation's.
+      [{ conversation: makeConversation({ total: 1 }) }, "run_2"],
+    ] as const) {
+      const mounted = await page(run(over));
+      expect(conversations(mounted)).toEqual([
+        `/o/acme/s/spc_a/runs/conversations/${id}?message=run_2`,
+      ]);
+      expect(mounted.text()).not.toContain("Poursuit");
     }
   });
 
-  it("says nothing of a conversation for a run alone in its own", async () => {
-    const mounted = await page(run({ id: "run_9" }));
-    expect(mounted.text()).not.toContain("Pours");
+  it("leads back to My assistant for a run of the reader's own, else to the agents", async () => {
+    library = [libraryItem({ id: AGENT.id, home_space_id: "spc_a", is_assistant: true })];
+    await page(run());
+    expect(breadcrumbStore.getState().entries[0]?.label).toBe("Mon assistant");
+    library = [];
+    await page(run());
+    expect(breadcrumbStore.getState().entries[0]?.href).toBe("/o/acme/s/spc_a/agents");
+  });
+
+  it("says nothing of a conversation for a run in none", async () => {
+    expect(conversations(await page(run({ id: "run_9" })))).toEqual([]);
+  });
+});
+
+describe("the transcript of a run's page", () => {
+  it("is followed live only while the run goes", async () => {
+    const entry = {
+      ...{ id: "0", turn_id: "run_2", kind: "message", role: "assistant" },
+      parts: [{ type: "text", content: "Bonjour" }],
+    } as PublicTranscriptEntry;
+    const opened = async (status: EnrichedRun["status"]) => {
+      const streams: string[] = [];
+      globalThis.fetch = ((url: string) => {
+        streams.push(url);
+        return new Promise(() => {});
+      }) as unknown as typeof fetch;
+      const mounted = await page(run({ status }), undefined, undefined, [entry], "#journal");
+      expect(mounted.text()).toContain("Bonjour");
+      return streams.filter((url) => url.includes("/realtime/transcript"));
+    };
+    expect(await opened("success")).toEqual([]);
+    expect(await opened("running")).toHaveLength(1);
+  });
+});
+
+describe("the way from a run's page to the chat", () => {
+  it("is « Répondre » where the server says the reader may: a new conversation opens", async () => {
+    for (const over of [{}, { can_reply: false }]) {
+      const closed = await page({ ...run(), ...over });
+      expect(closed.buttons().map(nameOf)).not.toContain("Répondre");
+    }
+    post.mockResolvedValue({ data: { id: "chs_new" }, response: new Response() });
+    const mounted = await page({ ...run(), can_reply: true });
+    await mounted.press("Répondre");
+    await act(() => Bun.sleep(5));
+    expect(post.mock.calls).toEqual([
+      [
+        "/api/orgs/{orgId}/chat/sessions",
+        { params: { path: { orgId: "org_1" } }, body: { reply_to_run_id: "run_2" } },
+      ],
+    ] as never);
+    expect(mounted.address()).toBe("/o/acme/s/all/chat/chs_new");
+  });
+
+  it("is a message's conversation, in place of « Relancer »", async () => {
+    const mounted = await page(run({ message_session_id: "chs_1" }));
+    const links = mounted
+      .elements()
+      .filter((node) => node.attributes.get("title") === "Conversation");
+    const opened = links.map((link) => link.attributes.get("href"));
+    expect(opened).toEqual(["/o/acme/s/all/chat/chs_1"]);
+    expect(mounted.text()).toContain("Message du chat");
+    expect(rerun(mounted)).toBeUndefined();
+  });
+});
+
+describe("the page of a message still running", () => {
+  /** The run's own stream, the one a message's frames reach, saying it ended. */
+  const ends = (id: string) => {
+    const update = {
+      operation: "UPDATE",
+      id,
+      packageId: AGENT.id,
+      status: "success",
+      userId: "usr_me",
+      endUserId: null,
+      orgId: "org_1",
+      spaceId: "spc_a",
+      scheduleId: null,
+      rootRunId: null,
+      previousResponseId: null,
+      conversationId: null,
+      error: null,
+      modelError: null,
+      startedAt: null,
+      completedAt: "2026-12-26T08:00:42.000Z",
+      duration: 42_000,
+    };
+    return new Response(`event: run_update\ndata: ${JSON.stringify(update)}\n\n`, {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+
+  it("leaves « en cours » by itself, and reads again what the end settled", async () => {
+    let end = () => {};
+    globalThis.fetch = ((url: string) =>
+      new Promise((resolve) => {
+        if (String(url).startsWith("/api/realtime/runs/run_2?")) end = () => resolve(ends("run_2"));
+      })) as unknown as typeof fetch;
+    const shown = run({ message_session_id: "chs_1", status: "running" });
+    const mounted = await page(shown, undefined, undefined, undefined, "#results");
+    expect(mounted.text()).toContain("en cours");
+    expect(mounted.text()).not.toContain("Réponse");
+    expect(read).toEqual(["run_2"]);
+
+    Object.assign(shown, { status: "success", final_message: "Trois courriels vous attendent." });
+    end();
+    await act(() => Bun.sleep(20));
+    expect(mounted.text()).not.toContain("en cours");
+    expect(mounted.text()).toContain("Réponse");
+    expect(read).toEqual(["run_2", "run_2"]);
   });
 });
 
@@ -237,6 +367,47 @@ describe("the results of a run that called an external tool", () => {
   });
 });
 
+describe("opening a run", () => {
+  let put: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    put = spyOn(client, "PUT");
+  });
+  afterEach(() => put.mockRestore());
+
+  /** The writes opening the run sends; each one reads the run, and leaves `after` of it. */
+  const reads = async (over: Partial<EnrichedRun>, after: Partial<EnrichedRun> = {}) => {
+    const shown = run({ ...TURN, ...over });
+    put.mockClear().mockImplementation(async () => {
+      Object.assign(shown, after);
+      return { data: {}, response: new Response() };
+    });
+    await page(shown);
+    return (put.mock.calls as unknown as [string][]).map(([path]) => path);
+  };
+  const WRITE = "/api/runs/{id}/read";
+
+  it("reads it, and the messages before it that are not", async () => {
+    const conversation = makeConversation({ unread: true });
+    expect(await reads({ unread: true })).toEqual([WRITE]);
+    // The answer leaves a later message unread: it is not written again.
+    expect(await reads({ unread: false, conversation })).toEqual([WRITE]);
+    expect(await reads({ unread: false, conversation: makeConversation() })).toEqual([]);
+    expect(await reads({ status: "running", unread: true, conversation })).toEqual([]);
+  });
+
+  it("reads the notice of a failed message that a later one read, once", async () => {
+    const read = { unread: false, conversation: makeConversation() };
+    for (const status of ["failed", "timeout"] as const) {
+      expect(await reads({ status, ...read })).toEqual([WRITE]);
+      const unread = { unread: true, conversation: makeConversation({ unread: true }) };
+      expect(await reads({ status, ...unread }, read)).toEqual([WRITE]);
+      // A task's notice is read with it.
+      expect(await reads({ status, unread: false, conversation: null })).toEqual([]);
+    }
+    expect(await reads({ status: "cancelled", ...read })).toEqual([]);
+  });
+});
+
 describe("« Relancer » on a run that continues another", () => {
   it("replays it by its id alone for who may not read its input: the server continues the same run", async () => {
     const mounted = await page(run(TURN), ["runs:read", "agents:run"]);
@@ -246,7 +417,6 @@ describe("« Relancer » on a run that continues another", () => {
 
   it("is refused before the press once that run was deleted, and says why", async () => {
     const mounted = await page(run({ conversation_id: "run_1" }));
-    expect(mounted.text()).toContain("Poursuit un run supprimé");
     expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
     expect(mounted.text()).toContain(
       "Le run que celui-ci poursuivait a été supprimé : il ne peut plus être relancé. Lancez un nouveau run.",
@@ -260,7 +430,6 @@ describe("« Relancer » on a run that continues another", () => {
       [{ version_ref: "draft" }, { home_writable: false }],
     ] as const) {
       const mounted = await page(run({ ...TURN, previous_run: null, ...over }), undefined, agent);
-      expect(mounted.text()).toContain("Poursuit un autre run");
       expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
       expect(mounted.text()).toContain(
         "Ce run poursuit un run auquel vous n'avez pas accès : seul quelqu'un qui y a accès peut le relancer. Lancez un nouveau run.",

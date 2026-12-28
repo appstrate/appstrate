@@ -1172,6 +1172,8 @@ interface ResolveConnectionsForRunInput {
   includeInert?: boolean;
   noFallback?: boolean;
   noServeWithoutConnection?: boolean;
+  /** Integrations the write being judged switches on in the space: resolved as active there. */
+  activating?: ReadonlySet<string>;
   manifestCache?: IntegrationManifestCache;
 }
 
@@ -1356,7 +1358,9 @@ export async function resolveConnectionsForRun(
     noServeWithoutConnection: input.noServeWithoutConnection,
     inactive: {
       spaceId: input.scope.spaceId,
-      integrationIds: new Set(integrationIds.filter((id) => !activeIds.has(id))),
+      integrationIds: new Set(
+        integrationIds.filter((id) => !activeIds.has(id) && !input.activating?.has(id)),
+      ),
     },
   });
 }
@@ -1386,18 +1390,19 @@ export interface ServedWithoutConnection {
   auth: { scope_catalog?: readonly { value: string }[] } | undefined;
 }
 
-type ResolveRunConnectionsOutcome =
-  | {
-      ok: true;
-      resolved: ResolvedConnectionMap | null;
-      /** One per warning: `[]` of `resolved`, or served without a credential. */
-      integrationsUnbound: RunIntegrationUnbound[];
-      /** The integrations served without a credential: the spawn resolver's and the run loop's. */
-      servedWithoutConnection: ServedWithoutConnection[];
-    }
-  | { ok: false; error: ApiError };
+export interface ConnectionSnapshot {
+  /** `null` when empty; all-`[]` kept. */
+  resolved: ResolvedConnectionMap | null;
+  /** One per warning: `[]` of `resolved`, or served without a credential. */
+  integrationsUnbound: RunIntegrationUnbound[];
+  /** The integrations served without a credential: the spawn resolver's and the run loop's. */
+  servedWithoutConnection: ServedWithoutConnection[];
+}
 
-/** The run's connection snapshot (`null` when empty, all-`[]` kept), else the kickoff 409. */
+type ResolveRunConnectionsOutcome =
+  ({ ok: true } & ConnectionSnapshot) | { ok: false; error: ApiError };
+
+/** The run's connection snapshot, else the kickoff 409. */
 export async function resolveRunConnectionsOrError(
   input: ResolveConnectionsForRunInput,
   versionRef: string,
@@ -1414,16 +1419,21 @@ export async function resolveRunConnectionsOrError(
       ),
     };
   }
-  const resolved = Object.keys(resolution.resolved).length > 0 ? resolution.resolved : null;
-  const integrationsUnbound = resolution.warnings.map(({ integrationId, code, source }) => ({
-    integrationId,
-    code,
-    ...(source ? { source } : {}),
-  }));
+  return { ok: true, ...(await connectionSnapshot(resolution, manifestCache)) };
+}
+
+/** What a run records of `resolution`, and what serves its integrations without a credential. */
+export async function connectionSnapshot(
+  resolution: Pick<ConnectionResolutionResult, "resolved" | "warnings" | "servedWithoutConnection">,
+  manifestCache: IntegrationManifestCache,
+): Promise<ConnectionSnapshot> {
   return {
-    ok: true,
-    resolved,
-    integrationsUnbound,
+    resolved: Object.keys(resolution.resolved).length > 0 ? resolution.resolved : null,
+    integrationsUnbound: resolution.warnings.map(({ integrationId, code, source }) => ({
+      integrationId,
+      code,
+      ...(source ? { source } : {}),
+    })),
     servedWithoutConnection: await Promise.all(
       resolution.servedWithoutConnection.map(async (item) => {
         const loaded = await fetchIntegrationManifest(item.integrationId, manifestCache);

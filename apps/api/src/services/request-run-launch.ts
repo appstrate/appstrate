@@ -21,6 +21,7 @@ import {
   assertLaunchDependenciesAccessible,
 } from "../lib/package-access.ts";
 import { callerPermissions, callerSpaceGrant } from "../lib/permissions.ts";
+import { issuingRun } from "../lib/run-bearer.ts";
 import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
@@ -30,6 +31,7 @@ import { openingResults, type ClientToolResult } from "./client-tool-results.ts"
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
+import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
 import {
   previousContextUnavailable,
   resolveRunContinuation,
@@ -44,6 +46,8 @@ import {
   type LaunchOptions,
   type RunDefinition,
 } from "./run-launch.ts";
+import type { ParentScope } from "./run-tree.ts";
+import { apartScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
 
 /**
@@ -60,6 +64,13 @@ import { getRunFull } from "./state/runs.ts";
 export function runTraceparent(c: Context<AppEnv>): string | undefined {
   return telemetryTrustsIncomingTrace() ? c.get("traceparent") : currentTraceparent();
 }
+
+/**
+ * The run or the chat message whose loop makes the request, known by its own bearer or by the origin
+ * this process hands what it serves for one; `undefined` for a person, an application or a key.
+ */
+export const loopRunId = (c: Context<AppEnv>): string | undefined =>
+  issuingRun(c)?.id ?? dispatchOrigin(c)?.runId;
 
 /** Read back a launch, replay or cancellation in the space that authorized it. */
 export function readRunInRequestSpace(
@@ -173,7 +184,11 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     connectOffers: connectOfferPolicyFromRequest(c),
     launchSpaces: launchSpacesLookup(c, ["agents:run"], { version, dependencyOverrides }),
   });
-  return launchForRequest(c, definition, {
+  const from = requestLaunchedFrom(c);
+  // An application is not the person at their screen, whatever it authenticates with.
+  const launchedFrom: LaunchedFrom =
+    application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
+  return launchForRequest(c, launchedFrom, definition, {
     input,
     replayed: replayed?.input,
     continuation,
@@ -191,9 +206,10 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
 export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
   const { modelIdOverride, generationConfigOverride } = await launchOptions(c, body);
   const continuation = await requestedContinuation(c, body.previous_response_id);
+  const scope = inlineScope(c, body);
   const definition = await inlineDefinition(
     {
-      body,
+      body: scope.body,
       ...getSpaceScope(c),
       actor: getActor(c),
       connectOffers: connectOfferPolicyFromRequest(c),
@@ -202,7 +218,25 @@ export async function launchInlineRun(c: Context<AppEnv>, body: InlineRunBody) {
     },
     { modelIds: modelIdOverride ? [modelIdOverride] : [], generationConfigOverride },
   );
-  return launchForRequest(c, definition, { input: body.input, continuation });
+  return launchForRequest(
+    c,
+    requestLaunchedFrom(c),
+    definition,
+    { input: body.input, continuation },
+    scope.parentScope,
+  );
+}
+
+/** What an inline run is asked as: its body as written, or held to the loop that launches it. */
+export function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
+  const launcherId = loopRunId(c);
+  if (launcherId === undefined) return { parentScope: null, body };
+  const { parentScope, manifest, connectionOverrides } = apartScope(
+    launcherId,
+    body.manifest,
+    body.connection_overrides,
+  );
+  return { parentScope, body: { ...body, manifest, connection_overrides: connectionOverrides } };
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */
@@ -220,8 +254,10 @@ async function launchOptions(c: Context<AppEnv>, body: RunRequestBody): Promise<
 
 async function launchForRequest(
   c: Context<AppEnv>,
+  launchedFrom: LaunchedFrom,
   definition: RunDefinition,
   request: Parameters<typeof launchRun>[2],
+  launcherScope: ParentScope | null = null,
 ) {
   const runner = await resolveRunnerContext(c);
   const { runId, warnings } = await launchRun(
@@ -230,6 +266,8 @@ async function launchForRequest(
       payerUserId: requestPayerUserId(c),
       apiKeyId: c.get("apiKeyId") ?? undefined,
       launchOrigin: dispatchOrigin(c),
+      launchedFrom,
+      launcherScope,
       traceparent: runTraceparent(c),
       runnerName: runner.name,
       runnerKind: runner.kind,

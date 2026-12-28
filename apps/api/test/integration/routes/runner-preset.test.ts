@@ -49,7 +49,7 @@ import {
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { presetPermissions } from "../../../src/lib/permissions.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import {
@@ -188,7 +188,7 @@ describe("runner preset", () => {
     expect(Object.hasOwn((detail.input as { values: object }).values, "tone")).toBe(false);
     expect(detail.output).toMatchObject({ schema: { type: "object" } });
     expect(detail.effective_timeout_seconds).toBeNumber();
-    expect(detail).toMatchObject({ running_runs: 0, last_run: null });
+    expect(detail).toMatchObject({ running_runs: 0, last_run: null, published: true });
 
     // Which SaaS the agent talks to is what the launcher connects — it holds
     // `integrations:connect` for that, and the run preflight already names the
@@ -303,8 +303,7 @@ describe("runner preset", () => {
       authHeaders(ctx, { "X-Space-Id": await home(ctx) });
     /** The runner's chat bearer for a conversation reaching both spaces. */
     const chatFromHome = async () => ({
-      ...loopbackHeaders(runner, owner.orgId, {
-        orgRole: "member",
+      ...messageHeaders(runner, owner.orgId, {
         permissions: [...presetPermissions("admin")],
         spaceIds: [await home(runner), owner.defaultSpaceId],
         restricted: false,

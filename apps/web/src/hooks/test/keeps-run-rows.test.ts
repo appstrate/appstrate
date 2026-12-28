@@ -27,10 +27,14 @@ describe("keepsRunRows", () => {
       kind: [{ kind: "inline" }, { kind: "package" }],
       status: [{ status: "failed" }, { status: "failed,timeout" }],
       unread: [{ unread: true }, { unread: false }],
+      messages: [{ messages: true }, { messages: false }],
       period: [{ period: "7d" }, { period: "24h" }],
       spaceKind: [{ spaceKind: "team" }, { spaceIds: "spc_a" }],
       spaceIds: [{ spaceIds: "spc_a" }, { spaceIds: "spc_a,spc_b" }],
       level: [{ level: "root" }, { level: "sub" }],
+      inConversation: [{ inConversation: true }, { inConversation: false }],
+      fold: [{ fold: "conversation" }, { fold: undefined, limit: 1 }],
+      fields: [{ fields: "status" }, { fields: "status,cost" }],
     };
     for (const [filter, [one, other]] of Object.entries(changes)) {
       const kept = {

@@ -121,7 +121,7 @@ appstrate/
 │   ├── ui/                   # @appstrate/ui -- React design system (shadcn components, schema-form, widgets) -- private workspace pkg, consumed by apps/web AND packages/module-chat
 │   ├── afps-runtime/         # @appstrate/afps-runtime -- portable AFPS bundle runner + signing + conformance + `afps` CLI
 │   ├── runner-pi/            # @appstrate/runner-pi -- Pi run driver + the sidecar's operator env keys (SIDECAR_OPERATOR_ENV_KEYS lives here)
-│   ├── mcp-transport/        # @appstrate/mcp-transport -- MCP SDK adapter consumed by the API, the CLI, the sidecar, runner-pi and module-chat
+│   ├── mcp-transport/        # @appstrate/mcp-transport -- MCP SDK adapter consumed by the API, the CLI, the sidecar and runner-pi
 │   ├── db/                   # @appstrate/db -- Drizzle ORM + Better Auth (ALL tables, incl. the ones modules read/write)
 │   ├── env/                  # @appstrate/env -- Zod env validation (authoritative source)
 │   ├── emails/               # @appstrate/emails -- Email templates + rendering
@@ -228,7 +228,7 @@ The agent manifest splits dependency from configuration: the version is on `depe
 A declared integration binds any number of connections:
 
 - **Not required** (the default): with nothing to bind, a pin set to `[]`, or the integration switched off in the space, the run starts without it and the launch answers an `integration_unbound` or `integration_not_active` warning.
-- **`required: true`**: that absence is a 409, and the integration counts even when it selects no tool or scope.
+- **`required: true`**: that absence is a 409, and the integration counts even when it selects no tool or scope. One that has its connection and still cannot start (a credential that cannot be delivered, a refused server address, a server that does not answer) fails the run.
 
 **Full detail** (runtime spawn, MITM, niveau-2 scope phases, remote HTTP): `docs/architecture/INTEGRATIONS_RUNTIME.md`. AFPS wire spec (canonical): <https://github.com/afps-spec/afps-spec/blob/main/spec.md>.
 
@@ -245,12 +245,13 @@ A declared integration binds any number of connections:
 - A sandbox is started per run that carries a local integration; the Docker backend's `initialize()` pre-pulls `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` off the first run's path
 - Credential isolation: the model never holds a credential; the platform injects them for `api_call` and remote MCP, the sidecar for a local runner
 
-### Memory model — `note` / `pin` / `recall_memory`
+### Memory model — `note` / `edit_note` / `pin` / `recall_memory`
 
 - Single `package_persistence` table with `(actor_type, actor_id)` scope (`user` / `end_user` / `shared`) and orthogonal `(key, pinned)` attributes
 - Three quadrants: archive (key=null, pinned=false), pinned memo (key=null, pinned=true), pinned named slot (key=string, pinned=true)
-- Write tools: `note(content, scope?)` and `pin(key, content, scope?)` are tools of the `@appstrate/platform` system integration, served by the run MCP server (`apps/api/src/services/run-tools-mcp.ts`), which writes at call time
+- Write tools: `note(content, scope?)`, `edit_note(id | key, content | delete)` (the actor's own rows only) and `pin(key, content, scope?)` are tools of the `@appstrate/platform` system integration, served by the run MCP server (`apps/api/src/services/run-tools-mcp.ts`), which writes at call time
 - The finalize body (`RunResult`) carries no memories or pinned slots; `pin("checkpoint", …)` with an object content also writes `runs.checkpoint` at call time
+- `space_packages.memory_enabled = false` leaves a run neither those tools nor any slot in view; the rows stay. The memory of a personal assistant is its owner's alone: `docs/architecture/ASSISTANT.md`
 
 ### AFPS bundle runtime — `@appstrate/afps-runtime`
 
@@ -307,8 +308,9 @@ Essentials:
 
 - Every operation of its catalog is behind `invoke_operation`. `search` and `describe` cover every kind the caller may act on: `operation`, `integration_tool`, `agent`, `skill`.
 - A root tool exists only where it does what `invoke_operation` cannot: relay a third-party tool result (`call_integration_tool`), launch a run and follow it (`start_run`), read bytes (`read`), import an archive, plus the file, package and identity helpers.
-- `call_integration_tool` is the one MCP path to the credential proxy outside a run: `/api/credential-proxy/proxy`, `/tools` and `/tools/call` are kept out of the catalog.
-- Tools are declared according to the caller's grants, and neither that tool nor the `integration_tool` kind is declared in a space whose administrator closed direct connection access.
+- `call_integration_tool` is an external client's, and the one MCP path to the credential proxy outside a run: `/api/credential-proxy/proxy`, `/tools` and `/tools/call` are kept out of the catalog.
+- Tools are declared according to the caller's grants. An external client is offered neither that tool nor the `integration_tool` kind in a space whose administrator closed direct connection access.
+- A run and a chat message use an integration only with the tools their agent holds of it: they are never offered that tool, and their `integration_tool` kind lists the integrations their person could add to the agent (`modules/mcp/own-integrations.ts`).
 - Calls are dispatched in-process through the app, so RBAC is the REST pipeline's. The module owns no tables; it keeps its RFC 8707 audience rows in step with `onOrgCreate` / `onOrgDelete`.
 
 **`firecracker`.** An HTTP client (`RemoteFirecrackerSandboxBackend`) to the `appstrate-runner` host daemon (`bun run firecracker:runner`), which runs one microVM per sandbox. The platform reads only the `FIRECRACKER_RUNNER_*` variables; the other `FIRECRACKER_*` variables belong to the daemon. See `docs/architecture/FIRECRACKER.md`.

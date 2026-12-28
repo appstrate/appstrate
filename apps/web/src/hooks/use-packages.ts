@@ -267,6 +267,23 @@ function usePackageDetail<T extends PackageType>(
   });
 }
 
+export async function deletePackage(type: PackageType, id: string, spaceId: string | null) {
+  await client.DELETE(`/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}`, {
+    params: { path: splitPackageRef(id), header: scopeHeader({ spaceId }) },
+  });
+}
+
+/** Stale, not refetched: the page of the deleted package is still mounted until its reader leaves it. */
+export function invalidateAfterDelete(qc: QueryClient, type: PackageType) {
+  qc.invalidateQueries({
+    queryKey: packageKeys.family(PACKAGE_TYPE_ROUTE_SEGMENT[type]),
+    refetchType: "none",
+  });
+  void invalidateLibraries(qc);
+  if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
+  if (type === "integration") void invalidateIntegrationQueries(qc);
+}
+
 /** In the package's act space (its home whenever reached), whatever page it starts from. */
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
@@ -274,19 +291,10 @@ function useDeletePackage(type: PackageType) {
   const navigate = useNavigate();
   const orgPath = useOrgPath();
   const { t } = useTranslation("settings");
-  const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
-    mutationFn: async (id: string) => {
-      await client.DELETE(`/api/packages/${segment}/{scope}/{name}`, {
-        params: { path: splitPackageRef(id), header: scopeHeader({ spaceId: actSpaceOf(id) }) },
-      });
-    },
+    mutationFn: (id: string) => deletePackage(type, id, actSpaceOf(id)),
     onSuccess: () => {
-      // Stale, not refetched: the deleted package's own detail is still mounted until the navigation below.
-      qc.invalidateQueries({ queryKey: packageKeys.family(segment), refetchType: "none" });
-      void invalidateLibraries(qc);
-      if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
-      if (type === "integration") void invalidateIntegrationQueries(qc);
+      invalidateAfterDelete(qc, type);
       toast.success(t("packages.deleted"));
       navigate(orgPath("catalogue"));
     },
@@ -336,6 +344,14 @@ export function useAgents({ spanning = false, enabled = true } = {}) {
     queryFn: () => fetchAgents(scope.acrossOrgId, scope.spaceId),
     enabled: enabled && scope.enabled,
   });
+}
+
+/**
+ * What a list of the reader's agents shows of {@link useAgents}: not their assistant, which has a
+ * page of its own. Wherever an agent is named or picked for work it stays.
+ */
+export function listedAgents(agents: readonly AgentListItem[]): AgentListItem[] {
+  return agents.filter((agent) => !agent.is_assistant);
 }
 
 /**

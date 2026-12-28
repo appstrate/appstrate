@@ -10,6 +10,7 @@
 
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { likeContains } from "@appstrate/db/like-pattern";
 import { packages, packageVersions, packageDistTags } from "@appstrate/db/schema";
 import { integrationManifestSchema } from "@appstrate/core/integration";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -31,7 +32,6 @@ import { getVersionManifests } from "./package-versions.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { logger } from "../lib/logger.ts";
 import { formatZodIssues } from "../lib/zod-format.ts";
-import { likeContains } from "../lib/like-pattern.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 
 // ---------------------------------------------------------------------------
@@ -532,7 +532,12 @@ export async function readIntegrationManifestForProxy(
 
 type RunIntegrationVersionsResult =
   | { ok: true; versions: ResolvedIntegrationVersionMap }
-  | { ok: false; unresolved: Array<{ name: string; versionSpec: string }> };
+  /** `versions`: the pins that did resolve. */
+  | {
+      ok: false;
+      unresolved: Array<{ name: string; versionSpec: string }>;
+      versions: ResolvedIntegrationVersionMap;
+    };
 
 /**
  * Resolve EVERY declared integration to a concrete manifest version for a run,
@@ -614,7 +619,7 @@ export async function resolveRunIntegrationVersions(params: {
   // still in flight.
   await Promise.all(seeded);
 
-  if (unresolved.length > 0) return { ok: false, unresolved };
+  if (unresolved.length > 0) return { ok: false, unresolved, versions };
   return { ok: true, versions };
 }
 

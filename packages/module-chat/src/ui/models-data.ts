@@ -8,7 +8,7 @@
 
 import { z } from "zod";
 import type { ChatRequest } from "./runtime-context.ts";
-import { CHAT_USABLE_FAMILIES } from "../chat-families.ts";
+import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
 import {
   modelGenerationCapabilitiesSchema,
   type ModelGenerationCapabilities,
@@ -89,8 +89,7 @@ export function selectChatModels(envelope: unknown): OrgModelOption[] {
   try {
     // Stripe-canonical list envelope `{ object: "list", data, hasMore }` — the
     // single shape `/api/models` returns (apps/api `listResponse`; `data` is
-    // required by the OpenAPI schema). Same read as the server-side
-    // `listModels` in `../llm.ts`.
+    // required by the OpenAPI schema).
     const body = envelope as { data?: unknown };
     const rawList = Array.isArray(body.data) ? body.data : [];
     // Narrow each row through Zod, dropping any that don't match — never trust
@@ -99,7 +98,7 @@ export function selectChatModels(envelope: unknown): OrgModelOption[] {
       const parsed = orgModelOptionSchema.safeParse(row);
       return parsed.success ? [parsed.data] : [];
     });
-    // Same family gate as the server (pickModel in llm.ts) — shared set so they
+    // Same family gate as the server (`chat-messages/model.ts` of the API) — shared set so they
     // never drift. Subscription models (claude-code via anthropic-messages,
     // codex via openai-codex-responses) pass the gate too; every model runs on
     // the same engine, and the model row's provider only decides which
@@ -108,7 +107,7 @@ export function selectChatModels(envelope: unknown): OrgModelOption[] {
     // Model aliases reach this cookie-authed surface with their backing stripped
     // (`apiShape: null`), so the family gate can't see it — but they're meant to
     // be usable in chat (the user picks the alias; the server resolves the real
-    // model). Always include enabled aliases; the loopback `pickModel` does the
+    // model). Always include enabled aliases; the server does the
     // authoritative family check against the real (unstripped) backing.
     return models.filter(
       (m) =>

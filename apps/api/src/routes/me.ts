@@ -121,6 +121,8 @@ import { forbidden, unauthorized } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { connectionAudience } from "../services/connection-audience.ts";
+import { agentWriter } from "../services/assistant/lock.ts";
+import { unofferedAssistant } from "../services/assistant/launch.ts";
 
 const router = new Hono<AppEnv>();
 
@@ -345,7 +347,7 @@ router.put(
     const integrationPackageId = c.req.param("integrationPackageId")!;
     const scope = getSpaceScope(c);
     const input = await readJsonBody(c, upsertMemberPinSchema);
-    const { previous, pin } = await upsertMemberPin(scope, {
+    const { previous, pin } = await upsertMemberPin(agentWriter(c), scope, {
       agentPackageId,
       integrationId: integrationPackageId,
       connectionIds: input.connection_ids,
@@ -372,6 +374,7 @@ router.delete(
     const integrationPackageId = c.req.param("integrationPackageId")!;
     const scope = getSpaceScope(c);
     const { previous, disabledScheduleIds } = await deletePin(
+      agentWriter(c),
       scope,
       agentPackageId,
       integrationPackageId,
@@ -639,7 +642,9 @@ router.get("/context", optionalSpaceContext(), async (c) => {
   ] = await Promise.all([
     integrationsRead,
     canRun
-      ? withHomeWritable().then((homeWritable) => listActiveAgentHints(scope, { homeWritable }))
+      ? Promise.all([withHomeWritable(), unofferedAssistant(c)]).then(([homeWritable, except]) =>
+          listActiveAgentHints(scope, { homeWritable, except }),
+        )
       : Promise.resolve({ data: [], truncated: false, total: 0 }),
     canReadSkills
       ? withHomeWritable().then((homeWritable) => listActiveSkills(scope, { homeWritable }))

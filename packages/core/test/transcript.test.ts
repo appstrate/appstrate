@@ -244,7 +244,7 @@ describe("toPublicTranscriptEntry", () => {
 
   it("serves other entries as they are", () => {
     const entry = { ...toolResponse, id: "8", turn_id: "run_1" } as TranscriptEntry;
-    expect(toPublicTranscriptEntry(entry)).toBe(entry);
+    expect<unknown>(toPublicTranscriptEntry(entry)).toBe(entry);
   });
 });
 

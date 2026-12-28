@@ -58,6 +58,7 @@ import type {
   ModelProviderCredentialInfo,
 } from "@appstrate/shared-types";
 import { clearResolvedModelCache } from "../resolved-model-cache.ts";
+import { clearQuotaSetAside, readQuotaSetAside, type QuotaSetAside } from "./quota-set-aside.ts";
 import { lockOrgMember } from "../space-members.ts";
 import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
@@ -599,7 +600,10 @@ export async function reconnectOAuthCredential(
       .where(where);
     return true;
   });
-  if (updated) clearResolvedModelCache();
+  if (updated) {
+    clearResolvedModelCache();
+    await clearQuotaSetAside({ orgId: input.orgId, credentialId: input.id });
+  }
   return updated;
 }
 
@@ -687,6 +691,10 @@ export async function updateModelProviderCredential(
   // key/baseUrl, or one made before it was suspended or resumed: drop it so the change
   // takes effect immediately.
   clearResolvedModelCache();
+  // A new key may be another account's, and a resume asks for the connection to be tried again.
+  if (patch.apiKey !== undefined || (flipped && suspended === false)) {
+    await clearQuotaSetAside({ orgId, credentialId: id });
+  }
   return flipped;
 }
 
@@ -1119,6 +1127,37 @@ export async function recordModelCredentialRefreshFailure(
   return { failures, needsReconnection: true };
 }
 
+/** The kind and the ciphertext of a credential that still holds `secret`, else null. */
+async function storedWith(
+  orgId: string,
+  id: string,
+  secret: string,
+): Promise<{ kind: CredentialsBlob["kind"]; credentialsEncrypted: string } | null> {
+  const [current] = await db
+    .select({ credentialsEncrypted: modelProviderCredentials.credentialsEncrypted })
+    .from(modelProviderCredentials)
+    .where(
+      scopedWhere(modelProviderCredentials, {
+        orgId,
+        extra: [eq(modelProviderCredentials.id, id)],
+      }),
+    )
+    .limit(1);
+  if (!current) return null;
+  const blob = decryptBlob(current.credentialsEncrypted, id);
+  const stored = blob?.kind === "api_key" ? blob.apiKey : blob?.accessToken;
+  return blob && stored === secret ? { kind: blob.kind, ...current } : null;
+}
+
+/** Whether a credential still holds the API key or access token `secret`. */
+export async function isStoredModelSecret(
+  orgId: string,
+  id: string,
+  secret: string,
+): Promise<boolean> {
+  return (await storedWith(orgId, id, secret)) !== null;
+}
+
 /**
  * Count an upstream 401 on an api-key credential. The `INTEGRATION_REFRESH_MAX_FAILURES`-th
  * consecutive one flags it, while the row still holds `rejectedApiKey`; a successful call
@@ -1147,19 +1186,8 @@ export async function recordModelCredentialRejection(
   });
   // An api key nothing can refresh, rejected upstream: the same cause as an integration's
   // unrefreshable credential.
-  const [current] = await db
-    .select({ credentialsEncrypted: modelProviderCredentials.credentialsEncrypted })
-    .from(modelProviderCredentials)
-    .where(
-      scopedWhere(modelProviderCredentials, {
-        orgId,
-        extra: [eq(modelProviderCredentials.id, id)],
-      }),
-    )
-    .limit(1);
-  if (!current) return;
-  const blob = decryptBlob(current.credentialsEncrypted, id);
-  if (blob?.kind !== "api_key" || blob.apiKey !== rejectedApiKey) return;
+  const current = await storedWith(orgId, id, rejectedApiKey);
+  if (current?.kind !== "api_key") return;
   // Still the key that was rejected: a rotation since ends the streak.
   await markCredentialNeedsReconnection(
     orgId,
@@ -1209,6 +1237,7 @@ export async function deleteModelProviderCredential(
   // Any model backed by the deleted credential is now unresolvable — drop cached
   // resolutions so they don't serve a stale (now-deleted) secret.
   clearResolvedModelCache();
+  await clearQuotaSetAside({ orgId: caller.orgId, credentialId: id });
   return deleted;
 }
 
@@ -1300,6 +1329,14 @@ export async function listOrgModelProviderCredentials(
   const connections = rows
     .map(({ credential, ...rest }) => ({ ...credential, ...rest }))
     .sort(compareServingOrder);
+  const setAsides = new Map(
+    await Promise.all(
+      connections.map(
+        async ({ id }) =>
+          [id, await readQuotaSetAside({ orgId: caller.orgId, credentialId: id })] as const,
+      ),
+    ),
+  );
   // Serving connections counted so far per side (organization or one member) of a configuration.
   const taken = new Map<string, number>();
   // The serving order's own rule, a personal connection paying for its owner.
@@ -1371,6 +1408,7 @@ export async function listOrgModelProviderCredentials(
         suspended: false,
         suspended_at: null,
         suspended_by: null,
+        quota_exhausted: null,
         serves_model_ids: [],
         created_by: null,
         createdAt: now,
@@ -1424,6 +1462,8 @@ export async function listOrgModelProviderCredentials(
         suspended: r.suspended,
         suspended_at: r.suspendedAt?.toISOString() ?? null,
         suspended_by: r.suspendedBy,
+        // On a connection that serves nothing, what stops it is to be repaired first.
+        quota_exhausted: serves ? quotaExhausted(setAsides.get(r.id)) : null,
         serves_model_ids: servedBy(r),
         created_by: r.createdBy,
         createdAt: toISORequired(r.createdAt),
@@ -1431,6 +1471,20 @@ export async function listOrgModelProviderCredentials(
       };
     },
   });
+}
+
+/** Which models are exhausted stays unsaid: an id could name the model behind an alias. */
+function quotaExhausted(
+  setAside: QuotaSetAside | undefined,
+): ModelProviderCredentialInfo["quota_exhausted"] {
+  if (!setAside) return null;
+  const { connection, models } = setAside;
+  if (connection !== undefined) {
+    return { until: new Date(connection).toISOString(), scope: "connection" };
+  }
+  const times = Object.values(models);
+  if (times.length === 0) return null;
+  return { until: new Date(Math.max(...times)).toISOString(), scope: "model" };
 }
 
 /**

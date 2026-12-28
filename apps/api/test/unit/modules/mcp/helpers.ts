@@ -11,22 +11,23 @@ import type { McpSpace } from "../../../../src/modules/mcp/spaces.ts";
 import {
   buildMcpTools,
   deriveMcpSurface,
+  type IntegrationUse,
   type McpToolContext,
 } from "../../../../src/modules/mcp/tools.ts";
 
 /**
- * The tools the router declares for `ctx`'s caller. `proxyAcceptsCredential`: what the router
- * reads off the request's auth method; the contexts built here forward a bearer. `proxyOpen`:
+ * The tools the router declares for `ctx`'s caller. `use`: what the router reads off the
+ * request's credential; the contexts built here forward the bearer of an external client. `proxyOpen`:
  * the space's `credential_proxy_open`.
  */
 export function toolsFor(
   ctx: Omit<McpToolContext, "observe"> & Partial<Pick<McpToolContext, "observe">>,
-  proxyAcceptsCredential = true,
+  use: IntegrationUse = "proxy",
   proxyOpen = true,
 ) {
   return buildMcpTools(
     { observe: () => {}, ...ctx },
-    deriveMcpSurface(ctx.permissions, ctx.ceiling, ctx.actor, proxyAcceptsCredential, {
+    deriveMcpSurface(ctx.permissions, ctx.ceiling, ctx.actor, use, {
       credentialProxyOpen: proxyOpen,
     }),
   );
@@ -38,10 +39,14 @@ export function instructionsFor(permissions: Iterable<string>, rendersCards = fa
   return buildServerInstructions(
     set,
     undefined,
-    deriveMcpSurface(set, undefined, { type: "user", id: "user_1" }, true, {
-      credentialProxyOpen: true,
-    }),
-    rendersCards,
+    deriveMcpSurface(
+      set,
+      undefined,
+      { type: "user", id: "user_1" },
+      rendersCards ? "own_list" : "proxy",
+      { credentialProxyOpen: true },
+    ),
+    rendersCards ? "chat" : "client",
   );
 }
 
@@ -52,6 +57,7 @@ export function orgSpace(
   role: string,
   personal: boolean,
   permissions: readonly string[],
+  use: IntegrationUse = "proxy",
 ): McpSpace {
   const set = new Set(permissions);
   return {
@@ -60,7 +66,7 @@ export function orgSpace(
     role,
     personal,
     permissions: set,
-    surface: deriveMcpSurface(set, undefined, { type: "user", id: "user_1" }, true, {
+    surface: deriveMcpSurface(set, undefined, { type: "user", id: "user_1" }, use, {
       credentialProxyOpen: true,
     }),
   };
@@ -69,10 +75,16 @@ export function orgSpace(
 /** The instructions an org-wide connection reaching `spaces` is served (the first is the entered one). */
 export function orgWideInstructionsFor(spaces: readonly McpSpace[], rendersCards = false): string {
   const union = new Set(spaces.flatMap((space) => [...space.permissions]));
-  return buildServerInstructions(union, undefined, unionSurface(spaces), rendersCards, {
-    reachable: spaces,
-    current: spaces[0]!,
-  });
+  return buildServerInstructions(
+    union,
+    undefined,
+    unionSurface(spaces),
+    rendersCards ? "chat" : "client",
+    {
+      reachable: spaces,
+      current: spaces[0]!,
+    },
+  );
 }
 
 /** The handlers that ignore `extra` take this typed placeholder. */

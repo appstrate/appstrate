@@ -142,8 +142,8 @@ export function apiCallStatusLine(
 }
 
 /**
- * `_meta` key a platform MCP tool sets to `true` on a tool result it relays from a third party
- * as is — a remote MCP server's own result, through `call_integration_tool`. Nothing in such a
+ * `_meta` key the platform sets to `true` on a tool result it relays from a third party as is: an
+ * integration's own, whether an agent called its tool or an outside MCP client did. Nothing in such a
  * result was written by the platform, so a client that trusts the platform's own payloads (the
  * chat's connect cards) trusts none of it. The platform's answers beside it (its refusals, an
  * `api_call` batch) never carry it.

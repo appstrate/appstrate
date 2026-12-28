@@ -7,15 +7,11 @@
  * compared as bytes.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, gt } from "drizzle-orm";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { orgModels, runs, transcriptEntries } from "@appstrate/db/schema";
 import { platformToolName } from "@appstrate/core/integration";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -27,9 +23,8 @@ import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { withEnv } from "../../helpers/env.ts";
-import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { hang, runEnded, scriptModel } from "../../helpers/scripted-model.ts";
+import { hang, runEnded, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
   seedOrgModel,
@@ -46,6 +41,7 @@ import {
   type WireCall,
   type WireFormat,
 } from "../../../../../packages/runner-pi/test/wire-answers.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -99,9 +95,10 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
   let agentId: string;
   let modelId: string;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
   /** The requests of the conversation's own runs. */
   let bodies: string[];
+
+  scriptedRuns(() => restoreSystemPackages());
 
   beforeEach(async () => {
     await truncateAll();
@@ -110,14 +107,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     modelId = await seedModel(model);
     await setDefaultModel(ctx.orgId, modelId);
     agentId = await seedAssistant("assistant");
-    transport = inProcessRunTransport();
     bodies = [];
-  });
-
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
-    restoreSystemPackages();
   });
 
   async function seedModel(id: string, over: Partial<typeof orgModels.$inferInsert> = {}) {
@@ -594,7 +584,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     const [team] = (await listPinnedSlots(agentId, ctx.defaultSpaceId, scope)).filter(
       ({ key }) => key === "team",
     );
-    await deletePinnedSlotById(team!.id, agentId, ctx.defaultSpaceId);
+    await deletePinnedSlotById(PLATFORM_WRITER, team!.id, agentId, ctx.defaultSpaceId);
     const count = bodies.length;
     const second = await turn("And in July?", { previous: first });
     const told = newest(bodies[count]!);

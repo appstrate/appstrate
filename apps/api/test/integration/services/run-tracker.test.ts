@@ -14,10 +14,8 @@ import {
   untrackRun,
   getInFlightCount,
   abortRun,
-  abortTurn,
   initCancelSubscriber,
   stopCancelSubscriber,
-  trackTurn,
   waitForInFlight,
 } from "../../../src/services/run-tracker.ts";
 import { getPubSub } from "../../../src/infra/index.ts";
@@ -155,36 +153,19 @@ describe("abortRun", () => {
 
 // ─── waitForInFlight ────────────────────────────────────────
 
-describe("trackTurn", () => {
-  it("stops a turn on a stop another instance publishes, and is not waited for as a run", async () => {
-    const before = getInFlightCount();
-    const controller = new AbortController();
-    const unregister = trackTurn("turn_remote", controller);
+describe("the cancel another instance publishes", () => {
+  it("stops the run this process tracks", async () => {
+    const controller = trackAndRecord("run_remote");
     await initCancelSubscriber();
     try {
-      expect(getInFlightCount()).toBe(before);
       const aborted = new Promise<void>((resolve) => {
         controller.signal.addEventListener("abort", () => resolve(), { once: true });
       });
-      await (await getPubSub()).publish("runs:cancel", "turn_remote");
+      await (await getPubSub()).publish("runs:cancel", "run_remote");
       await aborted;
-      expect(controller.signal.aborted).toBe(true);
     } finally {
-      unregister();
       await stopCancelSubscriber();
     }
-  });
-
-  it("stops the turn it generates itself, and leaves a finished one alone", () => {
-    const live = new AbortController();
-    const over = new AbortController();
-    const unregister = trackTurn("turn_live", live);
-    trackTurn("turn_over", over)();
-    abortTurn("turn_live");
-    abortTurn("turn_over");
-    expect(live.signal.aborted).toBe(true);
-    expect(over.signal.aborted).toBe(false);
-    unregister();
   });
 });
 

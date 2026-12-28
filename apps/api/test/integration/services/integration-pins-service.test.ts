@@ -72,6 +72,7 @@ import {
 } from "../../../src/services/space-integration-defaults-service.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { deleteSpace } from "../../../src/services/spaces.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const INTEGRATION = "@official/gmail";
 const OTHER_INTEGRATION = "@official/clickup";
@@ -360,7 +361,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       });
 
       await expect(
-        upsertIntegrationPin(scope, INTEGRATION, {
+        upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
           agentPackageId: "@pinsorg/pin-off",
           connectionIds: [connectionId],
           allowAdditionalConnections: false,
@@ -369,7 +370,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
       // Same agent, switched ON — the pin lands.
       await seedSpacePackage(scope.spaceId, "@pinsorg/pin-off", { enabled: true });
-      const { pin } = await upsertIntegrationPin(scope, INTEGRATION, {
+      const { pin } = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: "@pinsorg/pin-off",
         connectionIds: [connectionId],
         allowAdditionalConnections: false,
@@ -430,7 +431,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("pins N connections as one row, in the caller's order", async () => {
       const ids = await seedSharedConnections(3);
-      const { pin } = await upsertIntegrationPin(scope, INTEGRATION, {
+      const { pin } = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
@@ -444,7 +445,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("says whether each pin's agent is active here; a write answers true", async () => {
       const ids = await seedSharedConnections(1);
-      const { pin } = await upsertIntegrationPin(scope, INTEGRATION, {
+      const { pin } = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
@@ -464,13 +465,13 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("a second write REPLACES the set rather than merging into it", async () => {
       const ids = await seedSharedConnections(3);
-      const first = await upsertIntegrationPin(scope, INTEGRATION, {
+      const first = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
       });
       expect(first.previous).toBeNull();
-      const second = await upsertIntegrationPin(scope, INTEGRATION, {
+      const second = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: [ids[2]!],
         allowAdditionalConnections: false,
@@ -485,7 +486,7 @@ describe("integration-pins-service — DB access/ownership", () => {
     it("echoes what the next read returns, in the caller's order", async () => {
       const ids = await seedSharedConnections(2);
       const reversed = [...ids].reverse();
-      const { pin } = await upsertIntegrationPin(scope, INTEGRATION, {
+      const { pin } = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: reversed.map((id) => id.toUpperCase()),
         allowAdditionalConnections: false,
@@ -498,7 +499,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("deleting a pinned connection leaves its id in the set — the pin never shrinks", async () => {
       const ids = await seedSharedConnections(2);
-      await upsertIntegrationPin(scope, INTEGRATION, {
+      await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
@@ -509,7 +510,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("refuses to unshare ANY member of a pinned set (409 connection_pinned)", async () => {
       const ids = await seedSharedConnections(2);
-      await upsertIntegrationPin(scope, INTEGRATION, {
+      await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
@@ -548,7 +549,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         CREATE TRIGGER pin_vanish_trg AFTER INSERT OR UPDATE ON integration_pins
         FOR EACH ROW EXECUTE FUNCTION pin_vanish_fn()`);
       try {
-        const { pin } = await upsertIntegrationPin(scope, INTEGRATION, {
+        const { pin } = await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
           agentPackageId: AGENT,
           connectionIds: ids,
           allowAdditionalConnections: false,
@@ -563,7 +564,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("refuses to delete ANY member of a pinned set (409 connection_pinned)", async () => {
       const ids = await seedSharedConnections(2);
-      await upsertIntegrationPin(scope, INTEGRATION, {
+      await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
@@ -585,14 +586,14 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("a member pin — the owner's own or a colleague's — blocks neither delete nor unshare", async () => {
       const [ownPinned, colleaguePinned, toUnshare] = await seedSharedConnections(3);
-      await upsertMemberPin(scope, {
+      await upsertMemberPin(PLATFORM_WRITER, scope, {
         agentPackageId: AGENT,
         integrationId: INTEGRATION,
         connectionIds: [ownPinned!],
         userId: memberId,
       });
       for (const id of [colleaguePinned!, toUnshare!]) {
-        await upsertMemberPin(scope, {
+        await upsertMemberPin(PLATFORM_WRITER, scope, {
           agentPackageId: AGENT,
           integrationId: INTEGRATION,
           connectionIds: [id],
@@ -630,7 +631,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       }
 
       async function pinAs(userId: string, connectionIds: string[], agent = AGENT) {
-        await upsertMemberPin(scope, {
+        await upsertMemberPin(PLATFORM_WRITER, scope, {
           agentPackageId: agent,
           integrationId: INTEGRATION,
           connectionIds,
@@ -951,7 +952,7 @@ describe("integration-pins-service — DB access/ownership", () => {
     it("refuses to delete an OAuth client whose minted connection is pinned", async () => {
       const ids = await seedSharedConnections(1);
       const clientId = await seedClientMinting(ids);
-      await upsertIntegrationPin(scope, INTEGRATION, {
+      await upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds: ids,
         allowAdditionalConnections: false,
@@ -980,7 +981,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         shared: false,
       });
       await expect(
-        upsertIntegrationPin(scope, INTEGRATION, {
+        upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
           agentPackageId: AGENT,
           connectionIds: [shared!, personal],
           allowAdditionalConnections: false,
@@ -1016,7 +1017,7 @@ describe("integration-pins-service — DB access/ownership", () => {
     const shared = () => seedConnection({ spaceId: scope.spaceId, userId: memberId, shared: true });
 
     const adminPin = (connectionIds: string[], allowAdditionalConnections: boolean) =>
-      upsertIntegrationPin(scope, INTEGRATION, {
+      upsertIntegrationPin(PLATFORM_WRITER, scope, INTEGRATION, {
         agentPackageId: AGENT,
         connectionIds,
         allowAdditionalConnections,
@@ -1062,7 +1063,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         true,
       );
 
-      const member = await upsertMemberPin(scope, {
+      const member = await upsertMemberPin(PLATFORM_WRITER, scope, {
         agentPackageId: AGENT,
         integrationId: INTEGRATION,
         connectionIds: [id],
@@ -1155,7 +1156,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
         const { memberPinsCleared } =
           act === "delete"
-            ? await deletePin(scope, AGENT, INTEGRATION, null)
+            ? await deletePin(PLATFORM_WRITER, scope, AGENT, INTEGRATION, null)
             : await adminPin([id], act === "open");
 
         expect(await memberPins()).toEqual((purges ? controls : [...controls, ...triple]).sort());
@@ -1174,7 +1175,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     describe("a member pin is written only where it binds (#2043 B)", () => {
       const memberPin = (connectionIds: string[]) =>
-        upsertMemberPin(scope, {
+        upsertMemberPin(PLATFORM_WRITER, scope, {
           agentPackageId: AGENT,
           integrationId: INTEGRATION,
           connectionIds,
@@ -1226,7 +1227,9 @@ describe("integration-pins-service — DB access/ownership", () => {
             });
           }
           expect(await memberPins()).toEqual(before);
-          await expect(deletePin(scope, AGENT, INTEGRATION, memberId)).resolves.toMatchObject({
+          await expect(
+            deletePin(PLATFORM_WRITER, scope, AGENT, INTEGRATION, memberId),
+          ).resolves.toMatchObject({
             previous: null,
           });
         });
@@ -1289,7 +1292,13 @@ describe("integration-pins-service — DB access/ownership", () => {
         });
       }
 
-      const { memberPinsCleared } = await deletePin(scope, AGENT, INTEGRATION, null);
+      const { memberPinsCleared } = await deletePin(
+        PLATFORM_WRITER,
+        scope,
+        AGENT,
+        INTEGRATION,
+        null,
+      );
 
       expect(memberPinsCleared.map((p) => p.userId).sort()).toEqual([users[0]!, users[1]!].sort());
       expect(await memberPins()).toEqual(
@@ -1330,7 +1339,13 @@ describe("integration-pins-service — DB access/ownership", () => {
       // Control: another agent's member pin of the same integration.
       await memberPinRow({ userId: users[0]!, agent: OTHER_AGENT });
 
-      const { memberPinsCleared } = await deletePin(scope, AGENT, INTEGRATION, null);
+      const { memberPinsCleared } = await deletePin(
+        PLATFORM_WRITER,
+        scope,
+        AGENT,
+        INTEGRATION,
+        null,
+      );
 
       expect(memberPinsCleared.map((p) => p.userId).sort()).toEqual([...users].sort());
       expect(await memberPins()).toEqual([
@@ -1403,7 +1418,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       // As above: PGlite serialises transactions, so this discriminates only on PostgreSQL.
       const [floor, addition] = [await shared(), await shared()];
       const memberPin = () =>
-        upsertMemberPin(scope, {
+        upsertMemberPin(PLATFORM_WRITER, scope, {
           agentPackageId: AGENT,
           integrationId: INTEGRATION,
           connectionIds: [addition],

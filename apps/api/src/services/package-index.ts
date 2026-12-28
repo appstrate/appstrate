@@ -13,7 +13,11 @@ import { db } from "@appstrate/db/client";
 import { profiles } from "@appstrate/db/schema";
 import { asRecord } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
-import { readAgentAppearance, type PackageType } from "@appstrate/core/validation";
+import {
+  readAgentAppearance,
+  readAgentInteractionMode,
+  type PackageType,
+} from "@appstrate/core/validation";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { AgentManifest } from "../types/index.ts";
 import { readsAgentContent, type SpaceGrant } from "../lib/permissions.ts";
@@ -44,7 +48,7 @@ import { CONFIG_BY_TYPE } from "./package-items/config.ts";
  * summary unless one of its spaces grants the content read. `reach` (the
  * caller's `packageAccessSpaces`) is awaited alongside the index's own reads.
  * `singleSpaceId`: the one space a single-space index lists, whose activations
- * name each row's `inactive_required_integrations`.
+ * name each row's `inactive_required_integrations`. `except`: an agent left out.
  */
 export async function listAgentIndex(
   orgId: string,
@@ -52,14 +56,16 @@ export async function listAgentIndex(
   actor: Actor,
   reach: Promise<PackageAccessSpace[]>,
   singleSpaceId?: string,
+  except?: string | null,
 ) {
   const permissions = new Map(grants.map((g) => [g.spaceId, g.permissions]));
-  const [rows, runningCounts, unreadCounts, accessible] = await Promise.all([
+  const [listed, runningCounts, unreadCounts, accessible] = await Promise.all([
     listActivePackages(orgId, [...permissions.keys()], "agent"),
     getRunningRunCounts(orgId, grants, actor),
     getUnreadRunCountsByAgent(orgId, grants, actor),
     reach,
   ]);
+  const rows = listed.filter((row) => row.id !== except);
   // What a launch with `version` omitted runs, not the draft: the integrations a row names are
   // the ones its run uses.
   const used = await usedIntegrations(await selectorlessLaunchManifests(rows), orgId);
@@ -84,6 +90,7 @@ export async function listAgentIndex(
       space_ids: row.spaceIds,
       home_space_id: visibleHomeSpaceId(row, accessible),
       ...appearance,
+      interaction_mode: readAgentInteractionMode(manifest as Record<string, unknown>),
       display_name: manifest.display_name,
       description: manifest.description,
       schema_version: manifest.schema_version,
@@ -118,6 +125,7 @@ export async function listAgentIndex(
       // The draft manifest's `version` above says nothing about publication:
       // `published` is whether omitting the version selector at launch resolves.
       published: isPublished(row),
+      is_assistant: row.isAssistant,
       type: row.type,
       ...(inactive ? { inactive_required_integrations: requiredIds(inactive[i]!) } : {}),
     };

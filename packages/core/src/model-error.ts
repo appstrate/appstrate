@@ -27,6 +27,7 @@
  * vendor input to reconcile.
  */
 
+import { namedQuotaScope } from "./model-quota.ts";
 import { asRecordOrNull, isPlainObject } from "./safe-json.ts";
 
 /**
@@ -77,7 +78,7 @@ export const MODEL_ERROR_RETRYABLE_BY_CATEGORY: Record<ModelErrorCategory, boole
 };
 
 /**
- * A structured cause the provider named for a failure, finer than its category.
+ * A known cause of a failure, finer than its category.
  *
  * It sits BESIDE the category and never changes it: the category alone decides
  * `retryable` and the persisted vocabulary stays those five classes. A reason
@@ -89,8 +90,12 @@ export const MODEL_ERROR_RETRYABLE_BY_CATEGORY: Record<ModelErrorCategory, boole
  *   credential). Only a platform release with a newer SDK clears it; neither a
  *   reconnection nor an identical retry does, and other models of the same
  *   credential keep working.
+ * - `quota_exhausted`: the quota, the credit or the spend limit of the connection is used up. A new
+ *   launch may be served by another connection. Only the text is read here: the loop that sends
+ *   the request adds to it a quota that the reply told in its headers alone, as an exhausted
+ *   Claude subscription does.
  */
-export const MODEL_ERROR_REASONS = ["runtime_version_too_old"] as const;
+export const MODEL_ERROR_REASONS = ["runtime_version_too_old", "quota_exhausted"] as const;
 
 export type ModelErrorReason = (typeof MODEL_ERROR_REASONS)[number];
 
@@ -118,7 +123,7 @@ export interface ModelErrorClassification {
   retryable: boolean;
   /** Public platform request id, when the upstream envelope exposed one. */
   requestId?: string;
-  /** The structured cause the provider's refusal body names, when it names a known one. */
+  /** The known cause the failure names (`modelErrorReason`), when it names one. */
   reason?: ModelErrorReason;
 }
 
@@ -150,14 +155,21 @@ function refusalBody(body: string): Record<string, unknown> | undefined {
   }
 }
 
-function readProviderError(text: string) {
-  const refusal = PROVIDER_REFUSAL.exec(text.trim());
-  let body = refusal ? refusalBody(refusal[2]!) : undefined;
-  if (!refusal || !body) return undefined;
-  // Google's client nests a body not sent as JSON, its streaming endpoint's, as text in its own.
-  const wrapped = asRecordOrNull(body["error"])?.["message"];
+/** {@link refusalBody}, out of the one Google's client nests it in when it is not sent as JSON. */
+function unwrappedRefusalBody(text: string): Record<string, unknown> | undefined {
+  const body = refusalBody(text);
+  const wrapped = asRecordOrNull(body?.["error"])?.["message"];
   const inner = typeof wrapped === "string" ? refusalBody(wrapped) : undefined;
-  if (inner && isPlainObject(inner["error"])) body = inner;
+  return inner && isPlainObject(inner["error"]) ? inner : body;
+}
+
+/** The agent SDK's own sentence for a longer wait than it accepts, before the refusal if it has it. */
+const REFUSED_WAIT = /^Server requested \d+s retry delay \(max: \d+s\)(?:\. |$)/;
+
+function readProviderError(text: string) {
+  const refusal = PROVIDER_REFUSAL.exec(text.trim().replace(REFUSED_WAIT, ""));
+  const body = refusal ? unwrappedRefusalBody(refusal[2]!) : undefined;
+  if (!refusal || !body) return undefined;
 
   const error = asRecordOrNull(body["error"]) ?? body;
   const code = error["code"];
@@ -180,12 +192,49 @@ function readProviderError(text: string) {
   };
 }
 
+/** What the SDK's clients put before a refusal's body: `402 `, `402: `, `OpenAI API error (402): `. */
+const REFUSAL_HEAD =
+  /^(?:[^(){}]* API error \((\d{3})\): )?(?:(\d{3}):? )?(?:got status: [^{]*\. )?/;
+/** The code of an error inside a started Responses stream, which the SDK writes before its sentence. */
+const STREAMED_CODE = /^(?:Error Code )?([a-z_]+): /;
 /**
- * The reason a `<status> <JSON body>` refusal names in `error.details.error_code`. Read from
- * that structured code only — never from the provider's prose nor from the model id.
+ * The SDK's own sentence for any 429 of ChatGPT. Only the time left tells an exhausted quota from a
+ * throttle: here, more than a minute.
+ */
+const CHATGPT_LIMIT =
+  /^You have hit your ChatGPT usage limit(?: \([^)]*\))?\. Try again in ~(?![01] )\d+ min\.$/;
+
+/**
+ * Whether a failure's text says that the connection's quota is exhausted: by a provider's code, a
+ * 402, or a sentence of the agent SDK's own. Never by a provider's prose.
+ */
+function tellsExhaustedQuota(text: string): boolean {
+  if (CHATGPT_LIMIT.test(text)) return true;
+  const wait = REFUSED_WAIT.exec(text)?.[0] ?? "";
+  const refusal = text.slice(wait.length);
+  const head = REFUSAL_HEAD.exec(refusal)!;
+  const status = head[1] ?? head[2];
+  const rest = refusal.slice(head[0].length);
+  // The SDK adds a line of advice after the body of some refusals.
+  const body = unwrappedRefusalBody(rest) ?? unwrappedRefusalBody(rest.split("\n", 1)[0]!);
+  // The platform refuses a call its organization has no credits for as an RFC 9457 problem, a 402
+  // too: that quota is not the connection's.
+  if (typeof body?.["title"] === "string") return false;
+  if (status === "402" || (wait && (status === undefined || status === "429"))) return true;
+  const code = STREAMED_CODE.exec(refusal)?.[1];
+  // Some clients keep the `error` object alone.
+  return namedQuotaScope(body ? (body["error"] ?? body) : { code }) !== null;
+}
+
+/**
+ * The reason a failure's text names. Read from structured codes, the HTTP status and the agent
+ * SDK's own sentences — never from the provider's prose nor from the model id.
  */
 export function modelErrorReason(message: string): ModelErrorReason | undefined {
-  return readProviderError(message)?.reason;
+  const text = message.trim();
+  return (
+    readProviderError(text)?.reason ?? (tellsExhaustedQuota(text) ? "quota_exhausted" : undefined)
+  );
 }
 
 /**
@@ -234,6 +283,7 @@ export function classifyModelError(input: ModelErrorInput): ModelErrorClassifica
     input.status ??
     (isErrorStatus(provider?.status) ? provider.status : statusFromMessage(message));
   const requestId = /\b(req_[A-Za-z0-9_-]+)\b/.exec(message)?.[1];
+  const reason = modelErrorReason(message);
 
   let category: ModelErrorCategory;
   if (provider?.isGoogleThrottle) {
@@ -278,7 +328,7 @@ export function classifyModelError(input: ModelErrorInput): ModelErrorClassifica
     category,
     retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY[category],
     ...(requestId ? { requestId } : {}),
-    ...(provider?.reason ? { reason: provider.reason } : {}),
+    ...(reason ? { reason } : {}),
   };
 }
 

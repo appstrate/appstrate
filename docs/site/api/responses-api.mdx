@@ -14,7 +14,7 @@ A response **is** a [run](/features/runs): its id is the run's id, and the run h
 
 ## Prepare the agent
 
-What the user says reaches the agent in an input field named `message`. Declare it in the agent's [manifest](/features/agents#the-manifest), and add `history` only if your application sends the earlier messages itself (see [Continue a conversation](#continue-a-conversation)):
+Any saved agent can be called this way. The recommended contract is an input field named `message`, which receives what the user says. Declare it in the agent's [manifest](/features/agents#the-manifest), and add `history` only if your application sends the earlier messages itself (see [Continue a conversation](#continue-a-conversation)):
 
 ```json
 {
@@ -43,9 +43,32 @@ What the user says reaches the agent in an input field named `message`. Declare 
 
 Declare no `output.schema`: the client receives the agent's last message, as text. With one, it receives the JSON of the `output` tool instead.
 
-Both are ordinary input fields: the agent reads them in the **User Input** of its run, and any other way of launching it fills them too. An agent without `message` cannot be called this way, which leaves the choice to its author. Any other field of the schema takes its [stored value or its default](/features/agents#input), and a required one that has neither refuses the call.
+Both are ordinary input fields: the agent reads them in the **User Input** of its run, and any other way of launching it fills them too. Any other field of the schema takes its [stored value or its default](/features/agents#input), and a required one that has neither refuses the call.
 
 Publish the agent, and make sure it is active in the space of your key.
+
+### Where the text goes
+
+An agent that declares no `message` can be called too. What it declares decides where the text goes:
+
+| The agent declares                    | The text goes                                                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message`                             | To `message`, as it is                                                                                                                                                          |
+| No field, not even `history`          | To the agent, as it is. A schema with `additionalProperties: false` refuses it                                                                                                  |
+| One required field                    | To that field                                                                                                                                                                   |
+| One field, optional                   | To that field                                                                                                                                                                   |
+| Several fields, not just one required | To the fields named by its keys: the text must be a JSON object, such as `{"topic": "rain", "tone": "warm"}`. Any other text is a `400 invalid_request`, which names the fields |
+
+- `history` does not count among these fields: the earlier messages fill it. An agent that declares it alone refuses a plain text (`400 invalid_request`).
+- A required field counts even when it has a default, a stored value or a lock. A value stored later never changes how a text is read.
+- When the field that gets the text does not accept a text (a number, a list, an object), the text is read as JSON: `42`, `["a", "b"]`. A text that is not JSON stays a text.
+- When one field gets the text, this API cannot fill the others, with `message` as without it.
+- The agent's input schema then checks the whole, as at any launch.
+
+Prefer `message` for an agent that applications call:
+
+- **The text always goes to the same field.** Without `message`, a new version that makes a field required or optional can change how a text is read. Name in `model` the version your client was written for.
+- **The text stays a text.** Reading it as JSON is a convention of Appstrate: in the OpenAI format, `input` is a text or a list of messages.
 
 ## First call
 
@@ -150,7 +173,7 @@ const next = await client.responses.create({
 });
 ```
 
-The user messages that end the list go to `message`, joined by a blank line when there are several. What comes before them goes to `history`, as `{ role, text }` objects.
+The user messages that end the list are [the text the agent is given](#where-the-text-goes), joined by a blank line when there are several. What comes before them goes to `history`, as `{ role, text }` objects.
 
 |                                        | `previous_response_id`  | History in `input`                     |
 | -------------------------------------- | ----------------------- | -------------------------------------- |
@@ -159,7 +182,7 @@ The user messages that end the list go to `message`, joined by a blank line when
 | [Your own tools](#your-own-tools)      | You answer their calls  | Their calls cannot be answered         |
 | Prompt cache of the previous turn      | Reused when possible    | Not reused                             |
 | Runs in the web app                    | Linked, one to the next | Separate, with no link between them    |
-| Agent's input schema                   | `message`               | `message` and `history`                |
+| Field the agent must declare           | None                    | `history`                              |
 | Agent's version                        | Must stay the same      | May change                             |
 | Previous run deleted from the platform | Refused                 | Works, the platform's copy is not read |
 
@@ -462,32 +485,31 @@ On these routes an error has the envelope OpenAI clients read, with the platform
 ```json
 {
   "error": {
-    "message": "Agent '@acme/support' takes no message: declare a text field named `message` in its input schema",
+    "message": "Not supported by an agent: `temperature` (the agent's settings hold it)",
     "type": "invalid_request_error",
-    "param": "model",
-    "code": "agent_has_no_message_input"
+    "param": "temperature",
+    "code": "unsupported_parameter"
   }
 }
 ```
 
 The official clients raise it as an `APIError`, with `status`, `code` and `param`. Branch on `code`. No run is created by a refusal. The id of each request, the one of the platform's logs, is where these clients look for it (`x-request-id`): `request_id` in Python, `requestID` in TypeScript.
 
-| Status | `code`                                         | Meaning                                                                                                                                                                                                                                                                                                                            |
-| ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `unsupported_parameter`                        | A parameter an agent does not take, or a tool of another type than `function`. `param` names the first one, the message all of them                                                                                                                                                                                                |
-| 400    | `invalid_request`                              | `model` is not an agent's name, `input` holds something else than texts or does not end with the user's message, or earlier messages come with `previous_response_id`. Also a call to one of [your own tools](#your-own-tools) left without a result, a result that answers no call, or a tool whose name or schema cannot be used |
-| 400    | `agent_has_no_message_input`                   | The agent declares no `message` field                                                                                                                                                                                                                                                                                              |
-| 400    | `agent_has_no_history_input`                   | `input` holds earlier messages and the agent declares no `history` field                                                                                                                                                                                                                                                           |
-| 400    | `validation_failed`                            | The agent's input schema refuses the input, for example because another required field has no value. Also a field of the wrong form, for example a name with a space or an unknown field in one of your `tools`                                                                                                                    |
-| 401    | `unauthorized`                                 | No valid key. In the `error` event of a stream, the access was [withdrawn](#stop) before the end of the run                                                                                                                                                                                                                        |
-| 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                                                                                                                                                                                          |
-| 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                                                                                                                                                                                      |
-| 404    | `not_found`                                    | No such response or item, or one you may not read                                                                                                                                                                                                                                                                                  |
-| 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/continuing-runs#what-can-be-continued)                                                                                                                                                                                                                     |
-| 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                                                                                                                                                                                         |
-| 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                                                                                                                                                                              |
-| 429    | `rate_limited`                                 | Too many launches: 20 per minute for one agent and one key, shared with `POST /api/agents/{scope}/{name}/run`                                                                                                                                                                                                                      |
-| 429    | `too_many_streams`                             | The key already holds 64 answers and realtime streams. Close one, or retry after `Retry-After`                                                                                                                                                                                                                                     |
+| Status | `code`                                         | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `unsupported_parameter`                        | A parameter an agent does not take, or a tool of another type than `function`. `param` names the first one, the message all of them                                                                                                                                                                                                                                                                                                    |
+| 400    | `invalid_request`                              | `model` is not an agent's name, `input` holds something else than texts or does not end with the user's message, or earlier messages come with `previous_response_id`. Also a text that [does not fill the agent's fields](#where-the-text-goes), the message naming them. Also a call to one of [your own tools](#your-own-tools) left without a result, a result that answers no call, or a tool whose name or schema cannot be used |
+| 400    | `agent_has_no_history_input`                   | `input` holds earlier messages and the agent declares no `history` field                                                                                                                                                                                                                                                                                                                                                               |
+| 400    | `validation_failed`                            | The agent's input schema refuses the input, for example because another required field has no value. Also a field of the wrong form, for example a name with a space or an unknown field in one of your `tools`                                                                                                                                                                                                                        |
+| 401    | `unauthorized`                                 | No valid key. In the `error` event of a stream, the access was [withdrawn](#stop) before the end of the run                                                                                                                                                                                                                                                                                                                            |
+| 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                                                                                                                                                                                                                                                                                              |
+| 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                                                                                                                                                                                                                                                                                          |
+| 404    | `not_found`                                    | No such response or item, or one you may not read                                                                                                                                                                                                                                                                                                                                                                                      |
+| 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/continuing-runs#what-can-be-continued)                                                                                                                                                                                                                                                                                                                         |
+| 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                                                                                                                                                                                                                                                                                             |
+| 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                                                                                                                                                                                                                                                                                  |
+| 429    | `rate_limited`                                 | Too many launches: 20 per minute for one agent and one key, shared with `POST /api/agents/{scope}/{name}/run`                                                                                                                                                                                                                                                                                                                          |
+| 429    | `too_many_streams`                             | The key already holds 64 answers and realtime streams. Close one, or retry after `Retry-After`                                                                                                                                                                                                                                                                                                                                         |
 
 Every other refusal of a [launch](/features/runs#from-the-api) keeps its code here, and all the codes are in [Errors](/api/errors). The official clients send a request again by themselves on a `409`, a `429` or a `5xx`; the platform tells them not to (`x-should-retry: false`) when the same request would be refused again, or could launch a second run.
 

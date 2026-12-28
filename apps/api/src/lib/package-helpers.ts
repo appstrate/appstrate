@@ -4,7 +4,6 @@ import { eq, or, isNull, ne } from "drizzle-orm";
 import { packages } from "@appstrate/db/schema";
 import { parseScopedName } from "@appstrate/core/naming";
 import { asRecord } from "@appstrate/core/safe-json";
-import type { LoadedPackage } from "../types/index.ts";
 
 /** Drizzle filter: packages owned by org OR system packages (orgId: null). */
 export function orgOrSystemFilter(orgId: string) {
@@ -45,7 +44,10 @@ export function getPackageIcon(pkg: { draftManifest: unknown }): string | null {
  * /runs view survives rename, delete, and inline-run compaction (after
  * which the manifest is NULLed).
  */
-export function extractRunAgentDenorm(pkg: LoadedPackage): {
+export function extractRunAgentDenorm(pkg: {
+  id: string;
+  manifest: { display_name?: unknown; name?: unknown };
+}): {
   scope: string | null;
   name: string | null;
 } {

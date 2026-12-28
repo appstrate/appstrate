@@ -7,7 +7,7 @@ import {
   providedByMembers,
   turnErrorState as turnErrorStateOf,
 } from "../src/ui/turn-error-state.ts";
-import { classifyClientTurnError } from "../src/turn-error.ts";
+import { classifyClientTurnError } from "@appstrate/shared-types/chat/turn-error";
 import { convertChatMessage, type ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
@@ -144,6 +144,49 @@ describe("turnErrorState", () => {
     ).toMatchObject({ text: "turn.error.credentialUnavailableMember", retryable: false });
   });
 
+  it("names the required integration that did not start, and offers the retry", () => {
+    const failure = turn({
+      finish_reason: "error",
+      error_category: "unknown",
+      error_retryable: true,
+      error_integration: "@acme/docs",
+    });
+    expect(turnErrorState(failure, t, member, true)).toMatchObject({
+      text: { sentence: "turn.error.integrationRequired", integration: "@acme/docs" },
+      retryable: true,
+      assistantPage: true,
+    });
+  });
+
+  it("names the required integration a send was refused for, and links what fixes it", () => {
+    const refused = (status: number, error: object) =>
+      turnErrorState(
+        failed({
+          status,
+          code: "whatever",
+          errors: [{ field: "integrations.@acme/docs", ...error }],
+        }),
+        t,
+        member,
+        true,
+      );
+    const said = {
+      text: { sentence: "turn.error.integrationRequired", integration: "@acme/docs" },
+      retryable: true,
+      requestId: undefined,
+    };
+    for (const status of [409, 422]) {
+      expect(refused(status, {})).toEqual({ ...said, assistantPage: true });
+    }
+    const href = "https://app.example.com/connect/start?token=t";
+    expect(refused(409, { connect_url: href })).toEqual({
+      ...said,
+      action: { label: "turn.error.connectIntegration", href, newTab: true },
+    });
+    // About something else: no sentence with a hole in it.
+    expect(refused(409, { field: "skills.@acme/notes" })!.text).toBe("turn.error.unknown");
+  });
+
   it("names a runtime-version refusal without a retry", () => {
     // The provider refused the model for the client version the SDK announces
     // (#2148): only a platform release clears it, so neither a retry nor a
@@ -174,6 +217,31 @@ describe("turnErrorState", () => {
       requestId: undefined,
     });
   });
+
+  it.each([
+    ["429: ", "rate_limit_exceeded", true, "turn.error.rateLimited", undefined],
+    ["429: ", "insufficient_quota", true, "turn.error.quotaExhausted", "turn.error.manageModels"],
+    ["402: ", "no_credit", false, "turn.error.quotaExhausted", "turn.error.manageModels"],
+  ])(
+    "tells an exhausted quota from a throttle: %s%s",
+    (status, code, retryable, text, managerAction) => {
+      const shown = classifyClientTurnError({
+        message: `${status}${JSON.stringify({ message: "No.", code })}`,
+      });
+      const failure = turn({
+        finish_reason: "error",
+        error_category: shown.category,
+        error_retryable: shown.retryable,
+        error_reason: shown.reason,
+      });
+      // The retry of a throttle stays: the next turn may be served by another connection.
+      const forMember = turnErrorState(failure, t, member, true);
+      expect(forMember).toEqual({ text, retryable, requestId: undefined });
+      const forManager = turnErrorState(failure, t, manager, true);
+      expect(forManager).toMatchObject({ text, retryable });
+      expect(forManager?.action?.label).toBe(managerAction);
+    },
+  );
 
   it("keeps the category's sentence for a reason it has no sentence for", () => {
     expect(
@@ -269,16 +337,25 @@ describe("turnErrorState", () => {
     expect(turnErrorState(turn({ finish_reason: "deadline" }), t, member, true)).toBeNull();
   });
 
-  it("reads a pre-stream 429 as rate limiting, whatever its code", () => {
-    // The route rate limit and the chat capacity cap both answer 429 before the
-    // stream opens: waiting clears either, so it keeps its Retry.
-    for (const code of ["rate_limited", "chat_capacity"]) {
-      expect(turnErrorState(failed(problem({ status: 429, code })), t, manager, true)).toEqual({
-        text: "turn.error.rateLimited",
-        retryable: true,
-        requestId: undefined,
-      });
-    }
+  it("reads a pre-stream 429 as rate limiting", () => {
+    // The route's rate limit answers 429 before the stream opens: waiting clears it.
+    const refusal = failed(problem({ status: 429, code: "rate_limited" }));
+    expect(turnErrorState(refusal, t, manager, true)).toEqual({
+      text: "turn.error.rateLimited",
+      retryable: true,
+      requestId: undefined,
+    });
+  });
+
+  it.each([
+    [429, "chat_capacity"],
+    [409, "chat_head_moved"],
+  ])("reads a %i %s by its own sentence, with a retry", (status, code) => {
+    expect(turnErrorState(failed(problem({ status, code })), t, manager, true)).toEqual({
+      text: `common:apiError.${code}`,
+      retryable: true,
+      requestId: undefined,
+    });
   });
 
   /** A refusal as rendered: no retry, no request id. */
@@ -347,7 +424,7 @@ describe("turnErrorState", () => {
   });
 
   it("names an organization being deleted, with no retry", () => {
-    // The 409 `usageRejectionResponse` answers once the org's deletion is reserved.
+    // The 409 of a send once the org's deletion is reserved.
     const deleting = failed(problem({ status: 409, code: "org_deleting" }));
     expect(turnErrorState(deleting, t, manager, true)).toEqual(refused("turn.error.orgDeleting"));
   });

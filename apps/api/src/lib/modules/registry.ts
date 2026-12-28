@@ -16,30 +16,13 @@ import { getEnv } from "@appstrate/env";
 // ---- Platform service imports (for buildPlatformServices) -----------------
 import { logger } from "../logger.ts";
 import { rateLimit } from "../../middleware/rate-limit.ts";
+import { requireDashboardSession } from "../../middleware/require-dashboard-session.ts";
 import { getClientIp } from "../client-ip.ts";
 import { listLlmUsage, getSettledFrontierId } from "../../services/state/runs.ts";
-import { dispatchInProcess } from "../platform-app.ts";
-import {
-  recordChatUsage,
-  resolveChatModel,
-  checkUsageAllowed,
-} from "../../services/chat-platform-services.ts";
-import {
-  resolveChatAttachment,
-  readChatAttachment,
-  detachOrDeleteContainedFiles,
-  setOrgFileStorageLimit,
-} from "../../services/files.ts";
+import { setOrgFileStorageLimit } from "../../services/files.ts";
 import { recordAuditFromContext } from "../../services/audit.ts";
-import { abortTurn, trackTurn } from "../../services/run-tracker.ts";
 import { reachedSpaces } from "../reachable-spaces.ts";
-import {
-  appendTranscriptEntries,
-  listServedEntries,
-  listTranscriptEntries,
-  NOTHING_WITHHELD,
-} from "../../services/state/transcript.ts";
-import { openTranscriptLive } from "../../services/transcript-live.ts";
+import { chatMessageServices } from "../../services/chat-messages/chat-services.ts";
 import type { AppEnv } from "../../types/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -48,14 +31,8 @@ import type { AppEnv } from "../../types/index.ts";
 
 /**
  * Wire concrete platform services into the structural `PlatformServices`
- * contract declared in `@appstrate/core/module`. The surface is intentionally
- * minimal — `usage.list` / `usage.settledFrontier` (the billing module's cursor sweep
- * of the `llm_usage` ledger), `inProcess.dispatch`, and the chat seam
- * (`resolveChatModel` + `recordChatUsage` + `checkUsageAllowed`) by
- * which the chat module drives the single generic in-process Pi chat engine,
- * meters it, and gates admission — the module resolves credentials/tokens,
- * records usage, and gates through here because those services are the platform's. See the
- * `PlatformServices` doc in core for the razor.
+ * contract declared in `@appstrate/core/module`, whose `PlatformServices` doc says what each member
+ * is for. The surface is intentionally minimal: what no loaded module calls has no place in it.
  */
 function buildPlatformServices(): PlatformServices {
   return {
@@ -64,6 +41,7 @@ function buildPlatformServices(): PlatformServices {
       // Same authenticated limiter every core route uses — modules get
       // identical guard semantics (keying, headers, 429 shape).
       rateLimit: (maxPerMinute) => rateLimit(maxPerMinute) as MiddlewareHandler,
+      requireDashboardSession: requireDashboardSession as MiddlewareHandler,
       // Same TRUST_PROXY-honoring resolver every core route uses — modules
       // that tag telemetry or key rate buckets by IP get identical semantics.
       clientIp: getClientIp,
@@ -72,58 +50,16 @@ function buildPlatformServices(): PlatformServices {
       list: listLlmUsage,
       settledFrontier: getSettledFrontierId,
     },
-    inProcess: {
-      // In-process self-dispatch through the full platform middleware chain. A module states an
-      // origin, never a space pin.
-      dispatch: (request, options) => dispatchInProcess(request, { origin: options?.origin }),
-    },
-    turnStop: { register: trackTurn, request: abortTurn },
-    // Chat seam — the chat module resolves a subscription model's real binding +
-    // fresh token (credential resolution stays server-side), meters each turn,
-    // and gates admission for EVERY turn (subscription included) through these.
-    resolveChatModel,
-    recordChatUsage,
-    checkUsageAllowed,
-    // Chat attachments — materialize a composer upload into a chat-session-scoped
-    // file (or validate an existing file) and hand back its stable
-    // `appfile://` URI. The files service (ACL, storage, quota) is the platform's.
-    resolveChatAttachment,
-    // Read image or PDF bytes under the turn's current file ACL.
-    readChatAttachment,
-    // Chat session teardown — detach-or-delete the session's contained files
-    // before the session row is removed (the module has no storage access).
-    cleanupSessionFiles: (chatSessionId, orgId, tx) =>
-      detachOrDeleteContainedFiles(
-        { chatSessionId, orgId },
-        // `tx` is opaque in the core contract (no Drizzle dep there); it is the
-        // chat module's own open transaction handle, so the teardown runs in the
-        // same tx as the `chat_sessions` delete.
-        tx as Parameters<typeof detachOrDeleteContainedFiles>[1],
-      ),
     // Per-org file storage limit — a metering/plan module (the billing module) writes
     // the org's technical byte ceiling here; the platform enforces it on every
     // write. Billing-neutral: the core stores a byte limit, never a plan/price.
     setFileStorageLimit: setOrgFileStorageLimit,
     reachableSpaces: (c, orgId) => reachedSpaces(c as Context<AppEnv>, orgId),
+    chatMessages: chatMessageServices,
     // Module routes run behind the platform middleware chain, so the context
     // carries the same org / actor / request variables a core route audits from.
     audit: {
       record: (c, entry) => recordAuditFromContext(c as Context<AppEnv>, entry),
-    },
-    transcript: {
-      // `tx` is the chat module's own open transaction handle, opaque in the core contract.
-      append: (orgId, owner, entries, tx) =>
-        appendTranscriptEntries(
-          { orgId },
-          owner,
-          entries,
-          tx as Parameters<typeof appendTranscriptEntries>[3],
-        ),
-      list: (orgId, chatSessionId, page) =>
-        listTranscriptEntries({ orgId }, { chatSessionId }, page),
-      listServed: (orgId, chatSessionId, page) =>
-        listServedEntries({ orgId }, { chatSessionId }, page, NOTHING_WITHHELD),
-      openLive: (chatSessionId, turnId) => openTranscriptLive({ chatSessionId }, turnId),
     },
   };
 }

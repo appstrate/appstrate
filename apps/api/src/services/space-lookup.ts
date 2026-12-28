@@ -28,7 +28,7 @@ import {
   type SpaceRoleRef,
 } from "../lib/space-role.ts";
 
-type SpaceRow = InferSelectModel<typeof spaces>;
+export type SpaceRow = InferSelectModel<typeof spaces>;
 
 /**
  * The order of a space listing: default, then personal, then team spaces, each

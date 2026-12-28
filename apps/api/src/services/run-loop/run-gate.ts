@@ -100,7 +100,6 @@ function untilAborted(signal: AbortSignal): Promise<never> {
 /** Exported for tests; the process uses the one instance behind {@link acquireRunSeat}. */
 export function createRunGate(options: RunGateOptions): RunGate {
   const gate = createConcurrencyGate({
-    mode: "queue",
     max: options.max,
     onPeak: ({ highWaterMark, max }) => logger.info("run gate peak", { highWaterMark, max }),
   });

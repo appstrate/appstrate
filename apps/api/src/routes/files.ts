@@ -33,7 +33,7 @@ import { rateLimit, rateLimitByIp } from "../middleware/rate-limit.ts";
 import { requireCeiling, requirePermission } from "../middleware/require-permission.ts";
 import { getActor, actorFromIds } from "../lib/actor.ts";
 import { getSpaceScope } from "../lib/scope.ts";
-import { requestFileAccess } from "../lib/file-access.ts";
+import { fileAccessWithGrants, requestFileAccess } from "../lib/file-access.ts";
 import { callerSpaceGrant, fileLifecycleCeiling, type SpaceGrant } from "../lib/permissions.ts";
 import { forbidden, notFound, payloadTooLarge, unauthorized } from "../lib/errors.ts";
 import { reprDigestSha256 } from "../lib/digest.ts";
@@ -72,7 +72,9 @@ export async function respondFileList(c: Context<AppEnv>, orgId: string, grants:
     ...fileLifecycleCeiling(c),
     // Only a run's inputs leave the listed spaces; every other row is in `grants`, which then
     // decides its capabilities as the request's reach would.
-    fileAccess: filters.runIds ? await requestFileAccess(c) : { grants },
+    fileAccess: filters.runIds
+      ? await requestFileAccess(c)
+      : fileAccessWithGrants(c, orgId, grants),
   });
   setCursorLinkHeader({ c, hasMore: page.hasMore, lastId: page.data.at(-1)?.id });
   return c.json(page);

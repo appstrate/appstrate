@@ -8,16 +8,16 @@
  *
  * The seam dispatches `beforeUsage` for EVERY call with a usage context, BYOK
  * included — the platform reports `credentialSource` as a fact and the metering
- * module decides. Two invariants are pinned here against regression:
- *   - `usage_context_required` (400) still applies ONLY to platform-supplied
- *     calls; a contextless BYOK call stays allowed (headless BYOK API keys).
- *   - the chat loopback is still admitted once, at turn start, never twice.
+ * module decides. Pinned here against regression: `usage_context_required` (400)
+ * still applies ONLY to platform-supplied calls; a contextless BYOK call stays
+ * allowed (headless BYOK API keys). The calls of a loop this platform hosts,
+ * admitted at their launch, never come here: `services/loop-model.test.ts`.
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { llmUsage, organizations, runs } from "@appstrate/db/schema";
+import { llmUsage } from "@appstrate/db/schema";
 import type {
   AppstrateModule,
   BeforeUsageParams,
@@ -36,7 +36,6 @@ import {
   seedRun,
 } from "../../helpers/seed.ts";
 import { updateRun } from "../../../src/services/state/runs.ts";
-import { reserveOrgDeletion } from "../../../src/services/organizations.ts";
 import {
   getSystemModels,
   initSystemModelProviderKeys,
@@ -44,7 +43,6 @@ import {
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
-import { mintLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const app = getTestApp();
 const SYSTEM_PRESET = "system-proxy-test";
@@ -279,8 +277,8 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     // platform-paid spend until the borrowed run expired.
     //
     // The run LAUNCH the preflight gate admitted and a raw proxy call are two
-    // different billable units (the launch's inference goes through the
-    // run's own mount and never reaches this route), so the call gets gated here. The
+    // different billable units (the launch's inference is called by its
+    // loop, in process, and never reaches this route), so the call gets gated here. The
     // preflight quote is also issued exactly once while the number of proxy
     // calls attachable to that run id is unbounded, and the org's balance moves
     // during the run — a launch-time verdict would be stale by now.
@@ -410,69 +408,6 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     expect(calls).toEqual([expectedCall, expectedCall]);
   });
 
-  it("does not re-dispatch beforeUsage for a first-party chat loopback call (already admitted at turn start)", async () => {
-    // The chat surface owns the hook at turn admission (`checkUsageAllowed`),
-    // which now fires for every turn — system or org credential. The signed
-    // loopback identity is still load-bearing here (it is what distinguishes
-    // chat from an unattributed raw proxy call), but dispatching again would
-    // gate the same turn twice.
-    const h = await buildHarness();
-    const calls: BeforeUsageParams[] = [];
-    await loadModulesFromInstances(
-      [
-        gateModule(
-          { code: "quota_exceeded", message: "Credit quota exceeded", status: 402 },
-          calls,
-        ),
-      ],
-      fakeInitCtx(),
-    );
-
-    let upstreamHit = false;
-    globalThis.fetch = (async () => {
-      upstreamHit = true;
-      return new Response(
-        JSON.stringify({
-          id: "c1",
-          object: "chat.completion",
-          model: "upstream-system-model",
-          choices: [{ index: 0, message: { role: "assistant", content: "ok" } }],
-          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }) as unknown as typeof fetch;
-
-    const loopback = mintLoopbackToken(
-      {
-        userId: h.ctx.user.id,
-        email: h.ctx.user.email ?? "u@test",
-        name: h.ctx.user.name ?? "U",
-        orgId: h.ctx.orgId,
-        orgRole: "owner",
-      },
-      { chatSessionId: "chs_loopback" },
-    );
-
-    const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${loopback}`,
-        "x-org-id": h.ctx.orgId,
-        "x-space-id": h.ctx.defaultSpaceId,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: SYSTEM_PRESET,
-        messages: [{ role: "user", content: "hi" }],
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    expect(upstreamHit).toBe(true);
-    expect(calls).toHaveLength(0);
-  });
-
   it("dispatches beforeUsage for a BYOK call with a run context, reporting credentialSource 'org'", async () => {
     // The escape this closes: the seam used to return early for any preset that
     // was not system-provided, so a BYOK call never reached the hook at all. The
@@ -555,8 +490,8 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
 
   it("allows a contextless BYOK call and dispatches nothing (known, deliberate gap)", async () => {
     // `BeforeUsageParams` cannot be built without a context (`packageId` for a
-    // run, a session for chat), so a BYOK call with neither X-Run-Id nor the
-    // chat loopback has no shape to report — it is admitted undispatched.
+    // run, a session for chat), so a BYOK call without X-Run-Id has no shape to
+    // report — it is admitted undispatched.
     // Requiring a context here instead would turn headless BYOK API-key usage
     // into a 400, which is the regression this pins against.
     const h = await buildHarness();
@@ -582,71 +517,6 @@ describe("POST /api/llm-proxy — system admission and streaming usage", () => {
     expect(res.status).toBe(200);
     expect(upstreamHits).toBe(1);
     expect(calls).toHaveLength(0);
-  });
-
-  it("refuses a chat turn's proxy call once the org's deletion is reserved", async () => {
-    // Every `llm_usage` row written from here on is cascade-deleted with the org,
-    // including rows an admission hook has already read past. Refused at THIS
-    // seam too: a chat turn is not a `runs` row, so the deletability count never
-    // saw it.
-    const h = await buildHarness();
-    const calls: BeforeUsageParams[] = [];
-    await loadModulesFromInstances([gateModule(null, calls)], fakeInitCtx());
-
-    // The reservation refuses while runs are in progress; this call references none.
-    await db.update(runs).set({ status: "success" }).where(eq(runs.id, h.runId));
-    await reserveOrgDeletion(h.ctx.orgId);
-
-    let upstreamHit = false;
-    globalThis.fetch = (async () => {
-      upstreamHit = true;
-      return completionResponse();
-    }) as unknown as typeof fetch;
-
-    const loopback = mintLoopbackToken(
-      {
-        userId: h.ctx.user.id,
-        email: h.ctx.user.email ?? "u@test",
-        name: h.ctx.user.name ?? "U",
-        orgId: h.ctx.orgId,
-        orgRole: "owner",
-      },
-      { chatSessionId: "chs_reserved" },
-    );
-    const chatHeaders = {
-      authorization: `Bearer ${loopback}`,
-      "x-org-id": h.ctx.orgId,
-      "x-space-id": h.ctx.defaultSpaceId,
-      "content-type": "application/json",
-    };
-    const body = JSON.stringify({
-      model: SYSTEM_PRESET,
-      messages: [{ role: "user", content: "hi" }],
-    });
-
-    const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: chatHeaders,
-      body,
-    });
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code?: string }).code).toBe("org_deleting");
-    expect(upstreamHit).toBe(false);
-    expect(calls).toHaveLength(0);
-
-    // Control: the same call, the same headers, an org that is not reserved.
-    await db
-      .update(organizations)
-      .set({ deletingAt: null })
-      .where(eq(organizations.id, h.ctx.orgId));
-    const allowed = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: chatHeaders,
-      body,
-    });
-    expect(allowed.status).toBe(200);
-    expect(upstreamHit).toBe(true);
   });
 
   it("refuses an unattributed raw system call while leaving BYOK semantics untouched", async () => {

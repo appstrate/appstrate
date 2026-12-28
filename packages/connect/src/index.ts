@@ -42,9 +42,7 @@ export { ClientAuthInvariantError, withOfflineAccess, withProvenScopes } from ".
 
 // Credential-proxy primitives, in the shape the /api/credential-proxy/proxy
 // route's service layer consumes them. Only what a barrel consumer actually
-// imports is re-exported here; `buildInjectedCredentialHeader` is reached
-// through the subpath.
-export { applyInjectedCredentialHeaderToHeaders } from "./proxy-primitives.ts";
+// imports is re-exported here.
 export type { ProxyCredentialsPayload } from "./proxy-primitives.ts";
 
 // ─── AFPS integration manifest ─────────────────────────────────────────

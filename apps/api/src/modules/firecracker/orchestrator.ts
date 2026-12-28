@@ -227,7 +227,7 @@ interface VmRecord {
    * sends no FIN).
    */
   streams: AbortController;
-  /** Console-size watchdog (FIRECRACKER_MAX_CONSOLE_BYTES enforcement). */
+  /** Console-size watchdog (FIRECRACKER_MAX_CONSOLE_BYTES enforcement); unset once disarmed. */
   consoleWatch?: ReturnType<typeof setInterval>;
   /** `Date.now()` at VMM spawn — teardown uptime. */
   bootedAt?: number;
@@ -1165,7 +1165,7 @@ export class FirecrackerOrchestrator {
     graceSeconds: number,
     reason: TeardownReason,
   ): Promise<void> {
-    if (vm.consoleWatch) clearInterval(vm.consoleWatch);
+    this.disarmConsoleWatch(vm);
     if (vm.lifetimeTimer) clearTimeout(vm.lifetimeTimer);
     vm.streams.abort();
     // Kill AND confirm the reap BEFORE touching the VMM's resources: a
@@ -1527,7 +1527,7 @@ export class FirecrackerOrchestrator {
     // Fire-and-forget: `Bun.Subprocess.exited` never rejects and the
     // observer only stamps the record and logs.
     void proc.exited.then((code) => {
-      if (vm.consoleWatch) clearInterval(vm.consoleWatch);
+      this.disarmConsoleWatch(vm);
       // A guest that is gone answers no stream: end the ones the relay holds.
       vm.streams.abort();
       // Reaper anchor: the guest powered off (its sidecar ended) or the VMM
@@ -2262,8 +2262,10 @@ export class FirecrackerOrchestrator {
         } catch {
           return; // Console not created yet / already reclaimed.
         }
-        if (size <= maxBytes) return;
-        clearInterval(timer);
+        // Passes overlap when a stat outlasts the interval, and one can end
+        // after the watch was disarmed: only an armed watch acts.
+        if (size <= maxBytes || vm.consoleWatch !== timer) return;
+        this.disarmConsoleWatch(vm);
         logger.error(
           "Firecracker console log exceeded FIRECRACKER_MAX_CONSOLE_BYTES — killing VM",
           {
@@ -2278,6 +2280,12 @@ export class FirecrackerOrchestrator {
       })();
     }, this.consoleWatchIntervalMs);
     vm.consoleWatch = timer;
+  }
+
+  /** Stop the console watchdog, the pass it has in flight included. */
+  private disarmConsoleWatch(vm: VmRecord): void {
+    clearInterval(vm.consoleWatch);
+    vm.consoleWatch = undefined;
   }
 
   /**

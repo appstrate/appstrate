@@ -117,7 +117,7 @@ describe("beforeUsage hook", () => {
     const result = await beforeUsage({
       orgId,
       context: "chat",
-      sessionId: null,
+      sessionId: "chs_1",
       credentialSource: "system",
       executionPlane: "platform",
     });

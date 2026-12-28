@@ -107,6 +107,15 @@ export function formatInputValue(value: unknown): string {
   return jsonText(value);
 }
 
+/** An input field's key as a label. */
+export function humanizeInputKey(key: string): string {
+  const label = key
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  return label ? label.charAt(0).toLocaleUpperCase() + label.slice(1) : key;
+}
+
 /** Structural equality: values are arbitrary JSON, so `===` would freeze identical values onto the caller's layer. */
 export function sameInputValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;

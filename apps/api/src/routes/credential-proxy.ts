@@ -85,7 +85,7 @@ import { getSpaceScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
 import { callerPermissions } from "../lib/permissions.ts";
 import { remoteToolsCaller } from "../lib/remote-tools-caller.ts";
-import { assertBearerOnly, bearerCaller } from "../lib/bearer-only.ts";
+import { assertBearerOnly } from "../lib/bearer-only.ts";
 import { relayIdempotencyKey } from "../middleware/idempotency.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
@@ -164,12 +164,11 @@ export function createCredentialProxyRouter() {
     requirePermission("credential-proxy", "call-own"),
     async (c: Context<AppEnv>) => {
       // Accept headless API keys, bearer JWTs from the interactive CLI
-      // (device-flow `oauth2-instance`) or dashboard (`oauth2-dashboard`), and
-      // server-minted bearers (the chat's MCP tools). Cookie sessions are
-      // refused — they would let a drive-by CSRF trigger arbitrary upstream
-      // calls on behalf of a logged-in user.
+      // (device-flow `oauth2-instance`) or dashboard (`oauth2-dashboard`).
+      // Cookie sessions are refused — they would let a drive-by CSRF trigger
+      // arbitrary upstream calls on behalf of a logged-in user.
       const authMethod = c.get("authMethod");
-      assertBearerOnly(bearerCaller(c), "credential-proxy");
+      assertBearerOnly(authMethod, "Credential proxy");
       const orgId = c.get("orgId");
       const spaceId = c.get("spaceId");
       const apiKeyId = c.get("apiKeyId") || null;
@@ -343,7 +342,6 @@ export function createCredentialProxyRouter() {
               connectionId,
               integrationId,
               actor,
-              runId,
               method,
               host: templateHost(target),
               outcome,
@@ -394,7 +392,7 @@ export function createCredentialProxyRouter() {
           connectionId: result.connectionId,
           method,
           target: loggedTarget,
-          status: result.status,
+          status: result.receivedStatus,
           runId,
           durationMs,
         });
@@ -412,7 +410,7 @@ export function createCredentialProxyRouter() {
             throw bodyReadError(err, result.redactedHost, result.connectionId);
           });
         }
-        journal(result.connectionId, String(result.status));
+        journal(result.connectionId, String(result.receivedStatus));
 
         // Strip hop-by-hop + stale content-encoding/length (shared helper),
         // plus the route-specific set (transport hints, Set-Cookie).
@@ -420,7 +418,7 @@ export function createCredentialProxyRouter() {
           result.headers,
           CALLER_RESPONSE_SKIP_HEADERS,
         );
-        responseHeaders.append("Proxy-Status", relayedProxyStatus(result.status));
+        responseHeaders.append("Proxy-Status", relayedProxyStatus(result.receivedStatus));
 
         // Streaming upload on a 401: credentials may be stale but the body
         // cannot be replayed. Signal the client to refresh and retry itself.
@@ -504,7 +502,7 @@ export function createCredentialProxyRouter() {
   // `/tools/call` and `/proxy` each count in their own bucket: discovery never spends the budget
   // of calls, and each `tools/call` counts once.
   const proxiedToolsCaller = (c: Context<AppEnv>) => {
-    assertBearerOnly(bearerCaller(c), "credential-proxy");
+    assertBearerOnly(c.get("authMethod"), "Credential proxy");
     return remoteToolsCaller(c);
   };
 

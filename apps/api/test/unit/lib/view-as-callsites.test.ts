@@ -64,12 +64,8 @@ describe("persona-sensitive call sites", () => {
           "the real role a connection list's share targets are judged under; `orgHalfFor` applies the persona",
         ],
         [
-          "packages/module-chat/src/platform-mcp.ts",
-          "the fallback under the persona's role (`actingOrgRole`), which is what a turn and the composer's commands are answered as",
-        ],
-        [
-          "packages/module-chat/src/prompt.ts",
-          "the fallback behind the persona's role in the caller-context block",
+          "apps/api/src/services/chat-messages/author.ts",
+          "the fallback behind the persona's role, which a message is written and answered as",
         ],
       ],
     },
@@ -117,6 +113,10 @@ describe("persona-sensitive call sites", () => {
           "`listOrgPermissionHolders` lists OTHER members by their live role (notification recipients), never the caller",
         ],
         ["apps/api/src/lib/view-as.ts", "`orgHalfFor`, the one site that applies a persona to it"],
+        [
+          "apps/api/src/lib/person-standing.ts",
+          "what a person may do for a run's tools or a message, which no request of theirs carries: their live role, under the preview the message was sent with",
+        ],
         [
           "apps/api/src/modules/oidc/auth/claims.ts",
           "mints a token's scope CEILING from the subject's role; a preview narrows per request, under it",

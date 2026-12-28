@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The list toolbar, through what it renders without being opened.
+ * The list toolbar: which controls it puts on the line, and the filter row its button opens.
  *
  * The filter menus are popovers and stay unmounted until a pointer opens
- * them; there is no DOM here to open one with, so the ticking rule is tested
- * through `toggleValue` and `pickedValues` directly. What IS testable without a pointer is the
- * bar's own shape: which controls it puts on the line, and whether the filter
- * row is showing.
+ * them; the plain document has none, so the ticking rule is tested
+ * through `toggleValue` and `pickedValues` directly.
  */
 
 import { describe, it, expect } from "bun:test";
 import { useState } from "react";
-import { KeysetListFooter, ListFooter, ListToolbar, type FilterSpec } from "../list-toolbar.tsx";
-import {
-  filterRowOpen,
-  narrowingCount,
-  pickedValues,
-  readerFiltered,
-} from "../../lib/list-filters.ts";
-import { toggleValue } from "../../lib/toggle-value.ts";
-import i18n, { i18nReady } from "../../i18n.ts";
-import { render } from "../../test/render.tsx";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+import type { FilterSpec } from "../list-toolbar.tsx";
+
+const container = installPlainDocument();
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
+
+const { KeysetListFooter, ListFooter, ListToolbar } = await import("../list-toolbar.tsx");
+const { narrowingCount, pickedValues, readerFiltered } = await import("../../lib/list-filters.ts");
+const { toggleValue } = await import("../../lib/toggle-value.ts");
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { inAcme } = await import("../../test/mount-node.tsx");
+const { render } = await import("../../test/render.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+
+const { mount } = inAcme(container);
 
 function filters(over: Partial<Record<"status" | "kind", string[]>> = {}): FilterSpec[] {
   return [
@@ -116,44 +122,59 @@ describe("with nothing filtered", () => {
   });
 });
 
-describe("with something already filtering", () => {
-  const html = render(
-    <ListToolbar filters={filters({ status: ["failed", "timeout"], kind: ["inline"] })} />,
-  );
+describe("the filter row", () => {
+  const filtered = filters({ status: ["failed", "timeout"], kind: ["inline"] });
 
-  it("opens the row by itself", () => {
-    // A list you did not filter yourself — a link someone sent you — has to say
-    // why it is short, and a badge saying "3" does not say which three.
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain("Statut");
-    expect(html).toContain("Type");
-  });
-
-  it("counts what is on, on the button", () => {
-    expect(html).toContain("Filtres");
+  it("stays shut whatever is filtered, the button counting it, in its name too", () => {
+    const html = render(<ListToolbar filters={filtered} />);
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("Statut");
     expect(html).toMatch(/>3</);
+    expect(html).toContain('aria-label="Filtres (3)"');
   });
 
-  it("names the values on each dimension's own trigger", () => {
-    expect(html).toContain("échoué");
-    expect(html).toContain("timeout");
-    expect(html).toContain("Inline");
+  it("opens and shuts on its button, naming the values on each dimension's own trigger", async () => {
+    const bar = await mount(<ListToolbar filters={filtered} />, []);
+    await bar.press("Filtres");
+    expect(bar.names()).toEqual(["Filtres (3)", "Statutéchouétimeout", "TypeInline"]);
+    // The state IS the style hook: no second flag to keep in step.
+    const [button] = bar.buttons();
+    expect(button!.attributes.get("aria-expanded")).toBe("true");
+    expect(button!.attributes.get("class")).toContain("aria-expanded:bg-accent");
+    await bar.press("Filtres");
+    expect(bar.names()).toEqual(["Filtres (3)"]);
   });
 
-  it("counts instead of naming past two", () => {
-    const many = render(
-      <ListToolbar filters={filters({ status: ["failed", "timeout", "success"] })} />,
-    );
-    expect(many).toContain("3 sélectionnés");
+  it("counts instead of naming past two", async () => {
+    const many = filters({ status: ["failed", "timeout", "success"] });
+    const bar = await mount(<ListToolbar filters={many} />, []);
+    await bar.press("Filtres");
+    expect(bar.names()).toContain("Statut3 sélectionnés");
   });
 });
 
 describe("the reset", () => {
-  it("shows in the filter row once something is on", () => {
-    const html = render(
-      <ListToolbar filters={filters({ status: ["failed"] })} onReset={() => {}} />,
-    );
-    expect([...html.matchAll(/Réinitialiser/g)]).toHaveLength(1);
+  function Filtered() {
+    const [status, setStatus] = useState(["failed"]);
+    return <ListToolbar filters={filters({ status })} onReset={() => setStatus([])} />;
+  }
+
+  it("is on the bar once something is on, the row shut", () => {
+    const html = render(<Filtered />);
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-label="Réinitialiser"');
+  });
+
+  it("leaves with the last filter, and the row as the reader had it", async () => {
+    const shut = await mount(<Filtered />, []);
+    await shut.press("Réinitialiser");
+    expect(shut.names()).toEqual(["Filtres"]);
+    shut.unmount();
+
+    const open = await mount(<Filtered />, []);
+    await open.press("Filtres");
+    await open.press("Réinitialiser");
+    expect(open.names()).toEqual(["Filtres", "Statut", "Type"]);
   });
 
   it("is absent when the caller gave no way to reset in one go", () => {
@@ -164,24 +185,6 @@ describe("the reset", () => {
     const html = render(<ListToolbar filters={filters({ status: ["failed"] })} />);
     expect(html).not.toContain("Réinitialiser");
   });
-});
-
-it("keeps the row a filtered link opened once « Réinitialiser » empties it", () => {
-  function Probe() {
-    const [values, setValues] = useState(["failed"]);
-    const tree = ListToolbar({ filters: filters({ status: values }), onReset: () => {} });
-    if (values.length > 0) setValues([]);
-    return tree;
-  }
-  const html = render(<Probe />);
-  expect(html).toContain('aria-expanded="true"');
-  expect(html).not.toContain("Réinitialiser");
-});
-
-it("opens the row for a filter set from outside the bar, unless the reader shut it", () => {
-  const onDay = filters({ status: ["failed"] });
-  expect(filterRowOpen(null, onDay)).toBe(true);
-  expect(filterRowOpen(false, onDay)).toBe(false);
 });
 
 describe("a default value", () => {
@@ -199,10 +202,9 @@ describe("a default value", () => {
     onChange: () => {},
   });
 
-  it("opens the row and counts, to say why the list is short", () => {
+  it("counts, to say why the list is short, and leaves the row shut", () => {
     const html = render(<ListToolbar filters={[level("root")]} onReset={() => {}} />);
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain("Runs racines");
+    expect(html).toContain('aria-expanded="false"');
     expect(html).toMatch(/>1</);
   });
 
@@ -218,13 +220,6 @@ describe("a default value", () => {
     expect(readerFiltered([level("root")])).toBe(false);
   });
 
-  it("leaves the reader's choice of the row in charge", () => {
-    expect(filterRowOpen(null, [level("root")])).toBe(true);
-    expect(filterRowOpen(false, [level("root")])).toBe(false);
-    expect(filterRowOpen(null, filters())).toBe(false);
-    expect(filterRowOpen(true, filters())).toBe(true);
-  });
-
   it("counts any other value as the reader's filter, with the reset", () => {
     expect(readerFiltered([level("all")])).toBe(true);
     expect(render(<ListToolbar filters={[level("all")]} onReset={() => {}} />)).toContain(
@@ -236,21 +231,6 @@ describe("a default value", () => {
     const all = [level("root"), ...filters({ status: ["failed"] })];
     expect(readerFiltered(all)).toBe(true);
     expect(render(<ListToolbar filters={all} onReset={() => {}} />)).toContain("Réinitialiser");
-  });
-});
-
-describe("the search", () => {
-  it("stays on the bar, whatever the filters are doing", () => {
-    // It never travels into the disclosure row with the filters: it is the one
-    // thing you type into, and it does not move.
-    const withRowOpen = render(
-      <ListToolbar
-        filters={filters({ status: ["failed"] })}
-        search={{ value: "", onChange: () => {}, placeholder: "Rechercher des runs…" }}
-      />,
-    );
-    const bar = withRowOpen.slice(0, withRowOpen.indexOf("Statut"));
-    expect(bar).toContain("Rechercher des runs…");
   });
 });
 
@@ -288,26 +268,22 @@ describe("the bar's line", () => {
   it("keeps search and utilities left, and the page's action at the far right", () => {
     const html = render(
       <ListToolbar
-        filters={filters()}
+        filters={filters({ status: ["failed"] })}
+        onReset={() => {}}
         search={{ value: "", onChange: () => {}, placeholder: "Rechercher…" }}
+        columns={{ options: [], hidden: [], onToggle: () => {} }}
         actions={<button>Nouvel agent</button>}
       />,
     );
-    expect(html.indexOf("Rechercher…")).toBeLessThan(html.indexOf("Filtres"));
-    expect(html.indexOf("Filtres")).toBeLessThan(html.indexOf("Nouvel agent"));
+    const at = ["Rechercher…", "Filtres", "Réinitialiser", "Colonnes", "Nouvel agent"].map((name) =>
+      html.indexOf(name),
+    );
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 
   it("offers no table-or-cards switch", () => {
     expect(render(<ListToolbar filters={filters()} />)).not.toContain("aria-pressed");
-  });
-});
-
-describe("the filters button", () => {
-  it("shows the row is open, on the button that opened it", () => {
-    const html = render(<ListToolbar filters={filters({ status: ["failed"] })} />);
-    expect(html).toContain('aria-expanded="true"');
-    // The state IS the style hook: no second flag to keep in step.
-    expect(html).toContain("aria-expanded:bg-accent");
   });
 });
 

@@ -17,7 +17,7 @@ import { RunTrigger } from "../run-trigger.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { render } from "../../test/render.tsx";
-import { continuing, makeRun, STARTED_AT } from "../../test/run-fixture.ts";
+import { makeRun, STARTED_AT } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import { formatDateField } from "../../lib/format-date.ts";
 
@@ -161,70 +161,27 @@ describe("the trigger column", () => {
   });
 });
 
-describe("the row of a run that continues another", () => {
-  const TURN = continuing();
-  const HREF = 'href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_0"';
-  const textOf = (html: string) =>
-    html
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-  it("leads to that run by a link of its own, over the row's and never inside it", () => {
-    const html = table([makeRun(TURN)]);
-    const link = html.match(new RegExp(`<a [^>]*${HREF}[^>]*>.*?</a>`, "s"))![0];
-    expect(link).toContain("relative z-10");
-    // Said out of its row too, where every such link reads the same.
-    expect(textOf(link)).toBe("Rapport trimestriel #42 Poursuit le run #41");
-    const row = html.match(/<a aria-label="Run #42[^>]*>.*?<\/a>/s)![0];
-    expect(row).not.toContain("Poursuit");
-  });
-
-  it("reads nothing to say so", () => {
-    const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]);
-    const held = queryClient.getQueryCache().getAll().length;
-    renderInSpace(<Harness runs={[makeRun(TURN)]} />, {
-      spanning: false,
-      queryClient,
-      rest: "runs",
-    });
-    expect(queryClient.getQueryCache().getAll()).toHaveLength(held);
-  });
-
-  it("still says what launched it", () => {
-    const html = table([makeRun(TURN)]);
-    const cell = html.match(/<td[^>]*data-column="trigger"[^>]*>.*?<\/td>/s)![0];
-    expect(textOf(cell)).toBe("Alice Rapport trimestriel #42 Poursuit le run #41");
-  });
-
-  it("says in words that the run was deleted, with nothing to open", () => {
-    const html = table([makeRun({ previous_response_id: null, conversation_id: "run_0" })]);
-    expect(html).toContain("Poursuit un run supprimé");
-    expect(html).not.toContain("run_0");
-  });
-
-  it("is a plain row for a run that continues none, the one others continue included", () => {
-    const html = table([makeRun({ previous_response_id: null, conversation_id: null })]);
-    expect(html).not.toContain("Poursuit");
-  });
-
-  it("names it without a link where its page does not open", () => {
-    const html = table([makeRun(TURN)], {}, []);
-    expect(html).toContain("Poursuit le run #41");
-    expect(html).not.toContain("<a ");
-  });
-
-  it("says that it continues another run, with nothing to open, to who may not read that one", () => {
-    const html = table([makeRun({ ...TURN, previous_run: null })]);
-    expect(html).toContain("Poursuit un autre run");
-    expect(html).not.toContain("run_0");
-  });
-});
-
 describe("the status column", () => {
-  it("draws no head: the badge says what it is", () => {
-    const html = table();
+  const html = table([makeRun({ status: "failed", unread: true })]);
+  const cell = html.match(/<td[^>]*data-column="status"[^>]*>[\s\S]*?<\/td>/)?.[0] ?? "";
+
+  it("draws no head: the icon says what it is", () => {
     expect(html).toMatch(/<th[^>]*data-column="status"[^>]*>\s*<span class="sr-only">/);
+  });
+
+  it("is the icon's width, whatever the table's", () => {
+    expect(html).toMatch(/<th[^>]*data-column="status"[^>]*style="width:40px;left:0/);
+  });
+
+  it("draws the icon alone, its word for screen readers, the unread dot on its corner", () => {
+    expect(cell).toContain("text-destructive");
+    expect(cell).toContain('<span class="sr-only">échoué</span>');
+    expect(cell.replace(/<[^>]*>/g, "")).toBe("échoué");
+    expect(cell).toContain("bg-destructive absolute");
+  });
+
+  it("takes no tab stop: a click on the icon opens the run", () => {
+    expect(cell).not.toMatch(/tabindex="0"|role="button"|<button/);
   });
 });
 

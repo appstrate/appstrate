@@ -22,7 +22,7 @@ import {
 } from "@appstrate/core/start-run-client";
 import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
 import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
-import { ApiError, conflict } from "../lib/errors.ts";
+import { ApiError, conflict, invalidRequest } from "../lib/errors.ts";
 import type { Actor } from "../lib/actor.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
@@ -237,6 +237,14 @@ const childLaunchedMessage = (runId: string) =>
   "turn with one short sentence and no tool call: that is how you wait. No tool call makes it " +
   `come sooner. If you need to know where it stands, \`read_resource\` with the uri \`${runResultUri(runId)}\` says it.`;
 
+function takeSpaceId({ space_id: spaceId, ...launchArgs }: Record<string, unknown>): {
+  spaceId: string | undefined;
+  launchArgs: Record<string, unknown>;
+} {
+  if (spaceId === undefined || typeof spaceId === "string") return { spaceId, launchArgs };
+  throw invalidRequest("`space_id` must be the id of a space, as a string.", "space_id");
+}
+
 /**
  * Launch a child of the calling run and, unless `wait` is false, hold until it ends: the call
  * returns its result, or returns early when the calling run is stopped (`signal`) or reaches its
@@ -246,13 +254,18 @@ const childLaunchedMessage = (runId: string) =>
 export async function startChildRun(
   caller: RunTreeCaller & { spaceId: string },
   args: { wait?: boolean; workspace?: ChildWorkspace } & Record<string, unknown>,
-  signal: AbortSignal,
+  { namedSpaces, signal }: { namedSpaces: boolean; signal: AbortSignal },
 ): Promise<RunTreeToolOutcome> {
-  const { wait, workspace, ...launchArgs } = args;
+  const { wait, workspace, ...rest } = args;
+  const { spaceId, launchArgs } = namedSpaces
+    ? takeSpaceId(rest)
+    : { spaceId: undefined, launchArgs: rest };
+  const elsewhere = spaceId !== undefined && spaceId !== caller.spaceId;
   const hosted = hostedRunTreeScope(caller.runId);
   const shaped = shapeStartRun(launchArgs, {
-    childRun: true,
-    callerArguments: ["workspace", "wait"],
+    // One in another space inherits nothing: its manifest is completed as an ordinary inline run's.
+    ...(elsewhere ? { textAnswer: true } : { childRun: true }),
+    callerArguments: ["workspace", "wait", ...(namedSpaces ? ["space_id"] : [])],
   });
   if (!shaped.ok) {
     const { code, error } = shaped.step.payload;
@@ -266,12 +279,17 @@ export async function startChildRun(
   const watched = hosted.children.launch();
   let returned = false;
   try {
-    const { runId, packageId, warnings } = await hosted.launchChild(
+    const child = await hosted.launchChild(
       caller,
-      { ...shaped.request, ...(workspace ? { workspace } : {}) },
+      {
+        ...shaped.request,
+        ...(workspace ? { workspace } : {}),
+        ...(elsewhere ? { spaceId } : {}),
+      },
       signal,
     );
-    watched.launched(runId, warnings);
+    const { runId, packageId, warnings } = child;
+    watched.launched(child);
     const launched = withLaunchWarnings(
       projectStartRunPayload({ id: runId, packageId, status: "pending" }, false),
       { warnings },
@@ -280,8 +298,8 @@ export async function startChildRun(
       return { payload: { ...launched, message: childLaunchedMessage(runId) }, isError: false };
     }
 
-    const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
-    const child = await hosted.seat.whileWaiting(async () => {
+    const scope = { orgId: caller.orgId, spaceId: child.spaceId };
+    const state = await hosted.seat.whileWaiting(async () => {
       await waitForRunTerminal({
         runId,
         scope,
@@ -290,11 +308,11 @@ export async function startChildRun(
       });
       return readChildRun(scope, runId);
     }, signal);
-    if (!child) return { payload: launched, isError: false };
-    returned = child.done;
+    if (!state) return { payload: launched, isError: false };
+    returned = state.done;
     return {
-      payload: withLaunchWarnings(child.payload, { warnings }),
-      isError: child.done && child.status !== "success",
+      payload: withLaunchWarnings(state.payload, { warnings }),
+      isError: state.done && state.status !== "success",
     };
   } finally {
     // A child this call does not return, a throw included, is told when it ends.
@@ -307,12 +325,12 @@ export async function startChildRun(
  * The return tells the caller of the end: a child it launched is not told again.
  */
 export async function cancelDescendantRun(
-  caller: { runId: string; orgId: string; spaceId: string; actor: Actor | null },
+  caller: { runId: string; orgId: string; actor: Actor | null },
   runId: string,
 ): Promise<{ id: string; status: "cancelled" }> {
-  const { orgId, spaceId, actor } = caller;
+  const { orgId, actor } = caller;
   const [descendant] = await db
-    .select({ id: runs.id })
+    .select({ spaceId: runs.spaceId })
     .from(runs)
     .where(isDescendant(orgId, runId, caller.runId));
   if (!descendant) {
@@ -323,6 +341,7 @@ export async function cancelDescendantRun(
       detail: `Run '${runId}' was not launched by this run nor by one of its child runs: a run cancels only its own descendants.`,
     });
   }
+  const { spaceId } = descendant;
   const run = await getRun({ orgId, spaceId }, runId);
   if (
     !run ||

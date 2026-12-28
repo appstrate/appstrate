@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
+import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import {
   SidebarGroup,
@@ -51,49 +53,24 @@ export function ConversationSkeleton({
       aria-label={label}
       className={cn("flex size-full flex-col overflow-hidden", THREAD_SIDE_PADDING_CLASS)}
     >
-      {/* The thread's column (`--thread-max-width`, 42rem). Turns follow `phone-text.ts`: a
-          one-line bubble is 42px below `md` and 38px from it, a prose line 28px then 24px, an
-          activity line 40px on touch and 32px under a mouse. The side padding sits outside the
-          column, as on the thread's viewport. */}
-      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-6 pt-8">
-        <Skeleton aria-hidden className="ml-auto h-[42px] w-2/5 rounded-2xl md:h-[38px]" />
-        <div aria-hidden className="flex flex-col gap-1">
-          <ActivityLineSkeleton width="w-40" />
-          <div className="flex flex-col gap-3 md:gap-2.5">
-            <Skeleton className="h-4 w-full md:h-3.5" />
-            <Skeleton className="h-4 w-11/12 md:h-3.5" />
-            <Skeleton className="h-4 w-3/5 md:h-3.5" />
-          </div>
-        </div>
-        <Skeleton aria-hidden className="ml-auto h-[42px] w-1/3 rounded-2xl md:h-[38px]" />
-        <div aria-hidden className="flex flex-col gap-1">
-          <ActivityLineSkeleton width="w-28" />
-          <div className="flex flex-col gap-3 md:gap-2.5">
-            <Skeleton className="h-4 w-full md:h-3.5" />
-            <Skeleton className="h-4 w-2/5 md:h-3.5" />
-          </div>
-        </div>
+      {/* The side padding sits outside the thread's column, as on its viewport. */}
+      <div className={cn("mx-auto flex min-h-0 flex-1 flex-col gap-6 pt-8", THREAD_WIDTH_CLASS)}>
+        <UserTurnSkeleton width="w-2/5" />
+        <AgentTurnSkeleton activity="w-40" lines={["w-full", "w-11/12", "w-3/5"]} />
+        <UserTurnSkeleton width="w-1/3" />
+        <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-2/5"]} />
       </div>
       {placeholder === null ? (
         // A reader's footer is the read-only note (`Composer`'s `chat:write` branch).
-        <div aria-hidden className="mx-auto w-full max-w-2xl pb-4">
+        <div aria-hidden className={cn("mx-auto pb-4", THREAD_WIDTH_CLASS)}>
           <Skeleton className="h-[46px] w-full rounded-xl" />
         </div>
       ) : (
-        <div aria-hidden className="mx-auto flex w-full max-w-2xl flex-col gap-2 pb-4">
+        <div aria-hidden className={cn("mx-auto flex flex-col gap-2 pb-4", THREAD_WIDTH_CLASS)}>
           <ComposerSkeleton placeholder={placeholder} />
           <div className={cn(DISCLAIMER_CLASS, "self-center")}>{disclaimer}</div>
         </div>
       )}
-    </div>
-  );
-}
-
-/** A settled activity group's line on its way: `ActivityLine`'s row, its label on the column's edge. */
-function ActivityLineSkeleton({ width }: { width: string }) {
-  return (
-    <div className="desktop-pointer:h-8 flex h-10 items-center">
-      <Skeleton className={cn("h-3.5", width)} />
     </div>
   );
 }

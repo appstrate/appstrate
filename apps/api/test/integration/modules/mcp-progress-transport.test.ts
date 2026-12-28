@@ -20,16 +20,9 @@ import {
   mcpAuthHeaders,
 } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
-import {
-  inlineAgentManifest,
-  seedDefaultOrgModel,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
+import { inlineAgentManifest, seedDefaultOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import {
-  setInProcessRunTransport,
-  type InProcessRunTransport,
-} from "../../../src/services/run-launcher/run-transport.ts";
+import { scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -79,7 +72,7 @@ function sseResult(text: string): JsonRpcEnvelope {
 }
 
 let restoreSystemPackages: () => void;
-let restoreTransport: () => void = () => {};
+let releaseRun = () => {};
 
 /**
  * Holds the hosted loop of the run this test launches on its first model request, until
@@ -87,24 +80,15 @@ let restoreTransport: () => void = () => {};
  * loop is held.
  */
 function holdRunAtFirstModelCall() {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let arrived!: () => void;
-  const reached = new Promise<void>((resolve) => (arrived = resolve));
-  const previous: InProcessRunTransport = setInProcessRunTransport({
-    platform: async () => {
-      arrived();
-      await released;
-      return Response.json({ error: { message: "refused once released" } }, { status: 400 });
-    },
-    provider: (request) => previous.provider(request),
+  const released = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<void>();
+  releaseRun = released.resolve;
+  scriptModel(async () => {
+    reached.resolve();
+    await released.promise;
+    return Response.json({ error: { message: "refused once released" } }, { status: 400 });
   });
-  restoreTransport = () => {
-    release();
-    setInProcessRunTransport(previous);
-    restoreTransport = () => {};
-  };
-  return { reached, release };
+  return { reached: reached.promise, release: released.resolve };
 }
 
 /** True when `text` carries a JSON-RPC result or error among its complete events. */
@@ -121,12 +105,8 @@ beforeEach(async () => {
   headers = mcpAuthHeaders(ctx);
 });
 
-// Launched runs are fire-and-forget: let them land before the next truncate.
-afterEach(async () => {
-  restoreTransport();
-  await waitForRunPipelineSettled();
-  restoreSystemPackages();
-});
+afterEach(() => releaseRun());
+scriptedRuns(() => restoreSystemPackages());
 
 describe("mcp transport: SSE only when progress is asked for", () => {
   it("streams a tools/call carrying a progressToken and ends the stream with its result", async () => {

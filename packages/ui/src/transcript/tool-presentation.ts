@@ -8,20 +8,28 @@
 
 import {
   BookOpenIcon,
+  BrainIcon,
   EyeIcon,
   FileTextIcon,
+  MessageCircleQuestionIcon,
   PencilIcon,
   PlayIcon,
   PlugIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
   Trash2Icon,
   UploadIcon,
   WrenchIcon,
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
-import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import {
+  APPSTRATE_TOOL_NAMES,
+  PLATFORM_INTEGRATION_ID,
+  platformOwnName,
+} from "@appstrate/core/integration";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { runCallLabel } from "./run-call.ts";
@@ -49,12 +57,18 @@ function stringField(input: unknown, key: string): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
-/** `call_integration_tool`'s tool, without its `{namespace}__` (no namespace holds `__`). */
-function integrationToolName(input: unknown): string | undefined {
-  const id = stringField(input, "tool");
-  const cut = id?.indexOf("__") ?? -1;
-  return id && cut > 0 ? id.slice(cut + 2) : id;
-}
+/** The tools of the platform's integration that the chat has too: a run's call reads as the chat's. */
+const CHAT_TOOLS: ReadonlySet<string> = new Set([
+  "start_run",
+  "continue_run",
+  "note",
+  "edit_note",
+  "pin",
+  "recall_memory",
+  "propose_settings",
+  ASK_USER_TOOL_NAME,
+  ...APPSTRATE_TOOL_NAMES,
+]);
 
 /** A `describe` given `ids`: every id it names, in order. */
 function describedIds(input: unknown): string | undefined {
@@ -97,8 +111,6 @@ function ownTarget(
     case "start_run":
     case "continue_run":
       return { Icon: PlayIcon, target: runCallLabel(input, packageId) };
-    case "call_integration_tool":
-      return { Icon: PlugIcon, target: integrationToolName(input) };
     case "import_package_file":
       return { Icon: UploadIcon, target: stringField(input, "file_uri") };
     case "search":
@@ -111,6 +123,16 @@ function ownTarget(
         Icon: FileTextIcon,
         target: stringField(input, "uri") ?? stringField(input, "path"),
       };
+    case "note":
+    case "edit_note":
+    case "pin":
+      return { Icon: BrainIcon, target: stringField(input, "key") };
+    case "recall_memory":
+      return { Icon: BrainIcon, target: stringField(input, "q") };
+    case "propose_settings":
+      return { Icon: SlidersHorizontalIcon };
+    case ASK_USER_TOOL_NAME:
+      return { Icon: MessageCircleQuestionIcon };
     // Pi's own tools, under these names in a run executed by the CLI.
     case "bash":
     case "write":
@@ -186,13 +208,13 @@ function targetPath(request: unknown): string | undefined {
 }
 
 /**
- * A label reads « domain · what »: « Agents · Lecture » for an operation, « Gmail · Lecture » or
- * « Gmail · 3 requêtes » for a proxied request, « GitHub · Search issues » for a remote tool (a
- * proxied request's own English label is never shown), else the tool's own name. A sandbox call is
+ * A label reads « domain · what »: « Agents · Lecture » for an operation, « Gmail · Lecture » for a
+ * proxied request, « GitHub · Search issues » for a remote tool (a proxied request's own English
+ * label is never shown), else the tool's own name. A sandbox call is
  * identified by its command, pattern or path, and a command the model described reads as that
- * sentence: what the model says it does, so the command is always given with it. A run launching
- * another reads as the assistant launching one: by the run it names. An external tool
- * reads as its own name, whatever tool of the platform shares it.
+ * sentence: what the model says it does, so the command is always given with it. A run calling the
+ * platform's own tools reads as the chat calling them. An external tool reads as its own name,
+ * whatever tool of the platform shares it.
  */
 export function showCall(
   call: {
@@ -207,8 +229,9 @@ export function showCall(
   t: TranscriptTranslate,
 ): ShownCall {
   if (call.client) return { Icon: PlugIcon, label: call.toolName };
-  const own = ownTarget(call.toolName, call.args, call.packageId);
-  const ownLabel = t(`tool.name.${call.toolName}`, { defaultValue: call.toolName });
+  const ownName = platformOwnName(call.toolName);
+  const own = ownTarget(ownName, call.args, call.packageId);
+  const ownLabel = t(`tool.name.${ownName}`, { defaultValue: ownName });
   const p = call.presentation;
   const plain = (): ShownCall => ({
     Icon: own.Icon,
@@ -232,14 +255,8 @@ export function showCall(
     }
     case "proxied_request": {
       const method = p.method?.toUpperCase();
-      const requests = asRecordOrNull(asRecordOrNull(call.args)?.arguments)?.requests;
-      const path =
-        method && p.requests === 1 && Array.isArray(requests) ? targetPath(requests[0]) : undefined;
-      const what = method
-        ? verbOf(method, t)
-        : p.requests !== undefined && p.requests > 1
-          ? t("tool.requests", { count: p.requests })
-          : t("tool.name.call_integration_tool");
+      const path = targetPath(call.args);
+      const what = method ? verbOf(method, t) : t("tool.name.call_integration_tool");
       return {
         Icon: (method ? methodIcon(method) : undefined) ?? own.Icon,
         label: `${subjectName(p.subject)} · ${what}`,
@@ -248,8 +265,8 @@ export function showCall(
       };
     }
     case "remote_tool": {
-      if (p.subject.id === PLATFORM_INTEGRATION_ID && call.toolName.endsWith("__start_run")) {
-        return { ...showCall({ toolName: "start_run", args: call.args }, t), subject: p.subject };
+      if (p.subject.id === PLATFORM_INTEGRATION_ID && CHAT_TOOLS.has(ownName)) {
+        return { ...plain(), subject: p.subject };
       }
       const sandbox = p.subject.id === SANDBOX_INTEGRATION_ID;
       const idText = sandbox ? workspaceTarget(call.args) : undefined;

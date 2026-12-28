@@ -12,6 +12,8 @@
  *   - `dependency_overrides`: the agent run, the remote run and schedules take
  *     {@link dependencyOverridesSchema}; an inline run declares none, its
  *     manifest stating its own versions.
+ *   - `input`: the agent run, the inline run and the remote run take
+ *     {@link runInputSchema}; the Responses API reads its JSON text with it.
  */
 
 import { z } from "zod";
@@ -22,9 +24,13 @@ import {
 import { isProtectedTag, isValidDistTag } from "@appstrate/core/dist-tags";
 import type { OverrideRefusalCode } from "@appstrate/core/integration";
 import { isValidRange } from "@appstrate/core/semver";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { ApiError, validationFailed, type ValidationFieldError } from "./errors.ts";
 import { connectionIdSetSchema } from "./connection-set.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
+
+/** A run's input: an object made storable, less a `__proto__` key, which a record parse drops. */
+export const runInputSchema = z.record(z.string(), z.unknown()).overwrite(toPgSafe);
 
 /**
  * Per-integration connection picks: `{ "@scope/integration": ["<connection_id>", ...] }`.

@@ -7,8 +7,19 @@
  * return NEW objects so dirty detection (JSON.stringify) stays correct.
  */
 
-import { API_META_KEY, acquiresByConnectLogin } from "@appstrate/core/integration";
+import {
+  API_META_KEY,
+  AUTH_TYPE_HTTP_PLACEMENTS,
+  acquiresByConnectLogin,
+} from "@appstrate/core/integration";
 import { parseUrlTemplate } from "@appstrate/afps-shared/connection-variables";
+import { credentialTemplateRefs } from "@appstrate/afps-shared/credential-template";
+import {
+  AUTH_TYPE_HTTP_DEFAULTS,
+  httpDeliveryTarget,
+  type HttpDeliveryPlacement,
+} from "@appstrate/afps-shared/delivery-http";
+import { fieldSchemas } from "../integration-connect/credential-schema";
 
 type Rec = Record<string, unknown>;
 
@@ -145,9 +156,14 @@ export interface AuthState {
   type: AuthType;
   authorizedUris: string[];
   allowAllUris: boolean;
-  deliveryHeaderName: string;
-  deliveryHeaderPrefix: string;
-  deliveryHeaderValue: string;
+  /** `delivery.http.in` as stored, one the platform refuses included: only the user changes it. */
+  deliveryPlacement: string;
+  /** The header's name, or the query parameter's. */
+  deliveryName: string;
+  deliveryPrefix: string;
+  deliveryValue: string;
+  /** `delivery.http.encoding` as stored, empty for none. The form does not show it. */
+  deliveryEncoding: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
   requiredScopes: string[];
@@ -156,18 +172,23 @@ export interface AuthState {
   credentialFields: string[];
   /** `_meta["dev.appstrate/api"].auths[key]` present: exposes the api_call tool. Orthogonal to source.kind. */
   apiCallEnabled: boolean;
+  /**
+   * The raw auth and its api_call entry as read, empty for one added in the editor. Writes merge
+   * onto them, so that what the form does not show survives a new key or type.
+   */
+  stored: Rec;
+  storedApiCall: Rec;
+  /** What each type left in the editor had, for a switch back to it. */
+  left: Partial<Record<AuthType, ReturnType<typeof typeBound>>>;
 }
 
 /** Every AFPS §7.2 auth type. A type missing here is read back as `api_key` and rewritten as one. */
 export const AUTH_TYPES = ["api_key", "oauth2", "basic", "custom", "mtls"] as const;
 
-/** Keys under `_meta["dev.appstrate/api"].auths`: each opts that auth into api_call. */
-function getApiMetaAuthKeys(manifest: Rec): Set<string> {
-  const api = asRec(asRec(manifest._meta)[API_META_KEY]);
-  return new Set(Object.keys(asRec(api.auths)));
-}
+/** The prefix sent for a stored `delivery.http`: its own, or its type's for a header without one. */
+const sentPrefix = (type: AuthType, http: Rec) => httpDeliveryTarget(type, http)?.prefix ?? "";
 
-function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
+function readAuth(key: string, raw: Rec, apiCalls: Rec): AuthState {
   const type = AUTH_TYPES.includes(raw.type as AuthType) ? (raw.type as AuthType) : "api_key";
   const delivery = asRec(raw.delivery);
   const http = asRec(delivery.http);
@@ -180,9 +201,11 @@ function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
     type,
     authorizedUris: asStringArray(raw.authorized_uris),
     allowAllUris: raw.allow_all_uris === true,
-    deliveryHeaderName: typeof http.name === "string" ? http.name : "",
-    deliveryHeaderPrefix: typeof http.prefix === "string" ? http.prefix : "",
-    deliveryHeaderValue: typeof http.value === "string" ? http.value : "",
+    deliveryPlacement: typeof http.in === "string" ? http.in : "header",
+    deliveryName: typeof http.name === "string" ? http.name : "",
+    deliveryPrefix: sentPrefix(type, http),
+    deliveryValue: typeof http.value === "string" ? http.value : "",
+    deliveryEncoding: typeof http.encoding === "string" ? http.encoding : "",
     authorizationEndpoint:
       typeof raw.authorization_endpoint === "string" ? raw.authorization_endpoint : "",
     tokenEndpoint: typeof raw.token_endpoint === "string" ? raw.token_endpoint : "",
@@ -196,14 +219,18 @@ function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
       };
     }),
     credentialFields: Object.keys(credProps),
-    apiCallEnabled,
+    apiCallEnabled: Object.keys(apiCalls).includes(key),
+    stored: raw,
+    storedApiCall: asRec(apiCalls[key]),
+    left: {},
   };
 }
 
 export function getAuths(manifest: Rec): AuthState[] {
   const auths = asRec(manifest.auths);
-  const apiKeys = getApiMetaAuthKeys(manifest);
-  return Object.entries(auths).map(([key, raw]) => readAuth(key, asRec(raw), apiKeys.has(key)));
+  // Each entry opts the auth of that key into api_call.
+  const apiCalls = asRec(asRec(asRec(manifest._meta)[API_META_KEY]).auths);
+  return Object.entries(auths).map(([key, raw]) => readAuth(key, asRec(raw), apiCalls));
 }
 
 /** Merges onto the base entry by `value` to keep `implies` and other per-entry fields. */
@@ -224,14 +251,28 @@ function mergeScopeCatalog(baseRaw: unknown, entries: ScopeCatalogEntry[]): Rec[
   });
 }
 
-/** Rebuilds credentials.schema from the field names, keeping surviving property definitions. */
-function mergeCredentials(baseRaw: unknown, fields: string[]): Rec {
+/**
+ * Rebuilds credentials.schema from the field names. A surviving field keeps its definition and its
+ * place in `required`, or out of it; a new one is required, a string unless `type` defines it.
+ */
+function mergeCredentials(baseRaw: unknown, fields: string[], type: AuthType): Rec {
+  const known = fieldSchemas({ type, delivery: {} });
   const base = asRec(baseRaw);
   const baseSchema = asRec(base.schema);
   const baseProps = asRec(baseSchema.properties);
   const properties: Rec = {};
-  for (const f of fields) properties[f] = baseProps[f] ?? { type: "string" };
-  return { ...base, schema: { ...baseSchema, type: "object", required: fields, properties } };
+  for (const f of fields) properties[f] = baseProps[f] ?? known[f] ?? { type: "string" };
+  const required = [
+    ...asStringArray(baseSchema.required).filter((f) => fields.includes(f)),
+    ...fields.filter((f) => !(f in baseProps)),
+  ];
+  return { ...base, schema: { ...baseSchema, type: "object", required, properties } };
+}
+
+/** `a` with these credential fields. A removed one is forgotten: added again, it is a new one. */
+export function changeCredentialFields(a: AuthState, credentialFields: string[]): AuthState {
+  const credentials = mergeCredentials(a.stored.credentials, credentialFields, a.type);
+  return { ...a, credentialFields, stored: { ...a.stored, credentials } };
 }
 
 /** Patches form-owned fields onto the EXISTING raw auth: unsurfaced ones (`connect`, `identity_claims`, `resource`, …) must survive. */
@@ -249,12 +290,17 @@ function patchAuth(base: Rec, a: AuthState): Rec {
 
   // Preserve sibling delivery.env / delivery.files.
   const delivery = asRec(base.delivery);
-  if (a.deliveryHeaderName.trim()) {
-    const http: Rec = { ...asRec(delivery.http), in: "header", name: a.deliveryHeaderName };
-    if (a.deliveryHeaderPrefix) http.prefix = a.deliveryHeaderPrefix;
+  // AFPS §7.2 + §7.6: `mtls` cannot ride `delivery.http`.
+  if (a.deliveryName.trim() && a.type !== "mtls") {
+    const http: Rec = { ...asRec(delivery.http), in: a.deliveryPlacement, name: a.deliveryName };
+    // Absent is not empty: the type's own prefix would be sent.
+    if (a.deliveryPrefix || sentPrefix(a.type, { ...http, prefix: undefined }))
+      http.prefix = a.deliveryPrefix;
     else delete http.prefix;
-    if (a.deliveryHeaderValue) http.value = a.deliveryHeaderValue;
+    if (a.deliveryValue) http.value = a.deliveryValue;
     else delete http.value;
+    if (a.deliveryEncoding) http.encoding = a.deliveryEncoding;
+    else delete http.encoding;
     out.delivery = { ...delivery, http };
   } else {
     const { http: _dropped, ...rest } = delivery;
@@ -277,7 +323,7 @@ function patchAuth(base: Rec, a: AuthState): Rec {
     if (!acquiresByConnectLogin(out)) delete out.credentials;
   } else {
     if (a.credentialFields.length > 0)
-      out.credentials = mergeCredentials(base.credentials, a.credentialFields);
+      out.credentials = mergeCredentials(base.credentials, a.credentialFields, a.type);
     else delete out.credentials;
     delete out.authorization_endpoint;
     delete out.token_endpoint;
@@ -290,13 +336,12 @@ function patchAuth(base: Rec, a: AuthState): Rec {
 
 /**
  * Reconciles `_meta["dev.appstrate/api"].auths` with the `apiCallEnabled` flags (renames/removals
- * prune dangling entries; existing entries with JSON-tab-only `upload_protocols` are kept).
+ * prune dangling entries; `upload_protocols`, written in `manifest.json` only, is kept).
  * Drops `_meta` when nothing opts in.
  */
 function setApiMeta(manifest: Rec, list: AuthState[]): Rec {
   const meta = asRec(manifest._meta);
   const api = asRec(meta[API_META_KEY]);
-  const existingAuths = asRec(api.auths);
   const enabled = list.filter((a) => a.key.trim() && a.apiCallEnabled);
 
   if (enabled.length === 0) {
@@ -308,16 +353,15 @@ function setApiMeta(manifest: Rec, list: AuthState[]): Rec {
   }
 
   const metaAuths: Rec = {};
-  for (const a of enabled) metaAuths[a.key] = asRec(existingAuths[a.key]);
+  for (const a of enabled) metaAuths[a.key] = a.storedApiCall;
   return { ...manifest, _meta: { ...meta, [API_META_KEY]: { ...api, auths: metaAuths } } };
 }
 
 export function setAuths(manifest: Rec, list: AuthState[]): Rec {
-  const existing = asRec(manifest.auths);
   const auths: Rec = {};
   for (const a of list) {
     if (!a.key.trim()) continue;
-    auths[a.key] = patchAuth(asRec(existing[a.key]), a);
+    auths[a.key] = patchAuth(a.stored, a);
   }
   // AFPS §7.2: no auth is spelled by leaving `auths` out, never as an empty map.
   if (Object.keys(auths).length === 0) {
@@ -327,21 +371,117 @@ export function setAuths(manifest: Rec, list: AuthState[]): Rec {
   return setApiMeta({ ...manifest, auths }, list);
 }
 
+/** The name and prefix a placement starts from. */
+const DELIVERY_START: Record<
+  HttpDeliveryPlacement,
+  Pick<AuthState, "deliveryName" | "deliveryPrefix">
+> = {
+  header: { deliveryName: "Authorization", deliveryPrefix: "Bearer " },
+  query: { deliveryName: "api_key", deliveryPrefix: "" },
+};
+
+/** `a` delivered in `placement`; a name and prefix left as they started follow it. */
+export function placeDelivery(a: AuthState, placement: HttpDeliveryPlacement): AuthState {
+  const start = Object.entries(DELIVERY_START).find(([from]) => from === a.deliveryPlacement)?.[1];
+  const untouched =
+    start?.deliveryName === a.deliveryName && start.deliveryPrefix === a.deliveryPrefix;
+  return { ...a, deliveryPlacement: placement, ...(untouched ? DELIVERY_START[placement] : {}) };
+}
+
+/** The part of an auth that belongs to its type. */
+const typeBound = (a: AuthState) => ({
+  deliveryPlacement: a.deliveryPlacement,
+  deliveryName: a.deliveryName,
+  deliveryPrefix: a.deliveryPrefix,
+  deliveryValue: a.deliveryValue,
+  deliveryEncoding: a.deliveryEncoding,
+  credentialFields: a.credentialFields,
+  stored: a.stored,
+});
+
+/** What a stored oauth2 connection holds: the token response as the API keeps it (`oauthCredentials`). */
+const OAUTH2_FIELDS = ["access_token", "refresh_token", "token_type", "id_token", "scope"];
+
+/** The credential fields a connection of `a` holds; null for those a `connect` flow acquires. */
+function heldFields(a: AuthState): string[] | null {
+  if (a.type === "oauth2") return OAUTH2_FIELDS;
+  return a.type === "custom" && a.stored.connect !== undefined ? null : a.credentialFields;
+}
+
+/** The fields the delivered value names and the connection does not hold: they render empty. */
+export function unstoredDeliveryFields(a: AuthState): string[] {
+  const held = heldFields(a);
+  return held ? credentialTemplateRefs(a.deliveryValue).filter((f) => !held.includes(f)) : [];
+}
+
+/** Whether `a` names a header the platform gives some type, not one of its author's. */
+const namesDefaultHeader = (a: AuthState) =>
+  a.deliveryPlacement === "header" &&
+  Object.values(AUTH_TYPE_HTTP_DEFAULTS).some(
+    ({ name }) => name.toLowerCase() === a.deliveryName.toLowerCase(),
+  );
+
+/**
+ * `a` as a `type` auth. A type it already had comes back as it was left, and a delivery that works
+ * there is kept whole. Otherwise a default header or value follows the type, and the author's own
+ * stays, whether or not it still works (`unstoredDeliveryFields`).
+ */
+export function changeAuthType(a: AuthState, type: AuthType): AuthState {
+  const left = { ...a.left, [a.type]: typeBound(a) };
+  const next: AuthState = { ...a, ...left[type], type, left };
+  const start = AUTH_TYPE_HTTP_DEFAULTS[type];
+  if (left[type] || !start) return next;
+
+  const placed = AUTH_TYPE_HTTP_PLACEMENTS[type].some((p) => p === a.deliveryPlacement);
+  const replaced =
+    a.deliveryValue === "" ||
+    Object.entries(AUTH_TYPE_HTTP_DEFAULTS).some(
+      ([other, d]) => other !== type && d.valueFrom.template === a.deliveryValue,
+    );
+  if (placed && !replaced && unstoredDeliveryFields(next).length === 0) return next;
+
+  // An API key starts as it does in a new method, not in the platform's `X-Api-Key`.
+  const header =
+    type === "api_key"
+      ? DELIVERY_START.header
+      : { deliveryName: start.name, deliveryPrefix: start.prefix };
+  const deliveryValue = replaced ? start.valueFrom.template : a.deliveryValue;
+  const named = credentialTemplateRefs([deliveryValue, ...a.authorizedUris].join(" "));
+  const dropped = credentialTemplateRefs(a.deliveryValue).filter((f) => !named.includes(f));
+  const fields = new Set([
+    ...a.credentialFields.filter((f) => !dropped.includes(f)),
+    ...Object.keys(fieldSchemas({ type, delivery: {} })),
+  ]);
+  return changeCredentialFields(
+    {
+      ...next,
+      ...(placed && !namesDefaultHeader(a) ? {} : { deliveryPlacement: "header", ...header }),
+      deliveryValue,
+      deliveryEncoding: start.valueFrom.encoding ?? "",
+    },
+    [...fields],
+  );
+}
+
 export function emptyAuth(key: string): AuthState {
   return {
     key,
     type: "api_key",
     authorizedUris: [],
     allowAllUris: false,
-    deliveryHeaderName: "Authorization",
-    deliveryHeaderPrefix: "Bearer ",
-    deliveryHeaderValue: "{$credential.api_key}",
+    deliveryPlacement: "header",
+    ...DELIVERY_START.header,
+    deliveryValue: "{$credential.api_key}",
+    deliveryEncoding: "",
     authorizationEndpoint: "",
     tokenEndpoint: "",
     requiredScopes: [],
     scopeCatalog: [],
     credentialFields: ["api_key"],
     apiCallEnabled: false,
+    stored: {},
+    storedApiCall: {},
+    left: {},
   };
 }
 

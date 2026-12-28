@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat API — session CRUD + history READ.
+ * Chat API: the conversations of a person, and the door of their messages.
  *
  * There is ONE kind of conversation: it belongs to the organization and its
  * author, under `/api/orgs/:orgId/chat/*`. Its nullable ORIGIN space
@@ -10,33 +10,38 @@
  * author only while they reach, with `chat:read`, every space of that set. A
  * conversation may be limited (`restricted`) to its origin space; one without an
  * origin takes it only by being limited there (PATCH), and keeps it once set.
- * Sessions are personal: every query filters by (orgId, userId).
+ * Sessions are personal: every query filters by (orgId, userId), and only the dashboard's own
+ * session reaches them (`requireDashboardSession`).
  *
- * Persistence is server-authoritative and has exactly TWO writers, both in
- * `persistence.ts`. `POST /api/orgs/:orgId/chat` is the only one on a request
- * path: it stores the user entry before inference and the turn's entries as they settle
- * (`chat-stream.ts`, `pi-chat/engine.ts`); a turn that ended runs wake goes through
- * it too (`run-wake.ts`). The second is `persistNotices`, which tells an idle session
- * the ended runs no turn told it (`run-reconcile.ts`). A conversation runs one turn at
- * a time: a turn claims it by setting `active_stream_id`, refused (409
- * `chat_turn_in_flight`) while another live turn holds it. The two writers never
- * overlap: `persistNotices` takes the session row's lock and refuses while a live turn
- * holds `active_stream_id`, so a turn owns its conversation from
- * start to end. The routes below therefore never accept a message —
- * `GET …/sessions/:id/transcript` pages the conversation's stored entries, and
- * `GET /api/realtime/transcript?chat_session_id=` streams them as they land.
- *
- * Rate limiting: `services.http.rateLimit` (platform capability), captured into
- * the router's `ChatPlatformDeps` at module init (see index.ts).
+ * These routes write the conversation's own row and nothing it says: `POST /api/orgs/:orgId/chat`
+ * hands the message to the platform, which answers it with a run (`ctx.services.chatMessages`),
+ * one at a time per conversation (409 `chat_turn_in_flight`). A message may be another version of an
+ * earlier one: the conversation then has several paths, and `PUT …/sessions/:id/head` chooses the one
+ * on screen. `GET …/sessions/:id/transcript` pages what that one stored, and
+ * `GET /api/realtime/transcript?chat_session_id=` streams it as it lands.
  */
 
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { and, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/core/token-usage";
-import type { ConversationAccessParams } from "@appstrate/core/module";
+import type {
+  ConversationAccessParams,
+  PlatformServices,
+  ReachableSpaceGrant,
+} from "@appstrate/core/module";
+import type { ChatConversationState } from "@appstrate/core/chat-contract";
+import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
+import { questionReplySchema } from "@appstrate/core/question";
+import {
+  modelGenerationSettingsSchema,
+  type ModelGenerationSettings,
+} from "@appstrate/core/model-generation";
+import { scopedNameRegex } from "@appstrate/core/validation";
 import { db } from "@appstrate/db/client";
+import { idleConversation } from "@appstrate/db/conversation-runs";
 import { chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
+import { likeContains } from "@appstrate/db/like-pattern";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import { worstPricingStatus } from "@appstrate/db/worst-pricing-status";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -50,47 +55,104 @@ import { listResponse, parseListLimit, parseStrictQuery } from "@appstrate/core/
 import { readJsonBody } from "@appstrate/core/request-body";
 import { setCursorLinkHeader } from "@appstrate/core/pagination-link";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
-import { handleChatStream, pinnedSkillIdsSchema, type ChatEngine } from "./chat-stream.ts";
-import { readChatCommands } from "./chat-commands.ts";
-import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
-import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
-import type { ChatEnv } from "./prompt.ts";
-import { liveTurn, markerAfterTouch, noLiveTurn } from "./turn-claim.ts";
-import { mintSessionId } from "./session-id.ts";
-import { notifySessionUpdate } from "./realtime.ts";
-import { livingRunCounts } from "./run-reconcile.ts";
+import { mintSessionId, SESSION_ID_PATTERN } from "./session-id.ts";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { sessionVisible } from "@appstrate/db/conversation-spaces";
 import { listSessionIntegrations } from "./session-integrations.ts";
 import {
   createSession,
   pinnedSkillsOf,
   updateSessionSkills,
-  sessionVisible,
   touchedSpaceIds,
   touchedUnder,
-  writingOriginSpace,
 } from "./persistence.ts";
+import { normalizePins } from "@appstrate/shared-types/chat/skills";
 import {
-  readableSpaceIds,
-  spacesHolding,
+  actingSpaces,
   canActIn,
   conversationOrigin,
-  actingSpaces,
-  type ChatPermission,
-  type ChatPlatformDeps,
-} from "./platform-services.ts";
+  readableSpaceIds,
+  spacesHolding,
+  writingOriginSpace,
+} from "@appstrate/shared-types/chat/conversation-spaces";
+
+/** What the router takes of the platform (`ctx`, at the module's init). */
+export interface ChatDeps {
+  publicOrigin: string;
+  rateLimit: PlatformServices["http"]["rateLimit"];
+  requireDashboardSession: PlatformServices["http"]["requireDashboardSession"];
+  reachableSpaces: PlatformServices["reachableSpaces"];
+  messages: PlatformServices["chatMessages"];
+}
+
+/** The context variables the platform sets before these routes, and the reach they read once. */
+interface ChatEnv {
+  Variables: {
+    orgId: string;
+    user: { id: string };
+    reachable: readonly ReachableSpaceGrant[];
+  };
+}
+
+type ChatPermission = "chat:read" | "chat:write";
 
 const SESSIONS_PAGE_SIZE = 100;
 
 const SESSIONS_SEARCH_MAX = 200;
 
+const pinnedSkillIdsSchema = z
+  .array(z.string().regex(scopedNameRegex, { error: "Must be a package id in @scope/name form" }))
+  .overwrite(normalizePins);
+
 /**
- * `%`, `_` and `\` taken as typed (Postgres' default LIKE escape is the
- * backslash). Mirrors `apps/api/src/lib/like-pattern.ts`, which a module
- * package cannot import.
+ * The send body: the conversation (`id`, created on its first message) and what the person says, a
+ * new message or their answer to a question, in place of an earlier message or not (`ChatSendBody`).
+ * Never the history before it: the server reads that from the conversation's transcript.
  */
-function likeContains(text: string): string {
-  return `%${text.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
-}
+export const chatSendSchema = z
+  .object({
+    // The shape `mintSessionId` mints: the id is also a realtime notification payload, which a
+    // free-form string could push past its limit once the row exists.
+    id: z
+      .string()
+      .regex(SESSION_ID_PATTERN, { error: "Must be a chat session id (chs_ + 32 hex)" }),
+    message: submittedChatMessageSchema.overwrite(toPgSafe).optional(),
+    answer: questionReplySchema.overwrite(toPgSafe).optional(),
+    replaces_turn_id: z.string().min(1).optional(),
+    head_turn_id: z.string().min(1).optional(),
+    /** Kept by the conversation, with its settings, for the messages after it. */
+    modelId: z.string().optional(),
+    generation: modelGenerationSettingsSchema.optional(),
+    /** The origin space of a conversation this message creates; ignored on an existing one. */
+    spaceId: z.string().min(1).optional(),
+    /** Confine a conversation this message creates to its origin space. */
+    restricted: z.boolean().optional(),
+    /** Launch this message's inline runs on the model that answers it, with its settings. */
+    inline_runs_use_chat_model: z.boolean().optional(),
+    /** Detail every space the message may act in, not only the conversation's own. */
+    context_all_spaces: z.boolean().optional(),
+    pins: pinnedSkillIdsSchema.optional(),
+    skill_discovery: z.boolean().optional(),
+  })
+  .strict()
+  .refine(({ message, answer }) => message === undefined || answer === undefined, {
+    error: "message and answer cannot be combined",
+    path: ["answer"],
+  })
+  .refine((body) => (body.message ?? body.answer ?? body.replaces_turn_id) !== undefined, {
+    error: "message, answer or replaces_turn_id is required",
+    path: ["message"],
+  })
+  .refine((body) => body.replaces_turn_id === undefined || body.head_turn_id !== undefined, {
+    error: "replaces_turn_id needs head_turn_id",
+    path: ["head_turn_id"],
+  });
+
+/** Which version of a message to show, from the head on screen. */
+export const showVersionSchema = z.strictObject({
+  turn_id: z.string().min(1),
+  head_turn_id: z.string().min(1),
+});
 
 export const createSessionSchema = z.object({
   title: z.string().overwrite(toPgSafe).min(1).max(200).optional(),
@@ -98,6 +160,8 @@ export const createSessionSchema = z.object({
   spaceId: z.string().min(1).optional(),
   /** Limited to the origin space (`spaceId` required). */
   restricted: z.boolean().optional(),
+  /** The run of the caller's assistant the conversation replies to, and goes on from. */
+  reply_to_run_id: z.string().min(1).optional(),
 });
 
 export const updateSessionSchema = z
@@ -107,10 +171,14 @@ export const updateSessionSchema = z
     restricted: z.boolean().optional(),
     /** The origin space of a conversation without one, given only by limiting it there. */
     spaceId: z.string().min(1).optional(),
+    /** The model that answers its messages; `null`: the assistant's, then the organization's. */
+    model_id: z.string().min(1).nullable().optional(),
+    /** That model's settings; a new `model_id` without them starts from the model's own. */
+    generation: modelGenerationSettingsSchema.nullable().optional(),
   })
   .strict()
-  .refine((body) => body.title !== undefined || body.restricted !== undefined, {
-    error: "title or restricted is required",
+  .refine(({ spaceId: _spaceId, ...body }) => Object.values(body).some((v) => v !== undefined), {
+    error: "title, restricted, model_id or generation is required",
   })
   .refine((body) => body.spaceId === undefined || body.restricted === true, {
     error: "spaceId needs restricted: true",
@@ -149,37 +217,38 @@ export const updateSessionSkillsSchema = z
 
 type SessionRow = typeof chatSessions.$inferSelect;
 
-function toSessionDto(row: SessionRow, touchedSpaceIds: readonly string[], activeRuns: number) {
+/** A conversation with no message and no run going. */
+const QUIET: ChatConversationState = { generating: false, activeRuns: 0, pins: {} };
+
+function toSessionDto(
+  row: SessionRow,
+  touchedSpaceIds: readonly string[],
+  state: ChatConversationState,
+) {
   return {
     object: "chat_session" as const,
     id: row.id,
     title: row.title,
-    // True while a turn is generating — lets the UI badge an "unread" reply on a
-    // conversation the user has left, and detect when it finishes. A marker past
-    // the turn deadline belongs to a turn whose process died (`turn-claim.ts`).
-    generating: liveTurn(row),
-    active_runs: activeRuns,
+    // True while a message is being answered: lets the UI badge an "unread" reply on a
+    // conversation the user has left, and detect when it finishes.
+    generating: state.generating,
+    active_runs: state.activeRuns,
     // Computed server-side from the two transcript-position watermarks so only a
     // boolean crosses the wire — no clock anywhere. Unread = an answer landed
     // past the owner's read marker.
     unread:
       row.lastAnswerEntryId != null &&
       (row.lastReadEntryId == null || row.lastReadEntryId < row.lastAnswerEntryId),
+    model_id: row.modelId,
+    generation: row.generation,
     skill_discovery: row.skillDiscovery,
-    pins: pinnedSkillsOf(row),
+    pins: pinnedSkillsOf(row.pinnedSkills, state.pins),
     spaceId: row.spaceId,
     restricted: row.restricted,
     space_ids: touchedSpaceIds,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
-}
-
-/** The DTOs of `rows`, sessions of `orgId`: one query for all touched sets, one for all run counts. */
-async function toSessionDtos(orgId: string, rows: SessionRow[]) {
-  const ids = rows.map((row) => row.id);
-  const [touched, living] = await Promise.all([touchedSpaceIds(ids), livingRunCounts(orgId, ids)]);
-  return rows.map((row) => toSessionDto(row, touched.get(row.id) ?? [], living.get(row.id) ?? 0));
 }
 
 /**
@@ -212,10 +281,9 @@ async function findOwnedSession(id: string, scope: SessionScope): Promise<Sessio
 
 /**
  * The `conversationAccess` hook: the platform's transcript stream opens a conversation exactly
- * when the session routes would. A credential confined to spaces holds no conversation.
+ * when the session routes would.
  */
 export async function conversationReadable(params: ConversationAccessParams): Promise<boolean> {
-  if (params.reach.confined) return false;
   const session = await findOwnedSession(params.chatSessionId, {
     orgId: params.orgId,
     userId: params.userId,
@@ -260,19 +328,13 @@ async function loadSessionSpend(sessionId: string, orgId: string): Promise<Sessi
   return { usage, cost, cost_pricing_status };
 }
 
-// ---------------------------------------------------------------------------
-// Router — built once at module init with the platform deps captured from
-// `ctx.services` (rate limiter + in-process dispatch + subscription-model resolution).
-// ---------------------------------------------------------------------------
-
 /** The shape `requireModulePermission` returns — what a route's permission guard is. */
 type PermissionGuard = ReturnType<typeof requireModulePermission>;
 
-/** `engine`: a test's scripted one, see {@link ChatEngine}. */
-export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
+export function createChatRouter(deps: ChatDeps) {
   const router = new Hono<ChatEnv>();
 
-  // Platform per-route limiter (the turn fans out into metered LLM
+  // Platform per-route limiter (a message fans out into metered LLM
   // traffic). The platform always supplies it via deps — no unlimited fallback.
   const rateLimited = (limitPerMinute: number): MiddlewareHandler => deps.rateLimit(limitPerMinute);
 
@@ -281,23 +343,14 @@ export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
   // reach: persona and credential ceiling included; an end-user is refused there), and
   // each handler then narrows by the spaces the caller reads. The reach is read once,
   // here, and rides the context.
-  router.use("/api/orgs/:orgId/chat/*", async (c, next) => {
+  router.use("/api/orgs/:orgId/chat/*", deps.requireDashboardSession, async (c, next) => {
     const orgId = c.req.param("orgId");
     // Set by the org-path context for a member (or pinned by the credential); absent otherwise.
     if (c.get("orgId") !== orgId) {
       throw forbidden("Not a member of this organization");
     }
-    // Like every `/api/orgs/:orgId/*` route, this reads no `X-Space-Id`: a request that
-    // carries one (the MCP router adds it to every dispatched hop) is served all the same.
-    const { spaces, confined, orgPermissions } = await deps.reachableSpaces(c, orgId);
-    // A credential confined to spaces (pinned to one, or the chat's own bearer with its space
-    // allowlist) cannot hold a conversation: a conversation's spaces are the caller's, whichever
-    // the credential would let a call name, and a turn never opens another turn.
-    if (confined) {
-      throw forbidden("A credential confined to spaces cannot use the organization chat endpoint.");
-    }
-    c.set("reachable", spaces);
-    c.set("reachableOrgHalf", new Set(orgPermissions));
+    // Like every `/api/orgs/:orgId/*` route, this reads no `X-Space-Id`.
+    c.set("reachable", (await deps.reachableSpaces(c, orgId)).spaces);
     return next();
   });
 
@@ -327,7 +380,7 @@ export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
       (reachable) => spacesHolding(reachable, permission),
       `You hold ${permission} in no space of this organization.`,
     );
-  // Starting a turn or a conversation needs a space the turn may act in (`actingSpaces`):
+  // Sending a message or starting a conversation needs a space the message may act in (`actingSpaces`):
   // chat:write, chat:read and mcp:read held together in one space. One guard per grant, so
   // the route table reads each requirement; the last asks for them in the same space.
   // Managing an existing conversation needs its permission alone.
@@ -365,6 +418,12 @@ export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
     guard("chat:write"),
     handlers.markRead,
   );
+  router.put(
+    "/api/orgs/:orgId/chat/sessions/:id/head",
+    rateLimited(120),
+    guard("chat:write"),
+    handlers.showVersion,
+  );
   router.delete("/api/orgs/:orgId/chat/sessions/:id", guard("chat:write"), handlers.remove);
   router.get(
     "/api/orgs/:orgId/chat/sessions/:id/transcript",
@@ -379,36 +438,20 @@ export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
     handlers.stop,
   );
 
-  // The composer's `/` menu: the skills and agents of the spaces a turn would act in.
+  // The composer's `/` menu: the skills and agents of the spaces a message would act in.
   router.get("/api/orgs/:orgId/chat/commands", rateLimited(60), ...actingGuards, async (c) => {
     const reachable = c.get("reachable");
     const { spaceId } = parseStrictQuery(c, chatCommandsQuerySchema);
     if (spaceId !== undefined && !canActIn(reachable, spaceId)) {
       throw invalidRequest("spaceId must be a space this conversation can act in", "spaceId");
     }
-    // A space asked for stands for a conversation limited to it, whose grants are narrowed alike.
-    const spaces = actingSpaces(reachable).filter(
-      (space) => spaceId === undefined || space.id === spaceId,
-    );
-    const permissions = callerGrants(spaces, spaceId !== undefined, c.get("reachableOrgHalf"));
-    const commands = await readChatCommands(
-      callerMcpOpener(c, dispatchFetch(deps), {
-        permissions,
-        spaces,
-        restricted: spaceId !== undefined,
-      }),
-      {
-        readsSkills: permissions.has("skills:read"),
-        drafts: turnUsesDrafts(permissions),
-      },
-    );
-    return c.json(commands);
+    return deps.messages.commands(c, spaceId);
   });
 
-  // POST …/chat — a message, and the turn answering it (202; the entries stream on
+  // POST …/chat — a message, answered by a run (202; the entries stream on
   // the realtime transcript). 20/min: every call fans out into metered LLM traffic.
-  router.post("/api/orgs/:orgId/chat", rateLimited(20), ...actingGuards, (c) =>
-    handleChatStream(c, deps, engine),
+  router.post("/api/orgs/:orgId/chat", rateLimited(20), ...actingGuards, async (c) =>
+    deps.messages.send(c, await readJsonBody(c, chatSendSchema)),
   );
 
   return router;
@@ -423,8 +466,37 @@ function sessionScope(c: Context<ChatEnv>): SessionScope {
   };
 }
 
+/** What a PATCH changes of a conversation's model: settings go with the model they were chosen for. */
+function modelChoice(
+  session: SessionRow,
+  {
+    modelId,
+    generation,
+  }: {
+    modelId?: string | null | undefined;
+    generation?: ModelGenerationSettings | null | undefined;
+  },
+) {
+  const moves = modelId !== undefined && modelId !== session.modelId;
+  return {
+    ...(modelId !== undefined ? { modelId } : {}),
+    ...(generation !== undefined ? { generation } : moves ? { generation: null } : {}),
+  };
+}
+
 /** The session handlers — CRUD, transcript page, read marker, stop. */
-function createSessionHandlers(deps: ChatPlatformDeps) {
+function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
+  /** The DTOs of `rows`, sessions of `orgId`: a query for all touched sets, two for all states. */
+  const toSessionDtos = async (orgId: string, rows: SessionRow[]) => {
+    const ids = rows.map((row) => row.id);
+    const [touched, states] = await Promise.all([
+      touchedSpaceIds(ids),
+      messages.states(orgId, ids),
+    ]);
+    return rows.map((row) =>
+      toSessionDto(row, touched.get(row.id) ?? [], states.get(row.id) ?? QUIET),
+    );
+  };
   return {
     // GET …/sessions — most recent activity first, keyset on `(updatedAt, id)`;
     // the bound is the cursor ROW, compared in SQL at full precision.
@@ -471,7 +543,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       const page = hasMore ? rows.slice(0, limit) : rows;
       setCursorLinkHeader({
         c,
-        publicOrigin: deps.publicOrigin,
+        publicOrigin,
         hasMore,
         lastId: page.at(-1)?.id,
       });
@@ -481,38 +553,58 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     // POST …/sessions — start a new conversation, with its origin space and limit
     create: async (c: Context<ChatEnv>) => {
       const data = await readJsonBody(c, createSessionSchema, { allowEmpty: true });
+      const orgId = c.get("orgId");
       const origin = conversationOrigin(c.get("reachable"), data);
-      const row = await createSession({
-        id: mintSessionId(),
-        orgId: c.get("orgId"),
-        userId: c.get("user").id,
-        title: data.title ?? null,
-        spaceId: origin?.spaceId ?? null,
-        restricted: origin?.restricted ?? false,
-      });
+      const replyTo =
+        data.reply_to_run_id === undefined
+          ? undefined
+          : await messages.replyOrigin(c, orgId, data.reply_to_run_id);
+      const row = await createSession(
+        {
+          id: mintSessionId(),
+          orgId,
+          userId: c.get("user").id,
+          title: data.title ?? null,
+          spaceId: origin?.spaceId ?? null,
+          restricted: origin?.restricted ?? false,
+        },
+        replyTo,
+      );
       notifySessionUpdate(row.id, row.orgId, row.userId);
       const [dto] = await toSessionDtos(row.orgId, [row]);
       return c.json(dto, 201);
     },
 
-    // GET …/sessions/:id — the conversation and what its turns consumed
+    // GET …/sessions/:id — the conversation, its current path and what its turns consumed, those of
+    // every path
     get: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const [[dto], spend] = await Promise.all([
+      const [[dto], path, spend] = await Promise.all([
         toSessionDtos(session.orgId, [session]),
+        messages.path(session.orgId, session.id),
         loadSessionSpend(session.id, session.orgId),
       ]);
-      return c.json({ ...dto, ...spend });
+      return c.json({ ...dto, ...path, ...spend });
     },
 
-    // GET …/sessions/:id/transcript — one page of the conversation's entries, as the API serves
+    // PUT …/sessions/:id/head — go back to another version of a message, and what followed it
+    showVersion: async (c: Context<ChatEnv>) => {
+      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
+      const { turn_id: turnId, head_turn_id: headTurnId } = await readJsonBody(
+        c,
+        showVersionSchema,
+      );
+      return c.json(await messages.showVersion(session.orgId, session.id, { turnId, headTurnId }));
+    },
+
+    // GET …/sessions/:id/transcript — one page of the entries of the current path, as the API serves
     // them (large values cut, no provider state), like `GET /api/runs/{id}/transcript`. `after` is the last
-    // entry id the caller holds.
+    // entry id the caller holds: one of another path is refused.
     transcript: async (c: Context<ChatEnv>) => {
       parseStrictQuery(c, transcriptPageQuerySchema);
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      return respondTranscriptPage(c, deps.publicOrigin, (page) =>
-        deps.transcript.listServed(session.orgId, session.id, page),
+      return respondTranscriptPage(c, publicOrigin, (page) =>
+        messages.transcript(session.orgId, session.id, page),
       );
     },
 
@@ -522,11 +614,17 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       return c.json(listResponse(await listSessionIntegrations(session.id, session.orgId)));
     },
 
-    // PATCH …/sessions/:id — rename, limit to the origin space (giving one to a conversation
-    // without it), or lift the limit
+    // PATCH …/sessions/:id — rename, choose the model that answers, limit to the origin space
+    // (giving one to a conversation without it), or lift the limit
     update: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const { title, restricted, spaceId } = await readJsonBody(c, updateSessionSchema);
+      const {
+        title,
+        restricted,
+        spaceId,
+        model_id: modelId,
+        generation,
+      } = await readJsonBody(c, updateSessionSchema);
       const reachable = c.get("reachable");
       // The origin is immutable once set: a conversation without one takes it by being limited.
       if (spaceId !== undefined) {
@@ -546,26 +644,37 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
           "restricted",
         );
       }
-      // The turn in flight keeps the reach it was minted with, so the limit changes between turns.
+      const choice = modelChoice(session, { modelId, generation });
+      // What is kept is not judged again: a conversation whose model is gone still takes a rename.
+      await messages.judgeModelChoice(session.orgId, session.userId, {
+        modelId: modelId === undefined && generation ? session.modelId : modelId,
+        generation,
+      });
+      // The message in progress keeps the reach it started with, so the limit changes between two.
       const write = () =>
         db.transaction(async (tx) => {
+          // Held before the head is read: a message starting now is seen, or waits for this.
+          await tx
+            .select({ id: chatSessions.id })
+            .from(chatSessions)
+            .where(eq(chatSessions.id, session.id))
+            .for("update");
           const rows = await tx
             .update(chatSessions)
             .set({
               ...(title === undefined ? {} : { title }),
               ...(restricted === undefined ? {} : { restricted }),
               ...(spaceId === undefined ? {} : { spaceId }),
+              ...choice,
               // Renaming reorders the sidebar; limiting or lifting the limit does not (as pins don't).
-              ...(title === undefined
-                ? {}
-                : { updatedAt: new Date(), activeStreamId: markerAfterTouch() }),
+              ...(title === undefined ? {} : { updatedAt: new Date() }),
             })
             .where(
               and(
                 eq(chatSessions.id, session.id),
                 restricted === undefined
                   ? undefined
-                  : or(eq(chatSessions.restricted, restricted), noLiveTurn()),
+                  : or(eq(chatSessions.restricted, restricted), idleConversation),
                 spaceId === undefined ? undefined : isNull(chatSessions.spaceId),
               ),
             )
@@ -600,7 +709,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     },
 
     // PATCH …/sessions/:id/skills — the pins (full set) and the discovery switch. Allowed while a
-    // turn runs: that turn keeps what it read, the next one reads this.
+    // message runs: that one keeps what it read, the next one reads this.
     updateSkills: async (c: Context<ChatEnv>) => {
       const change = await readJsonBody(c, updateSessionSkillsSchema);
       const row = await updateSessionSkills(
@@ -631,33 +740,18 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       return c.body(null, 204);
     },
 
-    // DELETE …/sessions/:id — delete a session (entries cascade)
+    // DELETE …/sessions/:id — delete a session, its messages and its files
     remove: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      // Detach-or-delete the session's files BEFORE the session row is removed:
-      // a file a run still consumes is detached (kept); the rest are deleted
-      // (row + counter + storage). Must precede the delete — the chat_session_id FK
-      // cascade would otherwise wipe the files (and their links) first.
-      //
-      // Both run in ONE transaction: the teardown and the `chat_sessions` delete
-      // commit atomically, so an attachment materializing between them can no
-      // longer be cascade-deleted with no storage-deletion outbox job (orphaned
-      // S3 object). The teardown locks the org row FOR UPDATE — the same
-      // serialization point the materialize path takes — so the two serialize.
-      await db.transaction(async (tx) => {
-        await deps.cleanupSessionFiles(session.id, session.orgId, tx);
-        await tx.delete(chatSessions).where(eq(chatSessions.id, session.id));
-      });
-      notifySessionUpdate(session.id, session.orgId, session.userId);
+      await messages.remove(session.orgId, session.id);
       return c.body(null, 204);
     },
 
-    // POST …/sessions/:id/stop — explicit stop (≠ disconnect): abort the
-    // session's in-flight generation. Keyed by session id (the conversation the
-    // client knows); the turn in flight is resolved server-side.
+    // POST …/sessions/:id/stop — explicit stop (≠ disconnect) of the message being answered, by the
+    // id of the conversation the client knows.
     stop: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      if (session.activeStreamId) deps.turnStop.request(session.activeStreamId);
+      await messages.stop(session.orgId, session.id);
       return c.body(null, 204);
     },
   };

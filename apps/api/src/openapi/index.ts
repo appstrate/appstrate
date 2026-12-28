@@ -28,6 +28,7 @@ import { schedulesPaths } from "./paths/schedules.ts";
 import { integrationsPaths } from "./paths/integrations.ts";
 import { orgIntegrationsPaths } from "./paths/org-integrations.ts";
 import { orgPackagesPaths } from "./paths/org-packages.ts";
+import { assistantPaths } from "./paths/assistant.ts";
 import { connectionRequestsPaths } from "./paths/connection-requests.ts";
 import { modelsPaths } from "./paths/models.ts";
 import { modelConfigsPaths } from "./paths/model-configs.ts";
@@ -52,7 +53,7 @@ import { filesPaths } from "./paths/files.ts";
 import { adminStorageDeletionPaths } from "./paths/admin-storage-deletion.ts";
 import { credentialProxyPaths } from "./paths/credential-proxy.ts";
 import { connectionCallsPaths } from "./paths/connection-calls.ts";
-import { llmProxyPaths, runLlmProxyPaths } from "./paths/llm-proxy.ts";
+import { llmProxyPaths } from "./paths/llm-proxy.ts";
 import { libraryPaths } from "./paths/library.ts";
 
 const corePaths = {
@@ -66,6 +67,7 @@ const corePaths = {
   ...integrationsPaths,
   ...orgIntegrationsPaths,
   ...orgPackagesPaths,
+  ...assistantPaths,
   ...connectionRequestsPaths,
   ...modelsPaths,
   ...modelConfigsPaths,
@@ -91,7 +93,6 @@ const corePaths = {
   ...credentialProxyPaths,
   ...connectionCallsPaths,
   ...llmProxyPaths,
-  ...runLlmProxyPaths,
   ...libraryPaths,
 };
 

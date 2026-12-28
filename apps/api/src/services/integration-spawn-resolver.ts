@@ -17,8 +17,9 @@
  *      (one entry per env var, its `value` template rendered on the credential).
  *
  * Integrations that are declared but not active / not connected are
- * skipped rather than aborting the run — the agent still spins up without
- * the missing integration's tools. That degradation is never silent: every
+ * skipped here: the agent still spins up without the missing integration's
+ * tools, unless it marks the integration `required`, which ends the run
+ * (`run-launcher/in-process.ts`). That degradation is never silent: every
  * skip is returned to the caller as a {@link DroppedIntegration} so the run
  * pipeline can persist a `warning` step the operator (and the API) can
  * read back.
@@ -63,6 +64,7 @@ import type {
 import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
 
 import { UNAVAILABLE_INTEGRATION_REASONS } from "@appstrate/afps-runtime/bundle";
+import { isHostUnboundedUriPattern } from "@appstrate/afps-shared/authorized-uris";
 import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { bounded } from "../lib/bounded.ts";
@@ -191,6 +193,8 @@ interface ResolveIntegrationSpawnsResult {
   readonly dropped: DroppedIntegration[];
   /** Selected `api_call`/`api_upload` tools the space blocks: removed here, so no run serves them. */
   readonly unavailable: UnavailableSelectedTool[];
+  /** The addresses naming a host that each integration's `api_call`s may reach, rendered. */
+  readonly apiAddresses: ReadonlyMap<string, readonly string[]>;
   /** The ceiling a spawned runner's requested network went under; absent when none requested one. */
   readonly sandboxEgress?: SandboxEgress;
 }
@@ -201,6 +205,7 @@ interface ResolveOneResult {
   readonly specs: readonly IntegrationSpawnSpec[];
   readonly drops: readonly IntegrationDrop[];
   readonly unavailable: readonly { name: string; reason: UnavailableToolReason }[];
+  readonly apiAddresses?: readonly string[];
   readonly requestsNetwork?: true;
 }
 
@@ -285,10 +290,11 @@ export async function resolveIntegrationSpawns(
   // records a VISIBLE failed run); request-triggered runs always carry an
   // actor (`getActor` is non-null), so this stays an empty return rather than
   // a throw.
-  if (!actor) return { specs: [], dropped: [], unavailable: [] };
+  const nothing = { specs: [], dropped: [], unavailable: [], apiAddresses: new Map() };
+  if (!actor) return nothing;
 
   const entries = parseManifestIntegrations(agentManifest);
-  if (entries.length === 0) return { specs: [], dropped: [], unavailable: [] };
+  if (entries.length === 0) return nothing;
   // Resolve every declared integration concurrently — each resolution is an
   // independent chain of DB reads + storage fetch + credential decrypt, and
   // the sequential version paid their latencies back-to-back on the run
@@ -334,18 +340,21 @@ export async function resolveIntegrationSpawns(
   const specs: IntegrationSpawnSpec[] = [];
   const dropped: DroppedIntegration[] = [];
   const unavailable: UnavailableSelectedTool[] = [];
+  const apiAddresses = new Map<string, readonly string[]>();
   // Declaration order is preserved on every list (map-then-partition).
   outcomes.forEach((outcome, i) => {
     const integrationId = entries[i]!.id;
     specs.push(...outcome.specs);
     for (const entry of outcome.drops) dropped.push({ integrationId, ...entry });
     for (const tool of outcome.unavailable) unavailable.push({ integrationId, ...tool });
+    if (outcome.apiAddresses) apiAddresses.set(integrationId, outcome.apiAddresses);
   });
   const requestsNetwork = outcomes.some((outcome) => outcome.requestsNetwork);
   return {
     specs,
     dropped,
     unavailable,
+    apiAddresses,
     ...(requestsNetwork ? { sandboxEgress: input.sandboxEgress } : {}),
   };
 }
@@ -680,6 +689,7 @@ async function resolveOne(
       `integration '${integrationId}' exposes tools but the run's connection snapshot binds no connection to it`,
     );
   }
+  const apiAddresses: string[] = [];
   const outcomes = await Promise.all(
     boundConnections.map(async (pick): Promise<IntegrationSpawnSpec | IntegrationDrop> => {
       const deliveries = await resolveDeliveries(
@@ -703,6 +713,7 @@ async function resolveOne(
         server = { ...serverSpec, url: rendered.url };
       }
       const apiCalls = selectedApiCalls.filter((cfg) => cfg.authKey === deliveries.authKey);
+      if (apiCalls.length > 0) apiAddresses.push(...deliveries.authorizedUris);
       return {
         ...specBase(server),
         connection: {
@@ -747,6 +758,7 @@ async function resolveOne(
     ),
     drops,
     unavailable: specs.length > 0 ? unavailableTools : [],
+    apiAddresses: apiAddresses.filter((address) => !isHostUnboundedUriPattern(address)),
     ...(networked && specs.length > 0 ? { requestsNetwork: true as const } : {}),
   };
 }
@@ -797,6 +809,8 @@ interface ResolvedDeliveries {
   authKey: string;
   /** The connection's variables (AFPS §7.12): `resolveOne` renders its remote URL from them. */
   variables: ConnectionVariables;
+  /** The auth's `authorized_uris`, rendered for the connection. */
+  authorizedUris: readonly string[];
   spawnEnv: Record<string, string>;
   /** The credential is injected over http; `resolveOne` copies it onto the spawn spec. */
   httpDelivery?: true;
@@ -961,6 +975,7 @@ async function resolveDeliveries(
     return {
       authKey: row.authKey,
       variables,
+      authorizedUris: login.connectLogin.authorizedUris,
       spawnEnv: {},
       // No live session exists yet: `runConnectLogin` installs it at boot
       // (`source.setSessionOutputs`) on the source this flag has the sidecar create.
@@ -1085,17 +1100,17 @@ async function resolveDeliveries(
         authType: auth.type,
       });
     } else {
-      // A plan with a header name but an empty value is a silent-no-op trap:
-      // the MITM planner drops empty-value injections, so the credential header
+      // A plan with a name but an empty value is a silent-no-op trap:
+      // the MITM planner drops empty-value injections, so the credential
       // is never injected and upstream calls go out unauthenticated while the
       // run still "succeeds". This happens when `delivery.http.valueFrom` names
       // a credential field that is absent on the stored connection — typically a
       // key-casing mismatch (e.g. `apiKey` stored vs `api_key` declared). Surface
       // it loudly instead of letting it pass unnoticed. (`basic` builds its value
       // from username:password, so an empty value there is the same defect.)
-      if (plan.headerName.length > 0 && plan.value.length === 0) {
+      if (plan.name.length > 0 && plan.value.length === 0) {
         logger.warn(
-          "delivery.http resolved an empty credential value — header will NOT be injected " +
+          "delivery.http resolved an empty credential value — it will NOT be injected " +
             "(credential field missing/empty on the connection; check for a key-casing mismatch " +
             "against the manifest's credentials.schema)",
           {
@@ -1103,7 +1118,8 @@ async function resolveDeliveries(
             authKey: row.authKey,
             authType: auth.type,
             connectionId: row.id,
-            headerName: plan.headerName,
+            placement: plan.in,
+            name: plan.name,
             valueTemplate: httpDecl.value ?? "<default>",
             storedFieldKeys: Object.keys(fields),
           },
@@ -1125,6 +1141,7 @@ async function resolveDeliveries(
   return {
     authKey: row.authKey,
     variables,
+    authorizedUris: renderedUris,
     spawnEnv,
     ...(httpDelivery ? { httpDelivery: true as const } : {}),
     ...(Object.keys(fileMounts).length > 0 ? { fileMounts } : {}),

@@ -41,6 +41,7 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const INTEG = "@readyorg/integ";
 const AGENT = "@readyorg/agent";
@@ -246,7 +247,7 @@ describe("resolveAgentConnectionReadiness — integration manifests are read at 
       })
       .returning({ id: integrationConnections.id });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    await upsertMemberPin(scope, {
+    await upsertMemberPin(PLATFORM_WRITER, scope, {
       agentPackageId: AGENT,
       integrationId: INTEG,
       connectionIds: [full!.id, short!.id],

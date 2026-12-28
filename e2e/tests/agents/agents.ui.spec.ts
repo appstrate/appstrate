@@ -55,6 +55,62 @@ test.describe("Agent visibility in UI", () => {
     await agents.expectAgentVisible(agentName);
   });
 
+  test("a conversation agent's button opens a new conversation on it, and sends nothing", async ({
+    authedPage: page,
+    apiClient,
+    browserCtx,
+  }) => {
+    const { orgSlug, defaultSpaceId } = browserCtx.org;
+    const at = addressesOf(browserCtx.org);
+    await createAgent(apiClient, `@${orgSlug}`, "worker");
+    const created = await apiClient.post("/packages/agents", {
+      manifest: {
+        schema_version: "0.1",
+        name: `@${orgSlug}/assistant`,
+        display_name: "Mail assistant",
+        version: "0.1.0",
+        type: "agent",
+        description: "Talks",
+        _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
+      },
+      content: "You are a test agent.",
+    });
+    expect(created.status()).toBe(201);
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() !== "GET") writes.push(`${request.method()} ${pathname}`);
+    });
+
+    const marked = page.getByRole("row", { name: /Mail assistant/ });
+    const other = page.getByRole("row", { name: /Test Agent worker/ });
+    const discuss = marked.getByRole("button", { name: "Discuter", exact: true });
+    const agents = at.studio("agents");
+    await page.goto(agents);
+    await expect(discuss).toBeVisible();
+    await expect(marked.getByRole("button", { name: "Lancer", exact: true })).toHaveCount(0);
+    await expect(other.getByRole("button", { name: "Lancer", exact: true })).toBeVisible();
+    await expect(other.getByRole("button", { name: "Discuter", exact: true })).toHaveCount(0);
+    await page.goto(`${agents}?interaction=conversation`);
+    await expect(discuss).toBeVisible();
+    await expect(other).toHaveCount(0);
+
+    await discuss.click();
+    const chat = atPath(at.chat(defaultSpaceId));
+    const chip = page
+      .getByRole("textbox", { name: "Message Appstrate…", exact: true })
+      .getByTestId("directive-chip");
+    await expect(page).toHaveURL(chat);
+    await expect(chip).toHaveText("Mail assistant");
+    // Until a message is sent, the agent stays with the history entry, as a draft does.
+    await page.reload();
+    await expect(chip).toHaveText("Mail assistant");
+    await expect(page).toHaveURL(chat);
+    await page.getByRole("button", { name: "Nouvelle conversation", exact: true }).click();
+    await expect(chip).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+
   test("Custom space shows only the agents placed there", async ({
     browser,
     apiClient,

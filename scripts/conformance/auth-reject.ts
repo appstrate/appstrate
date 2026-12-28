@@ -7,14 +7,14 @@
  * `auth-live` needs a real credential in `CONFORMANCE_TOKENS`, so without one
  * a probed package used to report nothing but "skipped". This check sends
  * three requests and compares them, because a 401 on its own proves very
- * little: most providers answer 401 whether or not the credential header was
+ * little: most providers answer 401 whether or not the credential was
  * sent, and several authenticate before routing, so a retired path answers
  * 401 too. Measured on the seeded probes before this was written.
  *
  *   A. probe URL + an invalid credential rendered through the manifest's own
  *      `delivery.http` (the runtime's resolver, byte-for-byte what a run sends)
  *   B. a sibling path that cannot exist + the same credential
- *   C. probe URL with the credential header left out
+ *   C. probe URL with the credential left out
  *
  * A's status is read with the `identity-endpoint` table: 401/403 → live;
  * 404/405/410 → FAIL (API gone); 2xx → FAIL (invalid credential accepted);
@@ -23,8 +23,8 @@
  *
  *   - **delivery**: A must differ from C (status + body, JSON compared with
  *     sorted keys). A provider that answers "invalid key" to A and "no key" to
- *     C has read the header the manifest declares. If they are identical it
- *     never saw it — a wrong header name or prefix in the manifest → FAIL,
+ *     C has read the header or query parameter the manifest declares. If they are identical it
+ *     never saw it — a wrong name or prefix in the manifest → FAIL,
  *     unless the probe records `sameResponseWithoutCredential` (the provider
  *     answers both alike; then it is reported as unconfirmable).
  *   - **path**: if B is 404/405/410 while A is 401/403, the probe path itself
@@ -112,16 +112,13 @@ export async function checkAuthRejection(
   if (!request)
     return finding("fail", "the manifest declares no HTTP credential delivery to probe with");
 
-  const bare = Object.fromEntries(
-    Object.entries(request.headers).filter(([name]) => name !== request.credentialHeader),
-  );
   const fetchImpl = opts.fetchImpl ?? ssrfGuardedFetch;
   let a: Observed, b: Observed, c: Observed;
   try {
     [a, b, c] = await Promise.all([
       observe(fetchImpl, request.url, request.headers),
       observe(fetchImpl, canaryUrl(request.url), request.headers),
-      observe(fetchImpl, request.url, bare),
+      observe(fetchImpl, request.bare.url, request.bare.headers),
     ]);
   } catch (err) {
     return finding("warn", `unreachable from this runner (${String(err)}) — NOT verified`);
@@ -143,16 +140,17 @@ export async function checkAuthRejection(
     );
   }
 
-  const header = request.credentialHeader;
+  const { credential } = request;
+  const carrier = `\`${credential.name}\` ${credential.in === "query" ? "query parameter" : "header"}`;
   let delivery: string;
   if (a.fingerprint !== c.fingerprint) {
-    delivery = `\`${header}\` read by the provider (answer differs from no credential)`;
+    delivery = `${carrier} read by the provider (answer differs from no credential)`;
   } else if (probe.sameResponseWithoutCredential) {
-    delivery = `\`${header}\` unconfirmable (provider answers alike without a credential)`;
+    delivery = `${carrier} unconfirmable (provider answers alike without a credential)`;
   } else {
     return finding(
       "fail",
-      `HTTP ${a.status}, but the response is identical to a request with no credential — the provider never read the \`${header}\` header the manifest delivers (wrong header name or prefix?)`,
+      `HTTP ${a.status}, but the response is identical to a request with no credential — the provider never read the ${carrier} the manifest delivers (wrong name or prefix?)`,
     );
   }
   const path = WRONG_PATH.has(b.status)

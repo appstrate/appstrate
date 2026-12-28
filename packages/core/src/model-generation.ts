@@ -157,6 +157,36 @@ export function reconcileModelGenerationSettings(
   return next;
 }
 
+/** A model and its settings, as a conversation or an assistant chose them. */
+export interface ModelChoice {
+  modelId?: string | null;
+  generation?: ModelGenerationSettings | null;
+}
+
+/**
+ * What a chat message takes of the conversation's choice, else of the assistant's: `null` is left to
+ * the organization. A model that `serves` no more is passed over, and settings go with the model
+ * they were chosen for.
+ */
+export function chosenModel(
+  conversation: ModelChoice,
+  assistant: ModelChoice,
+  serves: (modelId: string) => boolean,
+): { modelId: string | null; generation: ModelGenerationSettings | null } {
+  const served = [conversation, assistant].find(({ modelId }) => modelId && serves(modelId));
+  const inherited =
+    served === assistant || !assistant.modelId ? (assistant.generation ?? null) : null;
+  const own = conversation.generation ?? null;
+  return {
+    modelId: served?.modelId ?? null,
+    generation: !conversation.modelId
+      ? (own ?? inherited)
+      : served === conversation
+        ? own
+        : inherited,
+  };
+}
+
 export type ModelGenerationErrorCode =
   | "temperature_unsupported"
   | "reasoning_unsupported"

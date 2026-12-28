@@ -52,8 +52,8 @@ Codex runs on the same Pi engine as any other subscription provider. Pi's SDK
 The run's loop, in the platform process, sends the real subscription token to the provider. The token
 is never handed to a tool or to a run's sandbox.
 
-The chat also offers it: `openai-codex-responses` is in `CHAT_USABLE_FAMILIES`, and the same Pi chat
-engine drives it (`@appstrate/module-chat`, `src/pi-chat/`).
+The chat also offers it: `openai-codex-responses` is in `CHAT_USABLE_FAMILIES`, and the same Pi loop
+answers with it (`apps/api/src/services/chat-messages/`).
 
 ## Connecting a subscription
 

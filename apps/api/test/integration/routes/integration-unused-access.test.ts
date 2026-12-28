@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { chatSessions, packages, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -173,6 +173,28 @@ describe("integration unused access", () => {
       unattributed_calls: 1,
       agents_without_call: [{ agent_package_id: id }],
     });
+  });
+
+  it("counts no call as a deleted run's when its run lives in another space, nor a conversation's", async () => {
+    const home = await seedSpace({ orgId: ctx.orgId, name: "Home" });
+    await seedPackage({ id: "@unused/mine", orgId: ctx.orgId });
+    const run = await seedRun({ packageId: "@unused/mine", orgId: ctx.orgId, spaceId: home.id });
+    await journalCall(ctx, CRM, { runId: run.id });
+    expect(await unused()).toMatchObject({ unattributed_calls: 0 });
+
+    // The journal outlives the conversation and its messages.
+    await db.insert(chatSessions).values({ id: "chat_1", orgId: ctx.orgId, userId: ctx.user.id });
+    const message = await seedRun({
+      packageId: "@unused/mine",
+      orgId: ctx.orgId,
+      spaceId: home.id,
+      userId: ctx.user.id,
+      messageSessionId: "chat_1",
+      status: "success",
+    });
+    await journalCall(ctx, CRM, { runId: message.id });
+    await db.delete(runs).where(eq(runs.id, message.id));
+    expect(await unused()).toMatchObject({ unattributed_calls: 0 });
   });
 
   it("claims nothing on an integration whose calls the platform does not record", async () => {

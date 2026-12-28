@@ -29,7 +29,9 @@
  * reached, does not answer the connection and `tools/list` within
  * {@link REMOTE_MCP_STARTUP_TIMEOUT_MS}, fails its `tools/list` or exposes no admitted tool is
  * returned in `unavailable` with the platform's wording ({@link UNAVAILABLE_INTEGRATION_REASONS}),
- * and the cause in `detail`: the run starts without it. An optional connection is reported unbound.
+ * and the cause in `detail`: the run starts without it, unless the agent marks it `required`. An
+ * integration that takes a connection, required or optional, is not connected to at all:
+ * `required-integrations.ts` reports it.
  */
 
 import {
@@ -55,7 +57,6 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import {
   getIntegrationSourceKind,
   getRemoteSource,
-  isConnectionOptional,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
   resolveEffectiveToolSelection,
@@ -73,12 +74,13 @@ import {
 } from "@appstrate/mcp-transport";
 import { mcpToolForwardFactory, type ExtensionFactory } from "@appstrate/runner-pi";
 import { CLI_VERSION } from "../../lib/version.ts";
+import type { Unavailability, UnavailableIntegration } from "./required-integrations.ts";
 
 export interface RemoteMcpExtensions {
   factories: ExtensionFactory[];
   /** Integrations at least one tool was wired for: the ones the agent can call. */
   integrationIds: ReadonlySet<string>;
-  /** Integrations the run starts without: `reason` worded for the prompt, `detail` the cause. */
+  /** Integrations that did not start. */
   unavailable: UnavailableIntegration[];
   /** Tools exposed with a descriptor cut to fit the schema budget. */
   reducedTools: ReducedTool[];
@@ -86,12 +88,6 @@ export interface RemoteMcpExtensions {
   excludedTools: ExcludedTool[];
   /** Closes every connection opened; the run's cleanup calls it once. */
   close(): Promise<void>;
-}
-
-interface UnavailableIntegration {
-  id: string;
-  reason: string;
-  detail?: string;
 }
 
 interface ReducedTool {
@@ -260,9 +256,6 @@ export async function buildRemoteMcpExtensions(
   };
 }
 
-/** Why an integration is unavailable: `reason` for the prompt, `detail` for the person. */
-type Unavailability = Omit<UnavailableIntegration, "id">;
-
 type ConnectionOutcome =
   | { ref: IntegrationRef; unavailable: Unavailability }
   | {
@@ -300,18 +293,10 @@ function remoteTarget(
   const manifest = readIntegrationManifest(bundle, ref) as IntegrationManifest | undefined;
   if (!manifest || typeof manifest !== "object") return undefined;
   if (getIntegrationSourceKind(manifest) !== "remote") return undefined;
-  const optional = isConnectionOptional(manifest);
-  if (!isUnauthenticatedIntegration(manifest) && !optional) return undefined;
+  if (!isUnauthenticatedIntegration(manifest)) return undefined;
   const selection = resolveEffectiveToolSelection(agentSelection, manifest);
   const wildcard = isToolsWildcard(selection);
   if (!wildcard && !selection?.length) return undefined;
-  if (optional) {
-    return {
-      reason: UNAVAILABLE_INTEGRATION_REASONS.unbound,
-      detail:
-        "its connection is optional, and whether a call carries a connection's credential is decided on the instance; run the agent there with --remote",
-    };
-  }
   const filters = {
     allowlist: wildcard ? null : new Set(selection),
     hidden: new Set(manifest.hidden_tools ?? []),

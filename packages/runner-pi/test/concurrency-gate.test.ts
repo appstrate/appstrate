@@ -3,13 +3,13 @@
 import { describe, expect, it } from "bun:test";
 import { createConcurrencyGate } from "../src/concurrency-gate.ts";
 
-describe("createConcurrencyGate — refuse mode", () => {
+describe("createConcurrencyGate — tryAcquire", () => {
   it("refuses at the cap, counts each refusal, and frees on release", () => {
-    const gate = createConcurrencyGate({ mode: "refuse", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     const held = gate.tryAcquire();
     expect(held).not.toBeNull();
     expect(gate.tryAcquire()).toBeNull();
-    expect(gate.stats()).toEqual({ active: 1, highWaterMark: 1, rejected: 1, max: 1 });
+    expect(gate.stats()).toEqual({ active: 1, highWaterMark: 1, waiting: 0, rejected: 1, max: 1 });
     held!.release();
     held!.release();
     expect(gate.tryAcquire()).not.toBeNull();
@@ -17,17 +17,28 @@ describe("createConcurrencyGate — refuse mode", () => {
   });
 
   it("budgets are separate between instances", () => {
-    const a = createConcurrencyGate({ mode: "refuse", max: () => 1 });
-    const b = createConcurrencyGate({ mode: "refuse", max: () => 1 });
+    const a = createConcurrencyGate({ max: () => 1 });
+    const b = createConcurrencyGate({ max: () => 1 });
     expect(a.tryAcquire()).not.toBeNull();
     expect(b.tryAcquire()).not.toBeNull();
     expect(a.tryAcquire()).toBeNull();
   });
 
+  it("leaves slots to others, unless nothing is held", () => {
+    const three = createConcurrencyGate({ max: () => 3 });
+    const polite = () => three.tryAcquire({ leaveFree: 1 });
+    expect([polite(), polite()]).not.toContain(null);
+    expect(polite()).toBeNull();
+    expect(three.stats().rejected).toBe(0);
+    expect(three.tryAcquire()).not.toBeNull();
+    const one = createConcurrencyGate({ max: () => 1 });
+    expect(one.tryAcquire({ leaveFree: 1 })).not.toBeNull();
+    expect(one.tryAcquire({ leaveFree: 1 })).toBeNull();
+  });
+
   it("reports each new peak, once", () => {
     const peaks: number[] = [];
     const gate = createConcurrencyGate({
-      mode: "refuse",
       max: () => 3,
       onPeak: ({ highWaterMark }) => peaks.push(highWaterMark),
     });
@@ -39,16 +50,16 @@ describe("createConcurrencyGate — refuse mode", () => {
   });
 });
 
-describe("createConcurrencyGate — queue mode", () => {
+describe("createConcurrencyGate — acquire", () => {
   it("grants at once below the cap", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 2 });
+    const gate = createConcurrencyGate({ max: () => 2 });
     await gate.acquire();
     await gate.acquire();
-    expect(gate.stats()).toEqual({ active: 2, highWaterMark: 2, waiting: 0, max: 2 });
+    expect(gate.stats()).toEqual({ active: 2, highWaterMark: 2, waiting: 0, rejected: 0, max: 2 });
   });
 
   it("makes a caller wait for a release, and serves waiters in arrival order", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     const held = await gate.acquire();
     const order: string[] = [];
     const first = gate.acquire().then((slot) => (order.push("first"), slot));
@@ -66,7 +77,7 @@ describe("createConcurrencyGate — queue mode", () => {
   });
 
   it("a release hands the slot to the queue before a newcomer can take it", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     const held = await gate.acquire();
     const queued = gate.acquire();
     held.release();
@@ -83,7 +94,7 @@ describe("createConcurrencyGate — queue mode", () => {
   });
 
   it("an aborted waiter leaves the queue with the signal's reason and takes no slot", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     const held = await gate.acquire();
     const controller = new AbortController();
     const waiting = gate.acquire(controller.signal);
@@ -96,13 +107,13 @@ describe("createConcurrencyGate — queue mode", () => {
   });
 
   it("an already aborted signal is refused without queueing", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     await expect(gate.acquire(AbortSignal.abort(new Error("gone")))).rejects.toThrow("gone");
     expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
   });
 
   it("a double release frees one slot only", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     const held = await gate.acquire();
     const queued = gate.acquire();
     held.release();
@@ -114,7 +125,7 @@ describe("createConcurrencyGate — queue mode", () => {
 
 describe("createConcurrencyGate — priority acquisitions", () => {
   it("a priority caller is served before every waiter that is not, in arrival order among its kind", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     const held = await gate.acquire();
     const order: string[] = [];
     const queue = (name: string, priority: boolean) =>
@@ -133,7 +144,7 @@ describe("createConcurrencyGate — priority acquisitions", () => {
 
   it("takes a free slot at once while only plain waiters queue", async () => {
     let max = 1;
-    const gate = createConcurrencyGate({ mode: "queue", max: () => max });
+    const gate = createConcurrencyGate({ max: () => max });
     await gate.acquire();
     void gate.acquire();
     max = 2;
@@ -143,7 +154,7 @@ describe("createConcurrencyGate — priority acquisitions", () => {
   });
 
   it("never exceeds the cap", async () => {
-    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const gate = createConcurrencyGate({ max: () => 1 });
     await gate.acquire();
     let granted = false;
     void gate.acquire(undefined, { priority: true }).then(() => (granted = true));

@@ -19,12 +19,13 @@ export interface FakeRequest extends ChatRequest {
 
 /** A request function answering every call with `answer(path, init)`. */
 export function requestAnswering(
-  answer: (path: string, init?: RequestInit) => Response = () => Response.json({}),
+  answer: (path: string, init?: RequestInit) => Response | Promise<Response> = () =>
+    Response.json({}),
 ): FakeRequest {
   const calls: FakeRequest["calls"] = [];
   const request = async (path: string, init?: RequestInit) => {
     calls.push({ path, init });
-    const response = answer(path, init);
+    const response = await answer(path, init);
     if (!response.ok) throw new FakeProblem(response.status, "problem");
     return response;
   };

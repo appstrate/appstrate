@@ -13,6 +13,7 @@
 import type { EnrichedRun, RunWireDto, SubRunsSummary } from "@appstrate/shared-types";
 import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import i18n from "../i18n";
+import type { ConversationLine } from "../lib/run-conversation";
 import { isInFlight } from "../lib/run-timeline";
 
 /**
@@ -147,6 +148,17 @@ export const summarySpend = ({
   pricingStatus: cost_pricing_status,
   inFlight: active > 0,
 });
+
+/**
+ * What a listed line cost: the whole conversation it stands for, sub-runs included, else its run
+ * (`totalRunCost`). A run's own page says the run's, though the run it reads names the conversation.
+ */
+export function lineCost(run: CostedRun & ConversationLine): Spend {
+  const shown = totalRunCost(run);
+  if (!run.conversation) return shown;
+  const whole = summarySpend(run.conversation);
+  return { ...whole, inFlight: whole.inFlight || shown.inFlight };
+}
 
 /** A run's own cost plus its sub-runs'. */
 export function totalRunCost(run: CostedRun): Spend {

@@ -39,7 +39,7 @@ const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts"
 const { ACROSS_SPACES, paginatedRunsKeys, persistenceKeys } =
   await import("../../lib/query-keys.ts");
 const { useAgentActions } = await import("../package-detail/use-agent-actions.tsx");
-const { AgentRunButton } = await import("../package-detail/agent-run-button.tsx");
+const { AgentPageButton } = await import("../package-detail/agent-page-button.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -217,6 +217,42 @@ describe("« Voir le package » (the agent menu)", () => {
   });
 });
 
+describe("« Lancer » in the agent menu", () => {
+  /** The entries of the menu's « Exécution » group, by id. */
+  function ExecutionProbe() {
+    const { sections } = useAgentActions(PACKAGE_ID);
+    const run = sections?.find((section) => section.group === "execution");
+    return <p>{run?.entries.map((e) => `${e.id}${e.reason ? "!" : ""}`).join(",")}</p>;
+  }
+  const chatSpaces = [testSpace("spc_a", [...DEEDS, "chat:read", "chat:write", "mcp:read"])];
+  const execution = (over: Parameters<typeof reporter>[0]) => {
+    const features = window.__APP_CONFIG__.features as { chat?: boolean };
+    features.chat = true;
+    try {
+      const qc = memberSpaceClient(chatSpaces);
+      qc.setQueryData(
+        detailKey("spc_a"),
+        reporter({ active: true, space_ids: ["spc_a"], ...over }),
+      );
+      return renderInSpace(<ExecutionProbe />, { spanning: false, queryClient: qc });
+    } finally {
+      delete features.chat;
+    }
+  };
+
+  it("stands above « Lancer avec options » where the main button is « Discuter »", () => {
+    expect(execution({ interaction_mode: "conversation" })).toContain("<p>run,run-options");
+  });
+
+  it("keeps the reason that holds the run back, which does not hold the chat back", () => {
+    expect(execution({ interaction_mode: "conversation", prompt: "" })).toContain("<p>run!,");
+  });
+
+  it("is absent where the main button is « Lancer »", () => {
+    expect(execution({ interaction_mode: null })).toContain("<p>run-options");
+  });
+});
+
 describe("the agent's deeds across spaces", () => {
   it("are offered while one space takes them, never greyed for want of a chosen space", () => {
     expect(probe(true, "runWithOptions")).toContain("<p>true|</p>");
@@ -345,13 +381,13 @@ describe("« Lancer » across spaces", () => {
   const button = (html: string) => html.match(/<button[^>]*>/)?.[0] ?? "";
 
   it("is not held back by the hidden working space, where the agent is off", () => {
-    const html = renderIn(true, <AgentRunButton packageId={PACKAGE_ID} />, seedDetail);
+    const html = renderIn(true, <AgentPageButton packageId={PACKAGE_ID} />, seedDetail);
     expect(button(html)).not.toContain('disabled=""');
     expect(html).not.toContain(i18n.t("detail.titleNotActive", { ns: "agents" }));
   });
 
   it("is held back, saying so, when the agent is active in none of the reader's spaces", () => {
-    const html = renderIn(true, <AgentRunButton packageId={PACKAGE_ID} />, (qc) =>
+    const html = renderIn(true, <AgentPageButton packageId={PACKAGE_ID} />, (qc) =>
       qc.setQueryData(detailKey("spc_a"), reporter({ space_ids: [] })),
     );
     expect(button(html)).toContain('disabled=""');
@@ -361,14 +397,14 @@ describe("« Lancer » across spaces", () => {
   const label = (html: string) => button(html).match(/title="([^"]*)"/)?.[1] ?? null;
 
   it("CONTROL: reads plain « Lancer » with a space selected", () => {
-    const html = renderIn(false, <AgentRunButton packageId={PACKAGE_ID} />, (qc) =>
+    const html = renderIn(false, <AgentPageButton packageId={PACKAGE_ID} />, (qc) =>
       qc.setQueryData(detailKey("spc_a"), reporter({ active: true, space_ids: ["spc_a"] })),
     );
     expect(label(html)).toBe(i18n.t("detail.run", { ns: "agents" }));
   });
 
   it("CONTROL: is held back in one space, the working space being named", () => {
-    const html = renderIn(false, <AgentRunButton packageId={PACKAGE_ID} />, seedDetail);
+    const html = renderIn(false, <AgentPageButton packageId={PACKAGE_ID} />, seedDetail);
     expect(button(html)).toContain('disabled=""');
   });
 });

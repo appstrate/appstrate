@@ -4,10 +4,12 @@ import { useTranslation } from "react-i18next";
 import type { FilterSpec } from "../components/list-toolbar";
 import type { ListState } from "../lib/list-params";
 import { RUN_PERIODS, type RunPeriod } from "../lib/run-period";
+import { useAssistantAccess } from "./use-assistant";
 import { usePermissions } from "./use-permissions";
 
 const SCOPES = ["me"] as const;
 const READ_STATES = ["unread"] as const;
+const MESSAGES = ["shown"] as const;
 /** Literal keys: the locale scan finds a key only where it is written whole. */
 const PERIOD_LABELS: Record<RunPeriod, string> = {
   "24h": "runs.period.24h",
@@ -17,11 +19,13 @@ const PERIOD_LABELS: Record<RunPeriod, string> = {
 
 /**
  * A run list's filters after status, in order. « Mes runs » only where the reader sees others'
- * runs: in the working space, or in one of the `spaces` a list spans.
+ * runs: in the working space, or in one of the `spaces` a list spans. The messages of the chat only
+ * where `withMessages`, and for who has an assistant: no one reads another's.
  */
 export function useRunFacets(
   list: Pick<ListState, "values" | "setValues">,
   spaces: readonly { permissions: readonly string[] }[] | null,
+  { withMessages }: { withMessages: boolean },
 ) {
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
@@ -30,6 +34,8 @@ export function useRunFacets(
     : can("runs:read-all");
   const scopes = list.values("user", SCOPES);
   const period: RunPeriod | undefined = list.values("period", RUN_PERIODS)[0];
+  const offersMessages = useAssistantAccess() === "granted" && withMessages;
+  const messages = list.values("messages", MESSAGES);
   const readStates = list.values("read", READ_STATES);
 
   const filters: FilterSpec[] = [
@@ -59,12 +65,24 @@ export function useRunFacets(
       options: [{ value: "unread", label: t("runs.filterUnread") }],
       onChange: list.setValues("read"),
     },
+    ...(offersMessages
+      ? [
+          {
+            id: "messages",
+            label: t("runs.filterMessages"),
+            values: messages,
+            options: [{ value: "shown", label: t("runs.filterMessagesShown") }],
+            onChange: list.setValues("messages"),
+          },
+        ]
+      : []),
   ];
 
   return {
     user: canSeeEveryRun && scopes.includes("me") ? ("me" as const) : undefined,
     period,
     unread: readStates.includes("unread") || undefined,
+    messages: (offersMessages && messages.includes("shown")) || undefined,
     filters,
   };
 }

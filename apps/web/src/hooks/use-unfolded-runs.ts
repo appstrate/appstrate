@@ -2,36 +2,48 @@
 
 import { useState } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import { isConversationLine, runRowKey } from "../lib/run-conversation";
 import { toggleValue } from "../lib/toggle-value";
 import { runsBelow, useRunTrees, type RunsBelow } from "./use-run-tree";
 
 export interface RunUnfolding {
-  /** A listed run has sub-runs: every row keeps the room of the button that unfolds one. */
+  /** A line unfolds: every row keeps the room of the button that unfolds one. */
   gutter: boolean;
-  isUnfolded: (runId: string) => boolean;
-  toggle: (runId: string) => void;
-  below: (root: EnrichedRun) => RunsBelow;
+  /** Whether a line has sub-runs to unfold. */
+  holds: (run: EnrichedRun) => boolean;
+  /** By the row's `runRowKey`. */
+  isUnfolded: (key: string) => boolean;
+  toggle: (key: string) => void;
+  /** The sub-runs an unfolded line shows; null for a line that is not. */
+  below: (run: EnrichedRun) => RunsBelow | null;
 }
 
-/** Which runs of a list of roots are unfolded, and what is under them: one read per unfolded root. */
+/**
+ * Which lines of a list are unfolded, and the sub-runs under them: one read per unfolded tree.
+ * Without `roots` the list is flat: its sub-runs are lines, and nothing unfolds.
+ */
 export function useUnfoldedRuns(
-  roots: readonly EnrichedRun[],
-  { enabled = true }: { enabled?: boolean } = {},
-): RunUnfolding | undefined {
+  runs: readonly EnrichedRun[],
+  { roots }: { roots: boolean },
+): RunUnfolding {
   const [unfolded, setUnfolded] = useState<string[]>([]);
-  const isUnfolded = (runId: string) => unfolded.includes(runId);
-  const open = enabled ? roots.filter((run) => run.sub_runs && isUnfolded(run.id)) : [];
+  const isUnfolded = (key: string) => unfolded.includes(key);
+  const holds = (run: EnrichedRun) => roots && !isConversationLine(run) && run.sub_runs !== null;
+  const open = runs.filter((run) => holds(run) && isUnfolded(runRowKey({ kind: "line", run })));
   const trees = useRunTrees(open.map((run) => run.id));
-  if (!enabled) return undefined;
 
   return {
-    gutter: roots.some((run) => Boolean(run.sub_runs)),
+    gutter: runs.some(holds),
+    holds,
     isUnfolded,
-    toggle: (runId) => setUnfolded((current) => toggleValue(current, runId)),
-    below: (root) =>
-      runsBelow(trees[open.indexOf(root)], root, {
-        expected: root.sub_runs?.total ?? 0,
-        isUnfolded,
-      }),
+    toggle: (key) => setUnfolded((current) => toggleValue(current, key)),
+    below: (run) => {
+      const at = open.indexOf(run);
+      if (at < 0) return null;
+      return runsBelow(trees[at], run, {
+        expected: run.sub_runs?.total ?? 0,
+        isUnfolded: (id) => isUnfolded(runRowKey({ kind: "sub", run: { id } })),
+      });
+    },
   };
 }

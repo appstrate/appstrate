@@ -2,7 +2,9 @@
 
 // A landscape phone can cross md. Editable fields stay at 1rem on touch (iOS zooms into smaller
 // ones): their font size follows the pointer, never the width. The composer and the user's bubble
-// share one size.
+// (`UserBubble`) share one size.
+
+import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 
 /** The composer's Lexical editor, styled through the library's `aui-lexical-*` classes. */
 export const COMPOSER_INPUT_CLASS =
@@ -46,7 +48,7 @@ export const COMPOSER_TOOLS_CLASS = "min-w-0 flex-1 max-md:flex-none md-short:ba
 export const NEW_CONVERSATION_CLASS =
   "max-md:justify-start max-md:gap-3 max-md:font-medium desktop-pointer:pr-9 pr-12";
 
-/** The phone's « new conversation » icon, in a round tile as the rows below it have theirs. */
+/** Its icon on a phone, in a round tile as the rows below it have theirs. */
 export const NEW_CONVERSATION_ICON_CLASS =
   "max-md:bg-sidebar-accent max-md:flex max-md:size-8 max-md:items-center max-md:justify-center max-md:rounded-full md:contents";
 
@@ -57,17 +59,6 @@ export const SEARCH_TOGGLE_CLASS =
 /** The conversation search field of the sidebar: a filled field, the rows' height. */
 export const SEARCH_INPUT_CLASS =
   "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-12 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
-
-/** The user's bubble: the composer's size, so a message keeps its size when sent. */
-export const USER_MESSAGE_CLASS =
-  "bg-card text-foreground max-w-[80%] rounded-2xl border px-4 py-2 text-base desktop-pointer:text-sm break-words whitespace-pre-wrap shadow-sm";
-
-/**
- * The assistant's turn, sized like the user's bubble: by pointer (the markdown sizes its own
- * prose: `TRANSCRIPT_PROSE_CLASS`, `@appstrate/ui/transcript/transcript-markdown`).
- */
-export const ASSISTANT_MESSAGE_CLASS =
-  "text-foreground text-base desktop-pointer:text-sm leading-relaxed";
 
 /**
  * The conversation's side padding. The host's context panel floats over the thread's right side and
@@ -86,8 +77,7 @@ export const THREAD_SIDE_PADDING_CLASS =
 export const THREAD_VIEWPORT_CLASS = `@container/thread relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain pt-6 ${THREAD_SIDE_PADDING_CLASS}`;
 
 /** The sticky footer holding the composer; `group/footer` lets the disclaimer react to the focus. */
-export const THREAD_FOOTER_CLASS =
-  "group/footer bg-canvas sticky bottom-0 mt-2 flex w-full max-w-(--thread-max-width) flex-col items-center gap-2 pb-4";
+export const THREAD_FOOTER_CLASS = `group/footer bg-canvas sticky bottom-0 mt-2 flex flex-col items-center gap-2 pb-4 ${THREAD_WIDTH_CLASS}`;
 
 /** The line under the composer, as the conversation skeleton draws it too. */
 const DISCLAIMER_TEXT_CLASS = "text-muted-foreground/70 px-4 text-center text-xs";

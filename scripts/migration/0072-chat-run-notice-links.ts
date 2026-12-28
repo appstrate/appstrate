@@ -23,7 +23,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { runPath } from "@appstrate/core/dashboard-addresses";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
-/** `runNoticeMessageId`'s prefix (`packages/module-chat/src/run-reconcile.ts`). */
+/** `runNoticeMessageId`'s prefix (`packages/shared-types/src/chat/run-notice.ts`). */
 const NOTICE_ID_PREFIX = "run_notice_";
 
 /** The retired `runNoticeText` opening, up to the end of its link. */

@@ -31,7 +31,7 @@ import {
 } from "@appstrate/runner-pi";
 import type { ResolutionFieldError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
-import type { SpaceScope } from "../lib/scope.ts";
+import type { OrgScope } from "../lib/scope.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { childDeadlineAlertAt, descendantIds, onRunHosted, slotHeldSince } from "./run-tree.ts";
 import { readChildProgress } from "./run-progress.ts";
@@ -56,7 +56,7 @@ const SILENCE_MS = 5 * 60_000;
 const LOOK_RETRY_MS = 15_000;
 
 export interface ChildLaunch {
-  launched(runId: string, warnings: ResolutionFieldError[]): void;
+  launched(child: { runId: string; spaceId: string; warnings: ResolutionFieldError[] }): void;
   /** Unless the call `returned` the child's end, the run is told when it comes. */
   settle(returned: boolean): void;
 }
@@ -84,6 +84,8 @@ interface Child {
 
 interface TreeMember {
   runId: string;
+  /** Its own: a run may launch a child in another space. */
+  spaceId: string;
   packageId: string | null;
   alive: boolean;
   direct: boolean;
@@ -105,11 +107,11 @@ const systemAlarm: NonNullable<WatchOptions["alarm"]> = (ms, ring) => {
 };
 
 export function watchRunTree(
-  run: { id: string } & SpaceScope,
+  run: { id: string } & OrgScope,
   seat: Pick<RunSeat, "whileWaiting">,
   { read = (query) => query(), sleep = Bun.sleep, alarm = systemAlarm }: WatchOptions = {},
 ): RunTreeWatch {
-  const scope: SpaceScope = { orgId: run.orgId, spaceId: run.spaceId };
+  const { orgId } = run;
   const closing = new AbortController();
   const children = new Set<Child>();
   // Every child run ever seen: one told or returned is not followed again.
@@ -144,7 +146,8 @@ export function watchRunTree(
     }
   };
 
-  const readEnd = async (runId: string): Promise<ChildRunEnd | null> => {
+  const readEnd = async (runId: string, spaceId: string): Promise<ChildRunEnd | null> => {
+    const scope = { orgId, spaceId };
     for (;;) {
       await waitForRunTerminal({ runId, scope, timeoutMs: WAIT_BOUND_MS, signal: closing.signal });
       if (closing.signal.aborted) return null;
@@ -167,7 +170,7 @@ export function watchRunTree(
       if (!child.end) child.lookAt = at;
     };
     try {
-      const progress = await read(() => readChildProgress(scope, runId));
+      const progress = await read(() => readChildProgress({ orgId }, runId));
       const now = Date.now();
       const [self, ...below] = progress?.runs ?? [];
       // Its end is on its way.
@@ -201,13 +204,13 @@ export function watchRunTree(
     }
   };
 
-  const follow = async (child: Child, runId: string): Promise<void> => {
+  const follow = async (child: Child, runId: string, spaceId: string): Promise<void> => {
     known.add(runId);
     const unhook = onRunHosted(runId, () => {
       child.lookAt = alertDueAt(runId, slotHeldSince(runId) ?? Date.now());
       changed();
     });
-    const end = await readEnd(runId).catch((err): ChildRunEnd => {
+    const end = await readEnd(runId, spaceId).catch((err): ChildRunEnd => {
       const error = `The run ended, but its result could not be read: ${getErrorMessage(err)}`;
       logger.warn("run tree: reading a child run's end failed", {
         runId,
@@ -229,14 +232,16 @@ export function watchRunTree(
     const members = await db
       .select({
         runId: runs.id,
+        spaceId: runs.spaceId,
         originRunId: runs.originRunId,
         packageId: runs.packageId,
         status: runs.status,
       })
       .from(runs)
-      .where(inArray(runs.id, descendantIds(run.orgId, run.id)));
-    return members.map(({ runId, originRunId, packageId, status }) => ({
+      .where(inArray(runs.id, descendantIds(orgId, run.id)));
+    return members.map(({ runId, spaceId, originRunId, packageId, status }) => ({
       runId,
+      spaceId,
       packageId,
       alive: ACTIVE_RUN_STATUSES.has(status),
       direct: originRunId === run.id,
@@ -249,11 +254,11 @@ export function watchRunTree(
     const tree = await retried(descendants);
     if (![...children].some((child) => child.runId === null)) {
       // A launch that failed after its run was created names no run: its child is found here.
-      for (const { runId, alive, direct } of tree) {
+      for (const { runId, spaceId, alive, direct } of tree) {
         if (!direct || !alive || known.has(runId)) continue;
         const child: Child = { runId, lookAt: Infinity };
         children.add(child);
-        void follow(child, runId);
+        void follow(child, runId, spaceId);
       }
     }
     const packageOf = new Map(tree.map((member) => [member.runId, member.packageId]));
@@ -295,8 +300,13 @@ export function watchRunTree(
   ): Promise<void> => {
     const over = new AbortController();
     const waitSignal = AbortSignal.any([signal, over.signal]);
-    const ended = others.map(({ runId }) =>
-      waitForRunTerminal({ runId, scope, timeoutMs: WAIT_BOUND_MS, signal: waitSignal }),
+    const ended = others.map(({ runId, spaceId }) =>
+      waitForRunTerminal({
+        runId,
+        scope: { orgId, spaceId },
+        timeoutMs: WAIT_BOUND_MS,
+        signal: waitSignal,
+      }),
     );
     const due = Promise.withResolvers<void>();
     const inMs = Math.min(...tellable().map(({ lookAt }) => lookAt)) - Date.now();
@@ -349,16 +359,18 @@ export function watchRunTree(
     launch() {
       launchedAny = true;
       const child: Child = { runId: null, lookAt: Infinity };
+      let run: Parameters<ChildLaunch["launched"]>[0] | undefined;
       children.add(child);
       return {
-        launched(runId, warnings) {
-          child.runId = runId;
-          child.warnings = warnings;
-          known.add(runId);
+        launched(created) {
+          run = created;
+          child.runId = created.runId;
+          child.warnings = created.warnings;
+          known.add(created.runId);
         },
         settle(returned) {
-          if (child.runId === null || returned) children.delete(child);
-          else if (!closing.signal.aborted) void follow(child, child.runId);
+          if (!run || returned) children.delete(child);
+          else if (!closing.signal.aborted) void follow(child, run.runId, run.spaceId);
           changed();
         },
       };

@@ -23,6 +23,7 @@ import {
   writeManifestSkills,
 } from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "@appstrate/core/integration";
+import { fieldSchemas } from "../integration-connect/credential-schema";
 
 // ─── Version ranges ─────────────────────────────────────────
 
@@ -95,9 +96,7 @@ export function defaultIntegrationManifest(
           schema: {
             type: "object",
             required: ["api_key"],
-            properties: {
-              api_key: { type: "string" },
-            },
+            properties: fieldSchemas({ type: "api_key", delivery: {} }),
           },
         },
         delivery: {

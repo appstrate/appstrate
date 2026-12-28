@@ -7,7 +7,7 @@ import {
 } from "@appstrate/core/integration";
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
-import { connectionPinnedContent, problemContent } from "../responses.ts";
+import { ASSISTANT_DASHBOARD_ONLY, connectionPinnedContent, problemContent } from "../responses.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
@@ -801,7 +801,8 @@ export const mePaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`).",
+            "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`). " +
+            ASSISTANT_DASHBOARD_ONLY,
         },
         "404": {
           $ref: "#/components/responses/NotFound",
@@ -843,7 +844,8 @@ export const mePaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`).",
+            "The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`). " +
+            ASSISTANT_DASHBOARD_ONLY,
         },
         "404": { $ref: "#/components/responses/NotFound" },
       },

@@ -134,8 +134,7 @@ Compute is not charged yet. To charge it, set `COMPUTE_CREDITS_PER_RUN_SECOND` a
 calls is gated early. The error is in the safe direction. Fixing it needs `BeforeUsageParams` to tell
 a launch from a call, which is a core contract change (`billing/usage-quote.ts`).
 
-A platform run's own inference goes through `/internal/llm-proxy` and is not admitted again: the
-launch was.
+The model calls of a loop the platform hosts are not admitted again: the launch was.
 
 ### The billing sweeper
 

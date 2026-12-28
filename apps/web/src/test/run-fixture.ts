@@ -8,7 +8,12 @@
  */
 
 import type { QueryKey } from "@tanstack/react-query";
-import type { EnrichedRun, RelatedRun, SubRunsSummary } from "@appstrate/shared-types";
+import type {
+  ConversationSummary,
+  EnrichedRun,
+  RelatedRun,
+  SubRunsSummary,
+} from "@appstrate/shared-types";
 
 export const STARTED_AT = "2026-07-01T10:00:00.000Z";
 
@@ -33,6 +38,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
       cache_creation_input_tokens: 4,
     },
     sub_runs: null,
+    conversation: null,
     ...overrides,
   } as unknown as EnrichedRun;
 }
@@ -64,6 +70,21 @@ export function makeSubRuns(overrides: Partial<SubRunsSummary> = {}): SubRunsSum
     cost: null,
     cost_pricing_status: null,
     tool_call_count: null,
+    ...overrides,
+  };
+}
+
+/** What a row says of the conversation it stands for: two read messages that are over, nothing else recorded. */
+export function makeConversation(
+  overrides: Partial<ConversationSummary> = {},
+): ConversationSummary {
+  return {
+    total: 2,
+    active: 0,
+    failed: 0,
+    unread: false,
+    cost: null,
+    cost_pricing_status: null,
     ...overrides,
   };
 }

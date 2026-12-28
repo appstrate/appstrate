@@ -244,6 +244,7 @@ async function loadRunMetricPayload(runId: string): Promise<RunMetricNotifyPaylo
       // `runs:read-all` OR ownership, exactly as it gates `run_update`.
       userId: runs.userId,
       endUserId: runs.endUserId,
+      messageSessionId: runs.messageSessionId,
       packageId: runs.packageId,
       tokenUsage: runs.tokenUsage,
     })
@@ -276,6 +277,7 @@ async function loadRunMetricPayload(runId: string): Promise<RunMetricNotifyPaylo
     space_id: runRow.spaceId,
     user_id: runRow.userId,
     end_user_id: runRow.endUserId,
+    message_session_id: runRow.messageSessionId,
     package_id: runRow.packageId,
     token_usage: readTokenUsage(runRow.tokenUsage, runId),
     cost_so_far: costUsd,

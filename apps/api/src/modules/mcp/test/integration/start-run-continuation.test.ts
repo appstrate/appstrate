@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `start_run` with `previous_response_id`, as the chat's loopback bearer and an external client's
+ * `start_run` with `previous_response_id`, as a message's bearer and an external client's
  * instance token call it: the run the route would create, and the route's refusals.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
@@ -16,25 +16,22 @@ import {
 } from "../../../../../test/helpers/auth.ts";
 import { seedTurn } from "../../../../../test/helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
   MCP_ACCEPT,
   mintMcpInstanceToken,
   type JsonRpcEnvelope,
 } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
-import {
-  inlineAgentManifest,
-  waitForRunPipelineSettled,
-} from "../../../../../test/helpers/run-connection-fixtures.ts";
+import { inlineAgentManifest } from "../../../../../test/helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/runtime-bound-system-packages.ts";
-import { scriptModel, seedScriptedModel } from "../../../../../test/helpers/scripted-model.ts";
+import {
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../../../../test/helpers/scripted-model.ts";
 import { seedAgent, seedPublishedVersion } from "../../../../../test/helpers/seed.ts";
 import { setDefaultModel } from "../../../../services/org-models.ts";
-import {
-  inProcessRunTransport,
-  setInProcessRunTransport,
-} from "../../../../services/run-launcher/run-transport.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
 
 const app = getTestApp();
@@ -53,13 +50,13 @@ describe("MCP start_run with previous_response_id", () => {
   let operator: TestContext;
   let agentId: string;
   let restoreSystemPackages: () => void;
-  let transport: ReturnType<typeof inProcessRunTransport>;
 
   beforeAll(async () => {
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
   });
   afterAll(() => restoreSystemPackages());
 
+  scriptedRuns();
   beforeEach(async () => {
     await truncateAll();
     owner = await createTestContext({ orgSlug: "mcpcontinue" });
@@ -69,12 +66,7 @@ describe("MCP start_run with previous_response_id", () => {
     await seedAgent({ id: agentId, orgId: owner.orgId, createdBy: owner.user.id });
     await seedPublishedVersion(agentId, "1.0.0");
     await activatePackage({ orgId: owner.orgId, spaceId: owner.defaultSpaceId }, agentId);
-    transport = inProcessRunTransport();
     scriptModel(async () => "Done.");
-  });
-  afterEach(async () => {
-    await waitForRunPipelineSettled();
-    setInProcessRunTransport(transport);
   });
 
   async function startRun(bearer: string, args: Record<string, unknown>) {
@@ -101,9 +93,16 @@ describe("MCP start_run with previous_response_id", () => {
   }
 
   const chatBearer = () =>
-    loopbackHeaders(operator, owner.orgId, {
-      orgRole: "member",
-      permissions: ["mcp:read", "mcp:invoke", "agents:read", "agents:run", "runs:read"],
+    messageHeaders(operator, owner.orgId, {
+      permissions: [
+        "chat:read",
+        "chat:write",
+        "mcp:read",
+        "mcp:invoke",
+        "agents:read",
+        "agents:run",
+        "runs:read",
+      ],
       spaceIds: [owner.defaultSpaceId],
       restricted: false,
       originSpaceId: owner.defaultSpaceId,

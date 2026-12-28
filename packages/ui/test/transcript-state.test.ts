@@ -53,6 +53,21 @@ describe("transcriptReducer — entries", () => {
     expect(state.entries.map((e) => e.id)).toEqual(["1", "2", "3"]);
   });
 
+  it("puts another path in place of what is held, an entry of both kept as it is", () => {
+    const state = reduce([
+      { type: "entries", entries: [text("1", "a"), text("2", "b"), text("3", "c")] },
+      partial(1, "en cours"),
+    ]);
+    const next = reduce([{ type: "replaced", entries: [text("1", "a"), text("7", "d")] }], state);
+    expect(next.entries.map((e) => e.id)).toEqual(["1", "7"]);
+    expect(next.entries[0]).toBe(state.entries[0]!);
+    expect(next.lastId).toBe("7");
+    expect(next.live).toEqual([]);
+    // What streams next resumes after the new path's last entry.
+    const after = reduce([{ type: "entries", entries: [text("8", "e")] }], next);
+    expect(after.entries.map((e) => e.id)).toEqual(["1", "7", "8"]);
+  });
+
   it("returns the same state when nothing new arrives", () => {
     const state = reduce([{ type: "entries", entries: [text("1", "a")] }]);
     expect(transcriptReducer(state, { type: "entries", entries: [text("1", "a")] })).toBe(state);

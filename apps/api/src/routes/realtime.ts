@@ -27,7 +27,12 @@ import type {
 import { ApiError, forbidden, invalidRequest, notFound, unauthorized } from "../lib/errors.ts";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { getOrgMember, getUserOrganizations } from "../services/organizations.ts";
-import { ceilingAllows, effectivePermissions, toScopeCeiling } from "../lib/permissions.ts";
+import {
+  CHAT_READ_PERMISSION,
+  ceilingAllows,
+  effectivePermissions,
+  toScopeCeiling,
+} from "../lib/permissions.ts";
 import {
   resolveSpaceRole,
   type PersonalSpaceDefaultColumns,
@@ -45,11 +50,11 @@ import {
 } from "../lib/view-as.ts";
 import { readableSpacesAcross } from "../lib/reachable-spaces.ts";
 import { principalGrants } from "../lib/principal-permissions.ts";
+import { messageReader } from "../lib/named-run.ts";
 import { canReadEveryRun } from "../lib/run-visibility.ts";
 import {
-  CHAT_READ_PERMISSION,
-  mayFollowRun,
   mayReadRun,
+  runReadVerdict,
   subscribedChannels,
   type RealtimeCaller,
 } from "../services/realtime-access.ts";
@@ -476,6 +481,7 @@ function realtimeCaller(c: Context<AppEnv>, validated: SSEAuthResult): RealtimeC
     actor: { type: "user", id: validated.userId },
     permissions: validated.permissions,
     ceilingAllows: (permission) => ceilingAllows(c, permission),
+    messageReader: () => messageReader(c, validated.orgId),
   };
 }
 
@@ -494,6 +500,8 @@ interface SpaceStreamFilter {
    */
   userId?: string;
   channels?: ReadonlySet<RealtimeChannel>;
+  /** The stream follows one message its caller reads. */
+  message?: true;
 }
 
 /**
@@ -522,7 +530,8 @@ type StreamSubscription =
  * signal names its `identity` (whose grants and credential it carries, services/realtime.ts), when
  * its credential expires, or when the client goes away; the client reconnects after the `retry:`
  * it was sent and is authorized again. A run's transcript also ends once complete, after its `end`
- * frame, which a client does not reconnect after.
+ * frame, and a conversation's once it goes on from another message, after `path_changed`: a client
+ * does not reconnect after either.
  */
 function openRealtimeStream(
   c: Context<AppEnv>,
@@ -568,7 +577,7 @@ function openRealtimeStream(
         : new Promise<void>((resolve) => drainWaiters.push(resolve));
     /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
     let ended = false;
-    /** Set once the last frame is queued (a run's transcript `end`): the stream closes once it is written. */
+    /** Set once the last frame is queued (a transcript's `end` or `path_changed`): the stream closes once it is written. */
     let complete = false;
     /** Aborted with the stream: a transcript still paging its stored entries stops there. */
     const startAbort = new AbortController();
@@ -621,8 +630,8 @@ function openRealtimeStream(
     const send = (evt: RealtimeEvent) =>
       enqueueFrame({ event: evt.event, data: JSON.stringify(evt.data) });
     const sendTranscript = (frame: TranscriptStreamFrame) => {
-      if (frame.event === "end") {
-        enqueueFrame({ event: "end", data: "" });
+      if (frame.event === "end" || frame.event === "path_changed") {
+        enqueueFrame(frame);
         complete = true;
         return;
       }
@@ -834,7 +843,7 @@ function openRealtimeStream(
 /**
  * The run row behind a per-run stream's snapshot, read by
  * {@link sendInitialRunSnapshot} after the subscriber registers — the
- * invariant documented there. The visibility gate (`mayFollowRun`) reads the
+ * invariant documented there. The visibility gate (`runReadVerdict`) reads the
  * row's actor before subscribing.
  */
 async function loadRunForStream(runId: string, scope: { orgId: string; spaceId: string }) {
@@ -979,7 +988,8 @@ export function createRealtimeRouter() {
     // moment it fires a launch, before the row is necessarily visible here —
     // and such a stream simply carries no snapshot.
     const caller = realtimeCaller(c, validated);
-    if (!(await mayFollowRun(caller, runId))) throw notFound("Run not found");
+    const verdict = await runReadVerdict(caller, runId);
+    if (verdict === "hidden") throw notFound("Run not found");
 
     return openRealtimeStream(
       c,
@@ -993,11 +1003,15 @@ export function createRealtimeRouter() {
           readAll: validated.canReadEveryRun,
           userId: validated.userId,
           channels: subscribedChannels(caller, parseChannels(c.req.query("channels"))),
+          ...(verdict === "message" ? { message: true } : {}),
         },
       },
       validated,
-      (send) =>
-        sendInitialRunSnapshot(runId, { orgId: validated.orgId, spaceId: validated.spaceId }, send),
+      async (send) => {
+        // The row that appeared since was judged by no one yet.
+        if (verdict === "absent" && (await runReadVerdict(caller, runId)) !== "run") return;
+        await sendInitialRunSnapshot(runId, caller.scope, send);
+      },
     );
   });
 

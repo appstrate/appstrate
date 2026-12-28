@@ -501,7 +501,7 @@ export interface IntegrationSpawnSpec {
    * alike. For each entry the platform serves a `{namespace}__{toolName}`
    * tool that proxies an arbitrary upstream request bounded by the auth's
    * `authorized_uris` (see {@link ApiCallSpec.authorizedUris}), injecting the resolved auth's
-   * credential header. The sidecar never sees these entries.
+   * credential. The sidecar never sees these entries.
    *
    * A single opted-in auth → `toolName: "api_call"`; multiple →
    * `toolName: "api_call__{authToken}"` per entry (bounded independently of
@@ -605,7 +605,7 @@ export interface IntegrationSpawnSpec {
    * login secret (`inputs`) was stored at dashboard connect. The sidecar
    * mints the session at boot by calling the integration's `login` MCP tool
    * via `runConnectLogin`, substituting `inputs` proxy-side. After capture,
-   * the integration's MITM source injects the session header for the rest
+   * the integration's MITM source injects the session for the rest
    * of the run.
    *
    * `inputs` is the decrypted login-secret plane — sidecar-only, same trust
@@ -624,7 +624,7 @@ export interface IntegrationSpawnSpec {
     authType: string;
     /** URL allowlist carried onto the captured session. */
     authorizedUris: readonly string[];
-    /** Manifest `delivery.http` block used to render the session header. */
+    /** Manifest `delivery.http` block used to render the session. */
     deliveryHttp: ManifestDeliveryHttp;
     /** Connection variables (AFPS §7.12) for `{$variable.<name>}`. */
     variables: Record<string, string>;

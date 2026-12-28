@@ -71,6 +71,7 @@ describe("a row of the bell", () => {
       { ...refused, category: "rate_limited" },
       { ...refused, category: "invalid_request" },
       { ...refused, category: "invalid_request", reason: "runtime_version_too_old" },
+      { ...refused, category: "rate_limited", reason: "quota_exhausted" },
     ] as const;
     const notifications = [
       ...failures.map((model_error) =>

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Play, Square } from "lucide-react";
+import { Play, Reply, Square } from "lucide-react";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { HeaderActionButton } from "../header-action-button";
 
 export function RunHeaderActions({
+  onReply,
+  replyPending,
   canRerun,
   rerunRefusal,
   canCancel,
@@ -14,6 +16,9 @@ export function RunHeaderActions({
   onRerun,
   onCancel,
 }: {
+  /** Continues the run in a conversation; absent where the reader may not. */
+  onReply: (() => void) | undefined;
+  replyPending: boolean;
   canRerun: boolean;
   /** Why a re-run cannot start (switched off here, nothing published): said before the click. */
   rerunRefusal?: string | null;
@@ -27,6 +32,12 @@ export function RunHeaderActions({
 
   return (
     <>
+      {onReply && (
+        <HeaderActionButton onClick={onReply} disabled={replyPending}>
+          <Reply className="text-primary" />
+          {t("run.reply")}
+        </HeaderActionButton>
+      )}
       {canRerun && (
         <DisabledReasonTooltip reason={rerunRefusal}>
           <HeaderActionButton onClick={onRerun} disabled={rerunPending || !!rerunRefusal}>

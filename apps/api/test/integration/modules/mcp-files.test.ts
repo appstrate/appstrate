@@ -33,7 +33,7 @@ import { createFileFromStream, createFileFromUpload } from "../../../src/service
 import { zipSync } from "fflate";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { mcpRpc, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
 const app = getTestApp();
@@ -706,8 +706,7 @@ describe("mcp file-backed package workflow", () => {
       packageArchive(true),
     );
     // Bound to both spaces with the owner's grants: a session would place the root, as above.
-    const bearer = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const bearer = messageHeaders(ctx, ctx.orgId, {
       permissions: [
         "mcp:read",
         "mcp:invoke",
@@ -993,8 +992,7 @@ describe("mcp file reads of a chat conversation's own attachments", () => {
 
     // The bearer of a turn limited to the default space: the personal space is not its.
     const bearer = (chatSessionId?: string) =>
-      loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      messageHeaders(ctx, ctx.orgId, {
         permissions: ["mcp:read", "mcp:invoke", "files:read"],
         spaceIds: [ctx.defaultSpaceId],
         chatSessionId,
@@ -1104,8 +1102,7 @@ describe("the content_url of an oversized MCP file read", () => {
       chatSessionId: sessionId,
     });
     const bearer = (chatSessionId?: string) =>
-      loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      messageHeaders(ctx, ctx.orgId, {
         permissions: ["mcp:read", "mcp:invoke", "files:read"],
         spaceIds: [ctx.defaultSpaceId],
         chatSessionId,

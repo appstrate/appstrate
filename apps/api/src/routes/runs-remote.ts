@@ -64,6 +64,7 @@ import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
   dependencyOverridesSchema,
+  runInputSchema,
 } from "../lib/launch-schemas.ts";
 import {
   insertShadowPackage,
@@ -87,6 +88,8 @@ import { assertSpaceInScope } from "../services/space-lookup.ts";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";
+import { assertNoRemoteAssistant } from "../services/assistant/launch.ts";
+import { loopRunId } from "../services/request-run-launch.ts";
 
 /** Under `SANDBOX_EGRESS=closed`, a sandbox integration run on the caller's machine is refused. */
 async function assertSandboxEgressEnforceable(
@@ -166,7 +169,7 @@ export const CreateRemoteRunBodySchema = z
         .strict(),
     ]),
     spaceId: z.string().min(1),
-    input: z.record(z.string(), z.unknown()).overwrite(toPgSafe).optional().default({}),
+    input: runInputSchema.optional().default({}),
     // Per-run dependency version overrides — run-level, applies to
     // both source shapes. `"draft"` opts a declared skill/integration into its
     // working copy; any other value replaces the manifest pin. The KEY gate and
@@ -309,6 +312,7 @@ export function createRunsRemoteRouter() {
       // placements stay ahead of every write this handler makes (the inline
       // branch's shadow package row is inserted after its own).
       if (src.kind === "registry") {
+        await assertNoRemoteAssistant(src.packageId, actor);
         // Server-resolved attribution. The runner names the package; we
         // load manifest+prompt from our own catalog. No fingerprint
         // reconciliation, no shadow row, no "Inline" badge.
@@ -413,6 +417,12 @@ export function createRunsRemoteRouter() {
         // Composing: `agents:write` on top of the route's `agents:run` —
         // mirror of `canComposeInline` (@appstrate/core/permissions).
         await assertCanComposeInline(c);
+        // Nothing holds a run executing elsewhere to its launcher's tools.
+        if (loopRunId(c) !== undefined) {
+          throw forbidden(
+            "A run or a conversation launches its inline runs on the platform: launch this one with `runInline`.",
+          );
+        }
         // Inline path — the runner ships a manifest+prompt blob. Validate
         // structurally, then create a shadow LoadedPackage. All inline
         // runs land on a shadow ephemeral package ("Inline" badge in UI);

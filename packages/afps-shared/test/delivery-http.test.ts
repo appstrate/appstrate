@@ -8,7 +8,11 @@ import {
   InvalidHeaderValueError,
   isBareAuthSchemePrefix,
   isHttpFieldValue,
+  maskQueryCredential,
   projectHttpDeliveryConfig,
+  overridesQueryParameter,
+  QUERY_CREDENTIAL_PLACEHOLDER,
+  withQueryParameter,
 } from "../src/delivery-http.ts";
 
 describe("projectHttpDeliveryConfig", () => {
@@ -18,13 +22,15 @@ describe("projectHttpDeliveryConfig", () => {
 
   it("carries the value template verbatim", () => {
     const cfg = projectHttpDeliveryConfig({
+      in: "header",
       name: "Authorization",
       prefix: "Bearer ",
       value: "{$credential.token_type} {$credential.access_token}",
     });
     expect(cfg).toEqual({
-      headerName: "Authorization",
-      headerPrefix: "Bearer ",
+      in: "header",
+      name: "Authorization",
+      prefix: "Bearer ",
       valueFrom: { template: "{$credential.token_type} {$credential.access_token}" },
     });
   });
@@ -37,13 +43,13 @@ describe("projectHttpDeliveryConfig", () => {
     });
     expect(cfg).toEqual({
       valueFrom: { template: "{$credential.user}:{$credential.pass}", encoding: "base64" },
-      headerName: "Authorization",
+      name: "Authorization",
     });
   });
 
   it("carries allow_server_override → allowServerOverride", () => {
     const cfg = projectHttpDeliveryConfig({ name: "X", allow_server_override: true });
-    expect(cfg).toEqual({ headerName: "X", allowServerOverride: true });
+    expect(cfg).toEqual({ name: "X", allowServerOverride: true });
   });
 });
 
@@ -83,6 +89,12 @@ describe("injectsHttpCredential", () => {
   it("follows an explicit delivery.http name, an empty one included", () => {
     expect(injectsHttpCredential("custom", { name: "X-Token" })).toBe(true);
     expect(injectsHttpCredential("api_key", { name: "" })).toBe(false);
+  });
+
+  it("follows the declared parameter name in the query, never a default header's", () => {
+    expect(injectsHttpCredential("api_key", { in: "query", name: "key" })).toBe(true);
+    expect(injectsHttpCredential("custom", { in: "query", name: "key" })).toBe(true);
+    expect(injectsHttpCredential("api_key", { in: "query" })).toBe(false);
   });
 });
 
@@ -140,5 +152,132 @@ describe("assertHttpFieldValue", () => {
 
   it("returns for a valid value", () => {
     expect(() => assertHttpFieldValue("Authorization", "Bearer tok")).not.toThrow();
+  });
+});
+
+describe("overridesQueryParameter", () => {
+  it("finds a decoded name, the fragment left out", () => {
+    const url = "https://h/p?a=1&api%5Fkey=2&a+b=3&c&&=4#x?y=1";
+    for (const name of ["a", "api_key", "a b", "c"]) {
+      expect(overridesQueryParameter(url, name)).toBe(true);
+    }
+    for (const name of ["y", "A", "b"]) expect(overridesQueryParameter(url, name)).toBe(false);
+  });
+
+  it("takes the placeholder for no value of the caller's, whatever else it wrote", () => {
+    const masked = `https://h/p?key=${QUERY_CREDENTIAL_PLACEHOLDER}`;
+    expect(overridesQueryParameter(masked, "key")).toBe(false);
+    expect(overridesQueryParameter(`${masked}&key=mine`, "key")).toBe(true);
+    expect(overridesQueryParameter(`${masked}2`, "key")).toBe(true);
+  });
+
+  it("finds none in a URL that does not parse", () => {
+    expect(overridesQueryParameter("https://[bad?key=mine", "key")).toBe(false);
+  });
+});
+
+describe("withQueryParameter", () => {
+  const cases: Array<[label: string, url: string, value: string, expected: string]> = [
+    ["no query", "https://h/p", "v", "https://h/p?key=v"],
+    ["an empty query", "https://h/p?", "v", "https://h/p?key=v"],
+    ["a fragment", "https://h/p?a=1#f?key=1", "v", "https://h/p?a=1&key=v#f?key=1"],
+    ["a fragment and no query", "https://h/p#f", "v", "https://h/p?key=v#f"],
+    [
+      "bytes no serializer would keep",
+      "https://h/p?q=a+b%20c&%7e=~&x=%zz&&flag&d=1:2/3",
+      "v",
+      "https://h/p?q=a+b%20c&%7e=~&x=%zz&&flag&d=1:2/3&key=v",
+    ],
+    ["duplicates", "https://h/p?key=1&a=2&key=3&key", "v", "https://h/p?a=2&key=v"],
+    ["an encoded spelling", "https://h/p?%6Bey=1&a=2&ke%79=3", "v", "https://h/p?a=2&key=v"],
+    ["another case", "https://h/p?KEY=1", "v", "https://h/p?KEY=1&key=v"],
+    ["a name after a stray ?", "https://h/p??key=1", "v", "https://h/p??key=1&key=v"],
+    ["an empty value", "https://h/p?key=1", "", "https://h/p?key="],
+    [
+      "reserved characters",
+      "https://h/p",
+      "a b+c&d=e#f%",
+      "https://h/p?key=a%20b%2Bc%26d%3De%23f%25",
+    ],
+    ["unicode", "https://h/p", "é😀", "https://h/p?key=%C3%A9%F0%9F%98%80"],
+    ["a lone surrogate, as U+FFFD", "https://h/p", "a\ud800", "https://h/p?key=a%EF%BF%BD"],
+    [
+      "an unencoded path and query",
+      "https://h/p?wsdl&q=a%20b&f=a/b,c",
+      "v",
+      "https://h/p?wsdl&q=a%20b&f=a/b,c&key=v",
+    ],
+  ];
+  it.each(cases)("writes the pair over %s", (_label, url, value, expected) => {
+    expect(withQueryParameter(url, "key", value)).toBe(expected);
+  });
+
+  it("encodes the name", () => {
+    expect(withQueryParameter("https://h/p?filter%5Bk%5D=1&a=1", "filter[k]", "v")).toBe(
+      "https://h/p?a=1&filter%5Bk%5D=v",
+    );
+  });
+});
+
+describe("maskQueryCredential", () => {
+  const credential = { name: "api_key", value: "s/3 c+é&t" };
+  const pair = `api_key=${encodeURIComponent(credential.value)}`;
+
+  it("masks the pair raw, encoded, and encoded once or twice more as a whole", () => {
+    const once = encodeURIComponent(pair);
+    // Unencoded UTF-8, as a header read as Latin-1 shows it.
+    const raw = "api_key=s/3 c+\u00c3\u00a9&t";
+    const texts = [raw, pair, once, encodeURIComponent(once)];
+    for (const text of texts) {
+      const masked = maskQueryCredential(credential)(`https://h/p?next=x&${text}&z=1`);
+      expect(masked).toContain("REDACTED&z=1");
+      expect(masked).toStartWith("https://h/p?next=x&api_key");
+      expect(masked).not.toContain("t&z");
+    }
+    expect(maskQueryCredential(credential)(`https://h/cb?next=%2Fp%3F${once}`)).toBe(
+      "https://h/cb?next=%2Fp%3Fapi_key%3DREDACTED",
+    );
+  });
+
+  it("masks other spellings of the same pair: hex case, + for a space, unencoded sub-delims", () => {
+    for (const spelling of ["s%2f3+c%2b%c3%a9%26t", "s/3%20c%2B%C3%A9%26t"]) {
+      expect(maskQueryCredential(credential)(`/p?api%5fkey=${spelling}`)).toBe(
+        "/p?api%5fkey=REDACTED",
+      );
+    }
+  });
+
+  it("masks every occurrence of a Link header, its other parameters kept", () => {
+    const link = `<https://h/p?${pair}&page=2>; rel="next", <https://h/p?page=9&${pair}>; rel="last"`;
+    expect(maskQueryCredential(credential)(link)).toBe(
+      '<https://h/p?api_key=REDACTED&page=2>; rel="next", <https://h/p?page=9&api_key=REDACTED>; rel="last"',
+    );
+  });
+
+  it("masks the pair in any letter case", () => {
+    const secret = { name: "api_key", value: "Ab1" };
+    expect(maskQueryCredential(secret)("/p?API_KEY=Ab1&Api%5fKey=Ab1&api_key=ab1")).toBe(
+      "/p?API_KEY=REDACTED&Api%5fKey=REDACTED&api_key=REDACTED",
+    );
+  });
+
+  it("masks the pair whatever precedes its name", () => {
+    const secret = { name: "key", value: "Ab1" };
+    expect(maskQueryCredential(secret)(String.raw`{"u":"/p?monkey=Ab1\u0026key=Ab1"}`)).toBe(
+      String.raw`{"u":"/p?monkey=REDACTED\u0026key=REDACTED"}`,
+    );
+  });
+
+  it("matches the pair, never the value alone", () => {
+    const text = "https://h/p/1?page=1&key=2";
+    expect(maskQueryCredential({ name: "key", value: "1" })(text)).toBe(text);
+  });
+
+  it("takes linear time on a header that nearly repeats a long name", () => {
+    const mask = maskQueryCredential({ name: "a".repeat(10_000), value: "v" });
+    const header = "a".repeat(150_000);
+    const started = performance.now();
+    expect(mask(header)).toBe(header);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

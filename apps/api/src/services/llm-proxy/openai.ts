@@ -40,7 +40,6 @@ import { invalidRequest } from "../../lib/errors.ts";
 import {
   asRecord,
   extractUsageObject,
-  parseSseDataFrame,
   refuseLongCacheTtl,
   refuseNonStandardServiceTier,
   refuseUnmeteredFields,
@@ -156,9 +155,7 @@ export function createOpenAICompatibleAdapter(apiShape: ProxiedApiShape): LlmPro
       // Iterate newest-to-oldest — OpenAI-compatible providers emit `usage`
       // only on the terminal frame.
       for (let i = events.length - 1; i >= 0; i--) {
-        const frame = parseSseDataFrame(events[i]!);
-        if (!frame) continue;
-        const parsed = adapter.parseJsonUsage(frame);
+        const parsed = adapter.parseJsonUsage(events[i]);
         if (parsed) return parsed;
       }
       return null;

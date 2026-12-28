@@ -14,13 +14,14 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { OPERATION_INDEX_HEADING } from "../../../../src/lib/operation-index.ts";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
   INSUFFICIENT_SCOPES_REMEDIES,
 } from "@appstrate/core/integration";
 import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import { buildServerInstructions, unionSurface } from "../../../../src/modules/mcp/router.ts";
 import { START_RUN_LONG_POLL_RESUME } from "../../../../src/modules/mcp/tools.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { instructionsFor, orgSpace, orgWideInstructionsFor } from "./helpers.ts";
@@ -315,6 +316,42 @@ describe("MCP server instructions — named operations follow their grant", () =
   });
 });
 
+describe("MCP server instructions — served to a run", () => {
+  const spaces = [
+    orgSpace("spc_mine", "Mine", "admin", true, [
+      ...permissions,
+      "agents:write",
+      "integrations:read",
+    ]),
+  ];
+  const served = (audience: "run" | "client") => {
+    const held = unionSurface(spaces);
+    const instructions = buildServerInstructions(
+      spaces[0]!.permissions,
+      undefined,
+      audience === "run" ? { ...held, runs: false, composes: false } : held,
+      audience,
+      { reachable: spaces, current: spaces[0]! },
+    );
+    return instructions.slice(0, instructions.indexOf(OPERATION_INDEX_HEADING));
+  };
+
+  it("says that nobody answers, and sends it to neither a connect link nor the server's `start_run`", () => {
+    const told = served("run");
+    expect(told).toContain("Nobody answers you during the run");
+    expect(told).toContain("your own `start_run` tool");
+    expect(told).not.toContain("initiateIntegrationConnect");
+    expect(told).not.toContain("connect_url");
+    expect(told).not.toContain("wait: 0");
+  });
+
+  it("says none of it to a client", () => {
+    const told = served("client");
+    expect(told).not.toContain("Nobody answers you during the run");
+    expect(told).toContain("initiateIntegrationConnect");
+  });
+});
+
 describe("MCP server instructions — run guidance", () => {
   // Rule 1: an act the caller's set makes structurally impossible is ABSENT,
   // not contradicted. `start_run` is declared on `McpSurface.runs`, so every
@@ -497,7 +534,7 @@ describe("buildServerInstructions grounding", () => {
 //
 // Only the tokens a model branches on are pinned: the order, the personal space for an inline run
 // and a new package, the three cases a space cannot serve and their remedies, and never switching
-// silently. The chat layer states none of it (`prompt-invariants.test.ts`).
+// silently. The chat's own rules state none of it.
 
 describe("MCP server instructions — org-wide space choice", () => {
   const AUTHOR = ["mcp:read", "mcp:invoke", "runs:read", "agents:run", "agents:write"];
@@ -616,6 +653,25 @@ describe("MCP server instructions — org-wide space choice", () => {
       expect(text).toContain("team spaces with launch permission: spc_team.");
       expect(text).toContain("name that space alongside connecting one's own");
     }
+  });
+
+  it("sends an agent's loop to a team's agent for a team's account, never to an inline run", () => {
+    const loop = [
+      orgSpace("spc_mine", "Mine", "builder", true, AUTHOR, "own_list"),
+      orgSpace("spc_team", "Team", "builder", false, AUTHOR, "own_list"),
+    ];
+    const text = orgWideInstructionsFor(loop, true);
+    const teamAccount = "An account a team shares is used through an agent of that team";
+    expect(text).toContain(`${teamAccount}: launch one in its space.`);
+    expect(text).toContain("launching an agent of a named team space that uses it there");
+    expect(text).not.toContain("using it in a named team space");
+    expect(text).not.toContain("name that space alongside connecting one's own");
+    expect(orgWideInstructionsFor([mine, team], true)).not.toContain(teamAccount);
+    // The right to launch in their own space launches no agent of a team.
+    const reader = orgSpace("spc_team", "Team", "custom", false, ["mcp:invoke"], "own_list");
+    expect(orgWideInstructionsFor([loop[0]!, reader], true)).toContain(
+      `${teamAccount}, which your person launches.`,
+    );
   });
 
   it("offers direct calls in proxy-enabled teams even when they cannot launch an agent", () => {

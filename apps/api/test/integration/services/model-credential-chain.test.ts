@@ -9,7 +9,7 @@
  * `loadModel`, a run's launch connection in `loadRunModel`, and the `billed_to` listing.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { listPiModels } from "@appstrate/runner-pi/pi-model";
 import { modelProviderCredentials, type ModelConfigProvidedBy } from "@appstrate/db/schema";
@@ -20,6 +20,7 @@ import {
   loadRunModel,
   requireBoundModel,
   resolveModelCascade,
+  setDefaultModel,
 } from "../../../src/services/org-models.ts";
 import { createOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import {
@@ -30,6 +31,11 @@ import {
   type ConnectionCandidate,
 } from "../../../src/services/model-providers/credential-chain.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
+import {
+  liftQuotaSetAside,
+  recordQuotaSetAside,
+} from "../../../src/services/model-providers/quota-set-aside.ts";
+import { getCache } from "../../../src/infra/index.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -565,6 +571,27 @@ describe("model resolution — the configuration's connections", () => {
   });
 });
 
+/** An organization configuration served by a subscription then a key, and one model of it. */
+async function subscriptionThenKey(ctx: TestContext) {
+  const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
+  const subscription = await seedOrgModelProviderOAuth({
+    orgId: ctx.orgId,
+    providerId: TEST_OAUTH_PROVIDER_ID,
+    label: "Subscription",
+    accessToken: "subscription-token",
+    configId,
+  });
+  const key = await seedOrgModelProviderKey({
+    orgId: ctx.orgId,
+    providerId: "openai",
+    label: "Key",
+    apiKey: "sk-org",
+    configId,
+  });
+  const model = await createOrgModel(ctx.orgId, "GPT", TEST_OAUTH_MODEL_ID, ctx.user.id, configId);
+  return { subscription, key, model };
+}
+
 describe("model resolution — a suspended connection", () => {
   let ctx: TestContext;
 
@@ -581,35 +608,8 @@ describe("model resolution — a suspended connection", () => {
     clearResolvedModelCache();
   };
 
-  /** An organization configuration served by a subscription then a key, and one model of it. */
-  async function subscriptionThenKey() {
-    const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
-    const subscription = await seedOrgModelProviderOAuth({
-      orgId: ctx.orgId,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      label: "Subscription",
-      accessToken: "subscription-token",
-      configId,
-    });
-    const key = await seedOrgModelProviderKey({
-      orgId: ctx.orgId,
-      providerId: "openai",
-      label: "Key",
-      apiKey: "sk-org",
-      configId,
-    });
-    const model = await createOrgModel(
-      ctx.orgId,
-      "GPT",
-      TEST_OAUTH_MODEL_ID,
-      ctx.user.id,
-      configId,
-    );
-    return { subscription, key, model };
-  }
-
   it("is skipped for the next connection, and serves again once resumed", async () => {
-    const { subscription, key, model } = await subscriptionThenKey();
+    const { subscription, key, model } = await subscriptionThenKey(ctx);
     expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
       credentialId: subscription.id,
     });
@@ -628,7 +628,7 @@ describe("model resolution — a suspended connection", () => {
   });
 
   it("leaves the model unserved when every connection is suspended, without calling it dead", async () => {
-    const { subscription, key, model } = await subscriptionThenKey();
+    const { subscription, key, model } = await subscriptionThenKey(ctx);
     await setSuspended(subscription.id, true);
     await setSuspended(key.id, true);
 
@@ -656,5 +656,162 @@ describe("model resolution — a suspended connection", () => {
 
     await setSuspended(mine.id, true);
     expect(await loadRunModel(ctx.orgId, model, run)).toBeNull();
+  });
+});
+
+describe("model resolution — a connection whose quota is exhausted", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "quotaorg" });
+  });
+
+  const exhaust = (
+    credentialId: string,
+    scope: "connection" | "model" = "connection",
+    modelId = TEST_OAUTH_MODEL_ID,
+  ) =>
+    recordQuotaSetAside({ orgId: ctx.orgId, credentialId }, modelId, {
+      until: Date.now() + 3_600_000,
+      scope,
+    });
+
+  // Each a day younger than the last: the ranking is by age.
+  let day = 0;
+  const key = (apiKey: string, configId: string, ownerUserId?: string) =>
+    seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      providerId: "anthropic",
+      apiKey,
+      configId,
+      ownerUserId,
+      createdAt: new Date(Date.UTC(2026, 0, ++day)),
+    });
+
+  /** How many times `act` read a connection's set-aside. */
+  async function setAsideReads(act: () => Promise<unknown>): Promise<number> {
+    const get = spyOn(await getCache(), "get");
+    try {
+      await act();
+      return get.mock.calls.filter(([k]) => k.startsWith("quota-set-aside:")).length;
+    } finally {
+      get.mockRestore();
+    }
+  }
+
+  it("yields to the next connection, and serves again once a call to it succeeds", async () => {
+    const { subscription, key: next, model } = await subscriptionThenKey(ctx);
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: subscription.id,
+    });
+
+    await exhaust(subscription.id);
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: next.id,
+      apiKey: "sk-org",
+      credentialSource: "org",
+    });
+
+    await liftQuotaSetAside(
+      { orgId: ctx.orgId, credentialId: subscription.id },
+      TEST_OAUTH_MODEL_ID,
+    );
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: subscription.id,
+    });
+  });
+
+  it("still serves with the first connection when every one is exhausted", async () => {
+    const { subscription, key: next, model } = await subscriptionThenKey(ctx);
+    await exhaust(subscription.id);
+    await exhaust(next.id);
+
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: subscription.id,
+    });
+    const listed = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === model);
+    expect(listed).toMatchObject({ billed_to: "org", needs_reconnection: false });
+    await setDefaultModel(ctx.orgId, model);
+  });
+
+  it("still serves when no other connection can", async () => {
+    const { subscription, key: next, model } = await subscriptionThenKey(ctx);
+    const update = (set: Partial<typeof modelProviderCredentials.$inferInsert>) =>
+      db
+        .update(modelProviderCredentials)
+        .set(set)
+        .where(eq(modelProviderCredentials.id, next.id))
+        .then(clearResolvedModelCache);
+    await exhaust(subscription.id);
+    const expectServed = async () => {
+      expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+        credentialId: subscription.id,
+      });
+      const listed = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === model);
+      expect(listed).toMatchObject({ billed_to: "org", needs_reconnection: false });
+    };
+
+    await update({ suspended: true });
+    await expectServed();
+    await update({ suspended: false, needsReconnection: true });
+    await expectServed();
+    // A key id this process does not hold is a 503 only for a connection the call needs.
+    const [version, , payload] = next.credentialsEncrypted.split(":");
+    await update({
+      needsReconnection: false,
+      credentialsEncrypted: `${version}:unknown-kid:${payload}`,
+    });
+    await expectServed();
+  });
+
+  it("yields for the exhausted model only, when the limit is the model's", async () => {
+    const configId = await seedModelConfigFor(ctx.orgId, "anthropic", null, "organization");
+    const first = await key("sk-first", configId);
+    const second = await key("sk-second", configId);
+    const modelA = await createOrgModel(ctx.orgId, "A", ANTHROPIC_A, ctx.user.id, configId);
+    const modelB = await createOrgModel(ctx.orgId, "B", ANTHROPIC_B, ctx.user.id, configId);
+
+    await exhaust(first.id, "model", ANTHROPIC_A);
+
+    expect((await loadModel(ctx.orgId, modelA, null))?.credentialId).toBe(second.id);
+    expect((await loadModel(ctx.orgId, modelB, null))?.credentialId).toBe(first.id);
+  });
+
+  it("never crosses to another payer", async () => {
+    const bob = await memberContext(ctx, "member");
+    const configId = await seedModelConfigFor(ctx.orgId, "anthropic", null, "members");
+    const model = await createOrgModel(ctx.orgId, "Claude", ANTHROPIC_A, ctx.user.id, configId);
+    const mine = await key("sk-alice", configId, ctx.user.id);
+    const theirs = await key("sk-bob", configId, bob.user.id);
+    await key("sk-org", configId);
+
+    await exhaust(mine.id, "connection", ANTHROPIC_A);
+    expect(await loadModel(ctx.orgId, model, ctx.user.id)).toMatchObject({
+      credentialId: mine.id,
+      credentialSource: "user",
+    });
+
+    const spare = await key("sk-alice-2", configId, ctx.user.id);
+    clearResolvedModelCache();
+    expect((await loadModel(ctx.orgId, model, ctx.user.id))?.credentialId).toBe(spare.id);
+    expect((await loadModel(ctx.orgId, model, bob.user.id))?.credentialId).toBe(theirs.id);
+    // The run launched on it keeps it to its end.
+    const run = { credentialId: mine.id, payerUserId: ctx.user.id };
+    expect((await loadRunModel(ctx.orgId, model, run))?.credentialId).toBe(mine.id);
+  });
+
+  it("reads a set-aside only to choose, and once per connection in a listing", async () => {
+    const configId = await seedModelConfigFor(ctx.orgId, "anthropic", null, "organization");
+    await key("sk-first", configId);
+    const model = await createOrgModel(ctx.orgId, "A", ANTHROPIC_A, ctx.user.id, configId);
+    await createOrgModel(ctx.orgId, "B", ANTHROPIC_B, ctx.user.id, configId);
+    const resolve = () => loadModel(ctx.orgId, model, null);
+
+    expect(await setAsideReads(resolve)).toBe(0);
+    await key("sk-second", configId);
+    clearResolvedModelCache();
+    expect(await setAsideReads(resolve)).toBe(1);
+    expect(await setAsideReads(() => listOrgModels(ctx.orgId, null))).toBe(1);
   });
 });

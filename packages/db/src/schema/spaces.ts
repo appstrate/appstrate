@@ -11,10 +11,12 @@ import {
   jsonb,
   check,
   primaryKey,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { user } from "./auth.ts";
 import { organizations } from "./organizations.ts";
+import { packages } from "./packages.ts";
 import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
 
 export const spaces = pgTable(
@@ -75,6 +77,13 @@ export const spaces = pgTable(
      * space 30 days later; re-joining clears it. NULL on every team space.
      */
     orphanedAt: timestamp("orphaned_at", { withTimezone: true }),
+    /**
+     * The agent of this personal space that is its owner's assistant, the one the chat talks to.
+     * NULL until their first message, and once it is deleted or leaves the space.
+     */
+    assistantPackageId: text("assistant_package_id").references((): AnyPgColumn => packages.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -92,6 +101,10 @@ export const spaces = pgTable(
     uniqueIndex("uq_spaces_org_owner")
       .on(table.orgId, table.ownerUserId)
       .where(sql`${table.ownerUserId} IS NOT NULL`),
+    // Referencing-side index for the package SET NULL action, and the lock's reading of it.
+    uniqueIndex("uq_spaces_assistant_package")
+      .on(table.assistantPackageId)
+      .where(sql`${table.assistantPackageId} IS NOT NULL`),
     check("spaces_visibility_valid", sql`visibility IN ('open', 'closed', 'private')`),
     check(
       "spaces_default_role_valid",
@@ -106,6 +119,10 @@ export const spaces = pgTable(
     check("spaces_personal_is_private", sql`owner_user_id IS NULL OR visibility = 'private'`),
     check("spaces_personal_not_default", sql`owner_user_id IS NULL OR NOT is_default`),
     check("spaces_orphaned_is_personal", sql`orphaned_at IS NULL OR owner_user_id IS NOT NULL`),
+    check(
+      "spaces_assistant_is_personal",
+      sql`assistant_package_id IS NULL OR owner_user_id IS NOT NULL`,
+    ),
     // Backstop behind the application's icon validation, the same bound as
     // `organizations_icon_length`: one ceiling for the one icon grammar, though a
     // space's own forms stay far below it.

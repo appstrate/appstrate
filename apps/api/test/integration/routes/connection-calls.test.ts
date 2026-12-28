@@ -551,6 +551,23 @@ describe("connection call journal routes", () => {
       expect(probe.data).toEqual([]);
     });
 
+    it("tells a live run of another space from a deleted agent, without naming its agent", async () => {
+      await seedPackage({ id: "@calls/mine", orgId: ctx.orgId });
+      const home = await seedSpace({ orgId: ctx.orgId, name: "Home" });
+      const run = await seedRun({
+        packageId: "@calls/mine",
+        orgId: ctx.orgId,
+        spaceId: home.id,
+        agentName: "Mine",
+      });
+      await record(null, { runId: run.id });
+
+      expect((await page(SPACE_DOOR)).data).toMatchObject([
+        { origin: "agent", agent_package_id: null, agent_name: null, actor_name: ctx.user.name },
+      ]);
+      expect((await page(`${SPACE_DOOR}?agent_package_id=@calls/mine`)).data).toEqual([]);
+    });
+
     it("shows the label of a member's connection only once it is shared into the call's space", async () => {
       const theirs = await seedIntegrationConnection(colleague, CRM, { label: "Perso" });
       const actor = { type: "user" as const, id: colleague.user.id };

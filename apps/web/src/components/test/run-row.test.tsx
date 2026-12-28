@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
-import { continuing, makeRun } from "../../test/run-fixture.ts";
+import { continuing, makeConversation, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { RunRow } from "../run-row.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -36,53 +36,47 @@ describe("RunRow", () => {
   });
 });
 
-describe("RunRow — a run that continues another", () => {
-  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs";
+describe("RunRow — where it leads", () => {
   const drawn = (over: Parameters<typeof makeRun>[0]) =>
-    renderInSpace(
-      <RunRow
-        run={makeRun({ packageId: "@acme/reporter", spaceId: "spc_a", ...over })}
-        agentName="Reporter"
-      />,
-      {
-        spanning: false,
-        queryClient: memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]),
-      },
-    );
-  const links = (html: string) =>
-    (html.match(/<a .*?<\/a>/gs) ?? []).map((link) => ({
-      href: link.match(/href="([^"]*)"/)![1],
-      nested: link.lastIndexOf("<a ") > 0,
-      text: link
-        .replace(/<[^>]*>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim(),
-    }));
-
-  it("leads to that run beside its own link, which the row stays", () => {
-    const html = drawn(continuing());
-    const [own, previous, ...rest] = links(html);
-    expect(rest).toEqual([]);
-    expect(own).toMatchObject({ href: `${PAGE}/run_1`, nested: false });
-    expect(own!.text).toStartWith("Reporter");
-    expect(previous).toEqual({
-      href: `${PAGE}/run_0`,
-      nested: false,
-      text: "Reporter #42 Poursuit le run #41",
+    renderInSpace(<RunRow run={makeRun({ spaceId: "spc_a", ...over })} agentName="Reporter" />, {
+      spanning: false,
+      queryClient: memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]),
     });
+  const hrefs = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, to]) => to);
+  const DOT = "bg-destructive";
+
+  it("opens the run, whose status its link still tells", () => {
+    const html = drawn({ sub_runs: makeSubRuns() });
+    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
+    expect(html).toContain("1 sous-run<");
+    // In the link and over its cover: its word shows on hover, a click on it opens the run.
+    const link = html.match(/<a [^>]*>[\s\S]*?<\/a>/)![0];
+    expect(link).toMatch(
+      /<span class="relative z-10[^"]*">.*<span class="sr-only">succès<\/span>/s,
+    );
   });
 
-  it("says that the run was deleted, and nothing for a run that continues none", () => {
-    expect(drawn({ conversation_id: "run_0" })).toContain("Poursuit un run supprimé");
-    const html = drawn({});
-    expect(html).not.toContain("Poursuit");
-    expect(links(html)).toHaveLength(1);
+  it("shows its status as the icon alone", () => {
+    const words = drawn({ status: "failed" }).match(/<span[^>]*>échoué<\/span>/g);
+    expect(words).toEqual(['<span class="sr-only">échoué</span>']);
   });
 
-  it("still tells how the run ended with its link", () => {
-    const html = drawn({});
-    const id = html.match(/<a [^>]*aria-describedby="([^"]*)"/)![1];
-    expect(html.slice(html.indexOf(`id="${id}"`))).toContain("succès");
+  it("opens the conversation its run is a message of, counting its messages alone", () => {
+    const over = { ...continuing({ packageId: null }), packageId: null, sub_runs: makeSubRuns() };
+    const html = drawn({ ...over, conversation: makeConversation({ total: 3 }) });
+    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/runs/conversations/run_0?message=run_1"]);
+    expect(html).toContain("3 messages<");
+    expect(html).not.toContain("sous-run");
+    const alone = drawn({ ...over, conversation: makeConversation({ total: 1 }) });
+    expect(hrefs(alone)).toEqual(hrefs(html));
+    expect(alone).not.toContain("1 message");
+  });
+
+  it("is unread as long as one of the messages is", () => {
+    const conversation = (unread: boolean) => makeConversation({ unread });
+    expect(drawn({ unread: false, conversation: conversation(true) })).toContain(DOT);
+    expect(drawn({ unread: true, conversation: null })).toContain(DOT);
+    expect(drawn({ unread: false, conversation: conversation(false) })).not.toContain(DOT);
   });
 });
 

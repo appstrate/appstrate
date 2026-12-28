@@ -249,10 +249,10 @@ appstrate_platform__run_history({ limit: 5, fields: ["state"] });
 An `api_call` is checked against the run's access rule (`run-integration-access.ts`), then sent through the credential proxy's core (`proxyCall`) on the run's bound connection, which:
 
 1. **Resolves** the connection and its credential, in the API process
-2. **Substitutes** `{{token}}` placeholders with the real OAuth access token in headers and URL
+2. **Substitutes** the `{{field}}` placeholders the call wrote in the URL, a header or, when asked, the body
 3. **Validates** the resolved URL against `authorized_uris` (see [Layer 3](#layer-3--url-authorization))
-4. **Forwards** the request to the target API with real credentials
-5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large
+4. **Forwards** the request to the target API, the credential injected where the integration's manifest declares it (a header or a query parameter)
+5. **Returns** the response as a structured MCP result — text inline, or a `resource_link` the loop reads back on demand when it is binary or large. For a credential sent as a query parameter, a `name=value` pair repeating it in a response header reads `name=REDACTED`; the value alone, and the body, are relayed as the upstream wrote them
 
 ### What the agent sees vs. what is transmitted
 
@@ -313,7 +313,7 @@ A caller outside the platform — a remote runner executing a run (`appstrate ru
 
   Runs are unaffected, and a member allowed to launch an inline run can still have an agent make the call inside it. A personal space keeps the proxy open.
 
-- **Over MCP the proxy is one declared tool and one discovery kind, not an operation**: `call_integration_tool` and the `integration_tool` kind of `search`/`describe` are offered only to a bearer caller holding `mcp:invoke` and `credential-proxy:call-own` or `credential-proxy:call`, in a space that leaves the proxy open. `/api/credential-proxy/proxy`, `GET /api/credential-proxy/tools` and `POST /api/credential-proxy/tools/call` are kept out of the operation catalog (`isExcludedOperation`, `apps/api/src/modules/mcp/catalog.ts`), so `invoke_operation` cannot reach them; the tool and the kind re-enter those routes in-process, under their guard, rate limit, access rule and journal.
+- **Over MCP the proxy is one declared tool and one discovery kind, not an operation**: `call_integration_tool` and the `integration_tool` kind of `search`/`describe` are offered only to an external client: a bearer caller holding `mcp:invoke` and `credential-proxy:call-own` or `credential-proxy:call`, in a space that leaves the proxy open. `/api/credential-proxy/proxy`, `GET /api/credential-proxy/tools` and `POST /api/credential-proxy/tools/call` are kept out of the operation catalog (`isExcludedOperation`, `apps/api/src/modules/mcp/catalog.ts`), so `invoke_operation` cannot reach them; the tool and the kind re-enter those routes in-process, under their guard, rate limit, access rule and journal.
 - **Third-party text reaches the model, contained.** A remote MCP server's tool names, descriptions and input schemas, and every upstream answer `call_integration_tool` relays, are written by a third party and shown to the model.
 
   Descriptors are sanitised and bounded before they are listed (`sanitiseToolDescriptor`, `@appstrate/mcp-transport`): hidden Unicode is stripped, the description is cut at 2048 bytes, and the input and output schemas share an 8192-byte budget that an oversized descriptor meets by degrading, never by being dropped (the output schema goes first, then the input schema's documentation keywords, then the input schema itself, which becomes `{ type: "object" }` with a note in the description that the server validates the arguments), so the size reaching the model stays bounded and the tool stays callable. Each step taken is reported (`schema_reduced` on the credential-proxy listing, a `tool_descriptor_reduced` warning in a run).
@@ -322,11 +322,13 @@ A caller outside the platform — a remote runner executing a run (`appstrate ru
 
   A relayed result keeps no reserved `_meta` key, on the result or on any of its content blocks — a key whose prefix (the part before its first `/`, compared in any case) is the platform's own (`dev.appstrate`) or MCP's (`modelcontextprotocol` or `mcp` as its first or second label: `mcp/`, `io.modelcontextprotocol/`, `dev.mcp/`, `api.modelcontextprotocol.org/`) — so a server cannot forge a marker the platform or the protocol would read as its own (`stripReservedResultMeta`, `packages/mcp-transport/src/sanitize.ts`).
 
-  The dashboard chat's loopback bearer is offered `call_integration_tool` and the `integration_tool` kind of `search` and `describe` (`proxyAcceptsCredential`, `modules/mcp/router.ts`), so an upstream link is stopped from becoming a connect card in the chat itself (`offerScopeOf`, `packages/module-chat/src/connect-offer.ts`): a relayed result is marked and passed on with no card, `call_integration_tool` offers only the platform's own refusals and never an upstream `body` or `headers`, and `search` and `describe` redact the links of anything a server or a member wrote and offer none.
+  An upstream link is stopped from becoming a connect card (`offerScopeOf`, `packages/core/src/connect-offer.ts`): a relayed result is marked and passed on with no card, and `search` and `describe` redact the links of anything a server or a member wrote and offer none. In the chat, what a tool of an integration returned is held to be relayed (`finishIntegrationResult`, `packages/runner-pi/src/platform-result.ts`), the status line of an `api_call` and the file the model asked it for aside. A run that acts in Appstrate is offered no link at all, since nobody reads it as it goes.
 
   Of the upstream's descriptor, only its display name is relayed: `title`, else `annotations.title`, both sanitised by `sanitiseToolDescriptor` (hidden Unicode and control characters stripped, cut at 512 bytes), as the credential-proxy listing's `title` and the title of a `call_integration_tool` result's presentation (`_meta["dev.appstrate/presentation"]`). Its behaviour hints are not: `call_integration_tool` stays annotated destructive and open-world.
 
   None of this makes the text trustworthy: what the model does with it is bounded by the caller's permissions, not by the text.
+
+- **An agent reaches an integration only with the tools it holds.** The bearer of a run or of a chat message (`apps/api/src/lib/run-bearer.ts`) is refused by the credential proxy and is offered no `call_integration_tool`: the integrations are those of the agent's own list, with the tools, the limit on `api_call`, the approvals and the accounts its launch resolved. What that bearer is and what it can do: `docs/architecture/RBAC_PERMISSIONS_SPEC.md`, §7.4.
 
 The rule in full (selection order, refusals, the journal's two read doors and its limits): `docs/architecture/INTEGRATIONS_RUNTIME.md`, "AFPS Integrations — platform credential proxy (`/api/credential-proxy/*`)".
 
@@ -756,7 +758,7 @@ All backend operations use structured JSON logging (`lib/logger.ts`). Credential
 
 An `api_call` response past the credential proxy's size limit is cut, the result saying so, and a text result over the inline cap, or for which the model's context has no room, is kept out of the model's context: the agent receives it as a file of its workspace, or, without a workspace, as a link it reads by range (`docs/architecture/SIDECAR.md`).
 
-Through the MCP server, an external client's `api_call` body is cut at 32 KiB by default and one result carries at most 256 KiB; the platform's chat, recognised by the bearer the platform mints for it and never by a value a client sends, has larger bounds of its own (`apps/api/src/modules/mcp/result-bounds.ts`). A result the platform cut says what it left out, also under `_meta["dev.appstrate/result-note"]`.
+Through the MCP server, an `api_call` body is cut at 32 KiB by default and one result carries at most 256 KiB (`apps/api/src/modules/mcp/api-call-batch.ts`). A result the platform cut says what it left out, also under `_meta["dev.appstrate/result-note"]`.
 
 ### Error message sanitization
 

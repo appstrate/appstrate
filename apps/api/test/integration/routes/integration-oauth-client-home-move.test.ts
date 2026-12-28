@@ -36,7 +36,7 @@ import {
   spaceClientChoice,
 } from "../../helpers/seed.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { chosenSpaceIds as chosenOf } from "../../helpers/connection-shares.ts";
 import {
@@ -390,10 +390,9 @@ describe("PUT /api/packages/{scope}/{name}/home of an integration", () => {
     expect(await homeOfIntegration()).toBe(spaceB);
   });
 
-  it("refuses (403) the chat's loopback bearer bound to both homes: it governs only the space it entered", async () => {
+  it("refuses (403) a message's bearer bound to both homes: it governs only the space it entered", async () => {
     await seedClient("home-only");
-    const bound = loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "owner",
+    const bound = messageHeaders(ctx, ctx.orgId, {
       permissions: ["integrations:read", "integrations:write", "integrations:configure"],
       spaceIds: [spaceA, spaceB],
     });

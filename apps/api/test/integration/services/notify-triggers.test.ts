@@ -26,6 +26,7 @@ import { listenClient } from "@appstrate/db/client";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { integrationConnections, runs } from "@appstrate/db/schema";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedAgent, seedRun, seedPackage } from "../../helpers/seed.ts";
 import {
   localIntegrationManifest,
@@ -211,6 +212,27 @@ describe("NOTIFY triggers (regression)", () => {
       ["INSERT", opening.id, opening.id],
       ["UPDATE", null, opening.id],
     ]);
+  });
+
+  it("notify_run_change names the conversation of a message, for the lists of runs to skip it", async () => {
+    const frames: Array<Record<string, unknown>> = [];
+    await listenClient.listen("run_update", (raw) => {
+      frames.push(JSON.parse(raw) as Record<string, unknown>);
+    });
+    const conversation = await seedConversation(ctx);
+    const message = await seedMessage(ctx, "@notifyorg/trigger-agent", conversation);
+    const ordinary = await seedRun({
+      packageId: "@notifyorg/trigger-agent",
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      originChatSessionId: conversation,
+    });
+    const named = () => new Map(frames.map((frame) => [frame.id, frame.message_session_id]));
+    for (let i = 0; i < 40 && !named().has(ordinary.id); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(named().get(message.id)).toBe(conversation);
+    expect(named().get(ordinary.id)).toBeNull();
   });
 
   // Same defect, worse blast radius: `notify_run_change` interpolates

@@ -16,6 +16,7 @@ import {
 import {
   API_META_KEY,
   integrationManifestSchema,
+  UNKNOWN_HTTP_PLACEMENT,
   type IntegrationManifest,
 } from "./integration.ts";
 import { findRetiredDependencyKeys } from "./dependencies.ts";
@@ -158,12 +159,22 @@ export type Manifest = {
 /** Appstrate vendor-extension key for an agent's presentation: `color`, read by Appstrate surfaces only. */
 export const AGENT_UI_META_KEY = "dev.appstrate/ui";
 
+/** Appstrate vendor-extension key for how an agent is meant to be used: `mode`, a hint for the screens. */
+export const AGENT_INTERACTION_META_KEY = "dev.appstrate/interaction";
+
+/** The values of `mode` under `_meta[AGENT_INTERACTION_META_KEY]`. `conversation`: made to be talked to. */
+export const AGENT_INTERACTION_MODES = ["conversation"] as const;
+export type AgentInteractionMode = (typeof AGENT_INTERACTION_MODES)[number];
+
 /**
  * Every `dev.appstrate/` key of an agent manifest's `_meta` that this version reads. A key of that
  * namespace outside this list has no effect, which the import warns about. Add a key here when a
  * reader of agent `_meta` is added, in the same change.
  */
-export const AGENT_READ_META_KEYS: readonly string[] = [AGENT_UI_META_KEY];
+export const AGENT_READ_META_KEYS: readonly string[] = [
+  AGENT_UI_META_KEY,
+  AGENT_INTERACTION_META_KEY,
+];
 
 /**
  * An agent's identity tile: the AFPS manifest `icon` (its grammar is
@@ -180,6 +191,14 @@ export function readAgentAppearance(manifest: Record<string, unknown>): {
   const icon = typeof manifest.icon === "string" && manifest.icon !== "" ? manifest.icon : null;
   const ui = asRecord(asRecord(manifest._meta)[AGENT_UI_META_KEY]);
   return { icon, color: isAppearanceColor(ui.color) ? ui.color : null };
+}
+
+/** An agent's `mode` under `_meta[AGENT_INTERACTION_META_KEY]`; anything unknown reads as `null`, no mark. */
+export function readAgentInteractionMode(
+  manifest: Record<string, unknown>,
+): AgentInteractionMode | null {
+  const { mode } = asRecord(asRecord(manifest._meta)[AGENT_INTERACTION_META_KEY]);
+  return AGENT_INTERACTION_MODES.find((known) => known === mode) ?? null;
 }
 
 /**
@@ -306,13 +325,25 @@ function parseWithSchema(
   if (!result.success) {
     const issues = result.error.issues.map((issue): ManifestIssue => ({
       path: issue.path.join("."),
-      message: issue.message + dependencyValueHint(issue.path),
+      message: unknownPlacementMessage(issue) ?? issue.message + dependencyValueHint(issue.path),
     }));
     const errors = issues.map((issue) => `${issue.path}: ${issue.message}`);
     return { valid: false, errors, issues };
   }
 
   return { valid: true, errors: [], manifest: result.data };
+}
+
+/**
+ * For a `delivery.http.in` AFPS does not know: its own message lists AFPS's placements, one of
+ * which {@link integrationManifestSchema} refuses.
+ */
+function unknownPlacementMessage({ code, path }: z.core.$ZodIssue): string | null {
+  const [root, , ...field] = path;
+  if (code !== "invalid_value" || root !== "auths" || field.join(".") !== "delivery.http.in") {
+    return null;
+  }
+  return UNKNOWN_HTTP_PLACEMENT;
 }
 
 /** Where a manifest configures the packages each `dependencies` table names. */

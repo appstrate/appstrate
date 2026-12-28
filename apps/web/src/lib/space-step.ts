@@ -11,9 +11,6 @@ export interface StepSpace {
   access: "member" | "none";
 }
 
-/** Which space the step opens on: the personal one, or the object's owner. */
-export type StepPreselect = "personal" | "owner";
-
 /** The reader's personal space first, then the others by label. */
 export function orderStepSpaces<S extends StepSpace>(
   spaces: readonly S[],
@@ -26,16 +23,13 @@ export function orderStepSpaces<S extends StepSpace>(
   );
 }
 
-/** The id the step opens on, `null` for none. Nothing is remembered between openings. */
+/** The id the step opens on: the owner when offered, else the personal space, else none. Nothing is remembered between openings. */
 export function preselectedStepSpace(
   spaces: readonly StepSpace[],
-  preselect: StepPreselect = "personal",
   ownerSpaceId?: string | null,
 ): string | null {
-  if (preselect === "owner" && ownerSpaceId && spaces.some((s) => s.id === ownerSpaceId)) {
-    return ownerSpaceId;
-  }
-  return spaces.find(isOwnPersonalSpace)?.id ?? null;
+  const opened = spaces.find((s) => s.id === ownerSpaceId) ?? spaces.find(isOwnPersonalSpace);
+  return opened?.id ?? null;
 }
 
 /**

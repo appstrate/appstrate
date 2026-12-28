@@ -93,15 +93,10 @@ describe("connection_calls — principal kinds", () => {
     );
   });
 
-  it("accepts a row naming a run or a chat conversation", async () => {
+  it("accepts a row naming a run, a chat conversation, or a message and its conversation", async () => {
     await call({ runId: "run_1" });
     await call({ chatSessionId: "chat_1" });
-  });
-
-  it("refuses a row naming both a run and a chat conversation", async () => {
-    expect(await refusal(call({ runId: "run_1", chatSessionId: "chat_1" }))).toContain(
-      "connection_calls_one_context",
-    );
+    await call({ runId: "run_1", chatSessionId: "chat_1", toolCallId: "toolu_1" });
   });
 
   it("accepts a tool call id on a run's row only", async () => {

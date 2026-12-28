@@ -123,7 +123,7 @@ describe("readResourceToolFactory with a resolver and a renderer", () => {
   const lines = Array.from({ length: 4000 }, (_, i) => `row ${i}`).join("\n");
   const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
   const budget = store.open(turn);
-  const linked = linkLargeToolResult(
+  const { result: linked } = linkLargeToolResult(
     { content: [{ type: "text", text: lines }] },
     budget,
     "@acme/api",
@@ -195,7 +195,7 @@ describe("linkLargeToolResult", () => {
     const large = "y".repeat(INLINE_CAP_TOKENS * 8);
     const result: CallToolResult = { content: [{ type: "text", text: large }] };
     const linkStore = createLargeResultStore({ maxBytesPerOwner: 1 << 22, maxTotalBytes: 1 << 22 });
-    const linked = linkLargeToolResult(result, linkStore.open(owner), "@acme/api");
+    const { result: linked } = linkLargeToolResult(result, linkStore.open(owner), "@acme/api");
     const finishStore = createLargeResultStore({
       maxBytesPerOwner: 1 << 22,
       maxTotalBytes: 1 << 22,

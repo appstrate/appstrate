@@ -31,6 +31,7 @@ import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
+import { humanizeInputKey } from "../../lib/agent-input";
 import { runFileDirection } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
@@ -623,14 +624,6 @@ export function RunInputFacts({
       )}
     </div>
   );
-}
-
-function humanizeInputKey(key: string): string {
-  const label = key
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .trim();
-  return label ? label.charAt(0).toLocaleUpperCase() + label.slice(1) : key;
 }
 
 /** The network ceiling the run's sandbox started under; what `closed` withholds, on hover. */

@@ -47,8 +47,8 @@ describe("buildPiModel", () => {
     expect(await capturePayload(model)).not.toHaveProperty("fallbacks");
   });
 
-  // A record's Anthropic cache markers make OpenRouter bill cache writes the
-  // metering prices at $0; the proxied model keeps pi-ai's own detection.
+  // A record's Anthropic cache markers make OpenRouter bill cache writes. Behind a
+  // preset id nothing else asks for them: pi-ai detects the format from the upstream id.
   it("never sends a record's cache-control format", async () => {
     // Pi 1.5.2 serves OpenRouter's plain Claude ids over `anthropic-messages`;
     // only the `:batch` variants stay `openai-completions` with the format.

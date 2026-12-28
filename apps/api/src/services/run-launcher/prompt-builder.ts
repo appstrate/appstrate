@@ -36,6 +36,7 @@ import {
   type PlatformPromptOptions,
   type RunLauncher,
 } from "@appstrate/afps-runtime/bundle";
+import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { getEnv } from "@appstrate/env";
 import { inputFilePath } from "@appstrate/runner-pi";
@@ -60,6 +61,8 @@ export interface PlatformPromptFacts {
   launchedBy?: RunLauncher;
   /** It holds `start_run`. */
   launchesRuns?: boolean;
+  /** It holds Appstrate's own tools: what their server says of them. */
+  appstrateManual?: PlatformPromptOptions["appstrateManual"];
   continues?: PlatformPromptOptions["continues"];
 }
 
@@ -71,7 +74,13 @@ interface BuiltPlatformPrompt extends PlatformPrompt {
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  { launchedAt, sharedRoot = "", launchesRuns = false, ...facts }: PlatformPromptFacts = {},
+  {
+    launchedAt,
+    sharedRoot = "",
+    launchesRuns = false,
+    appstrateManual,
+    ...facts
+  }: PlatformPromptFacts = {},
 ): BuiltPlatformPrompt {
   const launchedBy = plan.launchedBy ?? facts.launchedBy;
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
@@ -112,6 +121,17 @@ export function buildPlatformPrompt(
     ...(launchedAt ? { launchedAt } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(launchesRuns ? { launchesRuns } : {}),
+    ...(appstrateManual
+      ? {
+          appstrateManual: {
+            ...appstrateManual,
+            instructions: applyOperationIndexPolicy(
+              appstrateManual.instructions,
+              plan.llmConfig.apiShape,
+            ),
+          },
+        }
+      : {}),
     ...(plan.clientTools ? { clientTools: plan.clientTools.map(({ name }) => name) } : {}),
     ...(facts.continues
       ? { continues: { ...facts.continues, leftOutFiles: plan.leftOutFiles ?? [] } }
@@ -173,7 +193,7 @@ export function localSpecs(plan: AppstrateRunPlan) {
 }
 
 /** One entry per integration id, its causes joined (a set drops one entry per connection). */
-function unavailableIntegrationsOf(
+export function unavailableIntegrationsOf(
   dropped: readonly DroppedIntegration[],
 ): Array<{ id: string; reason: string }> {
   const reasons = new Map<string, Set<string>>();

@@ -53,6 +53,7 @@ import {
 } from "../../../src/services/connection-shares.ts";
 import { seedShares, testCaller } from "../../helpers/connection-shares.ts";
 import type { Permission } from "../../../src/lib/permissions.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const INTEGRATION = "@lockorg/svc";
 const AUTH = "google";
@@ -618,11 +619,16 @@ describeRequiresPostgres(
           .where(eq(integrationConnectionShares.connectionId, connection));
       });
       let settled = false;
-      const pin = upsertIntegrationPin({ orgId: ctx.orgId, spaceId: space }, INTEGRATION, {
-        agentPackageId: agent,
-        connectionIds: [connection],
-        allowAdditionalConnections: false,
-      }).finally(() => (settled = true));
+      const pin = upsertIntegrationPin(
+        PLATFORM_WRITER,
+        { orgId: ctx.orgId, spaceId: space },
+        INTEGRATION,
+        {
+          agentPackageId: agent,
+          connectionIds: [connection],
+          allowAdditionalConnections: false,
+        },
+      ).finally(() => (settled = true));
       pin.catch(() => {});
       try {
         await untilBlockedBy(leaving.pid, () => settled);

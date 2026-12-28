@@ -7,6 +7,12 @@ import type { paths } from "../../apps/web/src/api/schema.d.ts";
 type RunRow =
   paths["/api/runs"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
+/** What a run's own read adds to it. */
+type RunDetail = Pick<
+  paths["/api/runs/{id}"]["get"]["responses"][200]["content"]["application/json"],
+  "can_reply"
+>;
+
 type RunsSummary =
   paths["/api/orgs/{orgId}/runs/summary"]["get"]["responses"][200]["content"]["application/json"];
 
@@ -28,9 +34,11 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   root_run_id: null,
   previous_response_id: null,
   conversation_id: null,
+  message_session_id: null,
   origin_run: null,
   previous_run: null,
   sub_runs: null,
+  conversation: null,
   unread: false,
   user_name: "Camille R.",
   file_counts: { input: 0, output: 0 },
@@ -47,14 +55,50 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
 });
 
 /**
+ * The runs of one conversation, `messages` told oldest first, a minute apart: newest first, as the
+ * API lists them, to push on the runs of `stubRunTree`. `previous_response_id` is the message before
+ * unless told; a null one, past the first, continued a run that was deleted.
+ */
+export function conversationRuns(
+  shared: Partial<RunRow> & { spaceId: string },
+  messages: (Partial<RunRow> & { id: string })[],
+) {
+  const rows = messages.map((message, index) => ({
+    ...row(message.id, {
+      started_at: new Date(Date.UTC(2026, 9, 16, 11, index)).toISOString(),
+      conversation_id: index === 0 ? null : messages[0]!.id,
+      previous_response_id: messages[index - 1]?.id ?? null,
+      ...shared,
+      ...message,
+    }),
+    spaceId: shared.spaceId,
+  }));
+  const conversation = {
+    total: rows.length,
+    active: rows.filter(({ status }) => status === "running").length,
+    failed: rows.filter(({ status }) => status === "failed").length,
+    unread: false,
+    cost: rows.reduce((sum, { cost }) => sum + cost!, 0),
+    cost_pricing_status: "priced" as const,
+  };
+  return rows.map((run) => ({ ...run, conversation })).reverse();
+}
+
+const conversationKey = (run: RunRow) => run.conversation_id ?? run.id;
+
+/**
  * Two roots, « Veille concurrentielle #42 » over « Rapport comparatif #16 » (itself over the inline
  * « Fiche fournisseur ») and « Recherche web #119 », which failed, then « Brouillon de réponse
  * #64 », which failed with nothing below it. A tree this shape needs a model that launches runs:
  * the run lists and their sum are answered here instead, by the filters they are asked with, and
- * each run's own read. Every conversation reads the two roots as the ones it launched. `lead` changes the first;
- * a run pushed on `runs` is answered too.
+ * each run's own read. Every conversation reads the two roots as the ones it launched. `lead` changes
+ * the first; a run pushed on `runs` is answered too.
  */
-export async function stubRunTree(page: Page, spaceId: string, lead: Partial<RunRow> = {}) {
+export async function stubRunTree(
+  page: Page,
+  spaceId: string,
+  lead: Partial<RunRow & RunDetail> = {},
+) {
   const under = (origin: { id: string; runNumber: number; agent_name: string }) =>
     ({
       origin_run_id: origin.id,
@@ -96,19 +140,38 @@ export async function stubRunTree(page: Page, spaceId: string, lead: Partial<Run
     const level = query.get("chat_session_id") ? "root" : query.get("level");
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
     const search = query.get("q")?.toLowerCase() ?? "";
-    return runs.filter(
+    const conversation = query.get("conversation_id");
+    const inConversation = query.get("in_conversation");
+    const kept = runs.filter(
       (run) =>
         (!root || run.root_run_id === root) &&
         (!previous || run.previous_response_id === previous) &&
+        (!conversation || conversationKey(run) === conversation) &&
+        (!inConversation || (inConversation === "true") === (run.conversation !== null)) &&
         (!level || (level === "root") === (run.root_run_id === null)) &&
         (statuses.length === 0 || statuses.includes(run.status!)) &&
         run.agent_name!.toLowerCase().includes(search),
     );
+    if (query.get("fold") !== "conversation") return kept;
+    const isLatest = (run: RunRow) =>
+      !kept.some(
+        (other) =>
+          conversationKey(other) === conversationKey(run) && other.started_at! > run.started_at!,
+      );
+    return kept.filter(isLatest);
   };
   await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs(?:\?|$)/, async (route) => {
-    const root = new URL(route.request().url()).searchParams.get("root_run_id");
+    const query = new URL(route.request().url()).searchParams;
+    const root = query.get("root_run_id");
     if (root) treeReads.push(root);
-    const data = asked(route.request().url());
+    const fields = query.get("fields")?.split(",");
+    const data = asked(route.request().url()).map((run) =>
+      fields
+        ? Object.fromEntries(
+            Object.entries(run).filter(([field]) => field === "id" || fields.includes(field)),
+          )
+        : run,
+    );
     await route.fulfill({
       json: { object: "list", data, total: data.length, hasMore: false },
     });
@@ -132,5 +195,8 @@ export async function stubRunTree(page: Page, spaceId: string, lead: Partial<Run
     const run = runs.find((candidate) => candidate.id === id);
     await (run ? route.fulfill({ json: run }) : route.fallback());
   });
+  await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs\/[a-z]+\/read$/, (route) =>
+    route.fulfill({ status: 204 }),
+  );
   return { treeReads, runs };
 }

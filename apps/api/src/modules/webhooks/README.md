@@ -38,11 +38,11 @@ Every route picks its resource from the webhook's own level: the `level` field o
 
 ## Events listened to
 
-| Module event                    | Delivery event                                                             | Note                             |
-| ------------------------------- | -------------------------------------------------------------------------- | -------------------------------- |
-| `onRunStatusChange`             | `run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled` | One per run lifecycle transition |
-| `onRunConnectionMissing`        | `run.connection_missing`                                                   | Refused launch; no run row       |
-| `onCredentialNeedsReconnection` | `credential.needs_reconnection`                                            | A stored credential died         |
+| Module event                    | Delivery event                                                             | Note                                                                               |
+| ------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `onRunStatusChange`             | `run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled` | One per run lifecycle transition; none for a chat message (`messageSessionId` set) |
+| `onRunConnectionMissing`        | `run.connection_missing`                                                   | Refused launch; no run row                                                         |
+| `onCredentialNeedsReconnection` | `credential.needs_reconnection`                                            | A stored credential died                                                           |
 
 Each matching subscription (enabled, event listed, package filter matching) gets its own job, so delivery is asynchronous and isolated.
 

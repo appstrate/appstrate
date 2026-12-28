@@ -10,7 +10,7 @@ import { describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import type { ChatCommands } from "../src/commands.ts";
+import type { ChatCommands } from "@appstrate/shared-types/chat/commands";
 import { AgentGlyph } from "../src/ui/agent-glyph.tsx";
 import { ComposerDirectiveChip, DirectiveText } from "../src/ui/directive-chip.tsx";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";

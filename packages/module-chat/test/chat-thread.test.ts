@@ -5,9 +5,8 @@ import {
   chatSourceOf,
   convertChatMessage,
   createChatThread,
-  refusedTurnIdOf,
   replyItems,
-  startedByRuns,
+  startedUnwritten,
   turnEndOf,
   type AssistantThreadMessage,
   type ChatThreadMessage,
@@ -70,7 +69,17 @@ describe("createChatThread", () => {
     expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
     expect([1, 2].map((at) => reply(messages, at).running)).toEqual([false, true]);
     expect(reply(messages, 2).entries.map(({ id }) => id)).toEqual(["4"]);
-    expect(messages.map(startedByRuns)).toEqual([false, false, true]);
+    expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
+  });
+
+  it("draws a turn an accepted change opened the same way", () => {
+    const opened = [
+      ...woken.slice(0, 3),
+      stepEntry("4", "reprompt", { reason: "proposal_accepted" }),
+    ];
+    const messages = threadOf(opened, { running: true });
+    expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
+    expect(reply(messages, 2).running).toBe(true);
   });
 
   it("reads a turn whose process died before it answered as over, woken or a person's", () => {
@@ -131,8 +140,12 @@ describe("createChatThread", () => {
       ],
     });
     expect(messages.map(({ id }) => id)).toEqual(["1", "reply:1", "l1", "reply:l1"]);
-    expect(messages.map((message) => refusedTurnIdOf(message))).toEqual([null, null, null, "l1"]);
-    expect(refusedTurnIdOf(convertChatMessage(messages[3]!))).toBeNull();
+    expect(messages.map(({ refused }) => refused?.localId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "l1",
+    ]);
   });
 
   it("draws the reply in flight running, its live message after what it stored", () => {
@@ -277,6 +290,16 @@ describe("convertChatMessage", () => {
       turnEndEntry("6"),
     ]);
     expect(replyItems(reply(messages, 1)).map((item) => item.id)).toEqual(["2", "3", "4", "5"]);
+  });
+
+  it("leaves out a warning that is only information", () => {
+    const messages = threadOf([
+      userEntry("1", "go"),
+      stepEntry("2", "warning", { code: "appstrate_tools_not_given" }, "info"),
+      stepEntry("3", "warning", { code: "appstrate_tools_not_given" }, "warn"),
+      turnEndEntry("4"),
+    ]);
+    expect(replyItems(reply(messages, 1)).map((item) => item.id)).toEqual(["3"]);
   });
 
   it("leaves a failed turn's own error to the message's error, never a step", () => {

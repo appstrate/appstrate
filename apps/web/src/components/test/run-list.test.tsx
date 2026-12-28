@@ -35,6 +35,7 @@ function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
   const queryClient = readerClient();
   const key = paginatedRunsKeys.list(TEST_ORG.id, "spc_a", {
     endpoint: `/agents/${PACKAGE_ID}/runs`,
+    fold: "conversation",
     limit: 25,
   });
   queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
@@ -85,6 +86,7 @@ describe("RunList of a schedule", () => {
     queryClient.setQueryData(
       paginatedRunsKeys.list(TEST_ORG.id, "spc_a", {
         endpoint: "/schedules/sch_1/runs",
+        fold: "conversation",
         limit: 25,
       }),
       {
@@ -110,6 +112,7 @@ describe("RunList narrowed by the runs page's filters", () => {
     const key = paginatedRunsKeys.list(TEST_ORG.id, "spc_a", {
       endpoint: `/agents/${PACKAGE_ID}/runs`,
       period: "7d",
+      fold: "conversation",
       limit: 25,
     });
     queryClient.setQueryData(key, {

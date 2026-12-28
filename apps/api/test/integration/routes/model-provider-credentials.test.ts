@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
@@ -25,6 +25,9 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { getCache } from "../../../src/infra/index.ts";
+import { logger } from "../../../src/lib/logger.ts";
+import { recordQuotaSetAside } from "../../../src/services/model-providers/quota-set-aside.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
@@ -398,6 +401,98 @@ describe("Model Provider Keys API", () => {
       const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
       await corruptCredentialBlob(key.id);
       expect(await rankOf(key.id)).toBeNull();
+    });
+  });
+
+  describe("quota_exhausted", () => {
+    const HOUR = 3_600_000;
+    /** The field of one connection, and the whole body to search. */
+    const read = async (id: string) => {
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as { data: any[] };
+      return { quota: data.find((c) => c.id === id).quota_exhausted, body: JSON.stringify(data) };
+    };
+    const seedKey = () => seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+    const exhaust = (
+      credentialId: string,
+      model: string,
+      until: number,
+      scope: "connection" | "model",
+    ) => recordQuotaSetAside({ orgId: ctx.orgId, credentialId }, model, { until, scope });
+
+    it("is null while nothing is set aside, whatever another connection reports", async () => {
+      const [exhausted, other] = [await seedKey(), await seedKey()];
+      expect((await read(exhausted.id)).quota).toBeNull();
+
+      await exhaust(exhausted.id, "gpt-5.5", Date.now() + HOUR, "connection");
+      expect((await read(exhausted.id)).quota).not.toBeNull();
+      expect((await read(other.id)).quota).toBeNull();
+    });
+
+    it("gives the latest time of its exhausted models, naming none of them", async () => {
+      const { id } = await seedKey();
+      const start = Date.now();
+      await exhaust(id, "hidden-model-a", start + 3 * HOUR, "model");
+      await exhaust(id, "hidden-model-b", start + HOUR, "model");
+
+      const { quota, body } = await read(id);
+      expect(quota).toEqual({ until: new Date(start + 3 * HOUR).toISOString(), scope: "model" });
+      expect(body).not.toContain("hidden-model");
+    });
+
+    it("gives the connection's own time when it is exhausted as a whole", async () => {
+      const { id } = await seedKey();
+      const start = Date.now();
+      await exhaust(id, "gpt-5.5", start + 3 * HOUR, "model");
+      await exhaust(id, "gpt-5.5", start + HOUR, "connection");
+
+      expect((await read(id)).quota).toEqual({
+        until: new Date(start + HOUR).toISOString(),
+        scope: "connection",
+      });
+    });
+
+    it("is null on a connection that serves nothing: suspended, dead, or of the other side", async () => {
+      const until = Date.now() + HOUR;
+      const suspended = await seedKey();
+      const dead = await seedKey();
+      const leftover = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai",
+        configId: suspended.configId,
+        ownerUserId: ctx.user.id,
+      });
+      for (const { id } of [suspended, dead, leftover]) {
+        await exhaust(id, "gpt-5.5", until, "connection");
+      }
+      await db
+        .update(modelProviderCredentials)
+        .set({ suspended: true })
+        .where(eq(modelProviderCredentials.id, suspended.id));
+      await corruptCredentialBlob(dead.id);
+
+      for (const { id } of [suspended, dead, leftover]) expect((await read(id)).quota).toBeNull();
+    });
+
+    it("lists the connections when the cache fails", async () => {
+      const { id } = await seedKey();
+      await exhaust(id, "gpt-5.5", Date.now() + HOUR, "connection");
+      const cache = await getCache();
+      const original = cache.get.bind(cache);
+      const get = spyOn(cache, "get").mockImplementation((key) =>
+        key.startsWith("quota-set-aside:") ? Promise.reject(new Error("down")) : original(key),
+      );
+      const warn = spyOn(logger, "warn").mockImplementation(() => {});
+      try {
+        expect((await read(id)).quota).toBeNull();
+        expect(get.mock.calls.some(([key]) => key.startsWith("quota-set-aside:"))).toBe(true);
+      } finally {
+        get.mockRestore();
+        warn.mockRestore();
+      }
     });
   });
 

@@ -4,8 +4,8 @@
  * How the model requests of a loop that runs in a host process leave it, on its own
  * `ModelRuntime`:
  *
- * - a transport (`fetch`): the platform app re-entered in process for the llm-proxy, so the
- *   request never opens a socket an HTTP proxy of the environment could see;
+ * - a transport (`fetch`): the llm-proxy called in process, so the request never opens a socket an
+ *   HTTP proxy of the environment could see;
  * - the subscription credential of the moment on every request; on an HTTP 401 one renewal and
  *   one replay; a credential that cannot be had now answered as a retryable failure, a dead one
  *   as a final one;
@@ -15,7 +15,8 @@
  * Failures are worded as HTTP answers (`502 …`, `504 …`): Pi's retry policy reads only the text.
  */
 
-import type { ModelRequestAuth, ModelStreamBounds } from "@appstrate/core/chat-contract";
+import { modelErrorReason } from "@appstrate/core/model-error";
+import { readExhaustedQuota } from "@appstrate/core/model-quota";
 import { ZERO_MODEL_COST } from "./model-compat.ts";
 import {
   createAssistantMessageEventStream,
@@ -34,6 +35,34 @@ import { untilAborted } from "./until-aborted.ts";
  * WebSocket first for some providers (`openai-codex-responses`), past both.
  */
 export const PLATFORM_MODEL_TRANSPORT: Transport = "sse";
+
+/** The credential of a subscription's model requests. */
+export interface ModelRequestAuth {
+  /** The credential for the next request. */
+  current(): Promise<string>;
+  /** A new credential, after the provider refused the last one with HTTP 401. */
+  renewed(): Promise<string>;
+  /** Whether a failure of {@link current} or {@link renewed} means the credential is dead. */
+  isDead(error: unknown): boolean;
+}
+
+/** The two bounds of a model stream. */
+export interface ModelStreamBounds {
+  /** From the request to the provider's response headers. */
+  firstResponseMs: number;
+  /** Between two chunks of the provider's response body. */
+  idleMs: number;
+}
+
+/**
+ * How the model requests of a loop this process hosts reach a subscription's provider: a run's
+ * and a chat turn's alike. The token is read on each request, so a loop that outlives it goes on.
+ */
+export interface SubscriptionModelRequests {
+  fetch: typeof fetch;
+  auth: ModelRequestAuth;
+  bounds: ModelStreamBounds;
+}
 
 /** A subscription token as the platform's token endpoint answers it. */
 export interface ModelToken {
@@ -330,4 +359,59 @@ function errorMessage(
         timestamp,
       };
   return { ...base, stopReason: aborted ? "aborted" : "error", errorMessage: text };
+}
+
+/**
+ * `text` with the wait of an exhausted quota, in Pi's own words for it. ChatGPT's wire drops the
+ * status from its texts, so the words "retry delay" would make Pi retry them: its own sentence
+ * takes the wait at its end, and any other text (an edge's page, an empty body) is left as it is.
+ */
+function withRefusedWait(text: string, seconds: number, api: Api): string {
+  if (api !== "openai-codex-responses") {
+    return `Server requested ${seconds}s retry delay (max: 60s). ${text}`;
+  }
+  // Four digits: Pi and `classifyModelError` read a bare 429 or 500 as an HTTP status.
+  const minutes = String(Math.ceil(seconds / 60)).padStart(4, "0");
+  const told = text.replace(/(?: Try again in ~\d+ min\.)?$/, ` Try again in ~${minutes} min.`);
+  return modelErrorReason(told) ? told : text;
+}
+
+/**
+ * `next`, whose failures also tell an exhausted quota that only the reply's headers told: a
+ * failure leaves the loop as its text alone, which `modelErrorReason` reads. A 402 is told by its
+ * status.
+ */
+export function tellingExhaustedQuota(
+  next: ModelRuntime["streamSimple"],
+): ModelRuntime["streamSimple"] {
+  return (model, context, options) => {
+    let waitSeconds: number | undefined;
+    const inner = next(model, context, {
+      ...options,
+      onResponse: async (response, responseModel) => {
+        const now = Date.now();
+        const headers = new Headers(response.headers);
+        const quota =
+          response.status === 429 &&
+          readExhaustedQuota({ status: 429, headers, body: undefined }, now);
+        waitSeconds = quota ? Math.ceil((quota.until - now) / 1000) : undefined;
+        await options?.onResponse?.(response, responseModel);
+      },
+    });
+    const outer = createAssistantMessageEventStream();
+    void (async () => {
+      for await (const event of inner) {
+        if (event.type === "error" && event.reason === "error" && waitSeconds !== undefined) {
+          const text = event.error.errorMessage ?? "";
+          // In place: the session's meter knows a request by its message object.
+          if (!modelErrorReason(text)) {
+            event.error.errorMessage = withRefusedWait(text, waitSeconds, model.api);
+          }
+        }
+        outer.push(event);
+      }
+      outer.end(await inner.result());
+    })();
+    return outer;
+  };
 }

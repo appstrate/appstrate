@@ -162,7 +162,7 @@ describe("Cross-space run isolation (service layer)", () => {
         status: "success",
       });
 
-      const deleted = await deletePackageRuns(
+      const { deleted } = await deletePackageRuns(
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         agentId,
       );

@@ -11,8 +11,3 @@ export const SESSION_ID_PATTERN = /^chs_[0-9a-f]{32}$/;
 export function mintSessionId(): string {
   return `chs_${crypto.randomUUID().replace(/-/g, "")}`;
 }
-
-/** A chat turn's id (`@appstrate/core/transcript`): `trn_` + 32 lowercase hex, minted per message. */
-export function mintTurnId(): string {
-  return `trn_${crypto.randomUUID().replace(/-/g, "")}`;
-}

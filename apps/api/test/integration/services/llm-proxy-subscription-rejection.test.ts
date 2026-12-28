@@ -74,6 +74,7 @@ describe("proxyLlmCall — OAuth-subscription rejection", () => {
         requestId: "req_test",
         incomingHeaders: new Headers(),
         rawBody: new TextEncoder().encode(JSON.stringify({ model: model.id })),
+        maxRequestBytes: 10_000,
         fetchImpl,
       }),
     ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });

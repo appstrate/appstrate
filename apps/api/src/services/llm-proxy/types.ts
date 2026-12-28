@@ -90,6 +90,6 @@ export interface LlmProxyAdapter {
   prepareRequest?(body: Record<string, unknown>): void;
   /** Extract usage from a non-streaming JSON body. Returns null if the shape is unexpected. */
   parseJsonUsage(body: unknown): UpstreamUsage | null;
-  /** Extract usage from a streamed SSE payload. Returns null if none was observed. */
-  parseSseUsage(accumulatedEvents: string[]): UpstreamUsage | null;
+  /** Extract usage from a stream's events, each its parsed `data`. Returns null if none was observed. */
+  parseSseUsage(events: readonly unknown[]): UpstreamUsage | null;
 }

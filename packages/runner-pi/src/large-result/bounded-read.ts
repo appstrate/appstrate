@@ -13,7 +13,7 @@ import { createConcurrencyGate } from "../concurrency-gate.ts";
 /** Large sources loaded at once in this process. */
 export const MAX_CONCURRENT_LARGE_READS = 4;
 
-const gate = createConcurrencyGate({ mode: "queue", max: () => MAX_CONCURRENT_LARGE_READS });
+const gate = createConcurrencyGate({ max: () => MAX_CONCURRENT_LARGE_READS });
 
 /**
  * Runs `read` (the load, decode and chunk of a source of `size` bytes) under the process-wide

@@ -9,10 +9,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { useNestedRunReading } from "../src/transcript/nested-run-reading.ts";
-import type { NestedRunHost } from "../src/transcript/nested-run-host.ts";
+import { NestedRunHostContext, type NestedRunHost } from "../src/transcript/nested-run-host.ts";
 import { runTranscriptSource } from "../src/transcript/run-transcript.ts";
+import { useRunWork } from "../src/transcript/use-run-work.ts";
 import {
+  PATH_CHANGED,
   transcriptStreamRefusal,
   useTranscript,
   type TranscriptReading,
@@ -188,6 +189,152 @@ describe("useTranscript's message in progress", () => {
   });
 });
 
+describe("useTranscript on a path that changed", () => {
+  const entry = (id: string) => ({ ...ENTRY, id });
+  const ids = (probe: ReturnType<typeof mount>) => probe.read().entries.map(({ id }) => id);
+  const openStream = () =>
+    new Response(new ReadableStream({ start: () => {} }), {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+
+  /** The stored transcript, by page of two: `path` is the one the server now holds. */
+  function pages(path: { ids: string[] }) {
+    const asked: (string | null)[] = [];
+    const loadPage = async (after: string | null) => {
+      asked.push(after);
+      if (after !== null && !path.ids.includes(after)) return PATH_CHANGED;
+      const from = after === null ? 0 : path.ids.indexOf(after) + 1;
+      const data = path.ids.slice(from, from + 2).map(entry);
+      return { data, hasMore: from + 2 < path.ids.length };
+    };
+    return { asked, loadPage };
+  }
+
+  it("reads again from the start on the stream's path_changed, what is held kept until then", async () => {
+    const path = { ids: ["1", "2", "3"] };
+    const { asked, loadPage } = pages(path);
+    let connections = 0;
+    let change: () => void = () => {};
+    globalThis.fetch = (async () => {
+      connections += 1;
+      if (connections > 1) return openStream();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          change = () => {
+            controller.enqueue(new TextEncoder().encode("event: path_changed\ndata: {}\n\n"));
+            controller.close();
+          };
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+    const seen: string[] = [];
+    let release: () => void = () => {};
+    let held = false;
+    const probe = mount(
+      source({
+        loadPage: async (after) => {
+          if (held) await new Promise<void>((resolve) => (release = resolve));
+          return loadPage(after);
+        },
+      }),
+    );
+    await until(() => connections === 1);
+    expect(ids(probe)).toEqual(["1", "2", "3"]);
+
+    path.ids = ["1", "7", "8", "9"];
+    held = true;
+    asked.length = 0;
+    act(() => change());
+    for (let page = 0; page < 2; page++) {
+      const before = release;
+      await until(() => release !== before);
+      seen.push(ids(probe).join(), probe.read().status);
+      release();
+    }
+    await until(() => connections === 2);
+    expect(asked).toEqual([null, "7"]);
+    // Never a mix of both paths, nor an empty thread between them.
+    expect(seen).toEqual(["1,2,3", "ready", "1,2,3", "ready"]);
+    expect(ids(probe)).toEqual(["1", "7", "8", "9"]);
+    probe.unmount();
+  });
+
+  it("reads again from the start when the entry it resumes after is of another path", async () => {
+    const path = { ids: ["1", "2"] };
+    const { asked, loadPage } = pages(path);
+    streamAnswers(() => new Response("{}", { status: 403 }));
+    const probe = mount(source({ loadPage }));
+    await until(() => probe.read().status === "error");
+    path.ids = ["1", "5"];
+    streamAnswers(openStream);
+    act(() => probe.read().retry());
+    await until(() => probe.read().status === "ready");
+    expect(asked).toEqual([null, "2", null]);
+    expect(ids(probe)).toEqual(["1", "5"]);
+    probe.unmount();
+  });
+
+  it("reads once a change its stream and its reader both tell, and says when it has", async () => {
+    const path = { ids: ["1", "2"] };
+    const { asked, loadPage } = pages(path);
+    streamAnswers(openStream);
+    const probe = mount(source({ loadPage }));
+    await until(() => probe.read().status === "ready");
+    path.ids = ["1", "7", "8"];
+    asked.length = 0;
+    const held: string[] = [];
+    const say = (entries: readonly PublicTranscriptEntry[]) =>
+      void held.push(entries.map(({ id }) => id).join());
+    act(() => {
+      void probe.read().reload().then(say);
+      void probe.read().reload().then(say);
+    });
+    await until(() => held.length === 2);
+    expect(held).toEqual(["1,7,8", "1,7,8"]);
+    expect(asked).toEqual([null, "7"]);
+
+    // Done: the next change is read again.
+    path.ids = ["1", "9"];
+    act(() => void probe.read().reload());
+    await until(() => ids(probe).join() === "1,9");
+    probe.unmount();
+  });
+
+  it("ends a reading that failed on what was held, and reads again when asked", async () => {
+    const path = { ids: ["1", "2"] };
+    const { loadPage } = pages(path);
+    let fails = false;
+    streamAnswers(openStream);
+    const probe = mount(
+      source({
+        loadPage: async (after) => {
+          if (fails) throw Object.assign(new Error("refused"), { status: 403 });
+          return loadPage(after);
+        },
+      }),
+    );
+    await until(() => probe.read().status === "ready");
+    path.ids = ["1", "7"];
+    fails = true;
+    let held: string | null = null;
+    act(
+      () =>
+        void probe
+          .read()
+          .reload()
+          .then((entries) => (held = entries.map(({ id }) => id).join())),
+    );
+    await until(() => held !== null);
+    expect(held!).toBe("1,2");
+    expect(probe.read().status).toBe("error");
+    fails = false;
+    act(() => void probe.read().reload());
+    await until(() => ids(probe).join() === "1,7");
+    probe.unmount();
+  });
+});
+
 describe("runTranscriptSource", () => {
   it("hands the host every refused response of the run's stream", () => {
     const onStreamRejected = () => {};
@@ -195,36 +342,107 @@ describe("runTranscriptSource", () => {
       "run_1",
       { orgId: "org_1", spaceId: "spc_1" },
       async () => null,
-      onStreamRejected,
+      { onStreamRejected },
     );
     expect(run.onStreamRejected).toBe(onStreamRejected);
   });
 });
 
-describe("useNestedRunReading", () => {
-  it("stops a run its host still says goes once its own transcript ends", async () => {
-    let gate: () => void = () => {};
-    globalThis.fetch = (async () => {
-      await new Promise<void>((resolve) => (gate = resolve));
-      return endStream();
-    }) as unknown as typeof fetch;
-    const host: NestedRunHost = {
-      orgId: "org_1",
-      spaceId: "spc_1",
-      readPage: async () => ({ data: [ENTRY], hasMore: false }),
-    };
-    let last: ReturnType<typeof useNestedRunReading> | null = null;
-    function Probe() {
-      last = useNestedRunReading({ runId: "run_9", spaceId: "spc_1", host, goes: true });
+describe("useRunWork's stream", () => {
+  /** Follows `run_9`, its pages read by `readPage`; `status` says what is known of it. */
+  function follow(
+    initial: { status: string | undefined; goes: boolean },
+    readPage: NestedRunHost["readPage"] = async () => ({ data: [ENTRY], hasMore: false }),
+  ) {
+    const host: NestedRunHost = { orgId: "org_1", spaceId: "spc_1", readPage };
+    let last: ReturnType<typeof useRunWork> | null = null;
+    function Probe({ status, goes }: typeof initial) {
+      last = useRunWork({ runId: "run_9", spaceId: "spc_1", read: true, status, goes });
       return null;
     }
     const root = createRoot(container());
-    act(() => root.render(<Probe />));
-    await until(() => last!.reading.status === "ready");
-    expect(last!.inFlight).toBe(true);
-    gate();
-    await until(() => last!.ended);
-    expect(last!.inFlight).toBe(false);
-    act(() => root.unmount());
+    const render = (known: typeof initial) =>
+      act(() =>
+        root.render(
+          <NestedRunHostContext value={host}>
+            <Probe {...known} />
+          </NestedRunHostContext>,
+        ),
+      );
+    render(initial);
+    return { read: () => last!, render, unmount: () => act(() => root.unmount()) };
+  }
+
+  /** The stream waits for `end()`, `opened()` counting its connections. */
+  function heldStream() {
+    let opened = 0;
+    let end: () => void = () => {};
+    globalThis.fetch = (async () => {
+      opened += 1;
+      await new Promise<void>((resolve) => (end = resolve));
+      return endStream();
+    }) as unknown as typeof fetch;
+    return { opened: () => opened, end: () => end() };
+  }
+
+  it("stops a run its host still says goes once its own transcript ends", async () => {
+    const stream = heldStream();
+    const run = follow({ status: "running", goes: true });
+    await until(() => run.read().reading.status === "ready");
+    expect(run.read().inFlight).toBe(true);
+    stream.end();
+    await until(() => run.read().ended);
+    expect(run.read().inFlight).toBe(false);
+    run.unmount();
+  });
+
+  it("is never opened for a run known to be over: what is stored is all of it", async () => {
+    const stream = heldStream();
+    for (const status of ["success", "failed", "timeout", "cancelled"]) {
+      const run = follow({ status, goes: false });
+      await until(() => run.read().reading.status === "ready");
+      expect(run.read().ended).toBe(true);
+      expect(run.read().reading.entries).toHaveLength(1);
+      run.unmount();
+    }
+    expect(stream.opened()).toBe(0);
+  });
+
+  it("is opened while nothing says how the run stands", async () => {
+    const stream = heldStream();
+    const run = follow({ status: undefined, goes: false });
+    await until(() => stream.opened() === 1);
+    expect(run.read().ended).toBe(false);
+    run.unmount();
+  });
+
+  it("is kept until the server ends it by a run that ends while followed", async () => {
+    const stream = heldStream();
+    let pages = 0;
+    const run = follow({ status: "running", goes: true }, async () => {
+      pages += 1;
+      return { data: [ENTRY], hasMore: false };
+    });
+    await until(() => stream.opened() === 1);
+    run.render({ status: "success", goes: false });
+    expect(run.read().reading.complete).toBe(false);
+    stream.end();
+    await until(() => run.read().reading.complete);
+    expect(stream.opened()).toBe(1);
+    expect(pages).toBe(1);
+    run.unmount();
+  });
+
+  it("is opened by a run that ends while its first page is read, which may lack its last entries", async () => {
+    const stream = heldStream();
+    let answer: () => void = () => {};
+    const run = follow({ status: "running", goes: true }, async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return { data: [ENTRY], hasMore: false };
+    });
+    run.render({ status: "success", goes: false });
+    answer();
+    await until(() => stream.opened() === 1);
+    run.unmount();
   });
 });

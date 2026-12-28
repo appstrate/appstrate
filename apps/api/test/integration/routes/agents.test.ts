@@ -49,6 +49,7 @@ import {
   httpHeaderDelivery,
   localIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 const app = getTestApp();
 
@@ -507,6 +508,19 @@ describe("Agents API", () => {
         expect(body).toHaveProperty("color", null);
       }
     });
+
+    it("carries interaction_mode: the Conversation mark, null without one or for an unknown value", async () => {
+      const marked = (mode: unknown) => ({ _meta: { "dev.appstrate/interaction": { mode } } });
+      for (const [name, extra, expected] of [
+        ["talked-to-agent", marked("conversation"), "conversation"],
+        ["unmarked-agent", {}, null],
+        ["unknown-mark-agent", marked("form"), null],
+      ] as const) {
+        for (const body of await readIdentity(name, extra)) {
+          expect(body).toHaveProperty("interaction_mode", expected);
+        }
+      }
+    });
   });
 
   describe("GET /api/packages/agents/:scope/:name (agent detail)", () => {
@@ -820,6 +834,7 @@ describe("Agents API", () => {
         "@myorg/partial-agent",
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/partial-agent",
         {
@@ -860,6 +875,7 @@ describe("Agents API", () => {
         "@myorg/unknown-key-agent",
       );
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/unknown-key-agent",
         { inputSettings: { values: { folder: "archive" }, locked: ["folder"] } },
@@ -1194,9 +1210,14 @@ describe("Agents API", () => {
       await seedNoteAgent(agentId);
 
       await expect(
-        updateSpacePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId, {
-          inputSettings: { values: overCapValues, locked: [] },
-        }),
+        updateSpacePackage(
+          PLATFORM_WRITER,
+          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          agentId,
+          {
+            inputSettings: { values: overCapValues, locked: [] },
+          },
+        ),
       ).rejects.toThrow(/max is 16384/);
 
       const stored = await storedSettings(agentId);
@@ -1447,6 +1468,47 @@ describe("Agents API", () => {
       });
       if (!cut.ok) throw new Error(`version not cut: ${cut.error}`);
       expect((await listed()).published).toBe(true);
+    });
+
+    it("is the same on the detail as in the list: a prerelease alone does not publish", async () => {
+      const id = "@myorg/prereleased";
+      const manifest = (version: string) => ({ name: id, version, type: "agent" });
+      await seedActiveAgent({
+        id,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+        draftManifest: manifest("1.0.0-beta.1"),
+      });
+      const release = async (version: string) => {
+        await db
+          .update(packages)
+          .set({ draftManifest: manifest(version) })
+          .where(eq(packages.id, id));
+        const cut = await createVersionFromDraft({
+          packageId: id,
+          orgId: ctx.orgId,
+          userId: ctx.user.id,
+        });
+        if (!cut.ok) throw new Error(`version not cut: ${cut.error}`);
+      };
+      const read = async () => {
+        const headers = authHeaders(ctx);
+        const list = await app.request("/api/agents", { headers });
+        const { data } = (await list.json()) as { data: { id: string; published: boolean }[] };
+        const detail = await app.request(`/api/packages/agents/${id}`, { headers });
+        const body = (await detail.json()) as { published: boolean; version_count: number };
+        return {
+          listed: data.find((agent) => agent.id === id)?.published,
+          detail: body.published,
+          versions: body.version_count,
+        };
+      };
+
+      await release("1.0.0-beta.1");
+      expect(await read()).toEqual({ listed: false, detail: false, versions: 1 });
+      await release("1.0.0");
+      expect(await read()).toEqual({ listed: true, detail: true, versions: 2 });
     });
   });
 
@@ -1756,6 +1818,23 @@ describe("Agents API", () => {
       expect(delRes.status).toBe(204);
     });
 
+    it("refuses an id no row can have", async () => {
+      const id = "@myorg/persist-del-id";
+      await seedActiveAgent({
+        id,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+      });
+      for (const kind of ["memories", "pinned"]) {
+        const res = await app.request(`/api/agents/${id}/persistence/${kind}/2147483648`, {
+          method: "DELETE",
+          headers: authHeaders(ctx),
+        });
+        expect(res.status, kind).toBe(400);
+      }
+    });
+
     it("returns 404 for unknown pinned slot id", async () => {
       await seedActiveAgent({
         id: "@myorg/persist-del-404",
@@ -1925,12 +2004,12 @@ describe("Agents API", () => {
     });
 
     it("refuses a size above the ceiling at the service, whatever the door", async () => {
-      await expect(updateSpacePackage(spaceScope(), AGENT, { runSize: "l" })).rejects.toMatchObject(
-        { status: 400, code: "invalid_request", param: "run_size" },
-      );
+      await expect(
+        updateSpacePackage(PLATFORM_WRITER, spaceScope(), AGENT, { runSize: "l" }),
+      ).rejects.toMatchObject({ status: 400, code: "invalid_request", param: "run_size" });
       expect((await storedSettings(AGENT)).runSize).toBeNull();
       // Clearing is always allowed.
-      await updateSpacePackage(spaceScope(), AGENT, { runSize: null });
+      await updateSpacePackage(PLATFORM_WRITER, spaceScope(), AGENT, { runSize: null });
     });
 
     it("refuses an invalid value, a missing field and an unknown field", async () => {
@@ -2091,6 +2170,7 @@ describe("Agents API", () => {
     it("reconciles persisted generation defaults when the model changes", async () => {
       await seedModelAgent();
       await updateSpacePackage(
+        PLATFORM_WRITER,
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         "@myorg/model-agent",
         { generationConfig: { temperature: 0.7 } },

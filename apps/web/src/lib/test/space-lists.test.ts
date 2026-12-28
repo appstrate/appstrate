@@ -118,6 +118,7 @@ describe("isListRow", () => {
     for (const path of [
       "/o/:org/s/:space/agents/:scope/:name",
       "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
+      "/o/:org/s/:space/runs/conversations/:conversationId",
       "/o/:org/s/:space/schedules/:id",
       "/o/:org/s/:space/files/:fileId",
       "/o/:org/s/:space/integrations/:scope/:name",
@@ -178,6 +179,14 @@ describe("spanningRouteVerdict", () => {
     expect(opensInScope("/o/:org/s/:space/skills/:scope/:name", spaces, "spc_a")).toBe(true);
     // CONTROL: the list stays the working space's.
     expect(opensInScope("/o/:org/s/:space/skills", spaces, "spc_a")).toBe(false);
+  });
+
+  it("opens the reader's assistant from a space where they only read the chat", () => {
+    const spaces = [space("spc_team", ["chat:read"]), space("spc_me", ["chat:read", "chat:write"])];
+    expect(spanningRouteVerdict("/o/:org/s/:space/assistant", spaces, false)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/s/:space/assistant", spaces.slice(0, 1), false)).toBe(
+      "denied",
+    );
   });
 
   it("leaves a list to the working space outside « Tous les espaces »", () => {

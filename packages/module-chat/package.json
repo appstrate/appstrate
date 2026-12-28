@@ -21,7 +21,7 @@
     "./chat-thread": "./src/ui/chat-thread.ts",
     "./reveal-tool-call": "./src/ui/reveal-tool-call.ts",
     "./preferences": "./src/ui/preferences.ts",
-    "./capabilities": "./src/capabilities.ts"
+    "./memory-title": "./src/ui/memory-title.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.platform-tests.json",
@@ -30,8 +30,8 @@
   "dependencies": {
     "@appstrate/core": "workspace:*",
     "@appstrate/db": "workspace:*",
-    "@appstrate/mcp-transport": "workspace:*",
     "@appstrate/runner-pi": "workspace:*",
+    "@appstrate/shared-types": "workspace:*",
     "@appstrate/ui": "workspace:*",
     "@assistant-ui/core": "^0.3.43",
     "@assistant-ui/react": "^0.15.44",
@@ -42,9 +42,7 @@
     "@lexical/react": "^0.54.0",
     "@lexical/utils": "^0.54.0",
     "drizzle-orm": "^0.45.4",
-    "file-type": "^22.4.0",
     "lexical": "^0.54.0",
-    "mdast-util-from-markdown": "2.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "zod": "^4.6.7"
@@ -57,7 +55,6 @@
     "@tanstack/react-query": "^5.101.2"
   },
   "devDependencies": {
-    "@appstrate/env": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "lucide-react": "^1.91.0",

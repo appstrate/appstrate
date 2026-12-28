@@ -347,9 +347,7 @@ function frozenVersionLabel(frozen: ResolvedIntegrationVersion): string {
  *   deliveryPlans         → delivery_plans
  *   rejectionStreak       → rejection_streak
  *   credentialRevision    → credential_revision
- *   headerName            → header_name           (per delivery plan)
- *   headerPrefix          → header_prefix         (per delivery plan)
- *   allowServerOverride   → allow_server_override (per delivery plan)
+ *   allowServerOverride   → allow_server_override (per delivery plan; its other keys are the same)
  */
 export function serializeIntegrationCredentialsWire(
   wire: IntegrationCredentialsWire,
@@ -363,8 +361,9 @@ export function serializeIntegrationCredentialsWire(
   const delivery_plans: Record<string, unknown> = {};
   for (const [k, plan] of Object.entries(wire.deliveryPlans)) {
     delivery_plans[k] = {
-      header_name: plan.headerName,
-      header_prefix: plan.headerPrefix,
+      in: plan.in,
+      name: plan.name,
+      prefix: plan.prefix,
       value: plan.value,
       allow_server_override: plan.allowServerOverride,
     };

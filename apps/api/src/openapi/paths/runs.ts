@@ -47,6 +47,12 @@ const runConnectionOverrides = {
 const inlineRunPermission =
   "\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
 
+/** The 403 of an inline run; `held` names the codes of one asked by a run or a message. */
+const inlineRunForbidden = (held: string) =>
+  "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n" +
+  `- ${held}\n\n` +
+  "Any other 403 is an insufficient permission or a draft the caller cannot write.";
+
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
 const runSinkUnauthorized = {
   description:
@@ -69,6 +75,15 @@ const continuedRunFilterParameter = {
   schema: { type: "string" },
   description:
     "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned.",
+};
+
+/** Of both global run lists, their summary and an agent's runs. */
+const includeMessagesParameter = {
+  name: "include_messages",
+  in: "query",
+  schema: { type: "boolean", default: false },
+  description:
+    "Also return the messages of the caller's own chat conversations (`message_session_id` set). They are left out otherwise, and only their author, signed in to the dashboard, ever reads them: for any other caller the parameter changes nothing. Any value other than `true` and `false` is rejected with `400`.",
 };
 
 /** The filters of both global run lists and of their summary (`parseGlobalRunFilterQuery`). */
@@ -136,7 +151,7 @@ const runFilterQueryParameters = [
     in: "query",
     schema: { type: "string", enum: ["root", "sub"] },
     description:
-      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. A run launched in another space than its parent's counts as a `root` where the caller reads neither its root nor its parent here. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
   },
   {
     name: "root_run_id",
@@ -146,6 +161,7 @@ const runFilterQueryParameters = [
       "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter.",
   },
   continuedRunFilterParameter,
+  includeMessagesParameter,
   {
     name: "space_kind",
     in: "query",
@@ -157,6 +173,8 @@ const runFilterQueryParameters = [
   spaceIdFilterParameter("runs", "the page is empty (`total: 0`). Composes with `space_kind`"),
   packageIdFilterParameter("runs", "page"),
   { $ref: "#/components/parameters/RunSearch" },
+  { $ref: "#/components/parameters/RunInConversation" },
+  { $ref: "#/components/parameters/RunConversationId" },
   {
     name: "unread",
     in: "query",
@@ -181,6 +199,7 @@ const runListQueryParameters = [
     description:
       'Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it.',
   },
+  { $ref: "#/components/parameters/RunFold" },
   { $ref: "#/components/parameters/RunFields" },
 ];
 
@@ -275,6 +294,8 @@ const runReadResponses = {
           root_run_id: null,
           previous_response_id: null,
           conversation_id: null,
+          message_session_id: null,
+          interaction_mode: null,
           tool_call_count: 12,
           user_name: "Pierre",
           end_user_name: null,
@@ -290,6 +311,7 @@ const runReadResponses = {
           origin_run: null,
           previous_run: null,
           sub_runs: null,
+          conversation: null,
         },
       },
     },
@@ -489,6 +511,8 @@ const canonicalRunsPaths = {
                 root_run_id: null,
                 previous_response_id: null,
                 conversation_id: null,
+                message_session_id: null,
+                interaction_mode: null,
                 tool_call_count: 0,
                 user_name: null,
                 end_user_name: null,
@@ -504,6 +528,7 @@ const canonicalRunsPaths = {
                 origin_run: null,
                 previous_run: null,
                 sub_runs: null,
+                conversation: null,
                 warnings: [],
               },
             },
@@ -551,6 +576,7 @@ const canonicalRunsPaths = {
             "The launch conflicts with the current state:\n" +
             "- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n" +
             "- `org_deleting`: the organization is being deleted, so no new work is admitted;\n" +
+            "- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n" +
             "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`: see `previous_response_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
@@ -618,13 +644,14 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs for an agent",
       description:
-        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number) or `previous_response_id`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation` or `conversation_id`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         { $ref: "#/components/parameters/PackageScope" },
         { $ref: "#/components/parameters/PackageName" },
         continuedRunFilterParameter,
+        includeMessagesParameter,
         {
           name: "limit",
           in: "query",
@@ -639,6 +666,9 @@ const canonicalRunsPaths = {
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
+        { $ref: "#/components/parameters/RunInConversation" },
+        { $ref: "#/components/parameters/RunConversationId" },
+        { $ref: "#/components/parameters/RunFold" },
         { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {
@@ -661,7 +691,7 @@ const canonicalRunsPaths = {
       summary: "Delete all runs for an agent",
       description:
         "Delete every run of an agent in the selected space, and their files (a file another run still uses is kept). Refused while one of them is `pending` or `running`.\n\n" +
-        "Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. Answers `{ deleted_count }`.",
+        "Requires both `runs:delete` and `runs:read-all`, because it removes the runs of every member and end-user. The messages of chat conversations are kept: they are deleted with their conversation. Answers `{ deleted_count, messages_kept }`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -676,11 +706,16 @@ const canonicalRunsPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["deleted_count"],
+                required: ["deleted_count", "messages_kept"],
                 properties: {
                   deleted_count: {
                     type: "integer",
                     description: "Number of runs deleted",
+                  },
+                  messages_kept: {
+                    type: "integer",
+                    description:
+                      "Number of messages of chat conversations this agent answered in the space, all kept",
                   },
                 },
               },
@@ -886,6 +921,8 @@ const canonicalRunsPaths = {
                 root_run_id: null,
                 previous_response_id: null,
                 conversation_id: null,
+                message_session_id: null,
+                interaction_mode: null,
                 tool_call_count: 0,
                 user_name: null,
                 end_user_name: null,
@@ -901,6 +938,7 @@ const canonicalRunsPaths = {
                 origin_run: null,
                 previous_run: null,
                 sub_runs: null,
+                conversation: null,
                 inline_manifest: {
                   $schema: "https://schemas.afps.dev/v0/agent.schema.json",
                   name: "@inline/summarize-attached-file",
@@ -936,8 +974,9 @@ const canonicalRunsPaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
-          description:
-            "`inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write.",
+          description: inlineRunForbidden(
+            "`run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.",
+          ),
           headers: REQUEST_ID_ONLY_HEADERS,
           content: inlineRunForbiddenContent,
         },
@@ -998,7 +1037,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Validate an inline manifest without firing a run",
       description:
-        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
+        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -1099,15 +1138,16 @@ const canonicalRunsPaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
-          description:
-            "`inline_run_not_allowed_in_space` when the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required): `active_in_spaces` names the caller's other spaces where it does. Any other 403 is an insufficient permission or a draft the caller cannot write.",
+          description: inlineRunForbidden(
+            "`run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.",
+          ),
           headers: REQUEST_ID_ONLY_HEADERS,
           content: inlineRunForbiddenContent,
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`previous_run_agent_mismatch`, `previous_run_not_finished` or `previous_run_context_unavailable`: the run to continue cannot be, as `POST /api/runs/inline` would answer.",
+            "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1240,7 +1280,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Mark a run read",
       description:
-        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and the failure notice (`run_failed`) it is the latest run of: a notice that counts a later failure stays unread, as does a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1606,6 +1646,8 @@ const canonicalRunsPaths = {
                 root_run_id: null,
                 previous_response_id: null,
                 conversation_id: null,
+                message_session_id: null,
+                interaction_mode: null,
                 tool_call_count: 12,
                 user_name: "Pierre",
                 end_user_name: null,
@@ -1621,6 +1663,7 @@ const canonicalRunsPaths = {
                 origin_run: null,
                 previous_run: null,
                 sub_runs: null,
+                conversation: null,
               },
             },
           },
@@ -1859,12 +1902,12 @@ const canonicalRunsPaths = {
           headers: REQUEST_ID_ONLY_HEADERS,
           content: inlineRunForbiddenContent,
           description:
-            '`inline_run_not_allowed_in_space` when a `kind: "inline"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). Otherwise insufficient permissions — including `draft_not_writable` when `stage: "draft"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and "not yours" and "not there" must read the same. The 403 therefore only concerns a package the caller can already reach.',
+            '`inline_run_not_allowed_in_space` when a `kind: "inline"` source is posted by a caller who cannot compose here (`agents:write` or `agents:run` missing; `active_in_spaces` names the spaces where they can). A plain `forbidden` when a run or a message of a conversation posts one: its inline runs are launched on the platform, with `POST /api/runs/inline`.\n\nOtherwise insufficient permissions — including `draft_not_writable` when `stage: "draft"`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE. Resolution precedes the refusal, so a package id that does not exist, or one this space does not hold, answers 404 `package_not_found` whatever `stage` says — deliberately: 403-ing it would confirm the existence of a package the caller is not entitled to know about, and "not yours" and "not there" must read the same. The 403 therefore only concerns a package the caller can already reach.',
         },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created.",
+            "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the agent declares an integration that runs in a sandbox (`@appstrate/sandbox` among them) and the instance closes the sandbox's network (`SANDBOX_EGRESS=closed`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created. `assistant_not_launchable_here`: a personal assistant runs on the platform alone.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: connectionConflictContent,
         },

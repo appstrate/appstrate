@@ -17,7 +17,7 @@
  * inject"). The empty-value behaviour is parametrised:
  *   - `emptyAs: "string"` (default) → returns `""` for an all-empty render
  *     (the `delivery.http` value-render policy: the caller decides whether to
- *     inject an empty header / synthesise a value such as basic-auth).
+ *     inject an empty value / synthesise a value such as basic-auth).
  *   - `emptyAs: "null"` → returns `null` for an all-empty render, so callers
  *     can skip env vars / files whose backing credential field is absent
  *     (the `delivery.env` / `delivery.files` "field missing → skip" policy).

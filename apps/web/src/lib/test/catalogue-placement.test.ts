@@ -30,6 +30,7 @@ function pkg(
     active_by_default: false,
     activation: [],
     used_by_agents: 0,
+    is_assistant: false,
     placements: placements.map((p) => ({
       space_id: p.space_id,
       via: (p.via ?? "shared") as "home" | "shared" | "system",

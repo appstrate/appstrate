@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Roots unfolding their sub-runs in place, over the shared table. */
+/** Lines unfolding their sub-runs in place, or opening their conversation, over the shared table. */
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { runTreeQuery, type TreeRun } from "../../hooks/use-run-tree.ts";
 import { useUnfoldedRuns } from "../../hooks/use-unfolded-runs.ts";
 import { runTreeKeys } from "../../lib/query-keys.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import { continuing, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
+import { continuing, makeConversation, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
 import { useRunColumns } from "../run-columns.tsx";
 import { RunsTable } from "../runs-table.tsx";
@@ -41,15 +41,17 @@ function Harness({
   runs,
   unfolded,
   oneAgent,
+  roots = !!unfolded,
 }: {
   runs: EnrichedRun[];
   unfolded?: string[];
   oneAgent?: boolean;
+  roots?: boolean;
 }) {
-  const unfolding = useUnfoldedRuns(runs, { enabled: !!unfolded });
+  const unfolding = useUnfoldedRuns(runs, { roots });
   // No DOM to click in: the rows asked for are unfolded as the harness renders.
-  const folded = unfolded?.find((id) => !unfolding?.isUnfolded(id));
-  if (folded) unfolding?.toggle(folded);
+  const folded = unfolded?.find((id) => !unfolding.isUnfolded(id));
+  if (folded) unfolding.toggle(folded);
   const columns = useRunColumns({ agentName, agentIdentity, oneAgent, unfolding });
   return (
     <RunsTable
@@ -66,32 +68,39 @@ function table({
   runs = [ROOT, PLAIN],
   unfolded,
   oneAgent,
+  roots,
   seed,
 }: {
   runs?: EnrichedRun[];
   unfolded?: string[];
   oneAgent?: boolean;
+  roots?: boolean;
   seed?: (queryClient: QueryClient) => void;
 }) {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]);
   seed?.(queryClient);
-  const html = renderInSpace(<Harness runs={runs} unfolded={unfolded} oneAgent={oneAgent} />, {
+  const html = renderInSpace(<Harness {...{ runs, unfolded, oneAgent, roots }} />, {
     spanning: false,
     queryClient,
     rest: "runs",
   });
+  const rows = html.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
   const cell = (id: string, column: string) =>
-    (html.match(/<tr[\s\S]*?<\/tr>/g) ?? [])
-      .find((row) => row.includes(`/runs/${id}"`))
+    rows
+      // Its own link comes first, before the one to its conversation.
+      .find((row) => row.match(/\/runs\/([^"]+)"/)?.[1] === id)
       ?.match(new RegExp(`<td[^>]*data-column="${column}"[^>]*>([\\s\\S]*?)</td>`))?.[1];
   return {
     html,
+    rows,
     cell,
     labels: [...html.matchAll(/<a aria-label="([^"]*)"/g)].map((match) => match[1]),
     buttons: [
       ...html.matchAll(/<button[^>]*aria-expanded="(true|false)"[^>]*aria-label="([^"]*)"/g),
     ].map(([, open, label]) => `${label}: ${open}`),
     reads: queryClient.getQueryCache().findAll({ queryKey: runTreeKeys.all }).length,
+    /** Where each line leads. */
+    hrefs: [...html.matchAll(/<a aria-label="[^>]*href="([^"]*)"/g)].map((match) => match[1]),
   };
 }
 
@@ -133,7 +142,7 @@ describe("an unfolded root", () => {
   });
 
   it("unfolds a second level from the same read, an inline run by its name alone", () => {
-    const { labels, reads } = table({ unfolded: ["root", "Rapport"], seed: loaded(TREE) });
+    const { labels, reads } = table({ unfolded: ["root", "sub:Rapport"], seed: loaded(TREE) });
     expect(labels[2]).toBe("Fiche, sous-run de niveau 2");
     expect(labels).toHaveLength(5);
     expect(reads).toBe(1);
@@ -147,12 +156,16 @@ describe("an unfolded root", () => {
     expect(cell("root", "run")).not.toContain(">Veille<");
   });
 
-  it("names the run a sub-run continues where its trigger would be", () => {
-    const next = child("Suite", "root", continuing({ id: "Recherche", runNumber: 6 }));
-    const { cell } = table({ unfolded: ["root"], seed: loaded([...TREE, next]) });
+  it("leads a sub-run to its own page, and from there on to its conversation when it has one", () => {
+    const next = child("Suite", "root", {
+      ...continuing({ id: "Recherche" }),
+      agent_name: "Suite",
+    });
+    const { cell, hrefs } = table({ unfolded: ["root"], seed: loaded([...TREE, next]) });
+    expect(hrefs).toContain("/o/acme/s/spc_a/agents/@acme/reporter/runs/Suite");
     const said = cell("Suite", "trigger")!;
-    expect(said).toContain('/runs/Recherche"');
-    expect(said.replace(/<[^>]*>/g, "")).toBe("Suite #7 Poursuit le run #6");
+    expect(said).toContain('href="/o/acme/s/spc_a/runs/conversations/Recherche?message=Suite"');
+    expect(said.replace(/<[^>]*>/g, "")).toBe("Suite #7 Conversation");
   });
 
   it("holds rows in the shape of the rows while it loads", () => {
@@ -188,5 +201,71 @@ describe("a flat list", () => {
     expect(buttons).toEqual([]);
     expect(html).toContain("3 sous-runs, 1 échec</span>");
     expect(labels).toHaveLength(2);
+  });
+});
+
+describe("a line that stands for a conversation", () => {
+  /** Its third message, the last one, with sub-runs of its own. */
+  const TALK = makeRun({
+    ...continuing({ id: "m2", runNumber: 52 }),
+    id: "m3",
+    runNumber: 53,
+    agent_name: "Assistant",
+    conversation_id: "m1",
+    unread: false,
+    sub_runs: makeSubRuns(),
+    conversation: makeConversation({ total: 3, failed: 1, active: 1, cost: 2, unread: true }),
+  });
+  const PAGE = "/o/acme/s/spc_a/runs/conversations/m1?message=m3";
+  const text = (html = "") => html.replace(/<[^>]*>/g, "");
+
+  it("opens the conversation on its run, and unfolds nothing beside a run that does", () => {
+    const { labels, buttons, hrefs } = table({ runs: [TALK, ROOT], unfolded: [] });
+    // Its messages are counted, not the sub-runs of the last one.
+    expect(labels).toEqual([
+      "Run #53 (Assistant), 3 messages, 1 échec, 1 en cours",
+      "Run #42 (Veille), 3 sous-runs, 1 échec",
+    ]);
+    expect(hrefs).toEqual([PAGE, "/o/acme/s/spc_a/agents/@acme/reporter/runs/root"]);
+    expect(buttons).toEqual(["Sous-runs de Veille #42: false"]);
+  });
+
+  it("says who launched it, the cost of the whole and that a message is unread", () => {
+    const [row] = table({ runs: [TALK], unfolded: [] }).rows.slice(1);
+    const cell = (column: string) =>
+      row!.match(new RegExp(`<td[^>]*data-column="${column}"[^>]*>([\\s\\S]*?)</td>`))![1];
+    expect(text(cell("trigger"))).toBe("Alice");
+    expect(text(cell("cost"))).toStartWith("2,0000");
+    expect(cell("status")).toContain("bg-destructive absolute");
+    expect(text(row)).not.toContain("sous-run");
+  });
+
+  it("of the reader's chat opens the chat", () => {
+    const { hrefs, buttons } = table({
+      runs: [{ ...TALK, message_session_id: "chs_1" }],
+      unfolded: [],
+    });
+    expect(new Set(hrefs)).toEqual(new Set(["/o/acme/s/all/chat/chs_1"]));
+    expect(buttons).toEqual([]);
+  });
+
+  it("does so from the first message, uncounted, and once its agent is deleted", () => {
+    const first = { ...TALK, id: "m1", conversation_id: null, packageId: null };
+    const { labels, buttons, hrefs, html } = table({
+      runs: [{ ...first, conversation: makeConversation({ total: 1 }) }],
+      unfolded: [],
+    });
+    expect(labels).toEqual(["Run #53 (Assistant)"]);
+    expect(hrefs).toEqual(["/o/acme/s/spc_a/runs/conversations/m1?message=m1"]);
+    expect(buttons).toEqual([]);
+    // No line of the list unfolds: none keeps the room of a button.
+    expect(html).not.toContain("size-6");
+  });
+
+  it("folds a line once a message takes it", () => {
+    const answered = { ...TALK, conversation_id: "root", conversation: makeConversation() };
+    const { labels, reads } = table({ runs: [answered], unfolded: ["root"], seed: loaded(TREE) });
+    expect(labels).toHaveLength(1);
+    expect(reads).toBe(1);
   });
 });

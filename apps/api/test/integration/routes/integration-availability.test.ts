@@ -19,7 +19,7 @@ import {
   memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
 import {
   seedApiKey,
@@ -260,10 +260,9 @@ describe("GET /api/integrations/{packageId} — the same availability through ev
     access,
   });
 
-  it("answers the chat's loopback bearer what it answers the session", async () => {
+  it("answers a chat message what it answers the session, but the acts on every space", async () => {
     const headers = {
-      ...loopbackHeaders(ctx, ctx.orgId, {
-        orgRole: "owner",
+      ...messageHeaders(ctx, ctx.orgId, {
         permissions: [...orgPermissions("owner"), ...presetPermissions("admin"), "mcp:read"],
       }),
       "X-Space-Id": ctx.defaultSpaceId,
@@ -271,7 +270,7 @@ describe("GET /api/integrations/{packageId} — the same availability through ev
     const res = await app.request(`/api/integrations/${OFFERED}`, { headers });
     expect(res.status, await res.clone().text()).toBe(200);
     const { availability } = (await res.json()) as { availability: Availability };
-    expect(availability).toEqual(await read(ctx, OFFERED));
+    expect(availability).toEqual({ ...(await read(ctx, OFFERED)), allowed_actions: [] });
   });
 
   it("answers a space-pinned API key what it answers the session", async () => {

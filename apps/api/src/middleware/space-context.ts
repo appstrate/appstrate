@@ -177,7 +177,7 @@ export const REQUEST_SPACE_CONTEXT = Symbol.for("appstrate.requestSpaceContext")
  *
  * There is no default-space fallback: a caller that names no space gets a 400,
  * never a silent landing on the default space. The in-process re-entries (MCP
- * dispatch, chat loopback) forward the space they entered.
+ * dispatch) forward the space they entered.
  * Validates that the space belongs to the current org. Sets
  * c.set("spaceId"), and the admission sets c.set("space"), on success.
  */

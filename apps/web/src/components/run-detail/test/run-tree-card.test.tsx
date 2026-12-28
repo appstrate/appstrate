@@ -125,7 +125,7 @@ describe("the execution tree", () => {
     expect(rows[1]).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/Recherche"');
   });
 
-  it("leads from a run that continues another to that one, beside the row's own link", () => {
+  it("leads from a run that is a message to its conversation, beside the row's own link", () => {
     const turn = continuing();
     const below = {
       ...BELOW,
@@ -133,11 +133,13 @@ describe("the execution tree", () => {
     };
     // The head of the page says it of its own run.
     const { rows, lines } = card({ of: { ...VEILLE, ...turn }, below });
-    expect(lines[0]).not.toContain("Poursuit");
-    expect(lines[1]).toContain("Recherche #118 Poursuit le run #41");
-    const [own, previous] = rows[1]!.match(/<a (?!aria-hidden|[^>]*aria-hidden).*?<\/a>/gs)!;
-    expect(own).not.toContain("Poursuit");
-    expect(previous).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_0"');
+    expect(lines[0]).not.toContain("Conversation");
+    expect(lines[1]).toContain("Recherche #118 Conversation");
+    const [own, conversation] = rows[1]!.match(/<a (?!aria-hidden|[^>]*aria-hidden).*?<\/a>/gs)!;
+    expect(own).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/Recherche"');
+    expect(conversation).toContain(
+      'href="/o/acme/s/spc_a/runs/conversations/run_0?message=Recherche"',
+    );
   });
 
   it("puts every run on one axis, red for one that failed or timed out", () => {

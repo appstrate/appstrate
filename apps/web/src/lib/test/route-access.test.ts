@@ -29,7 +29,7 @@ describe("route declarations", () => {
   it("keeps each level's routes under its own prefix", () => {
     for (const path of Object.keys(STUDIO_ROUTES)) expect(path).toStartWith("/o/:org/s/:space/");
     for (const path of Object.keys(CHAT_ROUTES)) {
-      expect(path).toMatch(/^\/o\/:org\/s\/:space\/chat(\/|$)/);
+      expect(path).toMatch(/^\/o\/:org\/s\/:space\/(chat|assistant)(\/|$)/);
     }
     for (const path of Object.keys(ORGANIZATION_ROUTES)) {
       expect(path).toMatch(/^\/o\/:org\/(catalogue|packages|settings|me)(\/|$)/);
@@ -66,6 +66,7 @@ describe("scope acceptance", () => {
 
   it("sends a single-space resource to its parent page on a switch", () => {
     expect(switchFallbackOf("/o/:org/s/:space/agents/:scope/:name/runs/:runId")).toBe("runs");
+    expect(switchFallbackOf("/o/:org/s/:space/runs/conversations/:conversationId")).toBe("runs");
     expect(switchFallbackOf("/o/:org/s/:space/schedules/:id")).toBe("schedules");
     expect(switchFallbackOf("/o/:org/s/:space/files/:fileId")).toBe("files");
     expect(switchFallbackOf("/o/:org/s/:space/notifications/:id")).toBe("dashboard");

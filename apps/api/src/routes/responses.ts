@@ -20,6 +20,7 @@ import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { logger } from "../lib/logger.ts";
 import { callerPermissions } from "../lib/permissions.ts";
 import { dispatchInProcess } from "../lib/platform-app.ts";
+import { readNamedRun } from "../lib/named-run.ts";
 import { requireRunsRead, runVisibilityFilter } from "../lib/run-visibility.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
@@ -76,6 +77,12 @@ function runReader(c: Context<AppEnv>, runId: string): RunReader {
     readRun: () => readRunInRequestSpace(c, runId, runVisibilityFilter(c)),
   };
 }
+
+/** For a door that reads one run the request names: a message of the caller's own is one too. */
+const namedRunReader = (c: Context<AppEnv>, runId: string): RunReader => ({
+  ...runReader(c, runId),
+  readRun: () => readNamedRun(c, (visibility) => readRunInRequestSpace(c, runId, visibility)),
+});
 
 const callerOf = (c: Context<AppEnv>): StreamIdentity => ({
   userId: c.get("user").id,
@@ -299,7 +306,7 @@ export function createResponsesRouter() {
   // GET /api/responses/:id: the run and its transcript, as their own routes give them.
   router.get("/responses/:id", requireRunsRead, answerJudging, rateLimit(120), async (c) => {
     assertSupportedParameters(c.req.query(), RETRIEVE_PARAMETERS);
-    const response = await readResponse(runReader(c, c.req.param("id")!));
+    const response = await readResponse(namedRunReader(c, c.req.param("id")!));
     if (!response) throw notFound("Run not found");
     return c.json(response);
   });
@@ -316,7 +323,7 @@ export function createResponsesRouter() {
     await cancelRequestedRun(c, id).catch((err: unknown) => {
       if (!(err instanceof ApiError && err.code === "not_cancellable")) throw err;
     });
-    const response = await readResponse(runReader(c, id));
+    const response = await readResponse(namedRunReader(c, id));
     if (!response) throw notFound("Run not found");
     return c.json(response);
   });

@@ -65,7 +65,8 @@ import {
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
-import { countInProgressRuns, orgRunConcurrencyLockKey } from "./state/runs.ts";
+import { countInProgressRuns, lockRunAdmission } from "./state/runs.ts";
+import { cancelRunsOfDeparted } from "./assistant/erase.ts";
 import { removeScheduleJobs } from "./scheduler.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
@@ -289,7 +290,7 @@ export async function getOrgSettings(orgId: string): Promise<OrgSettings> {
 /**
  * The org's `api_version` pin (null when unpinned), read through the 10 s
  * cache in `org-settings-cache.ts`. This is what the api-version middleware
- * calls for strategy-authenticated requests (chat `chatloop_` hops, API keys)
+ * calls for strategy-authenticated requests (a run's own calls, API keys)
  * that did not pass through `requireOrgContext` — otherwise each hop is one
  * organizations-table query. Every settings writer in this file invalidates
  * the entry after its write commits; the staleness bound and its rationale
@@ -402,6 +403,31 @@ export async function getOrgMembers(orgId: string) {
     displayName: profileMap.get(row.userId) ?? undefined,
     email: emailMap.get(row.userId) ?? undefined,
   }));
+}
+
+/**
+ * A member's role with what a request needs of its organization, in the one query every
+ * authenticated request makes. `null`: not a member.
+ */
+export async function getOrgMembership(orgId: string, userId: string) {
+  if (!isUuid(orgId)) return null;
+  const [row] = await db
+    .select({
+      role: organizationMembers.role,
+      slug: organizations.slug,
+      name: organizations.name,
+      orgSettings: organizations.orgSettings,
+    })
+    .from(organizationMembers)
+    .innerJoin(organizations, eq(organizations.id, organizationMembers.orgId))
+    .where(
+      scopedWhere(organizationMembers, {
+        orgId,
+        extra: [eq(organizationMembers.userId, userId)],
+      }),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 /**
@@ -748,6 +774,7 @@ async function exitOrg(
 
   // Outside the transaction, best-effort: a surviving job's fire finds its row disabled.
   await removeScheduleJobs(disabledScheduleIds);
+  await cancelRunsOfDeparted({ orgId, userId });
   await emitEvent("onOrgMemberRemove", orgId, userId);
   return result;
 }
@@ -1152,9 +1179,7 @@ function orgHasActiveRuns(): ApiError {
  */
 export async function reserveOrgDeletion(orgId: string): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${orgRunConcurrencyLockKey(orgId)})::bigint)`,
-    );
+    await lockRunAdmission(tx, orgId);
 
     const [org] = await tx
       .select({ id: organizations.id, deletingAt: organizations.deletingAt })
@@ -1185,9 +1210,7 @@ export async function deleteOrganization(orgId: string): Promise<void> {
     // transaction finishes — closing the TOCTOU window where a run that
     // started after the count but before the delete would be cascade-deleted
     // mid-flight. Released automatically at transaction end.
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${orgRunConcurrencyLockKey(orgId)})::bigint)`,
-    );
+    await lockRunAdmission(tx, orgId);
 
     // Lock the parent before enumerating cascade-owned children. Concurrent
     // FK inserts then either commit before this snapshot or wait until the

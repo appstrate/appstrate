@@ -33,6 +33,8 @@ export interface RunMetricNotifyPayload {
    */
   user_id: string | null;
   end_user_id: string | null;
+  /** The conversation the run is a message of: no stream of a list of runs is told of it. */
+  message_session_id: string | null;
   /** Agent id, used by the per-agent runs SSE stream filter. */
   package_id: string;
   /** Cumulative token usage as last reported by the runner. */
@@ -345,6 +347,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         'root_run_id', NEW.root_run_id,
         'previous_response_id', NEW.previous_run_id,
         'conversation_id', NEW.conversation_id,
+        'message_session_id', NEW.message_session_id,
         -- Bound the error text: the whole NOTIFY payload must stay under
         -- Postgres' 8 000-BYTE limit, else pg_notify raises and aborts the
         -- finalize transaction — orphaning the run in 'running'. 2 000 bytes
@@ -448,6 +451,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
           OR OLD.root_run_id IS DISTINCT FROM NEW.root_run_id
           OR OLD.previous_run_id IS DISTINCT FROM NEW.previous_run_id
           OR OLD.conversation_id IS DISTINCT FROM NEW.conversation_id
+          OR OLD.message_session_id IS DISTINCT FROM NEW.message_session_id
           OR OLD.error IS DISTINCT FROM NEW.error
           OR OLD.started_at IS DISTINCT FROM NEW.started_at
           OR OLD.completed_at IS DISTINCT FROM NEW.completed_at

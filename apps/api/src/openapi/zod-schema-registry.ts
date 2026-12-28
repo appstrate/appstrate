@@ -17,7 +17,6 @@ import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import {
   LLM_PROXY_MOUNT,
   LLM_PROXY_ROUTES,
-  RUN_LLM_PROXY_MOUNT,
   llmProxyUrlPath,
   type ProxiedApiShape,
 } from "@appstrate/runner-pi";
@@ -108,8 +107,8 @@ import { createResponseBodySchema } from "../services/responses/request.ts";
 import { CreateRemoteRunBodySchema, ExtendSinkBodySchema } from "../routes/runs-remote.ts";
 import { CloudEventEnvelopeSchema } from "../routes/runs-events.ts";
 
-// --- Schedule schemas (routes/schedules.ts) ---
-import { createScheduleSchema, updateScheduleSchema } from "../routes/schedules.ts";
+// --- Schedule schemas (services/schedule-writes.ts) ---
+import { createScheduleSchema, updateScheduleSchema } from "../services/schedule-writes.ts";
 
 // --- Upload schemas (routes/uploads.ts) ---
 import { createUploadSchema } from "../routes/uploads.ts";
@@ -153,6 +152,7 @@ import {
   setToolAdmissionSchema,
   approveToolsSchema,
 } from "../routes/org-integrations.ts";
+import { patchAssistantMemorySchema, patchAssistantSchema } from "../routes/assistant.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -829,6 +829,20 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Ask members of the space to connect an integration auth with a scope set",
   },
 
+  // ─── My assistant (routes/assistant.ts) ─────────────────────────────────
+  {
+    method: "PATCH",
+    path: "/api/orgs/{orgId}/assistant",
+    jsonSchema: toJsonSchema(patchAssistantSchema),
+    description: "Change the caller's assistant",
+  },
+  {
+    method: "PATCH",
+    path: "/api/orgs/{orgId}/assistant/memories/{id}",
+    jsonSchema: toJsonSchema(patchAssistantMemorySchema),
+    description: "Correct a memory of the caller's assistant",
+  },
+
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────
   {
     method: "PUT",
@@ -916,12 +930,10 @@ export const EXEMPT_REQUEST_BODIES: Record<string, string> = {
   // both of which already read the table. A fourth shape gets its mount, its
   // path entry and this exemption in one edit.
   ...Object.fromEntries(
-    (Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).flatMap((shape) =>
-      [LLM_PROXY_MOUNT, RUN_LLM_PROXY_MOUNT].map((mount) => [
-        `POST ${mount}${llmProxyUrlPath(shape)}`,
-        "verbatim provider passthrough; the body schema is the upstream provider's, not ours",
-      ]),
-    ),
+    (Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).map((shape) => [
+      `POST ${LLM_PROXY_MOUNT}${llmProxyUrlPath(shape)}`,
+      "verbatim provider passthrough; the body schema is the upstream provider's, not ours",
+    ]),
   ),
   // JSON-RPC 2.0 envelope dispatched by the MCP server; the method-level
   // params are validated per tool, not by one body schema.

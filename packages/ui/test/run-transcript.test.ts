@@ -43,6 +43,12 @@ describe("runTranscriptSource", () => {
     expect(url.searchParams.size).toBe(5);
   });
 
+  it("opens no stream for a run known to be over, still the same transcript", () => {
+    const over = runTranscriptSource("run_1", scope, async () => null, { over: true });
+    expect(over.streamUrl).toBeUndefined();
+    expect(over.key).toBe(runTranscriptSource("run_1", scope, async () => null).key);
+  });
+
   it("is another transcript for another run, space or preview", () => {
     const key = (runId: string, at: Parameters<typeof runTranscriptSource>[1]) =>
       runTranscriptSource(runId, at, async () => null).key;

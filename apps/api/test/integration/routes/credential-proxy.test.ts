@@ -88,8 +88,7 @@ import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
 import { until } from "../../helpers/credential-death-spy.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { CHAT_LOOPBACK_AUTH_METHOD } from "@appstrate/core/chat-contract";
+import { messageHeaders } from "../../helpers/message-headers.ts";
 
 const app = getTestApp();
 
@@ -1079,31 +1078,15 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     });
   });
 
-  /** The chat's loopback bearer of `ctx.user`, issued by conversation `chatSessionId`. */
-  const chatBearer = (chatSessionId: string) =>
-    loopbackHeaders(ctx, ctx.orgId, {
-      orgRole: "member",
+  it("refuses the bearer of a message, its call journaled nowhere", async () => {
+    const { Authorization } = messageHeaders(ctx, ctx.orgId, {
       permissions: [...CALL, "credential-proxy:call-own"],
-      chatSessionId,
-    }).Authorization!;
-
-  it("journals a call issued by a chat conversation with that conversation", async () => {
-    const res = await call({ Authorization: chatBearer("chat_1"), "X-Connection-Id": own1 });
-    expect(res.status).toBe(200);
-
-    const rows = await journaled();
-    expect(rows.map((row) => [row.authMethod, row.runId, row.chatSessionId])).toEqual([
-      [CHAT_LOOPBACK_AUTH_METHOD, null, "chat_1"],
-    ]);
-  });
-
-  it("journals a chat bearer's call naming a run with the run alone", async () => {
+    });
+    const sent = { Authorization: Authorization!, "X-Connection-Id": own1 };
+    expect((await call(sent)).status).toBe(403);
     const runId = await runBinding([shared]);
-    const res = await call({ Authorization: chatBearer("chat_1"), "X-Run-Id": runId });
-    expect(res.status).toBe(200);
-
-    const rows = await journaled();
-    expect(rows.map((row) => [row.runId, row.chatSessionId])).toEqual([[runId, null]]);
+    expect((await call({ Authorization: Authorization!, "X-Run-Id": runId })).status).toBe(403);
+    expect(await journaled()).toEqual([]);
   });
 
   const limitedManifest = (limit: Record<string, unknown>) => ({

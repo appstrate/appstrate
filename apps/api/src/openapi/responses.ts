@@ -161,6 +161,10 @@ export const mcpUntrustedOriginContent = jsonRpcErrorContent();
 /**
  * Reusable OpenAPI response definitions — RFC 9457 Problem Details format.
  */
+/** Every write naming an agent, a skill or a schedule can answer it (`services/assistant/lock.ts`). */
+export const ASSISTANT_DASHBOARD_ONLY =
+  "On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).";
+
 export const responses = {
   ModelConfigNotResolved: {
     description:
@@ -223,7 +227,7 @@ export const responses = {
     description:
       "The caller lacks the permission this operation requires (`forbidden`), is not a member of " +
       "the organization (`forbidden`), or has no role in the space of `X-Space-Id` " +
-      "(`not_a_space_member`).",
+      `(\`not_a_space_member\`). ${ASSISTANT_DASHBOARD_ONLY}`,
     content: {
       "application/problem+json": {
         schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -418,7 +422,8 @@ export const responses = {
       "- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n" +
       "- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n" +
       "- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n" +
-      "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.",
+      "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.\n" +
+      "- `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.",
     headers: REQUEST_ID_ONLY_HEADERS,
     content: {
       "application/problem+json": {
@@ -679,7 +684,7 @@ export const responses = {
 export const scopedRunListValidationError = {
   $ref: "#/components/responses/ValidationError",
   description:
-    "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters.",
+    "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters.",
 } as const;
 
 /** A successful page of space, organization, agent or schedule runs. */

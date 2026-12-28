@@ -131,6 +131,7 @@ The fields the platform reads:
 | `integrations_configuration.<id>`         | Per-integration selection: `tools`, `scopes`, `auth_key`, `required`, and the [`api_call` limit](/integrations/agent-access#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                      |
 | `skills_configuration.<id>`               | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
 | `icon`, `_meta["dev.appstrate/ui"].color` | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
+| `_meta["dev.appstrate/interaction"].mode` | `conversation` marks [an agent people talk to](#an-agent-people-talk-to) (Preview). The agent list and detail return it as `interaction_mode`, and each run keeps the value its agent had at launch.                                                                                                                                            |
 
 The platform validates manifests on every write path.
 
@@ -141,7 +142,7 @@ The platform validates manifests on every write path.
 - when the run has a sandbox, its environment (ephemeral container, network access, timeout, workspace layout);
 - the skills the agent declares, each with its whole `SKILL.md` (Preview); those marked `on_demand`, and those another skill depends on, by `description` with the address the agent reads them at when it needs them (see [Skills](/features/skills#using-a-skill-in-an-agent));
 - a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` (Preview) before its first call to that integration;
-- the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run;
+- the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run. The images and PDFs among them go to the model as such when it can read them ([What the model sees](/features/files#what-the-model-sees)) (Preview);
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
 - the **Output Format**, with the full schema, when `output.schema` is declared;
@@ -180,7 +181,7 @@ An agent people talk to answers one message per run (Preview). Declare no `outpu
 
 Two input field names have a meaning by convention (Preview):
 
-- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) fills it, and refuses an agent that does not declare it. It is also the natural field for the new message when you [continue a run](/features/continuing-runs).
+- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) gives it the user's words as they are. An agent without it can be called too: [where the text goes](/api/responses-api#where-the-text-goes) then depends on its other fields. It is also the natural field for the new message when you [continue a run](/features/continuing-runs).
 - **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
 
 They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
@@ -193,6 +194,13 @@ In the [chat](/using-appstrate/chat#talking-with-an-agent), people can talk to a
 - **Exactly one file field, if the agent reads documents**: the files attached to a reply go into it. Make it an array to take several. With no file field or with two, the assistant has to read the file and pass on what matters.
 - **An answer in text**: it is shown to the person as the agent wrote it. An agent that declares an `output.schema` always goes through the assistant, which presents the data.
 
+**Mark the agent as a conversation agent** (Preview) when people should talk to it. Open its editor and check **Conversation agent**, below its icon and colour. In the manifest, this writes `_meta["dev.appstrate/interaction"].mode`. You need the right to edit the agent. The mark applies as soon as you save, without publishing.
+
+- The agent wears a **Conversation** badge in the agent lists and on its page, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
+- Its main button becomes **Discuss** where the agent is active and you can use the chat. An agent without a published version (a beta is not one) has it in its home space only, for the people who can edit it. It [opens the chat with the agent chosen](/using-appstrate/chat-agents#start-from-the-agent). **Run** moves to the **Actions** menu of the agent's page.
+
+The mark changes nothing in how the agent runs: not its prompt, its inputs, its rights or its cost. An agent without it can be talked to all the same.
+
 ### Output
 
 The `output` tool takes one argument, `data`, the object to return. When `output.schema` is declared, it is the schema of `data`, and the model sees it in the tool definition. The call is validated against that schema: an invalid one is refused with the errors, and the model can correct it. The server validates again when the run ends: a mismatch marks the run `failed`, and the payload is still stored (up to 512 KiB).
@@ -201,12 +209,13 @@ The `output` tool exists exactly when `output.schema` is declared, as a non-empt
 
 ## Capabilities
 
-| Capability                                                          | Where it is declared                                                                           | Page                                                |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Skills                                                              | `dependencies.skills` and `skills_configuration`                                               | [Skills](/features/skills)                          |
-| Integrations (third-party APIs and MCP servers behind a connection) | `dependencies.integrations` and `integrations_configuration`                                   | [Integrations](/integrations/how-integrations-work) |
-| Platform tools (`log`, `note`, `pin`, …)                            | `dependencies.integrations` (`@appstrate/platform`) and its `integrations_configuration` tools | [Tools](/features/tools)                            |
-| Memory                                                              | `note` / `pin` tools and the `recall_memory` tool                                              | [Memory](/features/memory)                          |
+| Capability                                                          | Where it is declared                                                                           | Page                                                 |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Skills                                                              | `dependencies.skills` and `skills_configuration`                                               | [Skills](/features/skills)                           |
+| Integrations (third-party APIs and MCP servers behind a connection) | `dependencies.integrations` and `integrations_configuration`                                   | [Integrations](/integrations/how-integrations-work)  |
+| Platform tools (`log`, `note`, `pin`, …)                            | `dependencies.integrations` (`@appstrate/platform`) and its `integrations_configuration` tools | [Tools](/features/tools)                             |
+| Acting in Appstrate with your rights (Preview)                      | The same selection, tool by tool, for an agent of your personal space                          | [Tools](/features/tools#tools-that-act-in-appstrate) |
+| Memory                                                              | `note` / `pin` tools and the `recall_memory` tool                                              | [Memory](/features/memory)                           |
 
 Attachment is **manifest-only**: edit the draft, then publish a version. There is no separate endpoint to attach a skill or a tool.
 
@@ -214,7 +223,7 @@ Attachment is **manifest-only**: edit the draft, then publish a version. There i
 
 An integration only works for an actor that holds a usable **connection** to it. Without one, the outcome depends on `required` in `integrations_configuration`:
 
-- `required: true`: the launch answers `409 missing_integration_connection`, with one error item per integration to fix;
+- `required: true`: the launch answers `409 missing_integration_connection`, with one error item per integration to fix. An integration that has its connection and still cannot start (its credential cannot be used, its server address is refused, its server does not answer) fails the run;
 - otherwise the run starts without the integration, the agent is told, and the launch answers a `warnings` item.
 
 Before launching, `GET /api/agents/{scope}/{name}/connection-readiness` returns one verdict covering every declared integration and whether the agent is active in the space. Which connection a run uses (pins, organization defaults, launch overrides) is covered in [Integrations](/integrations/how-integrations-work).

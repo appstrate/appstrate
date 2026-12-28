@@ -17,7 +17,7 @@ import {
   reaches,
   turnCapabilities,
   type TurnCapabilities,
-} from "@appstrate/module-chat/capabilities";
+} from "@appstrate/shared-types/chat/capabilities";
 import { mayActivatePackage, type SpaceGrant } from "../../lib/package-permissions";
 import type { GateablePermission } from "../../hooks/use-permissions";
 
@@ -130,7 +130,7 @@ export interface ResolvedChatCapability extends ChatCapability {
 export function resolveChatCapabilities(ctx: ChatAccessContext): ResolvedChatCapability[] {
   const judged = ctx.spaces.map((space) => {
     const can = (permission: string) => space.permissions.includes(permission);
-    return { id: space.id, inSpace: { can, space }, turn: turnCapabilities(can, []) };
+    return { id: space.id, inSpace: { can, space }, turn: turnCapabilities(can) };
   });
   return CHAT_CAPABILITIES.map((capability) => {
     const spaceIds = judged

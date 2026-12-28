@@ -3,7 +3,7 @@
 import type { Context } from "hono";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs, type InferenceRoute } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
 import { parseBearer } from "@appstrate/core/bearer";
 import { parseSignedToken } from "./run-token.ts";
 import { forbidden, notFound, unauthorized } from "./errors.ts";
@@ -24,15 +24,8 @@ export async function verifyRunToken(c: Context): Promise<{
     orgId: string;
     spaceId: string;
     status: string;
-    modelCredentialId: string | null;
     /** The triggering API key (`runs.api_key_id`); null for session, schedule and end-user runs. */
     apiKeyId: string | null;
-    /** The member whose own credential pays the run (`runs.payer_user_id`); null when none does. */
-    payerUserId: string | null;
-    /** The model the run launched with — see `runs.model_id`. */
-    modelId: string | null;
-    /** Who serves the run's inference — see `runs.inference_route`. */
-    inferenceRoute: InferenceRoute | null;
     runOrigin: "platform" | "remote";
     /**
      * The agent definition the run executes — `"draft"` or a concrete semver
@@ -84,11 +77,7 @@ export async function verifyRunToken(c: Context): Promise<{
       orgId: runs.orgId,
       spaceId: runs.spaceId,
       status: runs.status,
-      modelCredentialId: runs.modelCredentialId,
       apiKeyId: runs.apiKeyId,
-      payerUserId: runs.payerUserId,
-      modelId: runs.modelId,
-      inferenceRoute: runs.inferenceRoute,
       runOrigin: runs.runOrigin,
       versionRef: runs.versionRef,
       resolvedConnections: runs.resolvedConnections,
@@ -120,11 +109,7 @@ export async function verifyRunToken(c: Context): Promise<{
       orgId: run.orgId,
       spaceId: run.spaceId,
       status: run.status,
-      modelCredentialId: run.modelCredentialId ?? null,
       apiKeyId: run.apiKeyId ?? null,
-      payerUserId: run.payerUserId ?? null,
-      modelId: run.modelId,
-      inferenceRoute: run.inferenceRoute,
       runOrigin: run.runOrigin,
       versionRef: run.versionRef ?? null,
       resolvedConnections: readResolvedConnections(run.resolvedConnections),

@@ -24,10 +24,9 @@
  * one of them told the reader to "check the result against the route declared
  * in apps/api/src/routes/llm-proxy.ts" — a manual step a shared table removes.
  *
- * This package is the shared home because all three readers already depend on
- * it (`apps/api`, `apps/cli` and `packages/module-chat` all import from
- * `@appstrate/runner-pi` today), and it already owns the neighbouring
- * api-shape ↔ provider mapping.
+ * This package is the shared home because its readers (`apps/api` and `apps/cli`)
+ * already depend on it, and it already owns the neighbouring api-shape ↔ provider
+ * mapping.
  *
  * Adding a shape: derive the row from that client's own path building, and
  * nothing else changes — the proxy route, the chat base URL and the CLI base
@@ -80,17 +79,8 @@ export const LLM_PROXY_ROUTES = {
   },
 } as const satisfies Record<string, LlmProxyRoute>;
 
-/** Where the proxy is mounted for API callers (API key, OIDC, chat loopback). */
+/** Where the proxy is mounted for API callers (API key, OIDC). */
 export const LLM_PROXY_MOUNT = "/api/llm-proxy";
-
-/**
- * Where the proxy is mounted for a platform run's own inference, authenticated
- * by the run token: reached in process by the loop the platform hosts, and
- * answered 404 to any request over a socket.
- */
-export const RUN_LLM_PROXY_MOUNT = "/internal/llm-proxy";
-
-type LlmProxyMount = typeof LLM_PROXY_MOUNT | typeof RUN_LLM_PROXY_MOUNT;
 
 /** Api shapes the llm-proxy can route, derived from the table itself. */
 export type ProxiedApiShape = keyof typeof LLM_PROXY_ROUTES;
@@ -104,16 +94,15 @@ export function isProxiedApiShape(apiShape: string): apiShape is ProxiedApiShape
  * Model id and base URL a vendor client reaches the proxy with, or null when the
  * shape is not proxyable.
  *
- * The operator may include a trailing slash in CHAT_SELF_ORIGIN. Trim it before joining paths.
+ * The origin may be an operator's setting with a trailing slash. Trim it before joining paths.
  */
 export function llmProxyClientTarget(
   origin: string,
   model: { id: string; modelId: string; apiShape: string },
-  mount: LlmProxyMount = LLM_PROXY_MOUNT,
 ): { id: string; baseUrl: string } | null {
   if (!isProxiedApiShape(model.apiShape)) return null;
   const { modelIn, baseSuffix } = LLM_PROXY_ROUTES[model.apiShape];
-  const root = `${trimTrailingSlashes(origin)}${mount}/${model.apiShape}`;
+  const root = `${trimTrailingSlashes(origin)}${LLM_PROXY_MOUNT}/${model.apiShape}`;
   return modelIn === "url"
     ? { id: model.modelId, baseUrl: `${root}/${encodeURIComponent(model.id)}${baseSuffix}` }
     : { id: model.id, baseUrl: `${root}${baseSuffix}` };

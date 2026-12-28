@@ -16,8 +16,8 @@
  *
  * Every entry is bounded before it leaves: tool arguments and responses at the loop's tool
  * budget, then the whole entry as the store keeps it (`fitTranscriptEntry`). The arguments of a
- * call to the application's tool have no budget of their own: a call the entry does not hold whole
- * is refused ({@link TranscriptDriver.clientCallRefusal}).
+ * call to hand over have no budget of their own: a call the entry does not hold whole is refused
+ * ({@link TranscriptDriver.clientCallRefusal}).
  */
 
 import {
@@ -35,6 +35,7 @@ import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
 import type { AssistantMessage, PiSdkAgentSessionEvent } from "../pi-sdk.ts";
 import { OUTPUT_TOOL_NAME } from "../harness-tools.ts";
+import type { PlatformToolResult } from "../platform-result.ts";
 import {
   createTurnVerdict,
   failedTurnStepData,
@@ -79,13 +80,15 @@ export const MAX_OUTPUT_REJECTIONS = 5;
 
 /**
  * What a host knows of a tool call when it is made: how it is shown, whether it only looks up,
- * whether its tool is the calling application's.
+ * whether its tool is the calling application's, or asks the person.
  */
 export interface ToolCallStamp {
   presentation?: ToolPresentation;
   lookup?: true;
   /** Its success hands the call over: no response is recorded, and the loop is settled. */
   client?: true;
+  /** Handed over as a `client` call, one by message of the model. */
+  question?: true;
 }
 
 /** What a host keeps of one tool response in place of Pi's raw result. */
@@ -109,7 +112,7 @@ export interface TranscriptDriverOptions {
   stopRequested?: () => boolean;
   /** What a call of `toolName` with `args` is known to be when made; stamped on its `tool_call` part. */
   toolCallStamp?: (toolName: string, args: unknown) => ToolCallStamp | undefined;
-  /** What the response to call `toolCallId` records of Pi's `result`. Default: what its model reads. */
+  /** What the response to call `toolCallId` records of Pi's `result`. Default: {@link recordedResult}. */
   toolResponse?: (
     toolName: string,
     result: unknown,
@@ -117,7 +120,7 @@ export interface TranscriptDriverOptions {
     toolCallId: string,
   ) => ToolResponseRecord;
   /**
-   * Byte budget of one call's arguments, an application's tool's apart, and of its response.
+   * Byte budget of one call's arguments, a call to hand over apart, and of its response.
    * Default `boundContent`'s.
    */
   toolResultByteLimit?: number;
@@ -161,11 +164,11 @@ export interface TranscriptDriver {
   ): Promise<void>;
   /** The loop is complete: `output` succeeded, or a call was handed over. */
   readonly completed: boolean;
-  /** A call was handed over to the calling application. */
+  /** A call was handed over, to the calling application or to the person. */
   readonly handedOver: boolean;
   /**
-   * Why the latest message's call `toolCallId` to an application's tool cannot be handed over: the
-   * application reads the stored arguments, and the entry does not hold them whole.
+   * Why the latest message's call `toolCallId` cannot be handed over: who answers it reads the
+   * stored arguments, and the entry does not hold them whole; or it asks the person again.
    */
   clientCallRefusal(toolCallId: string): string | undefined;
   /** The `output` call in flight is refused for coming too early: only a row of these fails the loop. */
@@ -297,9 +300,21 @@ function contentBlocks(message: PiMessage): PiContentBlock[] {
     : [];
 }
 
-/** What the model reads of Pi's `result`: its content, never the `details` Pi keeps beside it. */
-function modelResult(result: unknown): unknown {
-  return isRecord(result) && Array.isArray(result.content) ? { content: result.content } : result;
+/**
+ * What the transcript keeps of Pi's `result`: what its model reads, never the `details` beside it,
+ * a pointer standing for the bytes the loop alone holds, the note a memory call changed, and how
+ * the platform says it is shown.
+ */
+function recordedResult(result: unknown): ToolResponseRecord {
+  if (!isRecord(result) || !Array.isArray(result.content)) return { response: result };
+  const { content, persistedContent, presentation, memory } = result as Pick<
+    PlatformToolResult,
+    "content" | "persistedContent" | "presentation" | "memory"
+  >;
+  return {
+    response: { content: persistedContent ?? content, ...(memory ? { memory } : {}) },
+    ...(presentation ? { presentation } : {}),
+  };
 }
 
 /** `text` with the model id `from`, whole, named `to`: Pi names the model it requests in its errors. */
@@ -344,10 +359,12 @@ export function createTranscriptDriver(
   let outputDeferrals = 0;
   let outputExhausted: RunError | undefined;
   /**
-   * The latest message's calls to the application's tools, those its entry holds whole; some models
-   * use an id again.
+   * The latest message's calls to hand over, those its entry holds whole; some models use an id
+   * again.
    */
   const clientCalls = new Set<string>();
+  /** The latest message's calls that ask the person again, beside the one handed over. */
+  const furtherQuestions = new Set<string>();
   let handedOver = false;
   const completed = (): boolean => outputCompleted || handedOver;
   const loopSettled = (): boolean => completed() || outputExhausted !== undefined;
@@ -450,7 +467,7 @@ export function createTranscriptDriver(
           if (!block.id || !block.name) return [];
           const stamp = options.toolCallStamp?.(block.name, block.arguments);
           const args = block.arguments ?? {};
-          const kept = stamp?.client ? args : boundContent(args, limit);
+          const kept = stamp?.client || stamp?.question ? args : boundContent(args, limit);
           return [
             {
               type: "tool_call",
@@ -464,6 +481,7 @@ export function createTranscriptDriver(
               ...(stamp?.presentation ? { presentation: stamp.presentation } : {}),
               ...(stamp?.lookup ? { lookup: true as const } : {}),
               ...(stamp?.client ? { client: true as const } : {}),
+              ...(stamp?.question ? { question: true as const } : {}),
             },
           ];
         }
@@ -491,6 +509,7 @@ export function createTranscriptDriver(
       stopRequested(),
     );
     clientCalls.clear();
+    furtherQuestions.clear();
     const parts = assistantParts(message);
     const model = options.model ?? message.model;
     // A request the loop stopped before the model wrote anything (the stop of a settled loop, a
@@ -510,8 +529,12 @@ export function createTranscriptDriver(
       });
       // A part kept whole is the same object.
       const whole = new Set<unknown>("parts" in entry ? entry.parts : []);
+      let asked = false;
       for (const part of parts) {
-        if (part.type === "tool_call" && part.client && whole.has(part)) clientCalls.add(part.id);
+        if (part.type !== "tool_call" || !(part.client || part.question)) continue;
+        if (part.question && asked) furtherQuestions.add(part.id);
+        else if (whole.has(part)) clientCalls.add(part.id);
+        asked ||= part.question === true;
       }
       void record(entry, message);
     }
@@ -530,12 +553,9 @@ export function createTranscriptDriver(
         handedOver = true;
         return; // Its response is the application's to give.
       }
-      const kept = options.toolResponse?.(
-        event.toolName ?? "",
-        event.result,
-        isError,
-        event.toolCallId,
-      ) ?? { response: modelResult(event.result) };
+      const kept =
+        options.toolResponse?.(event.toolName ?? "", event.result, isError, event.toolCallId) ??
+        recordedResult(event.result);
       void emitEntry({
         kind: "message",
         role: "tool",
@@ -677,10 +697,13 @@ export function createTranscriptDriver(
     clientCallRefusal: (toolCallId) =>
       clientCalls.has(toolCallId)
         ? undefined
-        : "The arguments of this call are too large, and the application did not get them. A " +
-          "message of yours, its text and all its calls together, holds at most " +
-          `${TRANSCRIPT_ENTRY_BYTE_LIMIT / 1024} KiB as JSON. Call again with shorter arguments, ` +
-          "or fewer calls at once.",
+        : furtherQuestions.has(toolCallId)
+          ? "Not shown to the user: only the first of the calls you make together is. Put all your " +
+            "questions in one call."
+          : "The arguments of this call are too large, and the application did not get them. A " +
+            "message of yours, its text and all its calls together, holds at most " +
+            `${TRANSCRIPT_ENTRY_BYTE_LIMIT / 1024} KiB as JSON. Call again with shorter arguments, ` +
+            "or fewer calls at once.",
     deferOutput() {
       outputDeferring += 1;
     },

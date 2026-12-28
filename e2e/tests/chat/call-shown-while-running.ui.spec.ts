@@ -2,8 +2,8 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
-import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
-import { remoteToolStep, withRemoteIntegration } from "../../helpers/remote-integration.ts";
+import { pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
+import { withAssistantIntegration } from "../../helpers/remote-integration.ts";
 
 test("a call of an integration's tool is named for its integration while it runs", async ({
   authedPage: page,
@@ -14,15 +14,15 @@ test("a call of an integration's tool is named for its integration while it runs
   // The remote tool answers only once released: the call stays in flight meanwhile.
   const held = Promise.withResolvers<void>();
   let entered = false;
-  const { orgSlug, defaultSpaceId } = browserCtx.org;
-  const integration = `@${orgSlug}/lenteur`;
+  const { orgId, orgSlug, defaultSpaceId } = browserCtx.org;
   const modelId = "local-call-shown";
   const answer = "Appel terminé.";
   try {
-    await withRemoteIntegration(
+    await withAssistantIntegration(
       apiClient,
+      orgId,
       {
-        name: integration,
+        name: `@${orgSlug}/lenteur`,
         display_name: "Lenteur",
         description: "Answers when released",
         tools: [
@@ -42,11 +42,7 @@ test("a call of an integration's tool is named for its integration while it runs
           {
             modelId,
             input: ["text"],
-            reply: (body) =>
-              remoteToolStep(
-                body.messages.filter((message) => message.role === "tool"),
-                { integration, tool: "hold", spaceId: defaultSpaceId },
-              ) ?? answer,
+            reply: (body) => toolStep(body, "hold") ?? answer,
           },
           async () => {
             await page.goto(addressesOf(browserCtx.org).chat(defaultSpaceId));
@@ -57,7 +53,7 @@ test("a call of an integration's tool is named for its integration while it runs
             await page.getByRole("button", { name: "Envoyer", exact: true }).click();
 
             await expect.poll(() => entered).toBe(true);
-            // In flight: the line already reads « integration · tool », not the platform tool's name.
+            // In flight: the line already reads « integration · tool », not the name the model calls.
             await expect(page.getByRole("button", { name: "Lenteur · hold" })).toBeVisible();
             await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
 

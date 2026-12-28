@@ -981,3 +981,131 @@ describe("guardedFetchChain — terminus, credential forwarding, single-hop", ()
     expect((err as SsrfBlockedError).hop).toBe(1);
   });
 });
+
+describe("guardedFetchChain — a credential in the query", () => {
+  const queryCredential = { name: "key", value: "s3/cr et" };
+  const sent = "key=s3%2Fcr%20et";
+
+  /** Follows `locations` in order; returns every URL requested and every URL a callback saw. */
+  async function follow(
+    start: string,
+    locations: string[],
+    opts: { forwardCredentials?: (url: URL) => boolean; pinned?: true } = {},
+  ) {
+    const requested: string[] = [];
+    const seen: string[] = [];
+    const transport = (async (url: string) => {
+      requested.push(url);
+      const location = locations[requested.length - 1];
+      return location === undefined
+        ? new Response("done")
+        : new Response(null, { status: 302, headers: { location } });
+    }) as unknown as typeof fetch;
+    if (opts.pinned) globalThis.fetch = transport;
+    const result = await guardedFetchChain(start, undefined, {
+      resolve: resolverFor({}),
+      queryCredential,
+      ...(opts.pinned ? {} : { fetchImpl: transport }),
+      validateHop: (url) => void seen.push(url.href),
+      returnRedirect: (url) => {
+        seen.push(url.href);
+        return false;
+      },
+      forwardCredentials: (url) => {
+        seen.push(url.href);
+        return opts.forwardCredentials?.(url) ?? false;
+      },
+      cookies: {
+        header: (url) => {
+          seen.push(url);
+          return undefined;
+        },
+        capture: (url) => void seen.push(url),
+      },
+    });
+    return { requested, seen, result };
+  }
+
+  it("writes it on the request only, over the caller's own parameter", async () => {
+    const start = "https://api.example/v1?key=mine&q=a+b%20c";
+    const { requested, seen, result } = await follow(start, []);
+    expect(requested).toEqual([`https://api.example/v1?q=a+b%20c&${sent}`]);
+    expect(new Set(seen)).toEqual(new Set([start]));
+    expect(result.finalUrl).toBe(start);
+  });
+
+  it("writes it on every same-origin hop and every hop the caller authorizes", async () => {
+    const { requested, result } = await follow(
+      "https://api.example/a",
+      ["/b?page=2", "https://files.example/c"],
+      { forwardCredentials: (url) => url.hostname === "files.example" },
+    );
+    expect(requested).toEqual([
+      `https://api.example/a?${sent}`,
+      `https://api.example/b?page=2&${sent}`,
+      `https://files.example/c?${sent}`,
+    ]);
+    expect(result.credentialsForwarded).toBe(true);
+  });
+
+  it("drops it with the credential headers, and never writes it again", async () => {
+    const { requested, result } = await follow("https://api.example/a", [
+      "https://cdn.example/b",
+      "https://api.example/c",
+    ]);
+    expect(requested).toEqual([
+      `https://api.example/a?${sent}`,
+      "https://cdn.example/b",
+      "https://api.example/c",
+    ]);
+    expect(result.credentialsForwarded).toBe(false);
+  });
+
+  it("drops it on an https→http downgrade the caller would authorize", async () => {
+    const { requested } = await follow("https://api.example/a", [`http://api.example/a?${sent}`], {
+      forwardCredentials: () => true,
+    });
+    expect(requested).toEqual([
+      `https://api.example/a?${sent}`,
+      "http://api.example/a?key=REDACTED",
+    ]);
+  });
+
+  it("masks an echoed pair in the next logical URL, wherever that hop goes", async () => {
+    for (const next of ["https://api.example/b", "https://cdn.example/b"]) {
+      const { requested, seen, result } = await follow("https://api.example/a", [
+        `${next}?key=s3%2fcr+et&page=2`,
+      ]);
+      const masked = `${next}?key=REDACTED&page=2`;
+      expect(requested[1]).toBe(next.includes("cdn") ? masked : `${next}?page=2&${sent}`);
+      expect(result.finalUrl).toBe(masked);
+      expect(seen.join()).not.toMatch(/s3/);
+    }
+  });
+
+  it("masks a nested echo, wherever that hop goes", async () => {
+    const back = encodeURIComponent(`https://api.example/a?${sent}`);
+    const masked = "/?return_to=https%3A%2F%2Fapi.example%2Fa%3Fkey%3DREDACTED";
+    for (const [origin, written] of [
+      ["https://login.example", ""],
+      ["https://api.example", `&${sent}`],
+    ]) {
+      const { requested, result } = await follow("https://api.example/a", [
+        `${origin}/?return_to=${back}`,
+      ]);
+      expect(requested[1]).toBe(`${origin}${masked}${written}`);
+      expect(result.finalUrl).toBe(`${origin}${masked}`);
+    }
+  });
+
+  it("writes it on a pinned request, whose logical URL stays without it", async () => {
+    const { requested, result } = await follow("https://api.example/a?q=1", ["/b"], {
+      pinned: true,
+    });
+    expect(requested).toEqual([
+      `https://203.0.113.10/a?q=1&${sent}`,
+      `https://203.0.113.10/b?${sent}`,
+    ]);
+    expect(result.finalUrl).toBe("https://api.example/b");
+  });
+});

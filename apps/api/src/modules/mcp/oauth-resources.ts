@@ -15,6 +15,7 @@
 import { and, eq, like, notExists, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
+import { likePrefix } from "@appstrate/db/like-pattern";
 import { organizations, oauthResource, spaces } from "@appstrate/db/schema";
 import {
   getMcpOrgResourceUri,
@@ -22,7 +23,6 @@ import {
   parseMcpResourceUri,
   setMcpOrgVerifyAudiences,
 } from "../../lib/audiences.ts";
-import { likePrefix } from "../../lib/like-pattern.ts";
 
 // GUID-shaped, like the router's `:org` check: an org id that is not one can
 // name no row, and must not reach a uuid column comparison.

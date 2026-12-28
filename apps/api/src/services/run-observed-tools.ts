@@ -26,7 +26,12 @@ export async function recordRunObservedTools(input: {
   integrationId: string;
   connectionId: string | null;
   unavailable: readonly { name: string; reason: UnavailableToolReason }[];
-  listing?: { tools: readonly Tool[]; truncated: boolean };
+  listing?: {
+    tools: readonly Tool[];
+    truncated: boolean;
+    /** Each tool's identity on its server, for a listing that comes sanitised. */
+    fingerprints?: ReadonlyMap<string, string>;
+  };
 }): Promise<void> {
   const { run, integrationId, listing } = input;
   try {
@@ -48,8 +53,7 @@ export async function recordRunObservedTools(input: {
       orgId: run.orgId,
       packageId: integrationId,
       connectionId: input.connectionId,
-      tools: listing.tools,
-      truncated: listing.truncated,
+      ...listing,
     });
   } catch (err) {
     logger.warn("tools-observed: not recorded", {

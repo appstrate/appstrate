@@ -11,6 +11,7 @@ import {
   unblockedApprovedToolNames,
   type ToolSnapshotView,
 } from "../../../src/services/integration-tool-catalog.ts";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { fillerApprovals } from "../../helpers/tool-policy.ts";
 
@@ -304,6 +305,19 @@ describe("resolveEffectiveToolCatalog — open catalog and ordering", () => {
     expect(one(closed, "d", none, listed)).toMatchObject({ status: "available", modified: true });
     expect(one(closed, "u", none, listed)).toMatchObject({ status: "pending", modified: false });
   });
+  it("a local integration is judged on what it declares, whatever a listing holds", () => {
+    const m = manifest({ declared: ["d", "gone"] });
+    const local = { ...m, source: { kind: "local" } } as unknown as IntegrationManifest;
+    const catalog = resolveEffectiveToolCatalog({
+      integration: local,
+      policy: policy([["d", FP_B]]),
+      snapshots: [snap({ d: { changed: true }, u: {} })],
+    });
+    expect(catalog.map(({ name, status, modified }) => [name, status, modified])).toEqual([
+      ["d", "available", false],
+      ["gone", "available", false],
+    ]);
+  });
   it("blocking applies on an open catalog", () => {
     expect(one(manifest({ open: true }), "u", policy([], ["u"]), [snap({ u: {} })]).status).toBe(
       "blocked",
@@ -347,6 +361,12 @@ describe("namedToolSelection", () => {
     expect(namedToolSelection(manifest({ open: true }), "*", p)).toEqual([]);
     const local = { ...closed, source: { kind: "none" } } as unknown as IntegrationManifest;
     expect(namedToolSelection(local, "*", p)).toEqual([]);
+  });
+  it("a wildcard on Appstrate's own integration leaves out what is only given by name", () => {
+    const selected = namedToolSelection(platformManifest as IntegrationManifest, "*", policy());
+    expect(selected).toContain("note");
+    for (const name of ["ask_user", "invoke_operation"]) expect(selected).not.toContain(name);
+    expect(platformManifest.default_tools).not.toContain("ask_user");
   });
 });
 

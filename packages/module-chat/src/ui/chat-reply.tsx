@@ -6,7 +6,7 @@
  * runs as a run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
  * a text renders through assistant-ui's part at its index (streamed markdown, copy); a call's line
  * opens it in the context panel and says its space; a call keeps its card in view (connect,
- * created package, skill read); a run is followed live (`ChatRunBlock`), its agent's answer under it
+ * created package, skill read); a question to the person is its card (`QuestionCard`); a run is followed live (`ChatRunBlock`), its agent's answer under it
  * when the platform shows it as it is; the activity or the run the turn is on holds its status region.
  *
  * An activity opens as the reader sets it and when the context panel reveals one of its calls;
@@ -52,8 +52,9 @@ import { CallBreakout } from "./call-breakouts.tsx";
 import { callSpaceOf } from "./chat-call.ts";
 import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
+import { QuestionCard } from "./question-card.tsx";
 import { useRunFacts } from "./use-run-status.ts";
-import { RunNoticeBlock } from "./run-notice.tsx";
+import { ProposalNoticeBlock, RunNoticeBlock } from "./run-notice.tsx";
 import { knownAgentGlyph } from "./known-agent-glyph.ts";
 import { LoadingLine, ThinkingStatus, TurnClock } from "./thinking-status.tsx";
 
@@ -186,6 +187,7 @@ export function ChatReply() {
       text: (item) => textOf(item, MarkdownText),
       toolLine: (props) => <ChatToolLine {...props} />,
       breakout: (item) => <CallBreakout item={item} />,
+      question: (item) => <QuestionCard item={item} />,
       activity: (block, waitedOn) =>
         waitedOn
           ? {
@@ -211,7 +213,7 @@ export function ChatReply() {
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 
-  const runNotice = reply?.end?.runNotice;
+  const { runNotice, proposalNotice } = reply?.end ?? {};
 
   if (!reply) return null;
   return (
@@ -227,6 +229,7 @@ export function ChatReply() {
         />
         {running && !showsProgress ? <LoadingLine /> : null}
         {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
+        {proposalNotice ? <ProposalNoticeBlock notice={proposalNotice} /> : null}
         {cancelled ? (
           <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
             <InfoIcon className="size-3.5 shrink-0" />

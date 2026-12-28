@@ -22,7 +22,6 @@ export function useScheduleCreation(packageId: string, detail: AgentDetail | und
   const action = useAgentSpaceAction(packageId, "schedules:write", detail?.space_ids, {
     title: t("scheduleStep.title", { name: detail?.display_name ?? packageId }),
     confirm: t("scheduleStep.confirm"),
-    preselect: "owner",
     ownerSpaceId: detail?.home_space_id,
     excludedReason: t("scheduleStep.excluded"),
   });

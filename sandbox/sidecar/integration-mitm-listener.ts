@@ -92,7 +92,9 @@ import {
   beyondBoundReason,
   credentialStaysWithinBound,
   HOP_BY_HOP_HEADERS,
+  relayableStatus,
   RequestTemplateError,
+  scrubbedResponse,
   substituteRequest,
   UnencodableInputError,
   unresolvedPlaceholders,
@@ -103,7 +105,7 @@ import {
   type EgressPolicy,
 } from "@appstrate/afps-shared/authorized-uris";
 import { guardedFetch, SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
-import { isHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
+import { isHttpFieldValue, withQueryParameter } from "@appstrate/afps-shared/delivery-http";
 import { findCause } from "@appstrate/core/error-cause";
 import type { CertMinter } from "./integration-cert-minter.ts";
 import { connectRefusal, proxyStatus, type ProxyRefusal } from "./connect-tunnel.ts";
@@ -214,13 +216,13 @@ export type MitmListenerEvent =
       authKey: string | null;
       retried: boolean;
       /**
-       * Whether the planner produced a header to inject (i.e. the auth
+       * Whether the planner produced a credential to inject (i.e. the auth
        * matched the URL AND the resolved credential value was non-empty).
        * The value itself is NEVER surfaced — `true`/`false` only — so a
        * platform operator reading the log line can tell a missing-auth
        * scenario apart from an upstream 401 in a single glance.
        */
-      headerInjected: boolean;
+      credentialInjected: boolean;
     }
   | { kind: "request-refused"; url: string; reason: string }
   | { kind: "tls-error"; error: string }
@@ -912,7 +914,7 @@ async function forwardInnerRequest(
   let headersForOutbound = req.headers;
 
   // Connect-login transient-input substitution (P1). Runs BEFORE
-  // `planMitmAction`, so the credential header only materialises for a
+  // `planMitmAction`, so the credential only materialises for a
   // request that will actually be forwarded. Fail-closed: an unresolved
   // placeholder refuses the request rather than forwarding a
   // half-substituted literal upstream.
@@ -992,7 +994,9 @@ async function forwardInnerRequest(
     const planned = { ...planMitmAction(ctx, held), credentialRevision: held.credentialRevision };
     const bound = planned.matchedAuth?.authorizedUris;
     const refusal =
-      planned.injectedHeader && bound ? credentialBoundRefusal(targetUrl, bound, url) : null;
+      planned.injection.kind === "inject" && bound
+        ? credentialBoundRefusal(targetUrl, bound, url)
+        : null;
     if (refusal) {
       emit({ kind: "request-refused", url, reason: refusal.reason });
       return { refusal };
@@ -1004,21 +1008,27 @@ async function forwardInnerRequest(
   if ("refusal" in built) return refusedBy(built.refusal.body, "http_request_denied");
   const { action } = built;
 
-  const outboundHeaders = buildOutboundHeaders(
-    headersForOutbound,
-    authority,
-    action.strippedHeaderNames,
-    action.injectedHeader,
-  );
+  const outboundHeaders = buildOutboundHeaders(headersForOutbound, authority, action);
   if (!outboundHeaders) return refuseInvalidCredential(url, emit);
 
-  const send = (headers: Headers): Promise<Response> =>
-    fetchFn(targetUrl, {
+  // What the upstream answered `response` with, before an invalid status is relayed as a 502.
+  let upstreamStatus = 0;
+  // A query credential exists on the sent URL alone: `targetUrl`, which every check judges, is
+  // without it, and so is the response from here on.
+  const send = async (headers: Headers, { injection }: MitmAction): Promise<Response> => {
+    const inQuery = injection.kind === "inject" && injection.in === "query" ? injection : null;
+    const sentUrl = inQuery
+      ? withQueryParameter(targetUrl, inQuery.name, inQuery.value)
+      : targetUrl;
+    const answer = await fetchFn(sentUrl, {
       method: req.method,
       headers,
       ...(body.byteLength > 0 ? { body } : {}),
       signal: AbortSignal.timeout(API_CALL_TIMEOUT_MS),
     });
+    upstreamStatus = answer.status;
+    return inQuery ? scrubbedResponse(answer, { [inQuery.name]: inQuery.value }, inQuery) : answer;
+  };
 
   // One row per forwarded request, its host as the runner addressed it (the tunnel's authority,
   // before any login substitution): the final attempt's outcome, a replay included.
@@ -1041,7 +1051,7 @@ async function forwardInnerRequest(
 
   let response: Response;
   try {
-    response = await send(outboundHeaders);
+    response = await send(outboundHeaders, action);
   } catch (err) {
     // The SNI host was checked at CONNECT; the guard re-checks the final URL (the connect-login
     // substitution can rewrite it) and the address it resolves to now. Its refusal, a failed
@@ -1070,17 +1080,18 @@ async function forwardInnerRequest(
   //     refresh after a 401, so it flags the connection needsReconnection and
   //     returns false — no retry. This is what restores "a terminal 401
   //     invalidates the connection" for EVERY auth type (the 401-is-about-our-
-  //     credential gate = injectedHeader !== null; a 403 is left untouched).
+  //     credential gate = an `inject` decision; a 403 is left untouched).
   //   - connect.tool re-login (P3): a status the manifest's `reauth_on`
   //     declares (default `[401]`) re-runs the login tool; `setSessionOutputs`
   //     updates the source's deliveryPlans so the rebuilt action injects the
-  //     fresh session header.
+  //     fresh session.
   const matchedAuthKey = action.matchedAuth?.authKey ?? null;
-  const got401 = response.status === 401 && !!action.matchedAuth && action.injectedHeader !== null;
+  const got401 =
+    upstreamStatus === 401 && !!action.matchedAuth && action.injection.kind === "inject";
   const connectReauth =
     !!action.matchedAuth &&
     matchedAuthKey !== null &&
-    credentials.shouldReauth?.(matchedAuthKey, response.status) === true;
+    credentials.shouldReauth?.(matchedAuthKey, upstreamStatus) === true;
   // A connect.tool session auth whose `reauth_on` deliberately EXCLUDES this
   // status (`shouldReauth` false but a re-login handler IS registered): the
   // manifest declared this 401 is NOT a session-death signal. Leave the
@@ -1104,18 +1115,13 @@ async function forwardInnerRequest(
     if ("refusal" in rebuilt) return null;
     const a = rebuilt.action;
     lastAction = a;
-    const outbound = buildOutboundHeaders(
-      headersForOutbound,
-      authority,
-      a.strippedHeaderNames,
-      a.injectedHeader,
-    );
+    const outbound = buildOutboundHeaders(headersForOutbound, authority, a);
     if (!outbound) {
       emit({ kind: "request-refused", url, reason: INVALID_CREDENTIAL });
       return null;
     }
     try {
-      return await send(outbound);
+      return await send(outbound, a);
     } catch (err) {
       emit({ kind: "upstream-error", url, error: `retry: ${errorClass(err)}` });
       return null;
@@ -1145,19 +1151,20 @@ async function forwardInnerRequest(
     }
   }
 
+  const credentialInjected = lastAction.injection.kind === "inject";
   journalCall(
-    String(response.status),
-    lastAction.injectedHeader !== null ? { revision: lastAction.credentialRevision } : null,
+    String(upstreamStatus),
+    credentialInjected ? { revision: lastAction.credentialRevision } : null,
     response.headers.get("www-authenticate"),
   );
   emit({
     kind: "request-forwarded",
     url,
     method: req.method,
-    status: response.status,
+    status: upstreamStatus,
     authKey: lastAction.matchedAuth?.authKey ?? null,
     retried,
-    headerInjected: lastAction.injectedHeader !== null,
+    credentialInjected,
   });
   return passthroughResponse(response);
 }
@@ -1227,7 +1234,7 @@ function passthroughResponse(response: Response): Response {
   const setCookies = typeof getSetCookie === "function" ? getSetCookie.call(response.headers) : [];
   for (const cookie of setCookies) headers.append("set-cookie", cookie);
   return new Response(response.body, {
-    status: response.status,
+    status: relayableStatus(response.status),
     statusText: response.statusText,
     headers,
   });
@@ -1265,13 +1272,13 @@ function upstreamAuthority(host: string, port: number): string {
 // Header plumbing
 // ─────────────────────────────────────────────
 
+/** Null when the credential goes in a header that cannot carry it; a query one is `send`'s to write. */
 function buildOutboundHeaders(
   incoming: Headers,
   authority: string,
-  strip: readonly string[],
-  inject: { name: string; value: string } | null,
+  { strippedHeaderNames, injection }: MitmAction,
 ): Headers | null {
-  const stripLower = new Set(strip.map((s) => s.toLowerCase()));
+  const stripLower = new Set(strippedHeaderNames.map((s) => s.toLowerCase()));
   const out = new Headers();
   incoming.forEach((v, k) => {
     const lower = k.toLowerCase();
@@ -1282,9 +1289,9 @@ function buildOutboundHeaders(
     out.set(k, v);
   });
   out.set("Host", authority);
-  if (inject) {
-    if (!isHttpFieldValue(inject.value)) return null;
-    out.set(inject.name, inject.value);
+  if (injection.kind === "inject" && injection.in === "header") {
+    if (!isHttpFieldValue(injection.value)) return null;
+    out.set(injection.name, injection.value);
   }
   return out;
 }

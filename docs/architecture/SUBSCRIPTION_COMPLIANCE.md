@@ -42,15 +42,16 @@ Appstrate. The platform issues **zero** subscription API calls of its own for
 credential-testing or model discovery (see §1.4); every request a subscription
 token authenticates is emitted by Pi at run time.
 
-| Provider      | Chat                        | Agents (run)             |
-| ------------- | --------------------------- | ------------------------ |
-| `claude-code` | Pi chat engine (in-process) | Pi run loop (in-process) |
-| `codex`       | Pi chat engine (in-process) | Pi run loop (in-process) |
+| Provider      | Chat                 | Agents (run)         |
+| ------------- | -------------------- | -------------------- |
+| `claude-code` | Pi loop (in-process) | Pi loop (in-process) |
+| `codex`       | Pi loop (in-process) | Pi loop (in-process) |
 
-Both subscription providers share the SAME two paths, both in the platform
-process: the generic Pi chat engine (`@appstrate/module-chat`, `src/pi-chat/`)
-and the Pi run loop (`apps/api/src/services/run-launcher/in-process.ts`). In
-both, the real token is held in memory by the loop and never handed to a tool
+Both subscription providers share the SAME loop (`PiRunner`,
+`packages/runner-pi`), in the platform process, whether it answers a chat
+message (`apps/api/src/services/chat-messages/loop.ts`) or hosts another run
+(`apps/api/src/services/run-launcher/in-process.ts`). In both, the real token is held
+in memory by the loop and never handed to a tool
 or to a run's sandbox (§1.3). There is no per-provider engine or handler
 anywhere.
 
@@ -72,7 +73,9 @@ run's loop runs in the platform process and calls the provider directly
 token of the subscription pinned to the run through the run's own door
 (`resolveRunOAuthToken`, `services/model-providers/token-resolver.ts`, which
 checks the run's pin, organization and payer), holds it in memory, and Pi
-sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`).
+sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`). A chat
+message is a run: its loop, and the title of its conversation, read the token
+through that run's door.
 
 After a provider `401` the token is refreshed once and the request replayed. The
 token is never handed to a tool or given to a run's sandbox (whose launch spec
@@ -82,8 +85,8 @@ serves Claude and Codex; Pi's fingerprint (user-agent, `anthropic-beta`,
 
 Nothing rewrites the body. The platform's model-alias feature is **rejected for
 oauth-subscription providers** at alias creation and update
-(`POST /api/models`, `PATCH /api/models/{id}` → 400), again fail-closed at run launch
-(`assertOauthRunNotAliased`), and refused by the subscription chat resolver —
+(`POST /api/models`, `PATCH /api/models/{id}` → 400), again fail-closed when an
+agent run or a chat message is bound to its model (`assertOauthRunNotAliased`) —
 so no alias ever reaches this path. Aliases remain available on API-key
 providers, whose runs are served by the platform LLM proxy, which does the
 alias↔real body swap.
@@ -166,7 +169,9 @@ subscription, organization or personal:
 - its token is refreshed by the platform, and a refresh the vendor refuses flags
   it for reconnection;
 - it is created through a pairing (`connect-helper`), never by pasting a secret;
-- in a member's personal chain it ranks before an API key.
+- among the connections of its side, the organization's or a member's, it ranks before an API
+  key, which serves the calls, and is billed for them, while the subscription's quota is
+  exhausted (`docs/architecture/MODEL_ALIASES.md`, "When a quota is exhausted").
 
 **What an organization subscription is.** It is one person's vendor account
 (Claude Pro/Max, ChatGPT Plus/Pro/Business), signed in once by that person and

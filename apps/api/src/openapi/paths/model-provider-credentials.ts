@@ -206,6 +206,7 @@ export const modelProviderCredentialsPaths = {
                     suspended: false,
                     suspended_at: null,
                     suspended_by: null,
+                    quota_exhausted: null,
                     serves_model_ids: [],
                     created_by: "usr_cm3abc123",
                     createdAt: "2026-01-10T08:00:00Z",

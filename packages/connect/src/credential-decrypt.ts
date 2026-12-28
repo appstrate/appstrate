@@ -22,7 +22,7 @@ import { toCredentialStringMap } from "./integration-credentials.ts";
  * non-string values JSON-encoded, null/absent left out).
  *
  * Read wherever the platform needs the credentials as a string map: the
- * credential resolvers (header injection, `{$credential.<field>}` templates)
+ * credential resolvers (HTTP injection, `{$credential.<field>}` templates)
  * and the token refresh. Returns only
  * the `outputs` plane of the structured envelope (spec §4.6) — bootstrap
  * `inputs` (login secrets) are NEVER returned here, so the injection path

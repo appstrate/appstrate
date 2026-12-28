@@ -1808,7 +1808,7 @@ describe("files service + routes", () => {
 
     const read = (
       userId: string,
-      sessionId: string | null,
+      sessionId: string,
       personalSpaceId: string | null = personal.id,
     ) =>
       readChatAttachment({
@@ -1831,7 +1831,6 @@ describe("files service + routes", () => {
     expect(await read(ctx.user.id, chatSessionId, null)).toBeNull();
     // Another conversation of the same user does not hold it, and its spaces do not include it.
     expect(await read(ctx.user.id, otherSessionId)).toBeNull();
-    expect(await read(ctx.user.id, null)).toBeNull();
     // Another member naming the conversation is refused by the container ACL.
     const stranger = await createTestUser({ email: "stranger@personal-read.test" });
     await addOrgMember(ctx.orgId, stranger.id, "member");
@@ -1917,15 +1916,12 @@ describe("files service + routes", () => {
       spaces: [
         { id: ctx.defaultSpaceId, permissions: new Set(["files:read", ...READS_EVERY_RUN]) },
       ],
+      chatSessionId: "unused-existing-reference",
       personalSpaceId: null,
       beforeResolve: async () => {},
     };
-    expect(
-      await resolveChatAttachment({ ...request, chatSessionId: "unused-existing-reference" }),
-    ).toMatchObject({ name: dto.name, mime: dto.mime });
-    expect(
-      await readChatAttachment({ ...request, chatSessionId: null, kind: "image", maxBytes: 1024 }),
-    ).toBeNull();
+    expect(await resolveChatAttachment(request)).toMatchObject({ name: dto.name, mime: dto.mime });
+    expect(await readChatAttachment({ ...request, kind: "image", maxBytes: 1024 })).toBeNull();
 
     // /content is refused outright.
     const content = await app.request(`/api/files/${upload.id}/content`, {

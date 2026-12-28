@@ -3,7 +3,11 @@
 // The skills and agents the composer offers; the panel, the pill and the `/` menu share one entry.
 
 import { useQuery } from "@tanstack/react-query";
-import { chatCommandsSchema, type ChatAgentCommand, type ChatCommands } from "../commands.ts";
+import {
+  chatCommandsSchema,
+  type ChatAgentCommand,
+  type ChatCommands,
+} from "@appstrate/shared-types/chat/commands";
 import { chatPath } from "./chat-route.ts";
 import {
   limitedSpaceOf,

@@ -41,6 +41,7 @@ import {
   type TranscriptLiveFrame,
   type TranscriptStreamFrame,
 } from "@appstrate/core/transcript";
+import { ApiError } from "@appstrate/core/api-errors";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { logger } from "../lib/logger.ts";
@@ -66,6 +67,8 @@ const MAX_SETTLED_KEYS = 1_000;
 type LiveInput =
   | { kind: "insert"; id: number }
   | { kind: "live"; frame: TranscriptLiveFrame }
+  /** The conversation changed: maybe its path. */
+  | { kind: "conversation_changed" }
   | { kind: "run_ended" };
 
 export interface TranscriptStreamParams {
@@ -100,7 +103,8 @@ async function runEnded(scope: OrgScope, owner: TranscriptReadOwner): Promise<bo
 
 /**
  * Start the stream; resolves with its stop once the stored entries are sent. A run's stream stops
- * itself after `end`; its stop may still be called, and does nothing more.
+ * itself after `end`, a conversation's after `path_changed`: what its client holds is no longer on
+ * the current path. Its stop may still be called, and does nothing more.
  */
 export async function startTranscriptStream(
   params: TranscriptStreamParams,
@@ -145,12 +149,15 @@ export async function startTranscriptStream(
   const catchUp = async (): Promise<void> => {
     for (;;) {
       if (stopped || signal?.aborted) return;
-      const page = await listEntries(
-        scope,
-        owner,
-        { afterId: lastSent, limit: PAGE_SIZE },
-        withheld,
-      );
+      let page: TranscriptEntry[];
+      try {
+        page = await listEntries(scope, owner, { afterId: lastSent, limit: PAGE_SIZE }, withheld);
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.code !== "chat_head_moved") throw err;
+        if (stopped || signal?.aborted) return;
+        send({ event: "path_changed", data: "" });
+        return stop();
+      }
       if (stopped || signal?.aborted) return;
       for (const entry of page) sendEntry(entry);
       if (page.length < PAGE_SIZE) return;
@@ -222,7 +229,7 @@ export async function startTranscriptStream(
       send({ event: "end", data: "" });
       return stop();
     }
-    if (input.id <= lastSent) return;
+    if (input.kind === "insert" && input.id <= lastSent) return;
     await catchUp();
   };
 
@@ -260,7 +267,9 @@ export async function startTranscriptStream(
     orgId: scope.orgId,
     owner,
     onInsert: (entryId) => enqueue({ kind: "insert", id: entryId }),
-    ...("runId" in owner ? { onRunEnded: () => enqueue({ kind: "run_ended" }) } : {}),
+    ...("runId" in owner
+      ? { onRunEnded: () => enqueue({ kind: "run_ended" }) }
+      : { onConversationChanged: () => enqueue({ kind: "conversation_changed" }) }),
   });
   let stopLive: (() => Promise<void>) | undefined;
   let stopping: Promise<void> | undefined;

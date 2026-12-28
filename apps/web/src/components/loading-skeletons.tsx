@@ -28,13 +28,15 @@ import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
 import { RailLayout } from "./rail-layout";
@@ -234,7 +236,6 @@ function ListTabBlocks({
   footerLine = false,
   sectionHeader = false,
   twoLine = false,
-  openFilters,
   identity,
 }: {
   /** Rows of two lines (an integration's connections: account over its method, owner and scopes). */
@@ -243,7 +244,6 @@ function ListTabBlocks({
   footerLine?: boolean;
   /** The list's own header, title and add action (an integration's connections). */
   sectionHeader?: boolean;
-  openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;
 }) {
@@ -255,7 +255,7 @@ function ListTabBlocks({
           <Skeleton className="h-8 w-40" />
         </div>
       )}
-      <ToolbarBlocks columns openFilters={openFilters} />
+      <ToolbarBlocks columns />
       <TableBlocks framed twoLine={twoLine} identity={identity} />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
     </>
@@ -409,7 +409,7 @@ const CONFIGURATION_RAIL_ROWS: Record<"agent" | "integration", number> = {
 export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const { scope, name } = useParams();
   const packageId = scope && name ? `${scope}/${name}` : undefined;
-  const listCrumb = usePackageListCrumb(type);
+  const listCrumb = usePackageListCrumb(type, packageId);
   const title = useCachedPackageName(type, packageId);
   const spanning = useSpansSpaces();
   // The tab the address names, else the one the page opens on: an agent's runs for a reader who
@@ -437,7 +437,6 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
             footerLine={type === "integration" && tab === "connections" && !spanning}
             sectionHeader={type === "integration" && tab === "connections"}
             twoLine={type === "integration" && tab === "connections"}
-            openFilters={type === "agent" ? ONE_AGENT_RUN_FILTERS : undefined}
             identity={type === "agent" ? ONE_AGENT_RUN_ROW : undefined}
           />
         ) : type === "integration" && tab === "usage" ? (
@@ -458,7 +457,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
 export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
   const { t } = useTranslation("agents");
   const { scope, name } = useParams();
-  const listCrumb = usePackageListCrumb("agent");
+  const listCrumb = usePackageListCrumb("agent", `${scope}/${name}`);
   const studio = useStudioPath();
   const tab = useOpenTab();
   return (
@@ -488,6 +487,43 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         ) : (
           <RunOverviewSkeleton />
         )
+      }
+    />
+  );
+}
+
+/** The column of a run conversation's page, its messages one under the other. */
+export function ConversationThread(props: Omit<ComponentProps<"div">, "className">) {
+  return <div {...props} className={cn("mx-auto flex flex-col gap-8", THREAD_WIDTH_CLASS)} />;
+}
+
+/** What a message's run did and answered, on its way. */
+export function MessageAnswerSkeleton() {
+  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
+}
+
+/** A run conversation's page, under the runs list. */
+export function RunConversationSkeleton() {
+  const { t } = useTranslation("agents");
+  const studio = useStudioPath();
+  return (
+    <DetailPageSkeleton
+      trail={[{ label: t("runs.title"), href: studio("runs") }]}
+      tabCount={0}
+      actions={false}
+      panel={
+        <ConversationThread>
+          {["w-2/5", "w-1/3"].map((width) => (
+            <div key={width} className="flex flex-col gap-3">
+              <UserTurnSkeleton width={width} />
+              <div className="flex items-center gap-3">
+                <SkeletonBadge className="w-16" />
+                <SkeletonLine className="w-40 text-xs" />
+              </div>
+              <MessageAnswerSkeleton />
+            </div>
+          ))}
+        </ConversationThread>
       }
     />
   );
@@ -596,7 +632,7 @@ export function ListPageSkeleton({
   deeds?: 0 | 1 | 2;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
-  /** The runs page: its filter row open, its rows a run's. */
+  /** The runs page: its rows are a run's. */
   runs?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
@@ -606,11 +642,7 @@ export function ListPageSkeleton({
       {list ? (
         <ViewedCollectionBlocks list={list} views={views} />
       ) : (
-        <CollectionBlocks
-          columns
-          openFilters={runs ? RUN_FILTERS : undefined}
-          identity={runs ? RUN_ROW : undefined}
-        />
+        <CollectionBlocks columns identity={runs ? RUN_ROW : undefined} />
       )}
     </Waiting>
   );
@@ -624,11 +656,9 @@ interface IdentityRow {
   run?: boolean;
 }
 
-/** The runs table's rows, and how many filters its toolbar shows open (an agent's tab: no agent, no kind). */
+/** The runs table's rows, and an agent's tab's. */
 const RUN_ROW: IdentityRow = { media: RUN_ROW_MEDIA };
 const ONE_AGENT_RUN_ROW: IdentityRow = {};
-const RUN_FILTERS = 7;
-const ONE_AGENT_RUN_FILTERS = 5;
 
 /** The screens a collection page shows as cards or a table, and the identity row of their table. */
 const IDENTITY_ROWS = {
@@ -668,7 +698,6 @@ function ToolbarBlocks({
   columns = false,
   views = false,
   action = false,
-  openFilters = 0,
 }: {
   /** The search bar: absent on a list its endpoint does not search. */
   search?: boolean;
@@ -680,26 +709,15 @@ function ToolbarBlocks({
   views?: boolean;
   /** An action at the bar's end (`ListToolbar`'s `actions`, `TOOLBAR_ACTION` size). */
   action?: boolean;
-  /** How many filters the row under the bar holds, on a list that opens with one on its default. */
-  openFilters?: number;
 }) {
   return (
-    <div className="mb-3 flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
-        {lead}
-        {filters && <Skeleton className="h-8 w-[5.5rem]" />}
-        {columns && <Skeleton className="h-8 w-[6.5rem]" />}
-        {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
-        {action && <Skeleton className="ml-auto h-8 w-24" />}
-      </div>
-      {openFilters > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {Array.from({ length: openFilters }, (_, i) => (
-            <Skeleton key={i} className="h-8 w-24" />
-          ))}
-        </div>
-      )}
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
+      {lead}
+      {filters && <Skeleton className="h-8 w-[5.5rem]" />}
+      {columns && <Skeleton className="h-8 w-[6.5rem]" />}
+      {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
+      {action && <Skeleton className="ml-auto h-8 w-24" />}
     </div>
   );
 }
@@ -771,7 +789,6 @@ function CollectionBlocks({
   views = false,
   columns = false,
   frameless = false,
-  openFilters,
   identity,
 }: {
   /** Inside a surface that is already framed, the table draws no card of its own. */
@@ -788,17 +805,12 @@ function CollectionBlocks({
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;
-  openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;
 }) {
   return (
     <>
-      <ToolbarBlocks
-        views={views}
-        columns={!cards && (columns || views)}
-        openFilters={openFilters}
-      />
+      <ToolbarBlocks views={views} columns={!cards && (columns || views)} />
       {cards ? (
         files ? (
           <CardGridSkeleton min="12rem" placeholder={<FileTileSkeleton />} />
@@ -1189,16 +1201,13 @@ function RowSpaceNameSkeleton() {
   );
 }
 
-/** `RunRow`: its identity, its space when `spanning`, its status: a glyph in a narrow row. */
+/** `RunRow`: its identity, its space when `spanning`, its status's icon. */
 function RunRowSkeleton({ spanning = false }: { spanning?: boolean }) {
   return (
     <div className="@container flex min-h-16 items-center gap-3 px-4 py-3">
       <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />
       {spanning && <RowSpaceNameSkeleton />}
-      {/* `RunStatusBadge`'s own wrapper: its line box makes the row's badge column taller than the badge. */}
-      <span className="relative shrink-0">
-        <SkeletonBadge className="w-16 @max-lg:w-4" />
-      </span>
+      <Skeleton className="size-4 shrink-0 rounded-full" />
     </div>
   );
 }
@@ -1269,9 +1278,10 @@ export function DashboardBodySkeleton() {
   );
 }
 
-/** What the Work scope's gate draws while the spaces load: the chat's skeleton, else the dashboard's. */
+/** What the Work scope's gate draws while the spaces load: the chat's or My assistant's, else the dashboard's. */
 export function WorkScopeSkeleton() {
   const address = useAddress();
+  if (address.level === "work" && address.rest === "assistant") return <AssistantSkeleton />;
   if (!isChatAddress(address)) return <DashboardSkeleton />;
   return chatConversationOf(address) === null ? (
     <ChatPanelSkeleton />
@@ -1556,6 +1566,126 @@ export function ChatConversationSkeleton() {
         }
       />
     </>
+  );
+}
+
+/** Two rows of a list of My assistant; `integrations`: each between its icon and its status. */
+function AssistantRowBlocks({ integrations }: { integrations?: boolean }) {
+  return (
+    <div className="divide-border divide-y">
+      {Array.from({ length: 2 }, (_, i) => (
+        <div key={i} className="flex min-h-14 items-center gap-3 px-4">
+          {integrations && <Skeleton className="size-7 shrink-0" />}
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <Skeleton className="h-3.5 w-32" />
+            <Skeleton className="h-3 w-48 max-w-full" />
+          </div>
+          {integrations && <Skeleton className="h-5 w-20 shrink-0 rounded-full" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A list of My assistant while its rows load. */
+export function AssistantRowsSkeleton({ integrations }: { integrations?: boolean }) {
+  return (
+    <Waiting>
+      <AssistantRowBlocks integrations={integrations} />
+    </Waiting>
+  );
+}
+
+/** A field of My assistant: its label, its control, then the lines of its hint. */
+function AssistantFieldBlocks({ control, hints = 0 }: { control: string; hints?: number }) {
+  return (
+    <div className="pb-8">
+      <SkeletonLine className="w-28 text-sm" />
+      <Skeleton className={cn("mt-3 w-full", control)} />
+      {hints > 0 && (
+        <div className="mt-3">
+          {Array.from({ length: hints }, (_, i) => (
+            <SkeletonLine key={i} className="w-full max-w-2xl text-sm" />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A titled section of My assistant; `action`: its title has the height of a button beside it;
+ * `hints`: the lines of its description.
+ */
+function AssistantSectionBlocks({
+  action,
+  hints = 0,
+  children,
+}: {
+  action?: boolean;
+  hints?: number;
+  children: ReactNode;
+}) {
+  return (
+    <div className="mb-10">
+      <div className="mb-4">
+        <div className={cn("flex items-center", action && "min-h-8 max-sm:min-h-10")}>
+          <SkeletonLine className="w-32 text-base" />
+        </div>
+        {hints > 0 && (
+          <div className="mt-1 max-w-2xl text-sm leading-relaxed">
+            {Array.from({ length: hints }, (_, i) => (
+              <SkeletonLine key={i} className="w-full" />
+            ))}
+          </div>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * My assistant under its title: the instructions, the model and its settings, then the skills, the
+ * integrations, the memory, and the schedules.
+ */
+export function AssistantBodySkeleton() {
+  return (
+    <Waiting>
+      <AssistantFieldBlocks control="h-44" />
+      <AssistantFieldBlocks control="h-10" />
+      <AssistantFieldBlocks control="h-10" hints={1} />
+      <AssistantFieldBlocks control="h-10" hints={2} />
+      <AssistantSectionBlocks action>
+        <TableBlocks framed />
+      </AssistantSectionBlocks>
+      <AssistantSectionBlocks action hints={1}>
+        <Card>
+          <AssistantRowBlocks integrations />
+        </Card>
+      </AssistantSectionBlocks>
+      <AssistantSectionBlocks>
+        <Skeleton className="mb-4 h-6 w-72 max-w-full" />
+        <ToolbarBlocks filters={false} action />
+        <TableBlocks framed />
+      </AssistantSectionBlocks>
+      <AssistantSectionBlocks action hints={3}>
+        <Card>
+          <AssistantRowBlocks />
+        </Card>
+      </AssistantSectionBlocks>
+    </Waiting>
+  );
+}
+
+/** `/o/:org/s/:space/assistant` while its code loads. */
+export function AssistantSkeleton() {
+  const { t } = useTranslation("common");
+  return (
+    <div>
+      <HeaderBlocks breadcrumbs={[{ label: t("nav.assistant") }]} deeds={2} />
+      <AssistantBodySkeleton />
+    </div>
   );
 }
 

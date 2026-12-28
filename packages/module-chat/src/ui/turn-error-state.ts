@@ -16,13 +16,15 @@
  */
 
 import type { AssistantState } from "@assistant-ui/react";
+import { z } from "zod";
 
 import {
   clientTurnErrorFromRateLimit,
   problemRequestId,
   refusalCode,
+  turnRefusalOf,
   type ClientTurnError,
-} from "../turn-error.ts";
+} from "@appstrate/shared-types/chat/turn-error";
 import type { PickerConfig } from "@appstrate/ui/components/model-picker-groups";
 import type { ChatCan, ChatOrgHref, ChatTranslate } from "./runtime-context.ts";
 import { turnEndOf } from "./chat-thread.ts";
@@ -87,7 +89,7 @@ const DEAD_CREDENTIAL: Fixable = {
  * the wire code, loosely: a code we have no sentence for degrades to the
  * generic failure rather than rendering a missing i18n key.
  */
-const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
+const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assistantPage?: true }> = {
   quota_exceeded: { text: "turn.error.quotaExceeded", fix: "billing" },
   subscription_blocked: { text: "turn.error.subscriptionBlocked", fix: "billing" },
   // The dead subscription is the organization's or the caller's own, and the
@@ -111,13 +113,60 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
     orgProvidedText: "turn.error.modelCredentialRequiredOrg",
     fix: "personalModels",
   },
+  agent_launch_not_held: { text: "turn.error.agentLaunchNotHeld", assistantPage: true },
 };
 
-interface TurnErrorState {
-  text: string;
+const INTEGRATION_FIELD = "integrations.";
+/** A refusal, whatever its code, for want of an integration the assistant requires. */
+const integrationRefusalSchema = z.object({
+  errors: z.tuple(
+    [
+      z.object({
+        field: z.string().startsWith(INTEGRATION_FIELD),
+        connect_url: z.url().optional(),
+      }),
+    ],
+    z.unknown(),
+  ),
+});
+
+/** What a required integration that could not start says: the link that connects it, else the assistant's page. */
+function missingIntegration(
+  integration: string,
+  connectUrl: string | undefined,
+  t: ChatTranslate,
+): Pick<TurnErrorState, "text" | "action" | "assistantPage"> {
+  return {
+    text: { sentence: "turn.error.integrationRequired", integration },
+    ...(connectUrl
+      ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
+      : { assistantPage: true }),
+  };
+}
+
+/** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
+const RETRYABLE_REFUSAL: Record<string, string> = {
+  chat_capacity: "common:apiError.chat_capacity",
+  chat_head_moved: "common:apiError.chat_head_moved",
+};
+
+const ownOf = <T>(sentences: Record<string, T>, code: string | undefined): T | undefined =>
+  code && Object.prototype.hasOwnProperty.call(sentences, code) ? sentences[code] : undefined;
+
+/** A sentence (its key) about an integration (its id), worded where its display name is read. */
+export interface IntegrationText {
+  sentence: string;
+  integration: string;
+}
+
+export interface TurnErrorState {
+  text: string | IntegrationText;
   retryable: boolean;
   requestId: string | undefined;
-  action?: { label: string; href: string };
+  /** `newTab`: a page outside the dashboard, which the conversation stays open beside. */
+  action?: { label: string; href: string; newTab?: true };
+  /** The assistant's page fixes it: the host's own link to it (`ChatHost.assistantSettings`). */
+  assistantPage?: true;
 }
 
 function withFix(
@@ -147,10 +196,17 @@ function withFix(
  * category's own sentence. Keyed loosely: the persisted value is unvalidated
  * JSONB, and a reason with no sentence here falls back to the category's.
  */
-const TURN_ERROR_REASON_KEY: Record<string, string> = {
+const TURN_ERROR_REASON: Record<string, Fixable | { text: string; fix?: undefined }> = {
   // Only a platform release clears it: no reconnection link, and the category
   // (`invalid_request`) already refuses the retry.
-  runtime_version_too_old: "turn.error.runtimeVersionTooOld",
+  runtime_version_too_old: { text: "turn.error.runtimeVersionTooOld" },
+  // The next message may be served by another connection, whoever sends it: no administrator is
+  // asked for. Whether a retry is offered stays the category's.
+  quota_exhausted: {
+    text: "turn.error.quotaExhausted",
+    memberText: "turn.error.quotaExhausted",
+    fix: "models",
+  },
 };
 
 /** A dead credential cannot be retried: it names where it is fixed instead. */
@@ -162,8 +218,9 @@ function classifiedState(
   orgHref: ChatOrgHref,
   membersProvide: boolean | undefined,
 ): Pick<TurnErrorState, "text" | "action"> {
-  if (reason && Object.prototype.hasOwnProperty.call(TURN_ERROR_REASON_KEY, reason)) {
-    return { text: t(TURN_ERROR_REASON_KEY[reason]!) };
+  if (reason && Object.prototype.hasOwnProperty.call(TURN_ERROR_REASON, reason)) {
+    const known = TURN_ERROR_REASON[reason]!;
+    return known.fix ? withFix(known, t, can, orgHref, membersProvide) : { text: t(known.text) };
   }
   return category === "credential_unavailable"
     ? withFix(DEAD_CREDENTIAL, t, can, orgHref, membersProvide)
@@ -182,6 +239,51 @@ export function providedByMembers(
   if (!configs || !model) return undefined;
   const config = configs.find((candidate) => candidate.id === model.config_id);
   return config?.provided_by === "members";
+}
+
+/** What a send the server refused, or never answered, says. */
+export function refusalState(
+  err: unknown,
+  t: ChatTranslate,
+  can: ChatCan,
+  orgHref: ChatOrgHref,
+  membersProvide: boolean | undefined,
+): TurnErrorState {
+  const requestId = problemRequestId(err);
+  const retryable = ownOf(RETRYABLE_REFUSAL, turnRefusalOf(err)?.code);
+  if (retryable) return { text: t(retryable), retryable: true, requestId };
+  const classified = clientTurnErrorFromRateLimit(err);
+  if (classified) {
+    return {
+      ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
+      retryable: classified.retryable,
+      requestId: classified.requestId ?? requestId,
+    };
+  }
+  // A refusal names an action the user must take: retrying clears it only after the one that is
+  // taken beside the conversation.
+  const { data } = integrationRefusalSchema.safeParse(err);
+  if (data) {
+    const [{ field, connect_url }] = data.errors;
+    return {
+      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t),
+      retryable: true,
+      requestId,
+    };
+  }
+  const refusal = ownOf(REFUSAL, refusalCode(err));
+  if (!refusal) return { text: t("turn.error.unknown"), retryable: true, requestId };
+  if (refusal.fix) {
+    const fixed = withFix(refusal, t, can, orgHref, membersProvide);
+    return { ...fixed, retryable: false, requestId };
+  }
+  const { text, assistantPage } = refusal;
+  return {
+    text: t(text),
+    ...(assistantPage && { assistantPage }),
+    retryable: assistantPage === true,
+    requestId,
+  };
 }
 
 /**
@@ -206,14 +308,16 @@ export function turnErrorState(
   // with none adds nothing: nothing failed (`turnFailed`).
   if (turnFailed(turn)) {
     return {
-      ...classifiedState(
-        turn.errorCategory ?? "unknown",
-        turn.errorReason,
-        t,
-        can,
-        orgHref,
-        membersProvide,
-      ),
+      ...(turn.errorIntegration
+        ? missingIntegration(turn.errorIntegration, undefined, t)
+        : classifiedState(
+            turn.errorCategory ?? "unknown",
+            turn.errorReason,
+            t,
+            can,
+            orgHref,
+            membersProvide,
+          )),
       // Retry is a property of the cause, not of the ceiling.
       retryable: turn.errorRetryable !== false,
       requestId: turn.requestId,
@@ -222,30 +326,7 @@ export function turnErrorState(
 
   if (message.status?.type === "incomplete" && message.status.reason === "error") {
     const err = message.status.error;
-    if (err === undefined) return null;
-    // A refusal names an action the user must take, so retrying cannot clear it.
-    const classified = clientTurnErrorFromRateLimit(err);
-    const requestId = classified?.requestId ?? problemRequestId(err);
-    if (classified) {
-      return {
-        ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
-        retryable: classified.retryable,
-        requestId,
-      };
-    }
-    const code = refusalCode(err);
-    const refusal =
-      code && Object.prototype.hasOwnProperty.call(REFUSAL, code) ? REFUSAL[code] : undefined;
-    if (!refusal) {
-      return { text: t("turn.error.unknown"), retryable: true, requestId };
-    }
-    return {
-      ...(refusal.fix
-        ? withFix(refusal, t, can, orgHref, membersProvide)
-        : { text: t(refusal.text) }),
-      retryable: false,
-      requestId,
-    };
+    return err === undefined ? null : refusalState(err, t, can, orgHref, membersProvide);
   }
 
   return null;

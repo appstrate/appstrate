@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { integrationIdOfField } from "../lib/connection-choice";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { parseScopedName } from "@appstrate/core/naming";
+import type { PackageType } from "@appstrate/core/validation";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
 import { useNavigate } from "react-router";
@@ -232,6 +233,17 @@ export function useSetPackageActive({ chained }: { chained?: true } = {}) {
   });
 }
 
+/**
+ * What the catalogue shows of a kind: the library without the reader's assistant, which is neither
+ * discovered nor shared.
+ */
+export function catalogueRows(
+  library: Pick<LibraryResponse, "packages"> | undefined,
+  kind: PackageType,
+): LibraryPackageItem[] | undefined {
+  return library?.packages[kind].filter((row) => !row.is_assistant);
+}
+
 /** `packageId`'s row in a library snapshot, of any type. */
 export function libraryRow(
   library: Pick<LibraryResponse, "packages"> | undefined,
@@ -242,6 +254,12 @@ export function libraryRow(
         .flat()
         .find((pkg) => pkg.id === packageId)
     : undefined;
+}
+
+/** Whether `packageId` is the reader's own assistant; not until the library answers. */
+export function useIsAssistant(packageId: string | undefined): boolean {
+  const { data: library } = useCatalogueLibrary({ enabled: !!packageId });
+  return !!packageId && !!libraryRow(library, packageId)?.is_assistant;
 }
 
 /**

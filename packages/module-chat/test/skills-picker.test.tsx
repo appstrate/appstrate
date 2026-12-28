@@ -18,7 +18,7 @@ import { SkillsPickerPanel } from "../src/ui/skills-picker.tsx";
 import { transportOf } from "./fake-request.ts";
 import { conversationScope, testHost } from "./test-host.ts";
 import type { ReactElement, ReactNode } from "react";
-import type { PinnedSkill } from "../src/skills.ts";
+import type { PinnedSkill } from "@appstrate/shared-types/chat/skills";
 import { effectiveSkills, type EffectiveSkills, type StoredSkills } from "../src/ui/chat-skills.ts";
 import type { ConversationSkillsState } from "../src/ui/use-conversation-skills.ts";
 

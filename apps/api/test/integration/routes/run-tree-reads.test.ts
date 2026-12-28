@@ -29,6 +29,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -214,6 +215,44 @@ describe("run tree reads", () => {
       await db.delete(runs).where(eq(runs.id, ids.root));
       const page = await list(owner, "/api/runs?level=root");
       expect(namesOf(page.data)).toEqual([...ROOTS, ...MEMBERS].filter((n) => n !== "root").sort());
+    });
+  });
+
+  describe("a child launched in another space", () => {
+    it("is a root where the caller does not read what is above it", async () => {
+      const personal = await ensurePersonalSpaceFor(owner.orgId, launcher.user.id);
+      const seed = async (row: Partial<typeof runs.$inferInsert> & { spaceId: string }) =>
+        (
+          await seedRun({
+            packageId: agentId,
+            orgId: owner.orgId,
+            userId: launcher.user.id,
+            ...row,
+          })
+        ).id;
+      const top = await seed({ spaceId: personal.id });
+      const there = { spaceId: owner.defaultSpaceId, rootRunId: top };
+      const child = await seed({ ...there, originRunId: top });
+      const grandchild = await seed({ ...there, originRunId: child });
+      const kept = async (ctx: TestContext, path: string) =>
+        (await list(ctx, path)).data
+          .map((row) => row.id)
+          .filter((id) => [top, child, grandchild].includes(id));
+
+      const across = `/api/orgs/${owner.orgId}/runs`;
+      expect(await kept(launcher, `${across}?level=root`)).toEqual([top]);
+      expect((await kept(launcher, `${across}?level=sub`)).sort()).toEqual(
+        [child, grandchild].sort(),
+      );
+      // A colleague of the space, and the launcher looking at that space alone.
+      for (const [ctx, path] of [
+        [owner, across],
+        [owner, "/api/runs"],
+        [launcher, "/api/runs"],
+      ] as const) {
+        expect(await kept(ctx, `${path}?level=root`)).toEqual([child]);
+        expect(await kept(ctx, `${path}?level=sub`)).toEqual([grandchild]);
+      }
     });
   });
 

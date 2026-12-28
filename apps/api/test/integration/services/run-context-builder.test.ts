@@ -9,10 +9,11 @@
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { packages, spacePackages } from "@appstrate/db/schema";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { warningSteps } from "../../helpers/transcript.ts";
 import { recordRunStep } from "../../../src/services/state/transcript.ts";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   ModelGenerationError,
   type ModelGenerationSettings,
@@ -43,6 +44,8 @@ import { signRunToken, parseSignedToken } from "../../../src/lib/run-token.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { upsertPinned } from "../../../src/services/state/package-persistence.ts";
+import { PLATFORM_WRITER } from "../../../src/services/assistant/lock.ts";
 
 // ─── ModelNotConfiguredError ────────────────────────────────
 
@@ -251,6 +254,24 @@ describe("buildRunContext generation settings", () => {
     });
   }
 
+  /** Gives the agent the integration `id` alone, configured so. */
+  async function useIntegration(id: string, configuration: Record<string, unknown>) {
+    const [row] = await db
+      .select({ manifest: packages.draftManifest })
+      .from(packages)
+      .where(eq(packages.id, agentId));
+    await db
+      .update(packages)
+      .set({
+        draftManifest: {
+          ...(row!.manifest as Record<string, unknown>),
+          dependencies: { integrations: { [id]: "^1.0.0" } },
+          integrations_configuration: { [id]: configuration },
+        },
+      })
+      .where(eq(packages.id, agentId));
+  }
+
   it("records the network ceiling for a run whose sandbox runner requests a network only", async () => {
     const modelId = await flashModel(false);
     expect((await build(modelId, {})).plan.sandboxEgress).toBeUndefined();
@@ -261,20 +282,7 @@ describe("buildRunContext generation settings", () => {
     process.env.SANDBOX_EGRESS = "closed";
     _resetCacheForTesting();
     try {
-      const [row] = await db
-        .select({ manifest: packages.draftManifest })
-        .from(packages)
-        .where(eq(packages.id, agentId));
-      await db
-        .update(packages)
-        .set({
-          draftManifest: {
-            ...(row!.manifest as Record<string, unknown>),
-            dependencies: { integrations: { [SANDBOX_ID]: "^1.0.0" } },
-            integrations_configuration: { [SANDBOX_ID]: { required: true, tools: ["bash"] } },
-          },
-        })
-        .where(eq(packages.id, agentId));
+      await useIntegration(SANDBOX_ID, { required: true, tools: ["bash"] });
       const built = await build(
         modelId,
         {},
@@ -292,6 +300,52 @@ describe("buildRunContext generation settings", () => {
       if (previous === undefined) delete process.env.SANDBOX_EGRESS;
       else process.env.SANDBOX_EGRESS = previous;
       _resetCacheForTesting();
+      restoreSystem();
+    }
+  });
+
+  it("puts what the agent pinned in view, and nothing of it once its memory is off", async () => {
+    const modelId = await flashModel(false);
+    const actor = { type: "user", id: ctx.user.id } as const;
+    const pinned = (key: string, content: unknown) =>
+      upsertPinned(agentId, ctx.defaultSpaceId, ctx.orgId, actor, key, content, null);
+    await pinned("preferences", "Always in Celsius");
+    await pinned("checkpoint", { cursor: 12 });
+    const shown = await build(modelId, {});
+    expect(JSON.stringify(shown.context)).toContain("Always in Celsius");
+    expect(shown.context.checkpoint).toEqual({ cursor: 12 });
+
+    await db
+      .update(spacePackages)
+      .set({ memoryEnabled: false })
+      .where(eq(spacePackages.packageId, agentId));
+    const off = await build(modelId, {});
+    expect(JSON.stringify(off.context)).not.toContain("Celsius");
+    expect(off.context.checkpoint).toBeUndefined();
+  });
+
+  it("serves the tools of a memory while it is on, and no other loss once it is off", async () => {
+    const restoreSystem = await installRuntimeBoundSystemPackages();
+    try {
+      await useIntegration(PLATFORM_INTEGRATION_ID, { tools: ["note", "pin", "log"] });
+      const modelId = await flashModel(false);
+      const served = async () =>
+        (
+          await build(
+            modelId,
+            {},
+            undefined,
+            {},
+            { [PLATFORM_INTEGRATION_ID]: { version: null, source: "system" } },
+          )
+        ).plan.integrations?.map((spec) => spec.toolAllowlist);
+      expect(await served()).toEqual([["note", "pin", "log"]]);
+      await db
+        .update(spacePackages)
+        .set({ memoryEnabled: false })
+        .where(eq(spacePackages.packageId, agentId));
+      expect(await served()).toEqual([["log"]]);
+    } finally {
       restoreSystem();
     }
   });
@@ -315,7 +369,7 @@ describe("buildRunContext generation settings", () => {
     const space = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     expect((await build(modelId, {})).plan.resources.effective).toEqual({ memoryMb: 2048, cpu: 2 });
 
-    await updateSpacePackage(space, agentId, { runSize: "s" });
+    await updateSpacePackage(PLATFORM_WRITER, space, agentId, { runSize: "s" });
     const sized = await build(modelId, {});
     expect(sized.plan.resources.effective).toEqual({ memoryMb: 1024, cpu: 1 });
     expect(sized.plan.resources.workload).toEqual({
@@ -327,7 +381,7 @@ describe("buildRunContext generation settings", () => {
     // written while the ceiling allowed it, then the operator lowered it.
     _setRunLimitsForTesting({ max_run_size: "xl" }, {});
     try {
-      await updateSpacePackage(space, agentId, { runSize: "xl" });
+      await updateSpacePackage(PLATFORM_WRITER, space, agentId, { runSize: "xl" });
     } finally {
       _setRunLimitsForTesting({}, {});
     }

@@ -17,7 +17,7 @@ import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
 import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { transportOf } from "./fake-request.ts";
 import { conversationScope, testHost } from "./test-host.ts";
-import type { PinnedSkill } from "../src/skills.ts";
+import type { PinnedSkill } from "@appstrate/shared-types/chat/skills";
 import type { StoredSkills } from "../src/ui/chat-skills.ts";
 
 const stored = (pins: PinnedSkill[], skillDiscovery = true): StoredSkills => ({

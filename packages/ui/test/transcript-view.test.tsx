@@ -8,7 +8,9 @@ import {
   blockIndexOfEntry,
   transcriptBlocks,
   transcriptItems,
+  type StepItem,
 } from "../src/transcript/transcript-rows.ts";
+import { StepRow } from "../src/transcript/step-row.tsx";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
 import { scrollPlan } from "../src/transcript/transcript-scroll.ts";
@@ -64,6 +66,33 @@ const entries: PublicTranscriptEntry[] = [
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${params.count}`;
+
+describe("StepRow", () => {
+  const row = (type: "log" | "warning", level: "info" | "warn", message: string) => {
+    const step: PublicTranscriptEntry = {
+      id: "1",
+      turn_id: "trn_1",
+      kind: "step",
+      type,
+      level,
+      data: { message },
+    };
+    const [item] = transcriptItems([step], [], { running: false }) as StepItem[];
+    return renderToStaticMarkup(
+      <TranscriptTextContext value={{ t, locale: "en" }}>
+        <StepRow item={item!} />
+      </TranscriptTextContext>,
+    );
+  };
+
+  it("shows a warning whole, and cuts a log's line", () => {
+    const warning = row("warning", "warn", "A sentence");
+    expect(warning).toContain("A sentence");
+    expect(warning).not.toContain("truncate text-xs");
+    expect(warning).toContain("h-auto");
+    expect(row("log", "info", "A sentence")).not.toContain("h-auto");
+  });
+});
 
 function render(props: Partial<Parameters<typeof TranscriptView>[0]> = {}, fold = true) {
   const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold });

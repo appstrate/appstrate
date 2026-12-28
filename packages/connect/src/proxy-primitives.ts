@@ -2,8 +2,8 @@
 
 /**
  * Primitives of the platform's credential proxy (`apps/api/src/services/credential-proxy/core.ts`,
- * behind the `/api/credential-proxy/proxy` route and a run's `api_call`): the injected
- * credential header, and the upstream response headers never relayed to the caller
+ * behind the `/api/credential-proxy/proxy` route and a run's `api_call`): what it
+ * injects from, and the upstream response headers never relayed to the caller
  * (`Set-Cookie` among them).
  *
  * The LLM-stream bounds live here too ({@link withIdleBound}, {@link STREAM_IDLE},
@@ -11,12 +11,7 @@
  * read by the platform LLM gateway (`apps/api/src/services/llm-proxy/`).
  */
 
-import {
-  HOP_BY_HOP_HEADERS,
-  planHttpDeliveryInjection,
-  type HttpDeliveryInjectionDecision,
-} from "@appstrate/afps-runtime/resolvers";
-import { assertHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
+import { HOP_BY_HOP_HEADERS, type HttpDeliveryPlan } from "@appstrate/afps-runtime/resolvers";
 
 /**
  * What the platform's credential proxy injects from: built by
@@ -35,113 +30,12 @@ export interface ProxyCredentialsPayload {
   /** When true, skip allowlist enforcement (still block private/internal ranges). */
   allowAllUris: boolean;
   /**
-   * Header name the upstream expects the credential under
-   * (e.g. `Authorization`, `X-Api-Key`). Absent = the proxy does not
-   * inject any header and the agent is expected to write its own auth
-   * (basic/custom modes, or providers that pass credentials via URL /
-   * query / body). Pinned server-side so the agent cannot alter it.
+   * What the proxy injects, or null: the agent then supplies its own auth through `{{var}}`
+   * substitution. Pinned server-side so the agent cannot alter it.
    */
-  credentialHeaderName?: string;
-  /**
-   * Literal prefix prepended to the credential value — typically `Bearer `
-   * for OAuth, empty for most API-key providers. `planInjectedCredentialHeader`
-   * concatenates it verbatim, so it MUST carry its own separator: a bare scheme
-   * (`Bearer`) sends `Authorization: BearerTOKEN`. Nothing repairs that here —
-   * the value comes from the auth-type default table or from a manifest
-   * `delivery.http.prefix`, and the bare form is refused at import time by
-   * `integrationManifestSchema` (`@appstrate/core/integration`).
-   */
-  credentialHeaderPrefix?: string;
-  /**
-   * Whether a caller-supplied header with the same name wins. Absent follows
-   * the AFPS default (`false`).
-   */
-  credentialAllowServerOverride?: boolean;
-  /**
-   * Name of the field in `credentials` that holds the secret to inject.
-   * Always populated (defaults `access_token` / `api_key` by auth mode)
-   * so both entrypoints can treat `credentialHeaderName` presence as the
-   * single switch that controls injection.
-   */
-  credentialFieldName: string;
+  delivery: HttpDeliveryPlan | null;
   /** Revision of the stored credential these fields came from: a verdict on the call names it. */
   credentialRevision?: string;
-}
-
-/**
- * Narrow subset the header-injection helpers actually read. Every
- * `ProxyCredentialsPayload` satisfies this shape trivially — the alias
- * exists so ad-hoc callers (tests, fixture builders) can construct the
- * fields the injector needs without also filling in `authorizedUris`
- * / `allowAllUris` boilerplate.
- */
-type InjectableCredentials = Pick<
-  ProxyCredentialsPayload,
-  | "credentials"
-  | "credentialHeaderName"
-  | "credentialHeaderPrefix"
-  | "credentialAllowServerOverride"
-  | "credentialFieldName"
->;
-
-function planInjectedCredentialHeader(
-  creds: InjectableCredentials,
-  callerHeaderNames: readonly string[],
-): HttpDeliveryInjectionDecision {
-  if (!creds.credentialHeaderName) return { kind: "none" };
-  return planHttpDeliveryInjection(
-    {
-      headerName: creds.credentialHeaderName,
-      headerPrefix: creds.credentialHeaderPrefix ?? "",
-      value: creds.credentials[creds.credentialFieldName] ?? "",
-      allowServerOverride: creds.credentialAllowServerOverride === true,
-    },
-    callerHeaderNames,
-  );
-}
-
-/**
- * Build the final header-name / header-value pair the proxy injects
- * server-side from the platform-supplied credentials. Returns `undefined`
- * when the provider declares no `credentialHeaderName` (no injection
- * intended) or the referenced credential field is empty. The LLM never
- * touches the credential value — it only sees placeholder templates.
- */
-export function buildInjectedCredentialHeader(
-  creds: InjectableCredentials,
-): { name: string; value: string } | undefined {
-  const decision = planInjectedCredentialHeader(creds, []);
-  return decision.kind === "inject" ? decision.header : undefined;
-}
-
-/**
- * Apply {@link buildInjectedCredentialHeader} onto `headers` in-place. The
- * platform credential replaces a case-insensitive caller match by default. A
- * caller header is preserved only when the manifest explicitly declares
- * `allowServerOverride: true`. A credential that is no HTTP field value throws
- * `InvalidHeaderValueError` (`@appstrate/afps-shared/delivery-http`).
- */
-export function applyInjectedCredentialHeaderToHeaders(
-  headers: Headers,
-  creds: InjectableCredentials,
-): HttpDeliveryInjectionDecision {
-  const decision = planInjectedCredentialHeader(creds, [...headers.keys()]);
-  if (decision.kind !== "inject") return decision;
-  assertHttpFieldValue(decision.header.name, decision.header.value);
-  headers.set(decision.header.name, decision.header.value);
-  return decision;
-}
-
-/**
- * The header carrying the credential after an injection decision — the injected one or the
- * caller's allowed override — so a redirect leaving the allowlist strips it.
- */
-export function credentialCarryingHeader(
-  decision: HttpDeliveryInjectionDecision,
-): string | undefined {
-  if (decision.kind === "inject") return decision.header.name;
-  if (decision.kind === "caller_override") return decision.headerName;
-  return undefined;
 }
 
 /**

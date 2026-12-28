@@ -54,10 +54,10 @@ import {
   openSandboxSession,
   type SandboxSession,
 } from "../../../src/services/run-loop/sandbox-session.ts";
-import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import { startFakeSandbox } from "../../helpers/fake-sandbox.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import { withEnv } from "../../helpers/env.ts";
+import { startInvalidStatusUpstream } from "../../helpers/invalid-status-upstream.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -80,6 +80,7 @@ import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
   startBreakingEventStreamRelay,
   startFakeMcpServer,
+  textOnly,
   UNREADABLE_TOOL_ANSWERS,
   type FakeMcpServer,
   type FakeMcpServerOptions,
@@ -182,11 +183,14 @@ async function seedRunFor(
     versionRef: null,
     userId: withActor ? ctx.user.id : null,
     endUserId: null,
+    ofAssistant: false,
+    messageSessionId: null,
     runOrigin: origin,
     actor: withActor ? actorFromIds(ctx.user.id, null) : null,
     apiKeyId: null,
     resolvedConnections,
     resolvedIntegrationVersions: { [ID]: { source: "draft", version: null } },
+    platformCeiling: null,
   };
 }
 
@@ -230,13 +234,8 @@ async function open(
       }
     },
     connectDeadlineMs: 5_000,
-    finishResult: async (result) => ({
-      content: result.content.map((c) => ({
-        type: "text" as const,
-        text: (c as { text?: string }).text ?? "",
-      })),
-      details: undefined,
-    }),
+    finishResult: textOnly,
+    finishAppstrateResult: textOnly,
     onRequiredFailure: (integrationId, error) => {
       requiredFailures.push({ integrationId, error });
       notStarted.push({ integrationId, error: String(error) });
@@ -1356,8 +1355,9 @@ describe("api_call tool source", () => {
   });
   afterAll(() => upstream.stop(true));
 
-  async function seedRest(): Promise<{ spec: IntegrationSpawnSpec }> {
-    const origin = `http://127.0.0.1:${upstream.port}`;
+  async function seedRest(
+    origin = `http://127.0.0.1:${upstream.port}`,
+  ): Promise<{ spec: IntegrationSpawnSpec }> {
     await seedProxyIntegration(
       ctx,
       apiIntegrationManifest({
@@ -1709,8 +1709,9 @@ describe("api_call tool source", () => {
       path: string,
       workspace?: WorkspacePort,
       args: Record<string, unknown> = {},
+      origin = `http://127.0.0.1:${upstream.port}`,
     ): Promise<string[]> {
-      const { spec } = await seedRest();
+      const { spec } = await seedRest(origin);
       await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
       const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
       const { tools } = await open([spec], {
@@ -1721,7 +1722,7 @@ describe("api_call tool source", () => {
       });
       const result = (await tools.get("rest__api_call")!.execute("c1", {
         method: "GET",
-        target: `http://127.0.0.1:${upstream.port}${path}`,
+        target: `${origin}${path}`,
         ...args,
       })) as { content: { text: string }[] };
       return result.content.map((block) => block.text);
@@ -1747,6 +1748,21 @@ describe("api_call tool source", () => {
       expect(status).toBe("[api_call status=404]");
       expect(notice).toStartWith("[Result too large to show inline");
       expect(rest).toEqual([]);
+    });
+
+    it("names, and journals, a status no HTTP response can carry", async () => {
+      const invalid = startInvalidStatusUpstream();
+      try {
+        expect(await textsOf("/", undefined, {}, invalid.origin)).toEqual([
+          "[api_call status=999]",
+          "no",
+        ]);
+      } finally {
+        invalid.stop();
+      }
+      await drainAudits(5_000);
+      const journaled = await db.select().from(connectionCalls);
+      expect(journaled.map((row) => row.outcome)).toEqual(["999"]);
     });
 
     it("names the wait a throttling upstream asks for", async () => {
@@ -2345,6 +2361,30 @@ describe("an integration the run gets nothing callable from", () => {
     expect(sibling).toEqual({ tools: ["docs__api_call"], stopped: [], told: [] });
   });
 
+  /** The start of `toolAllowlist` on the platform's own integration, and what the run records missing. */
+  async function platformRun(toolAllowlist: string[], ofAssistant = false) {
+    host.ofAssistant = ofAssistant;
+    const verdict = await verdictOn([platformSpec(toolAllowlist)], true);
+    return { ...verdict, unavailable: await unavailableOf(host.id) };
+  }
+
+  it("goes without what only an assistant is given, untold, alone or beside another tool", async () => {
+    const untold = { stopped: [], told: [], unavailable: [] };
+    for (const name of ["propose_settings", "ask_user"]) {
+      expect(await platformRun([name])).toEqual({ tools: [], ...untold });
+      expect(await platformRun(["note", name])).toEqual({ tools: ["platform__note"], ...untold });
+    }
+  });
+
+  it("gives an assistant's run `propose_settings`, and never `ask_user`", async () => {
+    expect(await platformRun(["propose_settings", "ask_user"], true)).toEqual({
+      tools: ["platform__propose_settings"],
+      stopped: [],
+      told: [],
+      unavailable: [],
+    });
+  });
+
   it("starts an every-tool selection with no server and no api_call", async () => {
     expect((await verdictOn([serverless(undefined)], true)).stopped).toEqual([]);
   });
@@ -2858,13 +2898,6 @@ describe("api_upload tool source", () => {
   // The integration's own server lists tools named like the platform's: they never take the
   // platform's names, with a workspace (`api_upload` served) or without one (it is not).
   describe("a local server listing tools named api_call and api_upload", () => {
-    const bundle: AppstrateRunPlan["bundle"] = {
-      bundleFormatVersion: "1.0",
-      root: "@acme/agent@1.0.0" as never,
-      packages: new Map(),
-      integrity: "sha256-stub",
-    };
-
     async function openLocal(
       toolAllowlist: string[] | undefined,
       withWorkspace: boolean,
@@ -2899,15 +2932,11 @@ describe("api_upload tool source", () => {
             session = await openSandboxSession({
               runId: host.id,
               plan: {
-                bundle,
                 runToken: "run-token",
                 timeout: 60,
                 resources: defaultTestAgentResources(),
-                llmConfig: {
-                  contextWindow: null,
-                  maxTokens: null,
-                } as AppstrateRunPlan["llmConfig"],
               },
+              workspace: false,
               specs,
               signal: new AbortController().signal,
               backend: fake.backend,
@@ -3015,12 +3044,6 @@ describe("api_upload tool source", () => {
 });
 
 describe("a local source announced from its manifest", () => {
-  const bundle: AppstrateRunPlan["bundle"] = {
-    bundleFormatVersion: "1.0",
-    root: "@acme/agent@1.0.0" as never,
-    packages: new Map(),
-    integrity: "sha256-stub",
-  };
   const SEARCH_SCHEMA = {
     type: "object" as const,
     properties: { query: { type: "string" } },
@@ -3071,12 +3094,11 @@ describe("a local source announced from its manifest", () => {
           session = await openSandboxSession({
             runId: host.id,
             plan: {
-              bundle,
               runToken: "run-token",
               timeout: 60,
               resources: defaultTestAgentResources(),
-              llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
             },
+            workspace: false,
             specs,
             signal: new AbortController().signal,
             backend: fake.backend,

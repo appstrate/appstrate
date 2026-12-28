@@ -201,7 +201,7 @@ describe("a head that is not drawn", () => {
 });
 
 describe("a column narrower in a narrow table", () => {
-  // `num` collapses in a table under 32rem (a compact badge does): its width, the floor and the offset of
+  // `num` takes less room in a table under 32rem: its width, the floor and the offset of
   // the held name after it all switch with the table.
   const columns = COLUMNS.map((c) =>
     c.id === "num"
@@ -305,16 +305,25 @@ describe("rows under a row", () => {
 
   it("holds placeholders, or says one message, right under the row", () => {
     const loading = rowsOf(
-      table({ rowBelow: (row) => (row.id === "a" ? { placeholders: 2 } : undefined) }),
+      table({ rowBelow: (row) => (row.id === "a" ? [{ placeholders: 2 }] : undefined) }),
     );
     expect(loading).toHaveLength(5);
     expect(loading[2]).toContain('aria-hidden="true"');
     expect(loading[4]).toContain("Beta");
 
     const failed = rowsOf(
-      table({ rowBelow: (row) => (row.id === "a" ? { message: "Raté" } : undefined) }),
+      table({ rowBelow: (row) => (row.id === "a" ? [{ message: "Raté" }] : undefined) }),
     );
     expect(failed[2]).toContain(`colSpan="${COLUMNS.length}"`);
     expect(failed[2]).toContain("Raté");
+
+    const both = rowsOf(
+      table({
+        rowBelow: ({ id }) => (id === "a" ? [{ placeholders: 1 }, { message: "Raté" }] : []),
+      }),
+    );
+    expect(both).toHaveLength(5);
+    expect(both[2]).toContain('aria-hidden="true"');
+    expect(both[3]).toContain("Raté");
   });
 });

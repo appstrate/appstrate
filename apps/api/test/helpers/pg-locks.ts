@@ -9,10 +9,17 @@
 
 import { sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
+import type { Tx } from "../../src/lib/db-helpers.ts";
 
 /** The backend pid of the transaction `tx`, to hand to {@link waitsOn}. */
 export async function backendPid(tx: Pick<typeof db, "execute">): Promise<number> {
   return toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid;
+}
+
+/** `write`, for the test to read once the lock is released: refused before that, it is no crash. */
+export function quiet<T>(write: Promise<T>): Promise<T> {
+  write.catch(() => {});
+  return write;
 }
 
 /** Resolves once `waiters` other backends wait on `blockerPid` for a lock; throws after 5 s. */
@@ -29,4 +36,33 @@ export async function waitsOn(blockerPid: number, waiters = 1): Promise<void> {
     await Bun.sleep(10);
   }
   throw new Error("the concurrent write never waited on the blocker");
+}
+
+/** Transactions a test holds open. `releaseAll` in `afterEach`: a failed test would hold the base. */
+export function heldTransactions() {
+  let open: (() => Promise<void>)[] = [];
+  return {
+    /** Hold `take`'s locks until `release`, which runs `then` in the same transaction and commits. */
+    async holding(take: (tx: Tx) => Promise<unknown>, then?: (tx: Tx) => Promise<unknown>) {
+      const ready = Promise.withResolvers<number>();
+      const gate = Promise.withResolvers<void>();
+      const held = db.transaction(async (tx) => {
+        await take(tx);
+        ready.resolve(await backendPid(tx));
+        await gate.promise;
+        await then?.(tx);
+      });
+      held.catch(ready.reject);
+      const release = async () => {
+        gate.resolve();
+        await held;
+      };
+      open.push(release);
+      return { pid: await ready.promise, release };
+    },
+    async releaseAll() {
+      await Promise.allSettled(open.map((release) => release()));
+      open = [];
+    },
+  };
 }

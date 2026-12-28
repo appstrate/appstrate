@@ -34,16 +34,19 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./attachment-inputs": "./src/attachment-inputs.ts",
+    "./file-input": "./src/file-input.ts",
     "./harness-tools": "./src/harness-tools.ts",
     "./large-result": "./src/large-result/index.ts",
     "./llm-proxy-routes": "./src/llm-proxy-routes.ts",
     "./loop-env": "./src/loop-env.ts",
-    "./loopback-token": "./src/loopback-token.ts",
     "./model-binding": "./src/model-binding.ts",
     "./model-compat": "./src/model-compat.ts",
     "./model-input": "./src/model-input.ts",
+    "./pdf-input": "./src/pdf-input.ts",
     "./pi-model": "./src/pi-model.ts",
     "./pi-reasoning-off": "./src/pi-reasoning-off.ts",
+    "./platform-result": "./src/platform-result.ts",
     "./provider-map": "./src/provider-map.ts",
     "./read-resource-tool": "./src/read-resource-tool.ts"
   },
@@ -54,7 +57,8 @@
   "dependencies": {
     "@appstrate/afps-runtime": "workspace:*",
     "@appstrate/core": "workspace:*",
-    "@appstrate/mcp-transport": "workspace:*"
+    "@appstrate/mcp-transport": "workspace:*",
+    "file-type": "^22.4.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",

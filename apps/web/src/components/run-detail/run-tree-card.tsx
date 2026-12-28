@@ -23,8 +23,8 @@ import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import { DataTable, type DataColumn, type RowBelow } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { PackageIcon } from "../package-icon";
-import { PreviousTurnLine } from "../previous-turn-line";
 import { isCostKnown, totalRunCost, type CostedRun } from "../run-cost";
+import { RunConversationLink } from "../run-conversation-link";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunDuration } from "../run-duration";
 import { RunProvenanceBadges } from "../run-provenance-badges";
@@ -248,7 +248,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
         shown.id === run.id ? null : (
           // Under the name, past the tile.
           <div className="flex pl-8.5">
-            <PreviousTurnLine run={shown} name={runReference(agentName(shown), shown)} />
+            <RunConversationLink run={shown} name={runReference(agentName(shown), shown)} />
           </div>
         ),
       placeholder: (
@@ -278,10 +278,10 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
   const runHref = useRunPageLink();
   const rows: Row[] = [{ run, level: 0 }, ...(below?.rows ?? [])];
   const cells = useRunCells(run, rows);
-  const waiting: RowBelow | undefined = below?.failure
-    ? { message: <RunsReadError message={t("runs.subRunsError")} {...below.failure} /> }
+  const waiting: RowBelow[] | undefined = below?.failure
+    ? [{ message: <RunsReadError message={t("runs.subRunsError")} {...below.failure} /> }]
     : below && below.loading > 0
-      ? { placeholders: below.loading, lead: <LevelIndent level={1} /> }
+      ? [{ placeholders: below.loading, lead: <LevelIndent level={1} /> }]
       : undefined;
 
   return (

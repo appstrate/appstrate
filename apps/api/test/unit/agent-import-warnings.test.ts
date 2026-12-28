@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { AGENT_UI_META_KEY } from "@appstrate/core/validation";
+import { AGENT_INTERACTION_META_KEY, AGENT_UI_META_KEY } from "@appstrate/core/validation";
 import { collectAgentImportWarnings as collectAll } from "../../src/services/agent-import-warnings.ts";
 import { _setRunLimitsForTesting } from "../../src/services/run-limits.ts";
 
@@ -54,7 +54,11 @@ describe("collectAgentImportWarnings", () => {
     expect(
       collectAgentImportWarnings({
         type: "agent",
-        _meta: { [AGENT_UI_META_KEY]: { color: "emerald" }, "com.example/anything": {} },
+        _meta: {
+          [AGENT_UI_META_KEY]: { color: "emerald" },
+          [AGENT_INTERACTION_META_KEY]: { mode: "conversation" },
+          "com.example/anything": {},
+        },
       }),
     ).toEqual([]);
   });
@@ -101,7 +105,7 @@ describe("the platform integration's default tools", () => {
   it("list `log`", async () => {
     const manifestPath = join(
       import.meta.dir,
-      "../../../../scripts/system-packages/integration-platform-1.2.0/manifest.json",
+      "../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json",
     );
     const manifest = (await Bun.file(manifestPath).json()) as { default_tools: string[] };
     expect(manifest.default_tools).toContain("log");

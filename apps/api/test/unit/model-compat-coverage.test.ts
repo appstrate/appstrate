@@ -64,9 +64,8 @@ const SCANNED_FILES = [...new Bun.Glob("**/*.ts").scanSync({ cwd: REPO_ROOT, onl
  * a model record, and a file that never names the type has none. The zero-cost
  * duplication rule is not about model records at all: it says the four-zero
  * `ModelCost` literal is spelled once in the tree, and it applies wherever
- * someone writes it. Two of the six sites `ZERO_MODEL_COST` replaced —
- * `module-chat/src/pi-chat/structured-session.ts` and `ui-stream-mapper.ts` —
- * pass the cost through without naming either spelling of the model type, so
+ * someone writes it. Some of the sites `ZERO_MODEL_COST` replaced
+ * passed the cost through without naming either spelling of the model type, so
  * scanning the narrow set would have let a seventh copy back in at exactly the
  * places the constant was introduced to clean up.
  */

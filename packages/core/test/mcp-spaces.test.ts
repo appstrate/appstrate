@@ -3,9 +3,11 @@
 import { describe, it, expect } from "bun:test";
 import {
   ACTIVE_IN_SPACES_HINT,
+  ACTIVE_SPACES_META_KEY,
   SPACE_LIST_INLINE_MAX,
   describeSpace,
   describeSpaceList,
+  disclosedSpaces,
   flattenName,
   projectActiveInSpaces,
   spaceActs,
@@ -153,5 +155,27 @@ describe("flattenName", () => {
     expect(describeSpace({ id: "spc_1", name: "A\n## B", role: "admin" })).toBe(
       "A ## B (`spc_1`, role admin)",
     );
+  });
+});
+
+describe("disclosedSpaces", () => {
+  const search = (required: string[] = []) => ({
+    name: "search",
+    inputSchema: { type: "object", properties: { space_id: { type: "string" } }, required },
+  });
+  const answer = { structuredContent: { searched_spaces: ["spc_a", "spc_b"] } };
+
+  it("names the spaces a search that named none went through", () => {
+    expect(disclosedSpaces(search(), {}, answer)).toEqual(["spc_a", "spc_b"]);
+    expect(disclosedSpaces(search(), { space_id: "spc_a" }, answer)).toBeUndefined();
+    expect(disclosedSpaces(search(["space_id"]), {}, answer)).toBeUndefined();
+    expect(disclosedSpaces({ name: "search" }, {}, answer)).toBeUndefined();
+  });
+
+  it("names the spaces a refused operation tells of, never those of an answer", () => {
+    const result = { _meta: { [ACTIVE_SPACES_META_KEY]: ["spc_c"] } };
+    const operation = { name: "invoke_operation" };
+    expect(disclosedSpaces(operation, {}, { ...result, isError: true })).toEqual(["spc_c"]);
+    expect(disclosedSpaces(operation, {}, result)).toBeUndefined();
   });
 });

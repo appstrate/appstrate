@@ -25,7 +25,7 @@ import {
   type TestContext,
 } from "../../../../../test/helpers/auth.ts";
 import { seedApiKey, seedSpaceMember } from "../../../../../test/helpers/seed.ts";
-import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import { messageHeaders } from "../../../../../test/helpers/message-headers.ts";
 import {
   inSpace,
   mcpHeaders,
@@ -250,7 +250,7 @@ describe("scopes of an MCP access token", () => {
       scopes: ["mcp:read"],
     });
     expect(await told(bearer(ctx, rawKey))).toEqual(nowhere);
-    const chat = loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: ["mcp:read"] });
+    const chat = messageHeaders(ctx, ctx.orgId, { permissions: ["mcp:read"] });
     expect(await told(chat)).toEqual(nowhere);
   });
 
@@ -354,8 +354,7 @@ describe("scopes of an MCP access token", () => {
       }`,
       "X-Org-Id": ctx.orgId,
     });
-    const chat = (permissions: string[]) =>
-      loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions });
+    const chat = (permissions: string[]) => messageHeaders(ctx, ctx.orgId, { permissions });
     const listSpaces = { name: "invoke_operation", arguments: { operation_id: "listSpaces" } };
     const whole = ["mcp:read", "mcp:invoke", "spaces:read"];
     for (const headers of [orgOnlyHeaders(ctx), await key(whole), chat(whole)]) {

@@ -17,7 +17,7 @@ import {
  *
  * A caller that DOES have one (a chat turn, whose ceiling is
  * `CHAT_TURN_DEADLINE_MS` = 10 min) must pass `maxMs` derived from it. See
- * `module-chat/src/run-budget.ts`.
+ * `apps/api/src/services/chat-messages/run-budget.ts`.
  */
 export const START_RUN_MAX_MS = 30 * 60_000;
 export const START_RUN_BACKOFF_MS = 500;
@@ -314,13 +314,10 @@ function materializeInlineManifest(
  * model reads a normal success and reports work it did on an input the run
  * never had. That failure mode has no other place to be caught.
  *
- * Must match the MCP descriptor's `inputSchema.properties` (apps/api
- * `modules/mcp/tools.ts`), except `wait`, which each caller takes off first
- * ({@link takeStartRunWait}). The MCP module refuses any argument its schema
- * does not declare, so a name on only one side is refused on one path, never
- * dropped.
+ * A caller's own arguments (`wait`, `workspace`) are not in it: each takes them off first. What a
+ * model is told of each one here is the API's to write (`services/start-run-tool.ts`).
  */
-const START_RUN_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
+const START_RUN_ARGUMENTS = [
   "kind",
   "scope",
   "name",
@@ -333,7 +330,8 @@ const START_RUN_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
   "modelId",
   "reasoning_level",
   "previous_response_id",
-]);
+] as const;
+export type StartRunArgument = (typeof START_RUN_ARGUMENTS)[number];
 
 /**
  * Refuse any argument the tool does not declare.
@@ -346,9 +344,7 @@ function unknownArgumentsError(
   args: Record<string, unknown>,
   accepted: readonly string[],
 ): { error: string; arguments: string[] } | undefined {
-  const unknown = Object.keys(args).filter(
-    (k) => !START_RUN_ARGUMENT_NAMES.has(k) && args[k] !== undefined,
-  );
+  const unknown = Object.keys(args).filter((k) => !accepted.includes(k) && args[k] !== undefined);
   if (unknown.length === 0) return undefined;
 
   return {
@@ -398,7 +394,7 @@ function refuseUnusable(
  * The tool's `input` argument — the run's input values.
  *
  * Refused when present but not a plain object, for the reason
- * {@link START_RUN_ARGUMENT_NAMES} states: both dispatch branches guard the
+ * {@link START_RUN_ARGUMENTS} states: both dispatch branches guard the
  * assignment with an object test, so a JSON-encoded string or a bare array —
  * the two shapes a model actually produces, and the two the MCP transport
  * cannot reject — were dropped silently. The agent branch made it worse: with
@@ -717,7 +713,7 @@ export function shapeStartRun(
   const args = asRecordOrUndefined(rawArgs) ?? {};
   const kind = asString(args.kind);
 
-  const accepted = [...START_RUN_ARGUMENT_NAMES, ...(opts.callerArguments ?? [])];
+  const accepted = [...START_RUN_ARGUMENTS, ...(opts.callerArguments ?? [])];
   const unknownArgs = unknownArgumentsError(args, accepted);
   if (unknownArgs) {
     return refuseArguments("unknown_argument", unknownArgs.error, unknownArgs.arguments, accepted);

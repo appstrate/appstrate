@@ -19,8 +19,8 @@ import { REALTIME_CHANNELS } from "./realtime.ts";
 import { runTranscriptWithheld, type TranscriptWithheld } from "./state/transcript.ts";
 import { startTranscriptStream } from "./transcript-stream.ts";
 import type { RealtimeChannel } from "./realtime.ts";
-import { readsRun } from "../lib/run-visibility.ts";
-import type { Permission } from "../lib/permissions.ts";
+import { readableMessages, readsRun, type ResolveMessageReader } from "../lib/run-visibility.ts";
+import { CHAT_READ_PERMISSION, type Permission } from "../lib/permissions.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
 
@@ -32,15 +32,11 @@ export interface RealtimeCaller {
   permissions: ReadonlySet<string>;
   /** Does the caller's scope ceiling (a delegated credential's scopes) allow `permission`? */
   ceilingAllows: (permission: Permission) => boolean;
+  /** Who it reads messages as (`messageReader`, `lib/named-run.ts`); absent, it reads none. */
+  messageReader?: ResolveMessageReader;
 }
 
 const readsRuns = (caller: RealtimeCaller) => canReadRuns((p) => caller.permissions.has(p));
-
-/**
- * The grant the chat routes read (`/api/orgs/:orgId/chat/*`). A permission of
- * `@appstrate/module-chat`, whose `ModuleResources` augmentation this package does not compile.
- */
-export const CHAT_READ_PERMISSION = "chat:read" as Permission;
 
 /**
  * Who may receive each channel: who may read its rows over HTTP — a run read
@@ -66,10 +62,23 @@ export function subscribedChannels(
   );
 }
 
-/** Does the caller's run read rule (RBAC spec §3.4) admit `runId`? `null`: no row in its space. */
-async function runReadVerdict(caller: RealtimeCaller, runId: string): Promise<boolean | null> {
+/** What a run id is to a caller: `absent`, no row in its space; `hidden`, a run it does not read. */
+type RunVerdict = "run" | "message" | "hidden" | "absent";
+
+/**
+ * Does the caller's run read rule (RBAC spec §3.4) admit `runId`? A `hidden` run is refused like
+ * the HTTP run routes refuse it (404). An `absent` one is not, by a stream of frames: opened the
+ * moment a launch fires, it may precede the row, and the fan-out's run-read gate still filters
+ * every frame of it, a message's included.
+ */
+export async function runReadVerdict(caller: RealtimeCaller, runId: string): Promise<RunVerdict> {
   const [row] = await db
-    .select({ userId: runs.userId, endUserId: runs.endUserId })
+    .select({
+      id: runs.id,
+      userId: runs.userId,
+      endUserId: runs.endUserId,
+      messageSessionId: runs.messageSessionId,
+    })
     .from(runs)
     .where(
       and(
@@ -79,17 +88,10 @@ async function runReadVerdict(caller: RealtimeCaller, runId: string): Promise<bo
       ),
     )
     .limit(1);
-  return row ? readsRun(caller.permissions, caller.actor, row) : null;
-}
-
-/**
- * May this caller follow `runId`? A run it may not read answers `false`, so the
- * caller refuses it like the HTTP run routes do (404). A run id with no row
- * answers `true`: a stream opened the moment a launch fires may precede the
- * row, and the fan-out's run-read gate still filters every frame of it.
- */
-export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
-  return (await runReadVerdict(caller, runId)) !== false;
+  if (!row) return "absent";
+  if (readsRun(caller.permissions, caller.actor, row)) return "run";
+  const messages = await readableMessages([row], caller.actor, caller.messageReader);
+  return messages.has(row.id) ? "message" : "hidden";
 }
 
 /**
@@ -97,7 +99,9 @@ export async function mayFollowRun(caller: RealtimeCaller, runId: string): Promi
  * `GET /api/runs/{id}` applies it: a run id with no row in the caller's space answers `false`.
  */
 export async function mayReadRun(caller: RealtimeCaller, runId: string): Promise<boolean> {
-  return readsRuns(caller) && (await runReadVerdict(caller, runId)) === true;
+  if (!readsRuns(caller)) return false;
+  const verdict = await runReadVerdict(caller, runId);
+  return verdict === "run" || verdict === "message";
 }
 
 /**
