@@ -420,6 +420,8 @@ const config: KnipConfig = {
         "src/modules/firecracker/guest/supervisor.ts",
         "src/modules/firecracker/runner/daemon.ts",
         "src/modules/firecracker/scripts/dev/smoke.ts",
+        // Run by `.github/workflows/firecracker-dnat.yml`.
+        "src/modules/firecracker/scripts/dev/guest-dns-netns.ts",
         // The smoke's guest probe program: `scripts/dev/runner-egress.ts`
         // reads it off disk by path and ships it as the probe integrations'
         // `server.js`, so no import edge reaches it.

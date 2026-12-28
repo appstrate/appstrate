@@ -119,6 +119,16 @@ export const MMDS_IPV4_ADDRESS = "169.254.169.254";
  * is no exfiltration channel. Runner TCP/53 is simply dropped. NAT runs
  * before the filter chain but the packet keeps the output interface it was
  * first routed to (eth0), so the redirected flow needs its own accept.
+ *
+ * NAT is decided on a flow's first packet and conntrack replays it on every
+ * later one, whatever its uid. The runners and the sidecar share a source
+ * address and resolvers, so a source port reused within conntrack's UDP
+ * timeout would give one the other's flow: the sidecar's lookup redirected
+ * and answered 127.0.0.1, a runner's left unredirected and dropped. The
+ * `output_raw` chain, ahead of conntrack, therefore tracks the redirected
+ * flows in a zone of their own (`RUNNER_DNS_ZONE`). The zone covers the
+ * original direction only: the responder's reply is the sidecar's packet, so
+ * it is looked up in the default zone.
  */
 /**
  * The conntrack mark bit of an admitted loopback TCP connection. The low
@@ -127,8 +137,12 @@ export const MMDS_IPV4_ADDRESS = "169.254.169.254";
  */
 export const LOOPBACK_ADMITTED = 0x10000;
 
+/** The conntrack zone of the runner pool's redirected DNS; every other flow is in the default zone, 0. */
+const RUNNER_DNS_ZONE = 1;
+
 export function buildGuestFirewallScript(network: GuestNetworkConfig): string {
   const pool = Array.from({ length: GUEST_RUNNER_UID_COUNT }, (_, i) => GUEST_RUNNER_UID_FIRST + i);
+  const runnerDns = `meta skuid ${GUEST_RUNNER_UIDS} udp dport 53`;
   const admitted = `0x${LOOPBACK_ADMITTED.toString(16).padStart(8, "0")}`;
   return [
     `table inet appstrate_guest {`,
@@ -174,9 +188,13 @@ export function buildGuestFirewallScript(network: GuestNetworkConfig): string {
     `    meta skuid ${GUEST_SIDECAR_UID} accept`,
     `    meta skuid ${GUEST_RUNNER_UIDS} ip daddr 127.0.0.1 udp dport 53 accept`,
     `  }`,
+    `  chain output_raw {`,
+    `    type filter hook output priority raw; policy accept;`,
+    `    ${runnerDns} ct original zone set ${RUNNER_DNS_ZONE}`,
+    `  }`,
     `  chain output_nat {`,
     `    type nat hook output priority -100; policy accept;`,
-    `    meta skuid ${GUEST_RUNNER_UIDS} udp dport 53 redirect to :53`,
+    `    ${runnerDns} redirect to :53`,
     `  }`,
     `}`,
     ``,

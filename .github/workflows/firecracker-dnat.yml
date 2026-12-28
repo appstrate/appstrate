@@ -1,9 +1,10 @@
 name: Firecracker DNAT regression
 
-# Fast regression guard for the guest-to-platform DNAT path. It deliberately
-# keeps the former broad Firecracker trigger: over-triggering a ~20-second
-# network namespace probe is cheaper and safer than coupling this incident
-# guard to the full microVM smoke's narrower rootfs dependency closure.
+# Fast regression guard for the guest-to-platform DNAT path, and for the DNS
+# redirect inside the guest. It deliberately keeps the former broad Firecracker
+# trigger: over-triggering a ~20-second network namespace probe is cheaper and
+# safer than coupling this incident guard to the full microVM smoke's narrower
+# rootfs dependency closure.
 
 on:
   push:
@@ -73,6 +74,11 @@ jobs:
       # closure — deps must be installed to render the real script.
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # The guest's own ruleset, in namespaces of its own: a runner's redirected
+      # lookup and the sidecar's stay apart when both leave from one source port.
+      - name: Force a source-port collision through the real guest ruleset
+        run: sudo env "PATH=$PATH" bun run apps/api/src/modules/firecracker/scripts/dev/guest-dns-netns.ts
 
       - name: Reproduce the guest→platform path through the real nft script
         run: |
