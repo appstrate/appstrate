@@ -167,6 +167,16 @@ describe("the parts of a thread", () => {
     expect(tinted()).toEqual([true, false]);
   });
 
+  it("start on their run's line, which one alone in its exchange goes without", async () => {
+    const alone = await view([message(1, null, { conversation: makeConversation({ total: 1 }) })]);
+    expect(alone.said()).toBe("Question 1Message de l’agentRéponse 1");
+    // Its own read says that others go on from it, whatever becomes of theirs.
+    const opening = await view([message(1, null, { conversation: makeConversation() })], {
+      exchange: "failed",
+    });
+    expect(opening.said()).toContain("Run #1succès4,2 sTraceQuestion 1");
+  });
+
   it("hold their place for the run a plain press opens, not for one opened in another tab", async () => {
     const page = await view([message(1, null), message(2, 1)], { whole: true });
     const pick = spyOn(page.propsOf(ThreadScroller)[0]!.scroll, "pick");
@@ -190,8 +200,8 @@ describe("the parts of a thread", () => {
 
   it("are a line for the input and the agent's side, when no field of it holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toBe("Run #1succès4,2 sTraceEntrée · 1 champMessage de l’agentRéponse 1");
-    expect(page.hrefs()).toEqual([traceOf("run_1")]);
+    expect(page.said()).toBe("Entrée · 1 champMessage de l’agentRéponse 1");
+    expect(page.hrefs()).toEqual([]);
     expect(panelOf(page)).toBeNull();
     await page.press("Entrée · 1 champ");
     const panel = panelOf(page)!;
@@ -200,7 +210,7 @@ describe("the parts of a thread", () => {
     expect(panelOf(page)).toBeNull();
     // Launched with nothing, it has no such line.
     const bare = await view([message(1, null, { ...TASK, input: {} })]);
-    expect(bare.said()).toBe("Run #1succès4,2 sTraceMessage de l’agentRéponse 1");
+    expect(bare.said()).toBe("Message de l’agentRéponse 1");
   });
 
   it("are read once near the screen only, and keep their run's line until then", async () => {
@@ -658,9 +668,7 @@ describe("what a run came to", () => {
     expect(refused.said()).toContain("Indisponible");
     // A task agent's are in its input.
     const task = await view([{ ...run, ...TASK }], { files });
-    expect(task.said()).toMatch(
-      /succès4,2 sTraceEntrée · 1 champMessage de l’agentRéponse 1.*rapport\.md/,
-    );
+    expect(task.said()).toMatch(/^Entrée · 1 champMessage de l’agentRéponse 1.*rapport\.md/);
   });
 
   it("shows the files of a message in the order they were given", async () => {
@@ -796,7 +804,7 @@ describe("where a thread opens", () => {
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
     // Nothing is said of the one it continues.
-    expect(page.said()).toBe("Run #2succès4,2 sTraceMessage de l’agentRéponse 2");
+    expect(page.said()).toBe("Message de l’agentRéponse 2");
     expect(page.hrefs()).toContain("/o/acme/s/all/chat/chs_1");
   });
 });
@@ -2156,7 +2164,7 @@ describe("the message box", () => {
       held[run.id] = answer.promise;
       await page.go(agentPage(run.id));
       await act(() => Bun.sleep(20));
-      expect(page.said()).toContain(`Run #${run.runNumber}`);
+      expect(page.said()).toContain(`Réponse ${run.runNumber}`);
       const read = async () => {
         answer.resolve();
         await page.settle();

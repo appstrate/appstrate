@@ -53,7 +53,7 @@ export function RunThread({
   const host = useNestedRunHost(run.spaceId, undefined);
   const [scroll] = useState(createThreadScroll);
 
-  const { runs, loading, failure, known, turns, start, end, show } = thread;
+  const { runs, loading, failure, known, turns, single, start, end, show } = thread;
   const drawn = turns.slice(start, end);
 
   const more = (side: "previous" | "next") => {
@@ -118,6 +118,7 @@ export function RunThread({
               answers={!turn.gap && turns[start + index - 1]?.message.status === "input_required"}
               first={index === 0}
               current={current}
+              single={single}
               alone={drawn.length === 1}
               panel={part}
               last={turn === turns[turns.length - 1]}

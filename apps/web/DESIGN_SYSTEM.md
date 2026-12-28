@@ -948,8 +948,9 @@ picks a model uses this component.
   darker there, for 4.5:1 (`SELECTED_CLASS`). What only one of them would show goes to its Trace.
   - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration at
     the left, the way to its Trace at the right, an icon alone on a phone. The name of another run
-    is the link that selects it. A run alone has its line too, so that nothing comes over it when
-    others are drawn.
+    is the link that selects it. A run alone in its exchange has no line: the page's header and panel
+    say all it would. One whose exchange holds others has it from the start, drawn alone or not
+    (`conversation.total`), so that nothing comes over it once they are read or shown.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
@@ -1543,7 +1544,7 @@ What one shows of a thread, the other shows, but for this list:
 | Difference                                                                               | Where          | Why                                                                                               |
 | ---------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
 | « sous-run » / « sous-agent »                                                            | Journal / chat | Each page's own word                                                                              |
-| The line « Run #58, status, duration »                                                   | Journal        | A thread there is made of runs                                                                    |
+| The line « Run #58, status, duration », in an exchange of several runs                   | Journal        | A thread there is made of runs                                                                    |
 | An agent's answer in a frame                                                             | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                    | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |

@@ -96,15 +96,17 @@ export interface PartPanel {
 }
 
 /**
- * One run of a thread: its line, what the person gave it, what the agent did and said, what came of
- * it, then the row under the reply. It is read once it comes near the screen; until then its line,
- * off the exchange's rows, is drawn over skeletons. The page's own is drawn as any other.
+ * One run of a thread: its line when the exchange holds others, what the person gave it, what the agent
+ * did and said, what came of it, then the row under the reply. It is read once it comes near the screen;
+ * until then its line, off the exchange's rows, is drawn over skeletons. The page's own is drawn as any
+ * other.
  */
 export function ThreadPart({
   turn,
   answers,
   first,
   current,
+  single,
   alone,
   panel,
   last,
@@ -118,6 +120,8 @@ export function ThreadPart({
   first: boolean;
   /** It is the page's own: marked, and read live. */
   current: boolean;
+  /** It is the only one of its exchange: the page's header and panel say all its line would. */
+  single: boolean;
   /** It is the only one drawn: there is no other run to tell it from. */
   alone: boolean;
   panel: PartPanel;
@@ -228,7 +232,7 @@ export function ThreadPart({
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
-      <PartRunLine run={run} current={current} marked={marked} panel={panel} />
+      {!single && <PartRunLine run={run} current={current} marked={marked} panel={panel} />}
       <UserTurn className="empty:hidden">
         {given ? (
           <PersonSide

@@ -12,7 +12,7 @@ import { createAgent } from "../../helpers/seed.ts";
 /** As long as the platform's own, which the Overview writes on two lines; `stubRunTree` takes letters. */
 const RUN_ID = "run".padEnd(40, "abcdefghij");
 
-/** The boxes both draw: the header, a run's line and message, the panel, its tabs and what leads it. */
+/** The boxes both draw: the header, a run's message, the panel, its tabs and what leads it. */
 const boxes = (page: Page) =>
   page.evaluate(() => {
     const box = (at: Element | null | undefined) => {
@@ -28,8 +28,7 @@ const boxes = (page: Page) =>
     return {
       header: box(main.querySelector("header")),
       toggle: box(document.querySelector("#run-panel-toggle")),
-      line: box(part?.children[0]),
-      message: box(part?.children[1]),
+      message: box(part?.children[0]),
       panel: box(panel),
       tabs: [...(panel?.querySelectorAll("[role=tab]") ?? [])].map(box),
       content: box(content),
@@ -115,7 +114,7 @@ for (const { width, hash, closed = false } of [
     const waiting = await steadyBoxes(page);
     const open = hash !== "" || (width >= 1024 && !closed);
     expect(waiting.toggle === null).toBe(open);
-    expect(waiting.line).not.toBeNull();
+    expect(waiting.message).not.toBeNull();
     await watchPanel(page);
 
     // Not before: a list of the sidebar that held the run would have the page drawn from its row.

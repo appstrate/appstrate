@@ -353,17 +353,11 @@ export function ThreadAnswerSkeleton() {
   return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
 }
 
-/** A run in its thread, on its way: its line, the person's side, the agent's and the row under it. */
-function ThreadPartSkeleton() {
+/** A run in its thread, on its way: the person's side, the agent's and the row under it. */
+function ThreadPartSkeleton({ line }: { line?: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <ThreadLine
-        end={<Skeleton className="desktop-pointer:h-7 h-11 w-[4.75rem] shrink-0 max-sm:w-11" />}
-      >
-        <SkeletonLine className="w-14 text-sm" />
-        <SkeletonBadge className="w-16" />
-        <SkeletonLine className="w-10" />
-      </ThreadLine>
+      {line}
       <UserTurn>
         <UserTurnSkeleton width="w-2/5" />
       </UserTurn>
@@ -380,7 +374,17 @@ export function ThreadSkeleton() {
   return (
     <Waiting className="flex flex-col gap-8">
       <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
-      <ThreadPartSkeleton />
+      <ThreadPartSkeleton
+        line={
+          <ThreadLine
+            end={<Skeleton className="desktop-pointer:h-7 h-11 w-[4.75rem] shrink-0 max-sm:w-11" />}
+          >
+            <SkeletonLine className="w-14 text-sm" />
+            <SkeletonBadge className="w-16" />
+            <SkeletonLine className="w-10" />
+          </ThreadLine>
+        }
+      />
     </Waiting>
   );
 }
@@ -509,7 +513,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
 
 /**
  * A run's page, under its agent (an inline run, which has no agent page, under the runs list): its
- * Journal, on the run alone, beside the page's own `panel`, open or closed as the page will have it.
+ * Journal, on a run of no exchange, beside the page's own `panel`, open or closed as the page will have it.
  */
 export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
   const { t } = useTranslation("agents");
