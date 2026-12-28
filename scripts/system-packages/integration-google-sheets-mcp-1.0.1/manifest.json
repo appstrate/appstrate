@@ -1,10 +1,10 @@
 {
   "name": "@appstrate/google-sheets-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Google Sheets",
-  "icon": "simple-icons:googlesheets",
+  "icon": "thesvg-color:google-sheets-2026",
   "description": "Google Sheets through Google's hosted MCP server (sheetsmcp.googleapis.com). It connects to `/mcp/v1self`, the endpoint Google provides for clients that cannot answer its approval prompts (MCP elicitation), as Appstrate cannot. Google refuses a call that needs the user's approval, such as changing a spreadsheet shared outside the organization. The server works on an existing spreadsheet; `create_file` of `@appstrate/google-drive-mcp` creates one. The default selection only reads; the tools that write are selected per agent, `update_spreadsheet` being the one for formatting, sheets and structure.",
   "keywords": ["productivity", "spreadsheets"],
   "license": "Apache-2.0",
