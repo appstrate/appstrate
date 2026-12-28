@@ -61,6 +61,10 @@ describe("buildGuestFirewallScript", () => {
         "    meta skuid 1000 accept",
         "    meta skuid 1100-1163 ip daddr 127.0.0.1 udp dport 53 accept",
         "  }",
+        "  chain output_raw {",
+        "    type filter hook output priority raw; policy accept;",
+        "    meta skuid 1100-1163 udp dport 53 ct original zone set 1",
+        "  }",
         "  chain output_nat {",
         "    type nat hook output priority -100; policy accept;",
         "    meta skuid 1100-1163 udp dport 53 redirect to :53",
@@ -150,6 +154,23 @@ describe("buildGuestFirewallScript", () => {
     expect(udp).toBeGreaterThan(-1);
     expect(other).toBeGreaterThan(-1);
     expect(Math.max(udp, other)).toBeLessThan(loopback);
+  });
+
+  it("tracks every redirected DNS flow in a conntrack zone of its own, on its original direction only", () => {
+    // Without the zone, a lookup of the sidecar that draws the source port a
+    // runner's lookup has just used matches that flow and is redirected too.
+    // The responder's reply is the sidecar's packet, in the default zone: a
+    // zone on both directions would leave it unmatched.
+    const all = lines();
+    const redirect = all.find((line) => line.endsWith(" redirect to :53")) ?? "";
+    const runnerDns = redirect.replace(/ redirect to :53$/, "");
+    const raw = all.slice(all.indexOf("chain output_raw {"));
+    expect(raw.slice(1, raw.indexOf("}"))).toEqual([
+      // Before conntrack (priority -200): a zone set later is too late.
+      "type filter hook output priority raw; policy accept;",
+      `${runnerDns} ct original zone set 1`,
+    ]);
+    expect(all.filter((line) => line.includes(" zone "))).toHaveLength(1);
   });
 
   it("lets out the guest kernel's RST for the control port toward the host end of the /30 only", () => {
