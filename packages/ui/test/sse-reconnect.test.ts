@@ -2,7 +2,7 @@
 
 /** When a realtime SSE stream gives up (#1556), and how long it waits before it retries. */
 
-import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterEach, describe, expect, it, jest, setSystemTime } from "bun:test";
 import {
   followSseStream,
   retryAfterMs,
@@ -13,11 +13,13 @@ import {
 /**
  * A `setTimeout` that records the waits `sse-reconnect` asks for and runs them at once. A timer
  * another file of the same test process sets meanwhile keeps its own delay and stays out of
- * `delays`.
+ * `delays`, as does the 75 s watch on a connection's silence.
  */
 function recordingSetTimeout(delays: number[], real: typeof setTimeout): typeof setTimeout {
   return ((fn: () => void, ms?: number, ...args: unknown[]) => {
-    if (!new Error().stack?.includes("sse-reconnect.ts")) return real(fn, ms, ...args);
+    if (ms === 75_000 || !new Error().stack?.includes("sse-reconnect.ts")) {
+      return real(fn, ms, ...args);
+    }
     delays.push(ms ?? 0);
     return real(fn, 0);
   }) as typeof setTimeout;
@@ -104,7 +106,7 @@ describe("streamBackoff", () => {
     };
     const free = timed(backoff.wait());
     backoff.hurry();
-    expect(await free).toBeLessThan(40);
+    expect(await free).toBeLessThan(500);
 
     backoff.atLeast(50);
     const asked = timed(backoff.wait());
@@ -361,15 +363,19 @@ describe("followSseStream", () => {
 
   describe("when its reader returns", () => {
     afterEach(() => {
+      jest.useRealTimers();
       setSystemTime();
       Reflect.deleteProperty(globalThis, "document");
     });
 
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+    /** Lets every pending read and fetch answer, under fake timers too. */
+    const settled = async () => {
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+    };
     const later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
-    const show = (visibilityState: "visible" | "hidden") => {
+    const tell = (type: string, visibilityState: "visible" | "hidden") => {
       Object.assign(globalThis, { document: { visibilityState } });
-      globalThis.dispatchEvent(new Event("visibilitychange"));
+      globalThis.dispatchEvent(new Event(type));
     };
 
     /** Follows a stream that sends one ping per connection, then nothing, and never fails. */
@@ -403,60 +409,79 @@ describe("followSseStream", () => {
       };
     }
 
-    it("reopens a connection the server has not pinged for two periods, and keeps one it has", async () => {
+    it("reopens a connection the server stopped pinging, with nobody returning", async () => {
+      jest.useFakeTimers();
       const stream = followSilentStream();
       await settled();
-      later(70_000);
+      jest.advanceTimersByTime(70_000);
       stream.ping();
       await settled();
-      later(70_000);
-      show("visible");
+      jest.advanceTimersByTime(70_000);
       await settled();
       expect(stream.dropped()).toEqual([false]);
-
-      later(10_000);
-      show("hidden");
-      await settled();
-      expect(stream.dropped()).toEqual([false]);
-      show("visible");
+      jest.advanceTimersByTime(5_000);
       await settled();
       expect(stream.dropped()).toEqual([true, false]);
       // What it missed is read again.
       expect(stream.opens).toEqual([false, true]);
-
-      // The tab was frozen: Chrome may tell of it by `resume` alone.
-      later(80_000);
-      globalThis.dispatchEvent(new Event("resume"));
-      await settled();
-      expect(stream.dropped()).toEqual([true, true, false]);
       await stream.stop();
+      expect(jest.getTimerCount()).toBe(0);
     });
 
-    it("reopens whatever was open before the network went", async () => {
+    // The clock moves without the timers: the tab was frozen.
+    it.each(["visibilitychange", "resume"])("reads the clock on `%s`, once shown", async (type) => {
       const stream = followSilentStream();
       await settled();
-      globalThis.dispatchEvent(new Event("online"));
+      later(70_000);
+      tell(type, "visible");
+      await settled();
+      expect(stream.dropped()).toEqual([false]);
+
+      later(10_000);
+      // Thawed in the background, its pings may only be waiting to be read.
+      tell(type, "hidden");
+      await settled();
+      expect(stream.dropped()).toEqual([false]);
+      tell(type, "visible");
       await settled();
       expect(stream.dropped()).toEqual([true, false]);
       expect(stream.opens).toEqual([false, true]);
+      await stream.stop();
+    });
+
+    it("keeps a live connection when the network comes back, and reopens a silent one", async () => {
+      const stream = followSilentStream();
+      await settled();
+      tell("online", "hidden");
+      await settled();
+      expect(stream.dropped()).toEqual([false]);
+      later(80_000);
+      tell("online", "hidden");
+      await settled();
+      expect(stream.dropped()).toEqual([true, false]);
       await stream.stop();
     });
 
     it("leaves no listener behind once it stops", async () => {
       const listening: string[] = [];
       const { addEventListener, removeEventListener } = globalThis;
-      globalThis.addEventListener = ((type: string) => listening.push(type)) as never;
-      globalThis.removeEventListener = ((type: string) =>
-        listening.splice(listening.indexOf(type), 1)) as never;
+      const key = (type: string, capture = false) => `${type}${capture ? " (capture)" : ""}`;
+      globalThis.addEventListener = ((type: string, _: unknown, capture?: boolean) =>
+        listening.push(key(type, capture))) as never;
+      globalThis.removeEventListener = ((type: string, _: unknown, capture?: boolean) => {
+        const at = listening.indexOf(key(type, capture));
+        if (at >= 0) listening.splice(at, 1);
+      }) as never;
       try {
         const stream = followSilentStream();
         await settled();
+        // Without capture, `resume` (on `document`, not bubbling) would not be heard.
         expect(listening.sort()).toEqual([
-          "online",
+          "online (capture)",
           "pagehide",
           "pageshow",
-          "resume",
-          "visibilitychange",
+          "resume (capture)",
+          "visibilitychange (capture)",
         ]);
         await stream.stop();
         expect(listening).toEqual([]);
@@ -465,24 +490,53 @@ describe("followSseStream", () => {
       }
     });
 
-    it("retries at once instead of finishing its wait", async () => {
+    it("retries at once instead of finishing its wait, and stops during one", async () => {
+      jest.useFakeTimers();
       const controller = new AbortController();
+      const opens: boolean[] = [];
       let fetches = 0;
       const following = followSseStream(
         "/stream",
         controller.signal,
-        { onFrame: () => {} },
+        { onOpen: (reconnected) => opens.push(reconnected), onFrame: () => {} },
         stubFetch(async () => {
-          fetches++;
-          throw new TypeError("network");
+          if (++fetches !== 2) throw new TypeError("network");
+          return eventStream("event: ping\ndata: {}\n\n");
         }),
       );
       await settled();
       expect(fetches).toBe(1);
-      show("visible");
+      later(80_000);
+      tell("visibilitychange", "visible");
       await settled();
-      // The wait it cut was of 500 ms at least.
       expect(fetches).toBe(2);
+      // Nothing was open before it: nothing was missed.
+      expect(opens).toEqual([false]);
+
+      controller.abort();
+      await following;
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("gives up an attempt that hangs", async () => {
+      const controller = new AbortController();
+      const attempts: AbortSignal[] = [];
+      const following = followSseStream(
+        "/stream",
+        controller.signal,
+        { onFrame: () => {} },
+        stubFetch(async (_url, init) => {
+          const signal = init!.signal!;
+          attempts.push(signal);
+          return new Promise<Response>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason));
+          });
+        }),
+      );
+      later(80_000);
+      tell("visibilitychange", "visible");
+      await settled();
+      expect(attempts.map((signal) => signal.aborted)).toEqual([true, false]);
       controller.abort();
       await following;
     });

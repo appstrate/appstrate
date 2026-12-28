@@ -16,9 +16,10 @@
  * streams included: over HTTP/1.1 they use up the six connections it allows per host, and the pages
  * loaded next wait for one.
  *
- * A tab in the background keeps its streams. When its reader returns or the network comes back, a
- * stream waiting to retry does so at once, and one that may have died without a word (a read on a
- * dead connection may never fail) is reopened.
+ * A connection can die without a word, and the read on it never fails: one silent for too long is
+ * given up and reopened. A timer watches for that, but it stands still while the tab is frozen, so
+ * the clock is read too when the reader returns or the network comes back. A stream waiting to
+ * retry does so then. A tab in the background keeps its streams.
  */
 
 import { parseSseFrames, type SseFrame } from "@appstrate/core/sse";
@@ -28,23 +29,21 @@ export const SSE_END_EVENT = "end";
 
 const BASE_DELAY_MS = 1000;
 const MAX_DELAY_MS = 30_000;
-/** Silence past which a connection is not trusted any more: the server pings each one every 30 s. */
+/** Silence past which a connection is taken for dead: the server pings each one every 30 s. */
 const SILENT_MS = 75_000;
-/** What tells of a return. Chrome may send `resume` (on `document`) without `visibilitychange`. */
+/** What tells of a return. Chrome can fail to send `visibilitychange` after `resume` (crbug 547062449). */
 const RETURN_EVENTS = ["visibilitychange", "resume", "online"] as const;
 
-/** Waits `ms`, or less when `signal` aborts; leaves no listener behind either way. */
-export function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+/** Waits `ms`, or less when one of `signals` aborts; leaves no listener behind either way. */
+export function sleepUnlessAborted(ms: number, ...signals: AbortSignal[]): Promise<void> {
   return new Promise<void>((resolve) => {
-    const onAbort = () => {
+    const done = () => {
       clearTimeout(timer);
+      for (const signal of signals) signal.removeEventListener("abort", done);
       resolve();
     };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(done, ms);
+    for (const signal of signals) signal.addEventListener("abort", done);
   });
 }
 
@@ -72,9 +71,9 @@ export function streamBackoff(signal: AbortSignal, random: () => number = Math.r
       const floor = floorMs;
       floorMs = 0;
       hurried = new AbortController();
-      const cut = AbortSignal.any([signal, hurried.signal]);
       if (floor > 0) await sleepUnlessAborted(floor, signal);
-      if (delay > floor && !cut.aborted) await sleepUnlessAborted(delay - floor, cut);
+      if (delay <= floor || signal.aborted || hurried.signal.aborted) return;
+      await sleepUnlessAborted(delay - floor, signal, hurried.signal);
     },
     hurry(): void {
       attempt = 0;
@@ -144,18 +143,22 @@ export async function followSseStream(
   };
   /** When the connection in progress last gave a sign of life; `null` between two. */
   let heardAt: number | null = null;
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    heardAt = Date.now();
+    clearTimeout(silence);
+    silence = setTimeout(endVisit, SILENT_MS);
+  };
   const onReturn = ({ type }: Event) => {
     // Typed here: this file is also compiled without the DOM's types.
     const { document } = globalThis as { document?: { visibilityState: string } };
-    if (type === "visibilitychange" && document?.visibilityState === "hidden") return;
-    // Whatever was open before the network went is not trusted either.
-    const dead = heardAt !== null && (type === "online" || Date.now() - heardAt > SILENT_MS);
-    if (dead) endVisit();
+    if (type !== "online" && document?.visibilityState === "hidden") return;
+    if (heardAt !== null && Date.now() - heardAt > SILENT_MS) endVisit();
     backoff.hurry();
   };
 
   const connectOnce = async () => {
-    heardAt = Date.now();
+    heard();
     const res = await fetchImpl(typeof url === "string" ? url : url(), {
       credentials: "include",
       headers: { Accept: "text/event-stream" },
@@ -185,7 +188,7 @@ export async function followSseStream(
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        heardAt = Date.now();
+        heard();
         const { frames, buffer } = parseSseFrames(decoder.decode(value, { stream: true }), buf);
         buf = buffer;
         // Only once a frame arrives: a 200 closed at once must not retry at 1 req/s forever.
@@ -208,12 +211,13 @@ export async function followSseStream(
   signal.addEventListener("abort", endVisit);
   globalThis.addEventListener("pagehide", onPageHide);
   globalThis.addEventListener("pageshow", onPageShow);
-  // Capturing: two of them are dispatched on `document`.
+  // Capturing: `resume` is dispatched on `document` and does not bubble.
   for (const type of RETURN_EVENTS) globalThis.addEventListener(type, onReturn, true);
   try {
     // A throw is retried like an ended stream.
     while (!signal.aborted) {
       const outcome = await connectOnce().catch(() => "failed" as const);
+      clearTimeout(silence);
       heardAt = null;
       if (signal.aborted || outcome === "refused" || outcome === "complete") return;
       if (!visit.signal.aborted) {
