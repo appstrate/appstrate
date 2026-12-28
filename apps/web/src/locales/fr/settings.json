@@ -886,6 +886,7 @@
   "integration.usage.chart.day": "{{day}} : {{figures}}",
   "integration.usage.chart.total": "Sur la période : {{figures}}",
   "integration.usage.column.caller": "Appelant",
+  "integration.usage.column.actor": "Exécuté par",
   "integration.usage.column.failed": "Échecs",
   "integration.usage.column.lastCall": "Dernier appel",
   "integration.usage.column.tool": "Outil",

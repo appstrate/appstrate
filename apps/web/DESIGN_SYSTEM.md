@@ -1175,10 +1175,10 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   end-user: `IdentityTile` (`packages/ui/src/components/identity-tile.tsx`), sized by one `size-*`,
   an image covering it, a glyph or the initials on its colour; `shape="round"` for a person.
   `PackageIcon` (`components/package-icon.tsx`), `EndUserAvatar` and the user menu's avatar are
-  callers of it, `ActorLabel` names the member or end-user a schedule runs as. An organization is
-  drawn through `orgTile`, a space through `spaceTile` (both `lib/identity-tile-props.ts`): a team
-  space by its own icon and colour, the viewer's own personal space as the viewer, an orphaned one
-  as a departed person.
+  callers of it, `ActorLabel` names the member or end-user a schedule or an integration's call runs
+  as. An organization is drawn through `orgTile`, a space through `spaceTile` (both
+  `lib/identity-tile-props.ts`): a team space by its own icon and colour, the viewer's own personal
+  space as the viewer, an orphaned one as a departed person.
   - Its colours are the `APPEARANCE_COLORS` palette (`--identity-<key>` for the tint and
     `--identity-<key>-foreground` for the glyph, 4.5:1 in both themes, in `styles.css`; tile classes
     in `packages/ui/src/identity-colors.ts`), never a raw Tailwind colour; no colour chosen means

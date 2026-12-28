@@ -68,6 +68,12 @@ describe("CallDetail", () => {
     expect(alone).not.toContain("<ol");
   });
 
+  it("names who the call ran as, a dash where the name is withheld", () => {
+    const actorOf = (html: string) => html.match(/Exécuté par<\/dt><dd[^>]*>(.*?)<\/dd>/)?.[1];
+    expect(actorOf(draw([{ ...CALL, actor_name: "Marie" }]))).toContain(">Marie<");
+    expect(actorOf(draw([CALL]))).toBe("—");
+  });
+
   it("names the space where the page spans several", () => {
     expect(draw([CALL])).not.toContain("Atelier");
     expect(draw([CALL], undefined, true)).toContain("Atelier");
