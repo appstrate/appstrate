@@ -88,11 +88,16 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
 
   const lockRun = (id: string) => (tx: Pick<typeof db, "select">) =>
     tx.select({ id: runs.id }).from(runs).where(eq(runs.id, id)).for("update");
-  /** Resolves once `n` transactions wait for a lock, whoever holds it. */
+  /**
+   * Resolves once `n` transactions wait for a lock, whoever holds it. Of this database: the other test
+   * processes have theirs on the same server.
+   */
   async function waiting(n: number) {
     for (let left = 500; left > 0; left -= 1) {
       const [row] = toRows<{ n: number }>(
-        await db.execute(sql`SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE NOT granted`),
+        await db.execute(sql`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`),
       );
       if (row!.n >= n) return;
       await Bun.sleep(10);
