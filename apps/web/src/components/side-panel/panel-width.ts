@@ -4,11 +4,18 @@ import { useCallback, useLayoutEffect, useState, type RefObject } from "react";
 import { useStore } from "zustand";
 import type { LocalStorageEntry } from "@appstrate/ui/local-storage";
 import { createPanelWidthStore } from "../../stores/panel-width-store";
+import { SIDEBAR_WIDTH } from "../../stores/sidebar-store";
 
-const MIN_WIDTH = 300;
+/** Its three tabs side by side, and a line of the Trace that still says what it did. */
+const MIN_WIDTH = 360;
 const MAX_RATIO = 0.6;
 /** At most this share of the row until someone sizes it: the page keeps the larger one. */
 const INITIAL_RATIO = 0.45;
+/** What the page keeps beside the panel, whatever its width: the measure of a text, or of a list. */
+const PAGE_WIDTH = 480;
+
+/** The windows that hold the sidebar, the page and the panel side by side; narrower, it is a sheet. */
+export const PANEL_DOCKS = `(min-width: ${SIDEBAR_WIDTH.default + PAGE_WIDTH + MIN_WIDTH}px)`;
 
 /** One user's width of the side panel: where the browser remembers it, and what it is by default. */
 export interface PanelWidth {
@@ -22,8 +29,8 @@ export function createPanelWidth(entry: LocalStorageEntry, initial: number): Pan
 }
 
 /**
- * The docked panel's width, one whatever it shows, clamped between a floor and a share of the row it
- * is docked in (its containing block), so it never squeezes the page out.
+ * The docked panel's width, one whatever it shows, clamped between a floor and what the row it is
+ * docked in (its containing block) leaves beside the page, at most a share of it.
  */
 export function usePanelWidth(
   { store, initial }: PanelWidth,
@@ -43,7 +50,7 @@ export function usePanelWidth(
     return () => observer.disconnect();
   }, [panel]);
 
-  const max = Math.max(MIN_WIDTH, rowWidth * MAX_RATIO);
+  const max = Math.max(MIN_WIDTH, Math.min(rowWidth * MAX_RATIO, rowWidth - PAGE_WIDTH));
   const clamp = useCallback((next: number) => Math.min(Math.max(next, MIN_WIDTH), max), [max]);
 
   return {

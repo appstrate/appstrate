@@ -198,19 +198,28 @@ describe("the parts of a thread", () => {
     expect(pick.mock.calls).toEqual([["run_1"]]);
   });
 
-  it("are a line for the input and the agent's side, when no field of it holds a message", async () => {
+  it("are the agent's side alone, when no field of its input holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toBe("Entrée · 1 champMessage de l’agentRéponse 1");
+    expect(page.said()).toBe("Message de l’agentRéponse 1");
     expect(page.hrefs()).toEqual([]);
+  });
+
+  it("open the Results from the line of their output, another run's by selecting that run", async () => {
+    const output = {
+      ...{ id: "5", turn_id: "t", kind: "step", type: "output", level: "info" },
+      data: { output: { total_ttc: 42, lignes: ["a"] } },
+    };
+    const page = await view([message(1, null), message(2, 1)], {
+      whole: true,
+      transcripts: { run_1: [said("Fini.", "4"), output] },
+    });
+    expect(page.said()).toMatch(/Fini\..*total_ttc 42/);
+    expect(page.said()).not.toContain("lignes");
     expect(panelOf(page)).toBeNull();
-    await page.press("Entrée · 1 champ");
-    const panel = panelOf(page)!;
-    expect(panel).toMatchObject({ tab: "overview", page: { kind: "input" } });
-    await panel.close();
-    expect(panelOf(page)).toBeNull();
-    // Launched with nothing, it has no such line.
-    const bare = await view([message(1, null, { ...TASK, input: {} })]);
-    expect(bare.said()).toBe("Message de l’agentRéponse 1");
+    await page.press("Sortie enregistrée");
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_1#results");
+    expect(panelOf(page)).toMatchObject({ tab: "results", page: null });
   });
 
   it("are read once near the screen only, and keep their run's line until then", async () => {
@@ -304,10 +313,10 @@ describe("the parts of a thread", () => {
       whole: true,
       files: [file("file_a", "rapport.md", true), file("file_b", "secret.md", false)],
     });
-    expect(page.said()).toMatch(/Entrée · 1 champ.*rapport\.md.*secret\.md.*Question 2/);
+    expect(page.said()).toMatch(/rapport\.md.*secret\.md.*Question 2/);
     const buttons = page.names();
     expect(buttons).toContain("Télécharger: rapport.md");
-    expect(buttons.filter((name) => /Entrée|Ouvrir|secret/.test(name))).toEqual([]);
+    expect(buttons.filter((name) => /Ouvrir|secret/.test(name))).toEqual([]);
   });
 
   it("end on one row each, there before the run is read: that it works, then who answered", async () => {
@@ -365,16 +374,13 @@ describe("the parts of a thread", () => {
 
   it.each(["read", "refused"])("draw what came of a run once its transcript is %s", async (end) => {
     const transcript = Promise.withResolvers<unknown>();
-    const run = message(1, null, {
-      file_counts: { input: 0, output: 1 },
-      result: { output: { total_ttc: 42 } },
-    });
+    const run = message(1, null, { file_counts: { input: 0, output: 1 } });
     const page = await view([run], {
       files: [fileFixture({ name: "bilan.pdf", runId: "run_1" })],
       transcripts: { run_1: () => transcript.promise },
     });
     expect(page.said()).toContain("Question 1");
-    expect(page.said()).not.toMatch(/bilan\.pdf|42/);
+    expect(page.said()).not.toContain("bilan.pdf");
     await act(async () =>
       end === "read"
         ? transcript.resolve({ data: [said("Réponse 1")], hasMore: false })
@@ -382,7 +388,7 @@ describe("the parts of a thread", () => {
     );
     await page.settle();
     expect(page.said()).toMatch(
-      end === "read" ? /Réponse 1.*42.*bilan\.pdf/ : /Une erreur est survenue.*42.*bilan\.pdf/,
+      end === "read" ? /Réponse 1.*bilan\.pdf/ : /Une erreur est survenue.*bilan\.pdf/,
     );
   });
 });
@@ -666,9 +672,9 @@ describe("what a run came to", () => {
     expect(refused.reads).not.toContain("files run_1");
     expect(refused.said()).not.toContain("rapport.md");
     expect(refused.said()).toContain("Indisponible");
-    // A task agent's are in its input.
+    // What a task agent was given is in its Trace.
     const task = await view([{ ...run, ...TASK }], { files });
-    expect(task.said()).toMatch(/^Entrée · 1 champMessage de l’agentRéponse 1.*rapport\.md/);
+    expect(task.said()).toMatch(/^Message de l’agentRéponse 1rapport\.md/);
   });
 
   it("shows the files of a message in the order they were given", async () => {
@@ -687,12 +693,6 @@ describe("what a run came to", () => {
     };
     const run = message(1, null, { input, file_counts: { input: 2, output: 0 } });
     expect((await view([run], { files })).said()).toMatch(/a\.md.*b\.md.*Lis/);
-  });
-
-  it("shows a structured output, as the Results tab does", async () => {
-    const page = await view([message(1, null, { result: { output: { total_ttc: 42 } } })]);
-    expect(page.said()).toMatch(/Réponse 1.*42/);
-    expect(page.names()).toContain("Voir le JSON");
   });
 
   it("says why it failed, or that it was stopped, under what was done", async () => {
@@ -765,7 +765,7 @@ describe("what is read again as a run ends", () => {
     const next = message(2, 1, { status: "running" });
     const page = await view([message(1, null), next], { at: "run_1", whole: true });
     expect(page.streams).toEqual(["run_2"]);
-    Object.assign(next, { status: "success", result: { output: { total_ttc: 42 } } });
+    Object.assign(next, { status: "success", model_label: "Opus" });
     await act(async () =>
       handleSSEMessage(
         page.queryClient,
@@ -775,7 +775,7 @@ describe("what is read again as a run ends", () => {
       ),
     );
     await page.settle();
-    expect(page.said()).toMatch(/Réponse 2.*42/);
+    expect(page.said()).toMatch(/Réponse 2.*Répondu par Opus/);
   });
 
   it("is not the run that asked, read for its questions while it is off screen", async () => {

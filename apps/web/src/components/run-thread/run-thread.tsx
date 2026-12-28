@@ -29,8 +29,8 @@ export interface JournalPanel {
   page: RunPanelPage | null;
   /** Selects `run`, when it is another than the page's, and opens `page`, which is of it. */
   onOpen: (run: MessageRun, page: RunPanelPage) => void;
-  /** Selects `run` the same way, and opens the Overview, where its tree is; `undefined` when it has no page. */
-  onOpenTree: (run: MessageRun) => (() => void) | undefined;
+  /** Selects `run` the same way, and opens a tab; `undefined` when it has no page. */
+  onOpenTab: (run: MessageRun, tab: RunPanelTab) => (() => void) | undefined;
 }
 
 /**
@@ -97,6 +97,7 @@ export function RunThread({
           const pick = () => {
             if (!current) scroll.pick(id);
           };
+          const openResults = panel.onOpenTab(message, "results");
           const part: PartPanel = {
             href,
             traceHref: runPage(message, "trace"),
@@ -110,6 +111,12 @@ export function RunThread({
                     panel.onOpen(message, page);
                   }
                 : undefined,
+            onOpenResults:
+              openResults &&
+              (() => {
+                pick();
+                openResults();
+              }),
           };
           return (
             <ThreadPart

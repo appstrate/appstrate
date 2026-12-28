@@ -53,8 +53,6 @@ export function tabAddress(
 export type RunPanelPage =
   /** An action of the run, opened from its Journal. */
   | { kind: "action"; id: string }
-  /** What the run was given. */
-  | { kind: "input" }
   /** A line of its Trace, as it is stored. */
   | { kind: "line"; id: string }
   | { kind: "file"; file: StoredPanelFile };

@@ -50,6 +50,8 @@ export interface TranscriptSlots {
   run?: (props: NestedRunBlockProps) => React.ReactNode;
   /** A question to the person, unless it was refused. Default: the line of a call. */
   question?: (item: ToolCallItem) => React.ReactNode;
+  /** Opens the run's structured output, whose line is then a button. */
+  onOpenOutput?: (() => void) | undefined;
 }
 
 export interface BlockRendering {
@@ -90,11 +92,12 @@ export function blockRenderer(
         data-item-id={item.id}
         aria-current={item.id === focusItemId || undefined}
         tabIndex={item.id === focusItemId ? -1 : undefined}
-        className="group/line aria-[current]:bg-accent/60 flex min-w-0 items-start gap-2 rounded-md outline-none"
+        className="group/line aria-[current]:bg-accent/60 relative flex min-w-0 items-start gap-2 rounded-md outline-none"
       >
         <div className="min-w-0 flex-1">{body}</div>
         {actions ? (
-          <div className="desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center">
+          // Over the line's end under a mouse, which alone shows them: they take no room from the text.
+          <div className="desktop-pointer:absolute desktop-pointer:top-0 desktop-pointer:right-0 desktop-pointer:bg-card desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center rounded-md">
             {actions}
           </div>
         ) : null}
@@ -161,7 +164,14 @@ export function blockRenderer(
       case "preparing":
         return line(item, <PreparingCallsLine item={item} />);
       case "step":
-        return line(item, isAgentLog(item) ? <LogBlock item={item} /> : <StepRow item={item} />);
+        if (isAgentLog(item)) return line(item, <LogBlock item={item} />);
+        return line(
+          item,
+          <StepRow
+            item={item}
+            onOpen={item.step.type === "output" ? slots?.onOpenOutput : undefined}
+          />,
+        );
     }
   };
 

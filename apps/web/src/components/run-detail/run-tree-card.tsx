@@ -212,7 +212,7 @@ function RunCell({
 /**
  * The columns both tables share: which run, how long, how much (`cost`, a run's own by default).
  * The figures are as narrow as their longest values, so that the agent has the rest: the three
- * together hold in the narrowest panel (300 px), and with the timeline in a 32rem table.
+ * together hold in the narrowest panel (360 px), and with the timeline in a 32rem table.
  */
 function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
   const { t } = useTranslation("agents");

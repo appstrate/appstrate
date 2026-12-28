@@ -27,7 +27,10 @@ export function RunJournal({
     <div className="flex min-h-0 flex-1 flex-col">
       <RunThread run={run} thread={thread} panel={panel} />
       <div className="relative shrink-0">
-        {isInFlight(last) && <RunningSubRuns run={last} onSeeAll={panel.onOpenTree(last)} />}
+        {isInFlight(last) && (
+          // Its tree is on the Overview.
+          <RunningSubRuns run={last} onSeeAll={panel.onOpenTab(last, "overview")} />
+        )}
         <MessageBox run={run} thread={thread} agentName={agentName} />
       </div>
     </div>

@@ -425,18 +425,32 @@ describe("docked", () => {
 
 describe("its width", () => {
   it("leaves the larger share of a narrow row to the page, from its first frame", async () => {
-    row.clientWidth = 768;
+    row.clientWidth = 900;
     const page = await mount(true);
-    expect(page.widthOf(page.panel())).toBe("345.6px");
-    expect(page.widthOf(page.room())).toBe("345.6px");
+    expect(page.widthOf(page.panel())).toBe("405px");
+    expect(page.widthOf(page.room())).toBe("405px");
   });
 
   it("is the one a person chose, which may pass that share", async () => {
-    row.clientWidth = 768;
-    act(() => width.store.getState().commit(420));
+    row.clientWidth = 900;
+    act(() => width.store.getState().commit(415));
     const page = await mount(true);
-    expect(page.widthOf(page.panel())).toBe("420px");
+    expect(page.widthOf(page.panel())).toBe("415px");
   });
+
+  it.each([
+    [2000, "1200px"],
+    [900, "420px"],
+    [800, "360px"],
+  ])(
+    "leaves the page its room in a row of %p, whatever was chosen: %p",
+    async (rowWidth, expected) => {
+      row.clientWidth = rowWidth;
+      act(() => width.store.getState().commit(1900));
+      const page = await mount(true);
+      expect(page.widthOf(page.panel())).toBe(expected);
+    },
+  );
 });
 
 describe("a page", () => {

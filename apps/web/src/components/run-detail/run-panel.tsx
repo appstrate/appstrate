@@ -12,7 +12,6 @@ import { JsonView } from "@appstrate/ui/transcript/json-view";
 import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import { toolCallText, transcriptItems } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
-import { useFiles } from "../../hooks/use-files";
 import { useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
@@ -21,7 +20,7 @@ import { entryLink } from "../../lib/run-trace";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { TextSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
-import { FilePage, type OpenFile } from "../side-panel/file-page";
+import { FilePage } from "../side-panel/file-page";
 import {
   PANEL_TEXT_CLASS,
   PanelPage,
@@ -31,7 +30,6 @@ import {
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunActionDetail } from "./run-action-detail";
-import { RunInput } from "./run-input";
 import { RunPanelFrame } from "./run-panel-frame";
 import type { RunPanel } from "./use-run-panel";
 
@@ -66,14 +64,7 @@ export function RunSidePanel({
       }
       pages={state.pagesOf === run.id ? state.pages : NO_PAGES}
       renderPage={(page, nav) => (
-        <RunPage
-          page={page}
-          nav={nav}
-          run={run}
-          title={title}
-          transcript={transcript}
-          onOpenFile={panel.openFile}
-        />
+        <RunPage page={page} nav={nav} run={run} title={title} transcript={transcript} />
       )}
       renderTab={renderTab}
     />
@@ -89,37 +80,20 @@ interface PageProps {
 function RunPage({
   page,
   transcript,
-  onOpenFile,
   ...props
 }: PageProps & {
   page: RunPanelPage;
   transcript: TranscriptReading;
-  onOpenFile: OpenFile;
 }) {
   switch (page.kind) {
     case "file":
       return <FilePage file={page.file} nav={props.nav} />;
-    case "input":
-      return <InputPage onOpenFile={onOpenFile} {...props} />;
     case "action":
     case "line":
       return (
         <LinePage id={page.id} stored={page.kind === "line"} transcript={transcript} {...props} />
       );
   }
-}
-
-function InputPage({ nav, run, title, onOpenFile }: PageProps & { onOpenFile: OpenFile }) {
-  const { t } = useTranslation("agents");
-  const files = useFiles({ runId: run.id, limit: 100, enabled: run.file_counts.input > 0 });
-  return (
-    <PanelPage nav={nav}>
-      <PanelPageTitle title={t("run.infoInput")}>{title}</PanelPageTitle>
-      <div className={cn(PANEL_TEXT_CLASS, "p-4")}>
-        <RunInput run={run} files={files} onOpenFile={onOpenFile} />
-      </div>
-    </PanelPage>
-  );
 }
 
 /**

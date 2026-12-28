@@ -106,7 +106,8 @@ export function CallStep({
         trailing={trailing}
         failure={failure}
         control={
-          <CollapsibleTrigger render={<ActivityTrigger />}>
+          // What follows it stands at the line's end, one under the other.
+          <CollapsibleTrigger render={<ActivityTrigger className="mr-auto" />}>
             <CallName label={label} idText={idText} running={running} />
             <ActivityChevron />
           </CollapsibleTrigger>

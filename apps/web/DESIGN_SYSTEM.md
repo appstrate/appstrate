@@ -211,7 +211,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   accessible name says them, and it carries the unread dot of the Runs entry it hides, that of an
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
-  - Then the trail (the last segment alone on a phone), the page's controls and, from `md` up, the
+  - Then the trail (the last segment alone on a phone; where it lacks room, the parents are cut
+    first), the page's controls and, from `md` up, the
     notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
@@ -955,14 +956,16 @@ picks a model uses this component.
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
     question muted over what was answered, and who gave it. The input of an agent that names no such
-    field is one line, « Entrée · 3 champs » (`InputLine`), that opens its values. One past its
+    field is not there: its Trace has it, and the run opens on the agent's side. A message past its
     retention is said in words in its place; one the reader's role does not show, once, on the first
     part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
-    chat, the output, the files, and a failure as an `Alert` where the answer would be, said once. These come
+    chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
-  - An action, that line or a file opens as a page of the side panel; one of another run selects
-    that run. « Voir dans la Trace » leads from an action to its line there.
+  - A structured output is one line, « Sortie enregistrée », then its simple values (`outputPreview`;
+    never a list nor an object), cut at the line's end: it opens the Results, where it is whole.
+  - An action or a file opens as a page of the side panel; one of another run selects that run, as
+    the line of its output does. « Voir dans la Trace » leads from an action to its line there.
   - A run it launched leads with its agent's tile and keeps the files it published under its line, folded
     or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
@@ -1016,7 +1019,8 @@ picks a model uses this component.
   message received opens unfolded; the rest, the input it holds included, at a click; a search reads
   what is folded too, and unfolds what it finds there. A count of the overview opens it on its
   filter, and the address of a line (`entryLink`) on that line, marked and unfolded. « Détails », at
-  the end of a line, exists there alone: it opens that line as a page.
+  the end of a line, exists there alone: it opens that line as a page. Under a mouse it takes the
+  place of the call's duration, so that it takes no width from the text; on touch it is always there.
 
 ### Model configurations
 
@@ -1595,7 +1599,8 @@ the group's trigger, that opens its page of the context panel, its raw input / o
 
 A failed call is marked, not told: no red border or lead icon, no message under its line, and a
 small red cross (`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; only
-what ends the turn stays red. An error or a warning of the platform is a line of its own; its
+what ends the turn stays red. An error or a warning of the platform is a line of its own, a warning's
+sentence whole and at the size of the text, its icon on the first line (`TextBlock`); its
 routine steps are in the run's Trace alone. The turn's own failure is the message's error, never a
 step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
 `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
@@ -1702,7 +1707,8 @@ turn runs. The composer sends all along.
 A page's side panel is one component (`components/side-panel/`): the page brings its tabs, its pages
 and its state, never a frame of its own.
 
-- **Docked** (`SidePanel`, from `lg` up): at the right of the window, its whole height, on `bg-card`
+- **Docked** (`SidePanel`, where the window has room for the sidebar, the page and the panel,
+  `PANEL_DOCKS`; else it is the sheet of a phone): at the right of the window, its whole height, on `bg-card`
   behind a `border-l`, no radius, no shadow, no margin. The shell's header and the page stand in what
   it leaves. Closed, it takes no room; docked or a sheet, its content is drawn until it has slid out
   and is then gone: a closed panel reads nothing.
@@ -1777,7 +1783,8 @@ agent it launched; its band leads to its line in the thread, and to the one in t
 that made it (« Voir dans la Trace ») for a reader who has an assistant. An unsaved conversation has
 the access alone.
 
-The panel's width is one for every tab and page, from 300 px to 60% of what is beside the sidebar,
+The panel's width is one for every tab and page, from 360 px, which holds the three tabs of
+a run, to 60% of what is beside the sidebar, 480 px of it always left to the page (`PAGE_WIDTH`),
 remembered per browser for each user of the panel (`createPanelWidth`): by default 400 px in the chat
 and 440 px on a run's page, or 45% of what is beside the sidebar where that is less. Every such width, the sidebar's included, is a `createPanelWidthStore`
 (`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one

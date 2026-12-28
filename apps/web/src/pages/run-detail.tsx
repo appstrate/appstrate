@@ -413,13 +413,12 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             if (!href) return;
             void navigate(href, { state: { runNumber: opened.runNumber } });
           },
-          onOpenTree: (opened) => {
-            if (opened.id === addressed) return () => panel.selectTab("overview");
-            const href = runHref(opened, "overview");
-            return href
-              ? () =>
-                  void navigate(href + OVERVIEW_HASH, { state: { runNumber: opened.runNumber } })
-              : undefined;
+          onOpenTab: (opened, tab) => {
+            if (opened.id === addressed) return () => panel.selectTab(tab);
+            const href = runHref(opened, tab);
+            if (!href) return undefined;
+            const named = tab === "overview" ? href + OVERVIEW_HASH : href;
+            return () => void navigate(named, { state: { runNumber: opened.runNumber } });
           },
         }}
       />

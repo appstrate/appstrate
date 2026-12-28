@@ -306,7 +306,7 @@ export function RunResultsContent({
 }
 
 /** The output as labelled facts, its raw JSON one toggle away. */
-export function StructuredOutputBody({
+function StructuredOutputBody({
   output,
   schema,
 }: {

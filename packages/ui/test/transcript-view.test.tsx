@@ -68,29 +68,43 @@ const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${params.count}`;
 
 describe("StepRow", () => {
-  const row = (type: "log" | "warning", level: "info" | "warn", message: string) => {
-    const step: PublicTranscriptEntry = {
-      id: "1",
-      turn_id: "trn_1",
-      kind: "step",
-      type,
-      level,
-      data: { message },
-    };
+  type Step = Extract<PublicTranscriptEntry, { kind: "step" }>;
+  const row = (of: Pick<Step, "type" | "level" | "data">, onOpen?: () => void) => {
+    const step: Step = { id: "1", turn_id: "trn_1", kind: "step", ...of };
     const [item] = transcriptItems([step], [], { running: false }) as StepItem[];
     return renderToStaticMarkup(
       <TranscriptTextContext value={{ t, locale: "en" }}>
-        <StepRow item={item!} />
+        <StepRow item={item!} onOpen={onOpen} />
       </TranscriptTextContext>,
     );
   };
 
-  it("shows a warning whole, and cuts a log's line", () => {
-    const warning = row("warning", "warn", "A sentence");
-    expect(warning).toContain("A sentence");
-    expect(warning).not.toContain("truncate text-xs");
-    expect(warning).toContain("h-auto");
-    expect(row("log", "info", "A sentence")).not.toContain("h-auto");
+  it("shows a warning's sentence whole, its label for a screen reader alone, and cuts a log's line", () => {
+    const data = { message: "A sentence" };
+    const warning = row({ type: "warning", level: "warn", data });
+    expect(warning).toContain('class="sr-only">transcript.step.warning<');
+    expect(warning).toContain(">A sentence<");
+    expect(warning).not.toContain("truncate");
+    expect(row({ type: "log", level: "info", data })).toMatch(/truncate[^>]*>A sentence</);
+  });
+
+  it("names the deadline over what the agent was told of it", () => {
+    const html = row({
+      type: "deadline",
+      level: "warn",
+      data: { message: "Hurry", fraction: 0.8 },
+    });
+    expect(html).toMatch(/<p[^>]*>transcript\.step\.deadline<\/p><p[^>]*>Hurry<\/p>/);
+  });
+
+  it("is a button where what it says opens elsewhere", () => {
+    const output = { type: "output", level: "info", data: { output: { total: 42 } } } as const;
+    expect(row(output, () => {})).toMatch(
+      /<button.*transcript\.step\.output.*total 42.*<\/button>/,
+    );
+    const plain = row(output);
+    expect(plain).toContain("total 42");
+    expect(plain).not.toContain("<button");
   });
 });
 
@@ -304,7 +318,9 @@ describe("TranscriptBlocks", () => {
     expect(folded).not.toContain("You are an agent.");
     // As the model was sent it, its parts as one text, whatever the host draws an answer in.
     const sent = view({ "0": true }, (text) => <div data-markdown="">{text}</div>);
-    expect(sent).toMatch(/<pre [^>]*>## System\nYou are an agent\.\n\n## Tools\nNone\.<\/pre>/);
+    expect(sent).toMatch(
+      /<pre [^>]*><span [^>]*><\/span>## System\nYou are an agent\.\n\n## Tools\nNone\.<\/pre>/,
+    );
     expect(sent).not.toContain('<div data-markdown="">## ');
   });
 

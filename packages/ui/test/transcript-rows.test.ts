@@ -846,6 +846,18 @@ describe("filters, search, counts, text", () => {
     ).toEqual({ label: "transcript.step.compaction" });
   });
 
+  it("names the simple values of an output, on one line", () => {
+    const said = (output: unknown) =>
+      stepText(step("9", "output", "info", { output }) as StepItem["step"], t).detail;
+    const output = { mode: "write", note: "a\n b", empty: " ", files: ["a"], by: { x: 1 }, n: 0 };
+    expect(said({ ...output, done: false, none: null })).toBe(
+      "mode write · note a b · n 0 · done false",
+    );
+    expect(said({ files: ["a"] })).toBeUndefined();
+    // Too long to be recorded, its marker is no value of it.
+    expect(said({ __truncated: true, reason: "non_serialisable" })).toBeUndefined();
+  });
+
   it("words the warnings it knows, whatever message they hold", () => {
     const warning = (data: Record<string, unknown>) =>
       stepText(step("9", "warning", "warn", data) as StepItem["step"], t).detail;

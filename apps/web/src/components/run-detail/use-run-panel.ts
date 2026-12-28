@@ -4,7 +4,7 @@ import { useEffect, useReducer } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
-import { LG_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
+import { useMediaQuery } from "../../hooks/use-media-query";
 import {
   initialRunPanel,
   namedTab,
@@ -14,6 +14,7 @@ import {
   type RunPanelTab,
 } from "../../lib/run-panel";
 import type { StoredPanelFile } from "../side-panel/file-page";
+import { PANEL_DOCKS } from "../side-panel/panel-width";
 
 /** The reader's last choice on a docked panel. */
 const panelOpenStore = createLocalStore(LOCAL_STORAGE_KEYS.runPanelOpen, flagCodec(true));
@@ -28,7 +29,7 @@ let shown: RunPanelState | null = null;
 export function useRunPanel(runId: string) {
   const location = useLocation();
   const navigate = useNavigate();
-  const docked = useMediaQuery(LG_AND_UP);
+  const docked = useMediaQuery(PANEL_DOCKS);
   const { pathname, search, hash, key } = location;
   // A hash typed in the address bar changes the address alone: every such entry has the same key.
   const entry = key + search + hash;

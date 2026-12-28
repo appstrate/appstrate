@@ -80,9 +80,7 @@ export function RunPanelFrame({
         tab={tab}
         onTabChange={panel.selectTab}
         pages={pages}
-        pageKey={(page) =>
-          page.kind === "file" ? `file:${page.file.id}` : "id" in page ? page.id : page.kind
-        }
+        pageKey={(page) => (page.kind === "file" ? `file:${page.file.id}` : page.id)}
         renderPage={(page, { nav }) => renderPage?.(page, nav)}
         onBack={() => dispatch({ type: "back" })}
       >

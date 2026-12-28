@@ -20,13 +20,15 @@ export function JsonView({
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return (
     <div className="relative">
-      <CopyButton value={text} className="absolute top-1 right-1" />
+      <CopyButton value={text} className="bg-muted absolute top-1 right-1" />
       <pre
         className={cn(
-          "bg-muted overflow-auto rounded-md p-3 pr-9 text-xs whitespace-pre-wrap",
+          "bg-muted overflow-auto rounded-md p-3 text-xs whitespace-pre-wrap",
           className,
         )}
       >
+        {/* The button's room, which the first lines alone go around. */}
+        <span aria-hidden className="desktop-pointer:size-5 float-right size-9" />
         {text}
       </pre>
     </div>
