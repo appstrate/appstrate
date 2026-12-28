@@ -94,9 +94,6 @@ for (const { width, hash, closed = false } of [
       final_message: "Voici le résumé.",
       file_counts: { input: 0, output: 0 },
     };
-    runs.push(
-      ...conversationRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
-    );
     await mockRunTranscript(page, RUN_ID, [userEntry(1, "Résume"), assistantText(2, "Voici.")]);
     let answer = () => {};
     const held = new Promise<void>((resolve) => (answer = resolve));
@@ -120,6 +117,10 @@ for (const { width, hash, closed = false } of [
     expect(waiting.line).not.toBeNull();
     await watchPanel(page);
 
+    // Not before: a list of the sidebar that held the run would have the page drawn from its row.
+    runs.push(
+      ...conversationRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
+    );
     answer();
     await expect(page.locator("main article")).toBeAttached();
     await expect(page.locator("main article")).toContainText("Voici");

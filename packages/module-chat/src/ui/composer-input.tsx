@@ -20,6 +20,7 @@ import {
   KEY_ENTER_COMMAND,
 } from "lexical";
 import { useComposerAttach } from "./composer-attach.ts";
+import { isFocusInSidePanel } from "./composer-focus.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { markdownDirectiveFormatter } from "@appstrate/shared-types/chat/directives";
 import { ComposerDirectiveChip } from "./directive-chip.tsx";
@@ -34,10 +35,12 @@ import { useLatest } from "./use-latest.ts";
 function KeysPlugin({
   onEnter,
   autofocus,
+  sparesSidePanel,
 }: {
   onEnter: () => void;
   /** `false` on a phone: nothing but the user's tap puts the keyboard up. */
   autofocus: boolean;
+  sparesSidePanel: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
   const getOnEnter = useLatest(onEnter);
@@ -64,11 +67,12 @@ function KeysPlugin({
   useEffect(() => {
     if (!autofocus) return;
     const frame = requestAnimationFrame(() => {
+      if (sparesSidePanel && isFocusInSidePanel()) return;
       const root = editor.getRootElement();
       if (root && root.ownerDocument.activeElement !== root) editor.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [editor, autofocus]);
+  }, [editor, autofocus, sparesSidePanel]);
   // Rendered after the library's focus plugin, so its run-start listener has run when this one does.
   const aui = useAui();
   useEffect(() => {
@@ -114,6 +118,7 @@ export function ComposerEditor({
   label,
   placeholder,
   autofocus,
+  sparesSidePanel = false,
   cancelOnEscape,
   onEnter,
 }: {
@@ -121,6 +126,8 @@ export function ComposerEditor({
   /** What a screen reader hears while the field is empty; the visible one is drawn beside it. */
   placeholder: string;
   autofocus: boolean;
+  /** As it mounts, it does not take the focus out of the page's side panel. */
+  sparesSidePanel?: boolean;
   /** `false`: Escape is the caller's. By default it stops the turn that runs. */
   cancelOnEscape?: boolean;
   onEnter: () => void;
@@ -129,6 +136,8 @@ export function ComposerEditor({
   // `/` rarely waits; while it does, the popover itself holds Enter and Tab.
   const [armed, setArmed] = useState(false);
   useChatCommands(armed);
+  // Kept from the mount: the library focuses the field each time its `autoFocus` turns true.
+  const [spared] = useState(() => sparesSidePanel && isFocusInSidePanel());
   const { add } = useComposerAttach();
   const addPastedFiles = (event: ClipboardEvent) => {
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -142,7 +151,7 @@ export function ComposerEditor({
       // Sets the field's `aria-placeholder`; the library's own drawing of it is hidden, the
       // composer draws one that fits the width (`ComposerPlaceholder`).
       placeholder={placeholder}
-      autoFocus={autofocus}
+      autoFocus={autofocus && !spared}
       // Enter is the plugin's: it queues while a turn runs and honours the conversation's limit.
       submitMode="none"
       cancelOnEscape={cancelOnEscape}
@@ -152,7 +161,7 @@ export function ComposerEditor({
       onFocus={() => setArmed(true)}
       className={cn(COMPOSER_INPUT_CLASS, "[&_.aui-lexical-placeholder]:hidden")}
     >
-      <KeysPlugin onEnter={onEnter} autofocus={autofocus} />
+      <KeysPlugin onEnter={onEnter} autofocus={autofocus} sparesSidePanel={sparesSidePanel} />
     </LexicalComposerInput>
   );
 }

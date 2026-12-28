@@ -42,18 +42,23 @@ function transcriptReads(page: Page): string[] {
   return reads;
 }
 
-/** A conversation whose panel is open, its runs answered by {@link stubRunTree}. */
+/** A conversation whose panel is open, its runs answered by {@link stubRunTree}, itself once `read`. */
 async function openPanel(
   { page, browserCtx, orgOnlyClient }: PanelFixtures,
   title: string,
   lead: Parameters<typeof stubRunTree>[2] = {},
   add: (runs: Stub["runs"]) => void = () => {},
+  read = Promise.resolve(),
 ) {
   const { orgId, defaultSpaceId } = browserCtx.org;
   const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title });
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
   await mockTranscript(page, orgId, id, [...CALL, assistantText(4, "Voici la comparaison.")]);
+  await page.route(`**/chat/sessions/${id}/transcript*`, async (route) => {
+    await read;
+    await route.fallback();
+  });
   for (const run of ["veille", "rapport", "fiche"]) await mockRunTranscript(page, run, CALL);
   const stub = await stubRunTree(page, defaultSpaceId, lead);
   add(stub.runs);
@@ -122,6 +127,30 @@ test("a chevron unfolds, a line opens the agent's page, and the way back finds t
   );
   expect(second!.x).toBe(first!.x);
   expect(second!.y).toBeGreaterThan(first!.y);
+});
+
+test("a conversation read while the person is in the panel leaves them there", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  let read = () => {};
+  const held = new Promise<void>((resolve) => (read = resolve));
+  const fixtures = { page, browserCtx, orgOnlyClient };
+  const { panel } = await openPanel(fixtures, "Focus", {}, () => {}, held);
+  const tab = panel.getByRole("tab", { name: "Conversation" });
+  await tab.click();
+  await expect(tab).toBeFocused();
+  const composer = page.getByRole("main").locator("[contenteditable]");
+  await expect(composer).toHaveCount(0);
+
+  read();
+  await expect(composer).toBeVisible();
+  // Past the frame in which the composer takes the focus.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  await expect(tab).toBeFocused();
 });
 
 test("the assistant's calls are a page of Conversation, and lead to the agents' own", async ({

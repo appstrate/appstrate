@@ -114,6 +114,8 @@ function DockedFrame({
         ref={panel}
         id={id}
         aria-label={label}
+        // Where the chat's composer leaves the focus as it mounts.
+        data-side-panel=""
         tabIndex={-1}
         inert={!open}
         className={cn(

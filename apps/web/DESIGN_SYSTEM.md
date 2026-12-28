@@ -1707,7 +1707,8 @@ and its state, never a frame of its own.
 - **On a phone** the same content is a sheet, whose band ends on Close alone. It slides in when it
   is opened, never when the page arrives with it open.
 - **Its button** (`SidePanelToggle`) is in the header only while the panel is closed. The focus goes
-  to the panel as it opens from it, and back to the button as the panel closes.
+  to the panel as it opens from it, and back to the button as the panel closes. A composer that
+  mounts while the focus is in the docked panel leaves it there (`isFocusInSidePanel`).
 - **From the panel to the page** (`reachPage`): what a control of the panel does in the page waits
   for the page to be in reach, the panel back to its normal size or the sheet closed.
 
