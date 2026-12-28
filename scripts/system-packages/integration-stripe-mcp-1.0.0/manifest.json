@@ -1,0 +1,115 @@
+{
+  "name": "@appstrate/stripe-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Stripe",
+  "icon": "logos:stripe",
+  "description": "Stripe's hosted MCP server (mcp.stripe.com): find a Stripe API method, read its parameters and call it, search the documentation, and query analytics, Treasury balances and Atlas. Two interchangeable auths: an agent API key, which Stripe recommends for an agent that works alone, or OAuth, whose client the platform registers itself and whose session ends 14 days after the authorization, whatever its use. The default selection only reads; `stripe_api_write`, which reaches every Stripe API method that writes, and the tools that move money are selected per agent. Stripe asks a person to confirm refunds, transfers, conversions and money sent.",
+  "keywords": ["payments", "finance"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.stripe.com",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "api_key": {
+      "type": "api_key",
+      "authorized_uris": ["https://mcp.stripe.com/**"],
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "api_key": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Clé d'API pour agent",
+              "description": "Clé créée sur https://dashboard.stripe.com/apikeys en choisissant l'usage « Giving an AI agent access to operate your account » ; elle porte le badge Agent. Donnez-lui les seuls droits utiles. Les autres clés secrètes ne seront plus acceptées à partir du 11 janvier 2027. Une clé de sandbox (test) permet d'essayer sans argent réel."
+            }
+          },
+          "required": ["api_key"]
+        }
+      },
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.api_key}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    },
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://access.stripe.com/mcp",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": ["mcp"],
+      "scope_catalog": [
+        {
+          "value": "mcp",
+          "label": "Stripe MCP server",
+          "description": "Stripe's only MCP scope. The accounts, the sandboxes and the permissions are chosen on Stripe's consent page."
+        }
+      ],
+      "authorized_uris": ["https://mcp.stripe.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "list_available_accounts_or_orgs",
+    "stripe_api_details",
+    "stripe_api_read",
+    "stripe_search"
+  ],
+  "tools_policy": {
+    "atlas_company_formation": {},
+    "convert_currency": {},
+    "get_balance_summary": {},
+    "get_stripe_account_info": {},
+    "list_available_accounts_or_orgs": {},
+    "manage_stripe_accounts": {},
+    "search_stripe_documentation": {},
+    "send_money": {},
+    "send_stripe_feedback": {},
+    "setup_recipient": {},
+    "stripe_analytics": {},
+    "stripe_api_details": {},
+    "stripe_api_read": {},
+    "stripe_api_search": {},
+    "stripe_api_write": {},
+    "stripe_directory_search": {},
+    "stripe_implementation_planner": {},
+    "stripe_search": {},
+    "transfer_money": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
