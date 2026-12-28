@@ -113,6 +113,7 @@
     "./url": "./src/url.ts",
     "./connect-offer": "./src/connect-offer.ts",
     "./start-run-client": "./src/start-run-client.ts",
+    "./run-branch": "./src/run-branch.ts",
     "./run-status": "./src/run-status.ts",
     "./sandbox-egress": "./src/sandbox-egress.ts",
     "./log-line": "./src/log-line.ts",

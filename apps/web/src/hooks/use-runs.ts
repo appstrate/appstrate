@@ -24,17 +24,26 @@ function runDetailQuery(orgId: string | null, spaceId: string | null, runId: str
   });
 }
 
-/** Nothing moves a run that ended any more, but the answer to the question it waits on. */
+/**
+ * Nothing a thread draws of a run that ended moves any more, but the answer to the question it waits
+ * on. `can_message` still does, with the agent.
+ */
 const isSettled = (run: EnrichedRun | undefined) =>
   isTerminalRunStatus(run?.status) && (run?.status !== "input_required" || run.answered);
 
 /**
  * `inSpace`: the run's own space, when the page is not in it (a conversation's run). `onceSettled`:
- * read for good once it is settled, where many are drawn and each run that ends has all re-read.
+ * read for good once it is settled, where many are drawn and each run that ends has all re-read. One
+ * such reader stops the others' re-reads too: never on the last run of a branch, whose `can_message`
+ * is followed.
  */
-export function useRun(
+export function useRun<T = EnrichedRun>(
   runId: string | undefined,
-  { inSpace, onceSettled = false }: { inSpace?: string; onceSettled?: boolean } = {},
+  {
+    inSpace,
+    onceSettled = false,
+    select,
+  }: { inSpace?: string; onceSettled?: boolean; select?: (run: EnrichedRun) => T } = {},
 ) {
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
@@ -44,6 +53,7 @@ export function useRun(
   const qc = useQueryClient();
   return useQuery({
     ...runDetailQuery(orgId, spaceId, runId),
+    select,
     // A run list usually holds the row already: it names the run until the detail lands. Inline
     // runs are left out: their manifest and prompt ride only on the detail ("details expired").
     placeholderData: () => {

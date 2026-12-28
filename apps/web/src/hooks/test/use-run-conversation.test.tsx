@@ -3,14 +3,14 @@
 /** The one read of a conversation's messages: every page of the org route, refreshed by its own runs' events. */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { client } = await import("../../api/client.ts");
-const { handleSSEMessage } = await import("../use-global-run-sync.ts");
+const { handleSSEMessage, trackStreamGaps } = await import("../use-global-run-sync.ts");
 const { runConversationQuery } = await import("../use-run-conversation.ts");
 const { runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
@@ -45,6 +45,21 @@ describe("a conversation's read", () => {
         expect(fields).not.toContain(field);
       }
     }
+  });
+
+  it("is read again after a gap, whose lost frames may have been of its runs", async () => {
+    get.mockResolvedValue({ data: { data: [], hasMore: false } });
+    const queryClient = new QueryClient();
+    const options = runConversationQuery("org_1", "run_1");
+    const stop = new QueryObserver(queryClient, options).subscribe(() => {});
+    await Bun.sleep(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    const stream = trackStreamGaps(() => queryClient, "org_1", "scope");
+    stream.missed();
+    stream.connected(20_000);
+    await Bun.sleep(1);
+    expect(get).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   /** What a frame has read again, the messages of `run_1` and the details `held` being on screen. */
@@ -84,11 +99,11 @@ describe("a conversation's read", () => {
     moved(over).filter(([family]) => family === runConversationKeys.all[0]);
 
   it("is read again for its messages and for the runs below them, whose frames name their root alone", () => {
-    const held = [runConversationKeys.inOrg("org_1")];
+    const held = [runConversationKeys.of("org_1", "run_1")];
     expect(conversationsMoved({ previousResponseId: "run_2", conversationId: "run_1" })).toEqual(
       held,
     );
-    expect(conversationsMoved({ rootRunId: "run_other" })).toEqual(held);
+    expect(conversationsMoved({ rootRunId: "run_2" })).toEqual(held);
   });
 
   it("reads again the run that waits there for the answer the frame may be, and no other", () => {

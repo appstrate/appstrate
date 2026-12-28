@@ -289,7 +289,12 @@ describe("a run that asked", () => {
         for (const status of by) {
           const first = previous.previous === asked;
           const input = first ? { message: "Monthly." } : null;
-          const next = await seedTurn(ctx, asked.packageId!, { ...previous, status, input });
+          const next = await seedTurn(ctx, asked.packageId!, {
+            ...previous,
+            status,
+            input,
+            taskStored: !first,
+          });
           if (first) {
             const response = openingResponse({ callId: "call_ask", questions: [PERIOD] });
             await appendTranscriptEntry(ctx, { runId: next.id }, response);

@@ -34,7 +34,7 @@ import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
-import { openingResponses } from "./run-question.ts";
+import { openingResponses } from "./run-opening.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
 /**

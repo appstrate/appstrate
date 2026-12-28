@@ -8,6 +8,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCanReach } from "./use-can-reach";
+import type { MessageRun } from "./use-run-conversation";
 import { useSpaces } from "./use-spaces";
 import { spacesWhere } from "../lib/space-lists";
 import { canReadRuns } from "@appstrate/core/permissions";
@@ -373,8 +374,14 @@ export function handleSSEMessage(
   for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
   // Its own tree alone: a root (a run launched through MCP is one) names no root but itself.
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
-  // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
-  broad.schedule(runConversationKeys.inOrg(orgId));
+  // Its own exchange, and those with a message in its tree: a message counts the runs below it, whose
+  // frames name the tree's root alone. One not read yet cannot say what it holds.
+  const exchange = runConversationKeys.of(orgId, evt.conversationId ?? evt.id);
+  const held = qc.getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) });
+  for (const [key, runs] of held) {
+    const inTree = runs?.some((run) => (run.root_run_id ?? run.id) === evt.rootRunId);
+    if (!runs || inTree || partialMatchKey(key, exchange)) broad.schedule(key);
+  }
 
   // It may answer the question of the run it continues: no frame of that run says so.
   if (evt.previousResponseId) {

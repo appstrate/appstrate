@@ -20,10 +20,11 @@ import {
 import { QUESTION_ANSWERED_REASON, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import { conflict } from "../../lib/errors.ts";
-import { badAnswer, questionOf, recordedOutcome, type Question } from "../run-question.ts";
+import { storedOpening } from "../run-opening.ts";
+import { badAnswer, questionOf, type Question } from "../run-question.ts";
 import { judgeAgentAnswer, type AgentReply } from "./agent-answer.ts";
 import type { ConversationRef } from "./conversation.ts";
-import { firstEntries, headMoved, headOf, onPath, pathTo, turnInFlight } from "./path.ts";
+import { headMoved, headOf, onPath, pathTo, turnInFlight } from "./path.ts";
 
 const questionClosed = () =>
   conflict(
@@ -124,10 +125,10 @@ async function answeredBefore(
   if (asking.status !== "input_required") throw questionClosed();
   if (!asking.onPath) throw headMoved();
   const [next] = await db
-    .select({ id: runs.id, status: runs.status, opening: firstEntries(1) })
+    .select({ id: runs.id, status: runs.status, opening: storedOpening })
     .from(runs)
     .where(and(eq(runs.previousRunId, askedRunId), eq(runs.orgId, orgId), onPath(runs.id, path)));
-  const answered = recordedOutcome(next?.opening[0]);
+  const answered = next?.opening.answer?.outcome;
   if (next && answered) return { turnId: next.id, answered };
   // Nothing follows it: the message that answered was just taken back, and it is open again.
   throw !next || !TERMINAL_RUN_STATUSES.has(next.status) ? turnInFlight() : headMoved();

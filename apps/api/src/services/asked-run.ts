@@ -28,7 +28,8 @@ import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { askingColumns, awaitedAnswerer, mayAnswer } from "./run-answer.ts";
 import { continuedTurn, type RunContinuation } from "./run-continuation.ts";
 import type { LaunchOptions } from "./run-launch.ts";
-import { openingAnswer, questionOf } from "./run-question.ts";
+import { openingAnswer } from "./run-opening.ts";
+import { questionOf } from "./run-question.ts";
 
 export type AskedRun = NonNullable<Awaited<ReturnType<typeof readAskedRun>>>;
 

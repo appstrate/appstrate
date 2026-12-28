@@ -39,6 +39,7 @@ export const message = (
     message_session_id: null,
     agent_name: "reporter",
     message_field: "message",
+    can_message: true,
     input: { message: `Question ${n}` },
     file_counts: { input: 0, output: 0 },
     tool_call_count: 0,
@@ -78,10 +79,10 @@ interface Shown {
   exchange?: "failed";
   /** The runs that cannot be read by themselves, and why; read at each read. */
   unread?: Record<string, Error>;
-  /** The type of the message its agent takes. */
-  message?: "number";
-  /** What else its agent's detail says. */
-  agent?: object;
+  /** The runs whose own read is answered once this settles. */
+  held?: Record<string, Promise<unknown>>;
+  /** What else its agent's detail says; a function answers instead, for the version asked. */
+  agent?: object | ((version?: string) => unknown);
   /** The agents of the organization's library. */
   library?: unknown[];
   /** The runs on both sides of the page's are asked for. */
@@ -183,7 +184,8 @@ export function runPage(container: () => HTMLElement) {
       { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
     ) => {
       const id = params.path?.id ?? "";
-      const answer = () => {
+      const { agent } = shown;
+      const answer = async () => {
         if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
           reads.push("exchange");
           if (shown.exchange) throw new ApiError("forbidden", "no", 403);
@@ -194,10 +196,14 @@ export function runPage(container: () => HTMLElement) {
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
+          await shown.held?.[id];
           if (shown.unread?.[id]) throw shown.unread[id];
           const found = messages.find((run) => run.id === id);
           if (!found) throw new ApiError("not_found", "gone", 404);
-          return structuredClone(found);
+          return structuredClone({
+            ...found,
+            can_message: found.can_message && permissions.includes("agents:run"),
+          });
         }
         if (path === "/api/runs/{id}/transcript") {
           reads.push(`transcript ${id}`);
@@ -220,13 +226,15 @@ export function runPage(container: () => HTMLElement) {
             input: {
               schema: {
                 type: "object",
-                properties: { message: { type: shown.message ?? "string" } },
+                properties: { message: { type: "string" } },
               },
               locked_fields: [],
               in_force: { values: {}, sources: {} },
             },
             manifest: {},
-            ...shown.agent,
+            ...(typeof agent === "function"
+              ? await (agent as (version?: unknown) => object)(params.query?.version)
+              : agent),
           };
         }
         if (path === "/api/agents/{scope}/{name}/model") {

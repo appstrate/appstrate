@@ -42,8 +42,13 @@ const CASES: [name: string, messages: string, target: string, shown: string][] =
   ["a fork, on the side named", "a b<a c<a d<b", "d", "a b(b c) d"],
   ["the other side of it", "a b<a c<a d<b", "c", "a c(b c)"],
   ["two forks in a row", "a b<a c<a d<c e<c", "e", "a c(b c) e(d e)"],
-  ["the newest side at each fork under the message named", "a b<a c<a d<b e<b", "a", "a c(b c)"],
+  ["an older side that went on last, from the fork", "a b<a c<a d<b", "a", "a b(b c) d"],
+  ["the same, from that side", "a b<a c<a d<b", "b", "a b(b c) d"],
+  ["the last message under the one named", "a b<a c<a d<b e<b", "a", "a b(b c) e(d e)"],
   ["the same under a side named", "a b<a c<a d<b e<b", "b", "a b(b c) e(d e)"],
+  ["a fork under a fork", "a b<a c<a d<b e<b f<d", "a", "a b(b c) d(d e) f"],
+  ["the same, from the side it is under", "a b<a c<a d<b e<b f<d", "b", "a b(b c) d(d e) f"],
+  ["the last message sent again", "a b<a c<a", "a", "a c(b c)"],
   ["three answers to one message", "a b<a c<a d<a", "c", "a c(b c d)"],
 
   ["the opener deleted", "b< c<b", "c", "-b c"],
@@ -52,6 +57,12 @@ const CASES: [name: string, messages: string, target: string, shown: string][] =
   ["a middle message deleted", "a c< d<c", "d", "a -c d"],
   ["a message deleted on one side of a fork", "a b<a c<a d<", "d", "a c(b c) -d"],
   ["two messages deleted", "a c< e<", "e", "a -c -e"],
+  [
+    "the side of a fork that went on last, under a deleted message",
+    "a b<a c< d<a e<c",
+    "a",
+    "a b(b d) -c e",
+  ],
 
   ["the opener unreadable", "b<a c<b", "c", "?b c"],
   ["the opener of a fork unreadable", "b<a c<a", "c", "?c(b c)"],
@@ -61,6 +72,7 @@ const CASES: [name: string, messages: string, target: string, shown: string][] =
   ["the same, the second one later", "a c<x d<c e<x", "d", "a ?c(c e) d"],
   ["two unreadable messages in a row", "a c<x e<y", "e", "a ?c ?e"],
   ["a message that competes with one under a gap", "a c<x d<a", "d", "a d(c d)"],
+  ["the side that went on last, under an unreadable message", "a c<x d<x e<c", "a", "a ?c(c d) e"],
 ];
 
 describe("conversationThread", () => {

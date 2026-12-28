@@ -350,10 +350,20 @@ function textInput(
   }
   const required = otherRequiredFields(input, field);
   if (required.length === 0) return { values: { [field]: fieldValue(input.schema, field, text) } };
+  const named = (fields: string[]) => fields.map((name) => `\`${name}\``).join(", ");
+  const locked = required.filter((name) => input.locked_fields.includes(name));
+  if (locked.length > 0) {
+    return {
+      refusal: {
+        code: "agent_requires_other_input",
+        error: `This agent requires a value its space locks and leaves empty (${named(locked)}): no launch can give it. Tell the user that it is set in the agent's settings of that space.`,
+      },
+    };
+  }
   return {
     refusal: {
       code: "agent_requires_other_input",
-      error: `This agent requires more than a message (${required.map((name) => `\`${name}\``).join(", ")}): use ${START_RUN} with the arguments in \`start_run\` and an \`input\` holding them all.`,
+      error: `This agent requires more than a message (${named(required)}): use ${START_RUN} with the arguments in \`start_run\` and an \`input\` holding them all.`,
       ...withStartRun,
     },
   };

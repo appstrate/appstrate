@@ -11,7 +11,12 @@ import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
 import { useNavigate } from "react-router";
 import { useCurrentSpaceId, useSheetPath } from "./use-scope";
-import { agentsKeys, invalidateLibraries, packageKeys } from "../lib/query-keys";
+import {
+  agentsKeys,
+  invalidateLibraries,
+  invalidateRunDetails,
+  packageKeys,
+} from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
@@ -108,13 +113,14 @@ function applyActivation(
   };
 }
 
-/** Activation changes affect the library and every space's package/agent cache. */
+/** Activation changes affect the library, every space's package/agent cache and what may follow a run. */
 export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   return Promise.all([
     invalidateLibraries(qc),
     qc.invalidateQueries({ queryKey: packageKeys.all }),
     qc.invalidateQueries({ queryKey: agentsKeys.all }),
     invalidateIntegrationQueries(qc),
+    invalidateRunDetails(qc),
   ]);
 }
 

@@ -76,6 +76,7 @@ export function RunThread({ run, thread }: { run: EnrichedRun; thread: Thread })
               answers={!turn.gap && turns[start + index - 1]?.message.status === "input_required"}
               first={index === 0}
               current={id === run.id}
+              last={turn === turns[turns.length - 1]}
               following={
                 known ? runs.filter((each) => each.previous_response_id === id) : undefined
               }

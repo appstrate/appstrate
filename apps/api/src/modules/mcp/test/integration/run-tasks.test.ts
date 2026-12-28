@@ -58,7 +58,7 @@ import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/r
 import { appendTranscriptEntry } from "../../../../services/state/transcript.ts";
 import { logger } from "../../../../lib/logger.ts";
 import { drainAudits } from "../../../../services/audit.ts";
-import { openingAnswer } from "../../../../services/run-question.ts";
+import { openingAnswer } from "../../../../services/run-opening.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { buildRunTaskStore } from "../../run-tasks.ts";
@@ -362,7 +362,8 @@ describe("start_run as an MCP task", () => {
         const { id: next } = answered.structuredContent as { id: string };
         const [row] = await db.select().from(runs).where(eq(runs.id, next));
         expect(row).toMatchObject({ previousRunId: id, modelId });
-        expect(await openingAnswer(owner, next)).toEqual({ answers: [{ choices: ["B"] }] });
+        const scope = { orgId: owner.orgId, spaceId: owner.defaultSpaceId };
+        expect(await openingAnswer(scope, next)).toEqual({ answers: [{ choices: ["B"] }] });
       }, 30_000);
     }
   });

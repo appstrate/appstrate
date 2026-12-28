@@ -116,6 +116,10 @@ continue a run of any tree, or of none.
   question's response, after the results above: `launchRun` writes it for every door, as answered by
   the message of the new run (`in_message`) unless the launch brings the reply. Results that do not
   hold the reply leave the question without an answer, and are refused alone (400 on `input`).
+- **What a run opened on is read by one module** (`services/run-opening.ts`), off its transcript, the
+  only place that holds it: the results, the answer, then the entry that follows. A replay,
+  `question.answer` of the run that asked, another version of a chat message, a chat question answered
+  already and the loop's history all go through it.
 
 ### A conversation in the run lists
 
@@ -155,15 +159,18 @@ conversation (`RunThread`), and a run is drawn the same whether the page is its 
 platform wrote to the agent and its routine steps are in the Trace of each run, never here.
 
 - **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
-  again whenever a run of the organization moves, so it never asks for an input or a result. What was
-  asked and the transcript are read run by run, one screen ahead of the reader.
+  again whenever a run of the conversation, or of the tree of one of its messages, moves
+  (`handleSSEMessage`), so it never asks for an input or a result. What was asked and the transcript are
+  read run by run, one screen ahead of the reader.
 - **A transcript is read once for as long as the reader moves along the conversation**
   (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview, the
   Journal and the Trace share it, and going to the next run, to another branch or to any run by its link reads what
   is new alone. The page holds the run it shows until the other one is read (`RunRead`,
   `apps/web/src/pages/run-detail.tsx`).
 - **A run drawn beside the page's own is read once it is settled, and never again** (`onceSettled` of
-  `useRun`): the end of a run re-reads every run on screen, and the settled ones did not move. A frame
+  `useRun`), except the last of the branch: the end of a run re-reads every run on screen, and what is
+  drawn of the settled ones did not move. The last one is re-read as the page's own is, for its `can_message`,
+  which moves with the agent (its settings, its activation in the space). A frame
   that says one ended says little of what it came to: it is read again before it is patched, or
   forgotten when nothing on screen reads it (`handleSSEMessage`).
 - **A stream per message in progress, none for a finished one** (`CHAT.md`, "A run in a transcript").
@@ -173,17 +180,27 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
   (`question.answer`), which only names to a reader the run they may read.
 - **The message box follows the last run of the branch**, drawn or not, so that it neither moves nor goes
   when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
-  its answer: the launch carries it as `previous_response_id` alone.
+  its answer, sent only while that run is drawn: the launch carries it as `previous_response_id` alone.
+  When the run a written message was to follow is deleted or takes none any more, the message goes after
+  the new last run by a click on the button, which names it, never by Enter (`moved`,
+  `components/run-thread/thread-drafts.ts`).
+  Whether there is a box is the API's answer, `can_message` of that run's own read (`canMessage`,
+  `apps/api/src/services/run-message.ts`): who may go on and with what, never when, which the box judges
+  by the state of the run. Neither what a launch answers nor a row of a list carries it. The run just
+  launched is given the answer of the one it continues, until it is read (`useOpenNextRun`). Under a row,
+  the box holds its place, out of use, when the row makes it likely.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.
 - **A message of the chat has its run alone there**, and a link to the chat, which is where its
   conversation is read.
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
-  the page's run is on, by the newest side at each fork under it. The parent of a message is the run it
+  the page's run is on, down to the run started last under it, as in the chat (`branchEnd`,
+  `@appstrate/core/run-branch`), or under the end it had while something is written after it
+  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). The parent of a message is the run it
   continues, when the reader may read it; else the message just before it in the order of the lists,
-  with a gap between the two. Messages that continue the same unreadable run
-  still compete for one place, since `previous_response_id` names it.
+  with a gap between the two. Messages that continue the same unreadable run still compete for one
+  place, since `previous_response_id` names it.
 - **Known limit: a deletion takes the edge with it.** `previous_run_id` is nulled, so two messages that
   continued the same deleted run no longer say so: they follow each other, each under its own gap,
   instead of competing. A message may likewise land after one of another branch.

@@ -152,6 +152,10 @@ An image returned by a tool, or a PDF given as input, ends the reuse at the poin
 
 On every run, `previous_response_id` is the run it continues, and `conversation_id` the first run of the conversation (`null` on that first run). `previous_run` describes the run it continues: `id`, `runNumber`, `spaceId`, `packageId`, `agent_name` and `package_ephemeral`. It is `null` when you may not read that run. When the continued run is deleted, `previous_response_id` becomes `null` and `conversation_id` stays.
 
+A run read by its id also says `can_message` (Preview): whether you may go on with it by a text alone, sent in its `message_field` with `previous_response_id` and `version` set to its `version_ref`. It stays the same while the run is in progress and once another run has continued it, so wait for the end of the run before you send. The launch is still judged when you make it.
+
+Two cases to know. A run that asked a question is answered once: send the next message to the run that answered it, `answered_by_run_id`. A run that failed before it started has nothing to go on from, and cannot be continued: `can_message` is then `false`, as it is once an earlier run of the conversation was deleted.
+
 An agent that selects the [`run_context`](/features/tools#run-context) tool gets the same `conversation_id`, with the run's own id on a first run, and the person the current run acts for, when one is known: they may not be the one who started the conversation (Preview).
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
@@ -179,9 +183,11 @@ A line across the Journal starts each run, with its number, its status and its d
 
 The Journal opens on the question when its run waits for an answer, at the end when it is in progress, at the top otherwise.
 
-**Go on with it.** Under an exchange you hold with a saved agent, a box sends the next message, and the page moves to the new run. The message always follows the last run of the exchange, at the version that run executed: while that run is not on screen, the box names it. It is there when the agent has a text message field and needs no other input. It waits while a run is in progress, and when the last run ended on a question for you, the message is your answer.
+**Go on with it.** Under an exchange you hold with a saved agent, a box sends the next message, and the page moves to the new run. The message always follows the last run of the version shown, and uses the same version of the agent as that run. While that run is not on screen, the box names it.
 
-**Several runs continue the same one.** The Journal shows one version at a time. A **1 / 2** under a message or an answer says that others compete for its place, and its arrows open the page of another version.
+The box is there when the agent has a text message field and needs no other input. It is not shown where you could not launch the agent: it is switched off in the space, that version was deleted, or the run used a draft you may not run. It waits while a run is in progress. When the last run ended on a question for you, the message is your answer, and the box waits until that run is on screen.
+
+**Several runs continue the same one.** The Journal shows one version at a time. On the page of an earlier run, it follows the version that leads to the last run started below it. While you write a message or an answer, it stays on the version you are reading, and what you send goes there. If the run your message was to follow is deleted, or takes no more messages, your text stays and the button names the run it would now follow: click it to send, **Enter** does nothing. A **1 / 2** under a message or an answer says that others compete for its place, and its arrows open the page of another version.
 
 **A run is missing.** A line says **Run deleted**, or **Run you cannot read**, above the run that continued it. A missing run that nothing you may read continues leaves no trace.
 

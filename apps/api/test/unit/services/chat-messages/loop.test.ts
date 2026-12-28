@@ -740,21 +740,29 @@ const agentRun = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
   status: "success",
   ...over,
 });
-/** An agent's input as its detail serves it, `message` its message field when it is among its fields. */
+/**
+ * An agent's input as its detail serves it, `message` its message field when it is among its fields:
+ * a `hidden` one has a value this reader is not shown.
+ */
 const agentInputOf = (
   properties: Record<string, unknown>,
   {
     required = [],
     values = {},
     locked = [],
+    hidden = [],
   }: Record<"required" | "locked", string[]> & {
     values: Record<string, unknown>;
+    hidden?: string[];
   } = { required: [], values: {}, locked: [] },
 ) => ({
   schema: { type: "object", properties, required },
   values: {},
   locked_fields: locked,
-  in_force: { values, sources: {} },
+  in_force: {
+    values,
+    sources: Object.fromEntries([...Object.keys(values), ...hidden].map((name) => [name, "space"])),
+  },
   ...("message" in properties ? { message_field: "message" } : {}),
 });
 
@@ -3669,6 +3677,7 @@ describe("the run tools of a turn", () => {
           required: ["message", "tone", "account", "secret", "doc"],
           values: { account: "main" },
           locked: ["secret"],
+          hidden: ["secret"],
         },
       ),
     });
@@ -3754,6 +3763,30 @@ describe("the run tools of a turn", () => {
         ),
       },
       withStartRun,
+    ],
+    ...["", null].map((empty): Refusal => [
+      `an agent whose required field is left at ${JSON.stringify(empty)}`,
+      "agent_requires_other_input",
+      { message: "Go on" },
+      {
+        agentInput: input(
+          { message: text, topic: text },
+          { required: ["topic"], values: { topic: empty }, locked: [] },
+        ),
+      },
+      withStartRun,
+    ]),
+    [
+      "an agent whose required field the space locks with no value, which no launch can give",
+      "agent_requires_other_input",
+      { message: "Go on" },
+      {
+        agentInput: input(
+          { message: text, topic: text },
+          { required: ["topic"], values: {}, locked: ["topic"] },
+        ),
+      },
+      { error: expect.stringContaining("no launch can give it") },
     ],
     ["a file with no text", "missing_argument", {}, { text: "", files: [fileOf("pdf")] }],
     ["a turn the end of a run opened", "missing_argument", {}, { wokenBy: "A run ended." }],

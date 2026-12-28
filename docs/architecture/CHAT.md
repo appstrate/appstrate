@@ -119,7 +119,7 @@ One set of rules serves both (`wake.ts`):
 A message edited, tried again or answered otherwise is another message that goes on from the same one (`runs.previous_run_id`): both are versions of it, and nothing is rewritten. `chat_sessions.head_run_id` chooses the path on screen; `PUT …/sessions/{id}/head` moves it. Only the conversation goes back: what the messages left behind did stays done, and the agents they launched go on.
 
 - **One rule says what is on a path** (`path.ts`): the head, every run it goes on from, and the notices posted after one of those. A notice belongs to no run, so its step names the message that was the head (`after_turn_id`); one written before that key existed follows the message stored last before it.
-- **Several versions under a version**: choosing one shows its latest end, the message started last of those nothing continues (`endUnder`).
+- **Several versions under a version**: choosing one shows the branch that ends on the message started last under it. The Journal of a run follows the same rule (`branchEnd`, `@appstrate/core/run-branch`).
 - **Two tabs never part by surprise.** Another version is taken only from the exact head its sender saw, behind the lock of the conversation's row (409 `chat_head_moved`). A reader whose last entry is not on the path is refused its page, and its stream ends on `path_changed`.
 - **The bytes before an edited message are those already sent**, so the provider reads them from its cache.
 

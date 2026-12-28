@@ -10,7 +10,7 @@ import {
   type SchemaWrapper,
 } from "@appstrate/core/form";
 import { formatBytes } from "@appstrate/core/format";
-import { partitionInputFields, takesWords } from "@appstrate/core/input-resolution";
+import { resolvedInputDefaults, takesWords } from "@appstrate/core/input-resolution";
 import { normalizeMime } from "@appstrate/core/mime";
 import type { UserEntryBody } from "./user-entry.ts";
 
@@ -18,7 +18,8 @@ import type { UserEntryBody } from "./user-entry.ts";
 export type AgentInput = SchemaWrapper & {
   message_field?: string;
   locked_fields: string[];
-  in_force: { values: Record<string, unknown> };
+  /** `sources` names every field a level gives, `values` only those the reader is shown. */
+  in_force: { values: Record<string, unknown>; sources: Record<string, unknown> };
 };
 
 type FilePart = Extract<UserEntryBody["parts"][number], { type: "file" }>;
@@ -37,19 +38,18 @@ export function textField(input: AgentInput): string | undefined {
 
 /**
  * The fields besides `messageField` a launch would refuse to miss: required, and given a value by neither
- * the agent nor the space. A file field is not: the launch does not require one.
+ * the agent nor the space, `""` and `null` being none. A file field is not: the launch does not require
+ * one. Nor is a field whose value the reader is not shown.
  */
 export function otherRequiredFields(input: AgentInput, messageField: string): string[] {
-  const { prompted } = partitionInputFields(input, {
-    values: input.in_force.values,
-    locked_fields: input.locked_fields,
+  const { schema, locked_fields, in_force } = input;
+  const given = resolvedInputDefaults(input, { values: in_force.values, locked_fields });
+  return (schema.required ?? []).filter((field) => {
+    const property = schema.properties?.[field];
+    if (field === messageField || (property && isFileField(property))) return false;
+    if (field in in_force.sources && !(field in in_force.values)) return false;
+    return (given[field] ?? "") === "";
   });
-  return prompted.filter(
-    (field) =>
-      field !== messageField &&
-      input.schema.required?.includes(field) &&
-      !isFileField(input.schema.properties[field]!),
-  );
 }
 
 /**

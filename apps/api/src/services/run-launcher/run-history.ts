@@ -13,7 +13,7 @@ import {
 import type { OrgScope } from "../../lib/scope.ts";
 import type { ResolvedModel } from "../org-models.ts";
 import { opensTurn, type ConversationTurn, type RunContinuation } from "../run-continuation.ts";
-import { recordedOutcome } from "../run-question.ts";
+import { readOpening } from "../run-opening.ts";
 import { listConversationEntries } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
 
@@ -109,11 +109,7 @@ export async function loadRunHistory(
 }> {
   const { turns } = continuation;
   const entries = await readConversationEntries(scope, runId, continuation);
-  const responses = entries.filter(
-    (entry) => entry.turn_id === runId && entry.kind === "message" && entry.role === "tool",
-  );
-  const outcomes = responses.flatMap((entry) => recordedOutcome(entry) ?? []);
-  const [outcome] = outcomes;
+  const { answer, results } = readOpening(entries.filter((entry) => entry.turn_id === runId));
   const previousEnd = unfinished(turns.at(-1)!);
   return {
     history: {
@@ -123,8 +119,8 @@ export async function loadRunHistory(
     continues: {
       known: readKnownContext(entries, platformToolName("pin")),
       ...(previousEnd ? { previousEnd } : {}),
-      ...(responses.length > outcomes.length ? { results: true } : {}),
-      ...(outcome ? { question: "in_message" in outcome ? "in_message" : "answered" } : {}),
+      ...(results ? { results } : {}),
+      ...(answer ? { question: "in_message" in answer.outcome ? "in_message" : "answered" } : {}),
     },
   };
 }

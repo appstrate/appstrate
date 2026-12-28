@@ -14,9 +14,10 @@ import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import type { ChatPath } from "@appstrate/core/chat-contract";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { branchEnd } from "@appstrate/core/run-branch";
 import { conflict } from "../../lib/errors.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
+import { storedOpening, type Opening } from "../run-opening.ts";
 
 /** The head of a conversation, by its id. */
 export const headOf = (orgId: string, chatSessionId: string): SQL => sql`(
@@ -97,27 +98,18 @@ export async function onCurrentPath(
   return row?.on === true;
 }
 
-/** The messages of a conversation, whatever their path, and its head. */
+/** The messages of a conversation, whatever their path, the oldest first, and its head. */
 export interface MessageTree {
   headRunId: string | null;
-  messages: ReadonlyMap<string, { previousRunId: string | null; startedAt: Date }>;
+  messages: ReadonlyMap<string, { previousRunId: string | null }>;
 }
-
-/** The first `count` entries of the run a query of `runs` reads. */
-export const firstEntries = (count: number): SQL<TranscriptEntryBody[]> => sql`(
-  SELECT coalesce(json_agg(first.entry ORDER BY first.id), '[]'::json) FROM (
-    SELECT e.id, e.entry FROM ${transcriptEntries} e WHERE e.run_id = ${runs}.id
-    ORDER BY e.id LIMIT ${count}
-  ) first
-)`;
 
 /** The message `runId` of a conversation, as another version of it needs it. */
 export interface ReplacedMessage {
   previousRunId: string | null;
   /** On the path that ends on the head it was looked up from. */
   onPath: boolean;
-  /** Its first two entries. */
-  opening: TranscriptEntryBody[];
+  opening: Opening;
 }
 
 /** The message `runId`, seen from the head `headRunId`; undefined for none of the conversation. */
@@ -131,7 +123,7 @@ export async function readReplaced(
     .select({
       previousRunId: runs.previousRunId,
       onPath: onPath(runs.id, pathTo(orgId, headRunId)),
-      opening: firstEntries(2),
+      opening: storedOpening,
     })
     .from(runs)
     .where(
@@ -149,7 +141,6 @@ export async function readMessageTree(
       headRunId: chatSessions.headRunId,
       id: runs.id,
       previousRunId: runs.previousRunId,
-      startedAt: runs.startedAt,
     })
     .from(chatSessions)
     .leftJoin(runs, and(eq(runs.messageSessionId, chatSessions.id), eq(runs.orgId, orgId)))
@@ -159,8 +150,8 @@ export async function readMessageTree(
   return {
     headRunId: rows[0]!.headRunId,
     messages: new Map(
-      rows.flatMap(({ id, previousRunId, startedAt }) =>
-        id === null ? [] : [[id, { previousRunId, startedAt: startedAt! }] as const],
+      rows.flatMap(({ id, previousRunId }) =>
+        id === null ? [] : [[id, { previousRunId }] as const],
       ),
     ),
   };
@@ -198,21 +189,8 @@ export function pathOf(tree: MessageTree, headRunId = tree.headRunId): ChatPath 
   };
 }
 
-/**
- * The end of the path shown when the version `runId` is chosen: of the messages under it that none
- * continues, itself included, the one started last.
- */
-export function endUnder(tree: MessageTree, runId: string): string {
-  const next = versionsByPrevious(tree);
-  const ends: string[] = [];
-  const left = [runId];
-  for (let id = left.pop(); id !== undefined; id = left.pop()) {
-    const following = next.get(id);
-    if (following) left.push(...following);
-    else ends.push(id);
-  }
-  const startedAt = (id: string) => tree.messages.get(id)!.startedAt.getTime();
-  return ends.reduce((last, id) =>
-    startedAt(id) > startedAt(last) || (startedAt(id) === startedAt(last) && id > last) ? id : last,
-  );
+/** The end of the path shown when the version `runId` is chosen: {@link branchEnd}. */
+export function endUnder({ messages }: MessageTree, runId: string): string {
+  const listed = [...messages].map(([id, { previousRunId }]) => ({ id, parentId: previousRunId }));
+  return branchEnd(listed, runId);
 }

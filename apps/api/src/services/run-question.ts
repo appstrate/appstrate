@@ -6,17 +6,14 @@
  * continues it opens on the response.
  */
 
-import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
-import { transcriptEntries } from "@appstrate/db/schema";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   ASK_USER_TOOL_NAME,
   QUESTION_REPLY_FORMS,
   askedQuestions,
-  questionOutcome,
   type AskedQuestion,
   type QuestionAnswer,
   type QuestionOutcome,
@@ -234,59 +231,4 @@ export function openingResponse(
       },
     ],
   };
-}
-
-/** The outcome `entry` records, when it is the response to a question. */
-export function recordedOutcome(
-  entry: TranscriptEntryBody | undefined,
-): QuestionOutcome | undefined {
-  const part = entry?.kind === "message" && entry.role === "tool" ? entry.parts[0] : undefined;
-  return part?.name === ASK_USER_TOOL_NAME ? questionOutcome(part.response) : undefined;
-}
-
-const toolMessagesOf = ({ orgId }: OrgScope, runId: string) => [
-  eq(transcriptEntries.runId, runId),
-  eq(transcriptEntries.orgId, orgId),
-  eq(transcriptEntries.kind, "message"),
-  sql`${transcriptEntries.entry} ->> 'role' = 'tool'`,
-];
-
-/** The first `count` tool messages of the run `runId`: what it opened on comes before its own. */
-export async function openingResponses(
-  scope: OrgScope,
-  runId: string,
-  count: number,
-  executor: DbOrTx,
-): Promise<TranscriptEntryBody[]> {
-  const rows = await executor
-    .select({ entry: transcriptEntries.entry })
-    .from(transcriptEntries)
-    .where(and(...toolMessagesOf(scope, runId)))
-    .orderBy(asc(transcriptEntries.id))
-    .limit(count);
-  return rows.map(({ entry }) => entry);
-}
-
-/**
- * How the run `runId` answered the one it continued: the first response to a question of its
- * transcript, which an application's results of its own calls may come before. A run answers none
- * of the questions it asks itself.
- */
-export async function openingAnswer(
-  scope: OrgScope,
-  runId: string,
-  executor: DbOrTx = db,
-): Promise<QuestionOutcome | undefined> {
-  const [response] = await executor
-    .select({ entry: transcriptEntries.entry })
-    .from(transcriptEntries)
-    .where(
-      and(
-        ...toolMessagesOf(scope, runId),
-        sql`${transcriptEntries.entry} -> 'parts' -> 0 ->> 'name' = ${ASK_USER_TOOL_NAME}`,
-      ),
-    )
-    .orderBy(asc(transcriptEntries.id))
-    .limit(1);
-  return recordedOutcome(response?.entry);
 }

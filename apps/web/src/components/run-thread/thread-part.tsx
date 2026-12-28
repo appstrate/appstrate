@@ -85,6 +85,7 @@ export function ThreadPart({
   answers,
   first,
   current,
+  last,
   following,
   onChoose,
 }: {
@@ -95,6 +96,8 @@ export function ThreadPart({
   first: boolean;
   /** It is the page's own: marked, and read live. */
   current: boolean;
+  /** It ends the branch: read live too, for the message box. */
+  last: boolean;
   /** The runs that continue it, shown or not; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
   onChoose: ChooseVersion;
@@ -105,7 +108,7 @@ export function ThreadPart({
   const ref = useRef<HTMLElement>(null);
   const scroller = useContext(TranscriptScrollContext)?.element ?? null;
   const near = useNearScreen(ref, scroller, current);
-  const query = useRun(near ? row.id : undefined, { onceSettled: !current });
+  const query = useRun(near ? row.id : undefined, { onceSettled: !current && !last });
   // A list's row may stand in for the run, without what was asked.
   const read = query.isPlaceholderData ? undefined : query.data;
   const run = read ?? row;

@@ -5,6 +5,7 @@
  * query that answers the same rows after walking the whole table differs in nothing else.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spyOn } from "bun:test";
 import { sql } from "drizzle-orm";
 import type { PgSession } from "drizzle-orm/pg-core";
@@ -20,7 +21,32 @@ interface PlanNode {
 
 const nodesOf = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
 
-const sessionOf = (database: object) => (database as { _: { session: PgSession } })._.session;
+/** What every statement of `database` goes through. */
+export const sessionOf = (database: object) =>
+  (database as { _: { session: PgSession } })._.session;
+
+/**
+ * The statements `run` prepares on the root client, in order. Not those of the process's periodic
+ * jobs, which come at any moment.
+ */
+export async function statementsOf(
+  run: () => Promise<unknown>,
+): Promise<{ sql: string; params: unknown[] }[]> {
+  const session = sessionOf(db);
+  const prepare = session.prepareQuery.bind(session);
+  const within = new AsyncLocalStorage<true>();
+  const statements: Parameters<typeof prepare>[0][] = [];
+  const prepared = spyOn(session, "prepareQuery").mockImplementation((...given) => {
+    if (within.getStore()) statements.push(given[0]);
+    return prepare(...given);
+  });
+  try {
+    await within.run(true, run);
+    return statements;
+  } finally {
+    prepared.mockRestore();
+  }
+}
 
 /**
  * The rows of `table` read by the SELECTs `run` executes on the root client, run once more each.
@@ -29,14 +55,7 @@ const sessionOf = (database: object) => (database as { _: { session: PgSession }
  */
 export async function rowsRead(table: string, run: () => Promise<unknown>): Promise<number> {
   await db.execute(sql`ANALYZE`);
-  const prepared = spyOn(sessionOf(db), "prepareQuery");
-  let queries: { sql: string; params: unknown[] }[];
-  try {
-    await run();
-    queries = prepared.mock.calls.map(([query]) => query);
-  } finally {
-    prepared.mockRestore();
-  }
+  const queries = await statementsOf(run);
   return db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL enable_seqscan = off`);
     let read = 0;

@@ -12,7 +12,8 @@ import { packages, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import { ASK_USER_TOOL, openingAnswer } from "../../../src/services/run-question.ts";
+import { openingAnswer } from "../../../src/services/run-opening.ts";
+import { ASK_USER_TOOL } from "../../../src/services/run-question.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -406,7 +407,8 @@ describe("an agent that asks a question", () => {
         versionRef: asked!.versionRef,
         input: null,
       });
-      expect(await openingAnswer(ctx, next!.id)).toEqual({ answers: [{ text: "France" }] });
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      expect(await openingAnswer(scope, next!.id)).toEqual({ answers: [{ text: "France" }] });
       const [asking, answered] = turns["You are parent"]!.at(-1)!.results.map(
         (text) => JSON.parse(text) as Record<string, unknown>,
       );
