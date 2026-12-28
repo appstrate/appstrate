@@ -6,17 +6,10 @@ import { Calendar, Plus } from "lucide-react";
 import { useAllSchedules } from "../hooks/use-schedules";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
-import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { useSpaceAction } from "../hooks/use-space-action";
 import { PageHeader } from "../components/page-header";
-import {
-  EmptyState,
-  EmptyStateAction,
-  ErrorState,
-  NoMatchState,
-  SpaceFilterEmpty,
-} from "../components/page-states";
+import { EmptyState, EmptyStateAction, ErrorState, NoMatchState } from "../components/page-states";
 import { SchedulesTable } from "../components/schedules-table";
 import { useScheduleColumns } from "../components/schedule-columns";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -70,9 +63,7 @@ export function SchedulesListPage() {
   const query = list.search;
   const states = list.values("state", STATES);
   const space = useSpaceFilter("schedules", spanning);
-  const { rows: inFilteredSpaces, hiddenCount } = space.narrow(schedules ?? [], (schedule) => [
-    schedule.spaceId,
-  ]);
+  const inFilteredSpaces = space.narrow(schedules ?? [], (schedule) => [schedule.spaceId]);
   const shown = inFilteredSpaces.filter((schedule) => {
     const enabled = schedule.enabled ?? true;
     const key = enabled ? "enabled" : "disabled";
@@ -94,12 +85,7 @@ export function SchedulesListPage() {
     },
   ];
   const filtering = query.trim() !== "" || readerFiltered(filters);
-  const emptyBody = showsTeamEmpty({
-    readerFiltered: filtering,
-    hiddenCount,
-  }) ? (
-    <SpaceFilterEmpty message={t("common:spaceFilter.empty.schedules")} showAll={space.showAll} />
-  ) : filtering ? (
+  const emptyBody = filtering ? (
     <NoMatchState message={t("schedules.noMatch")} onReset={list.reset} />
   ) : (
     <EmptyState

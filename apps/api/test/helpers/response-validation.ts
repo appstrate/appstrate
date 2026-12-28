@@ -3,35 +3,44 @@
 /**
  * Global response-validation middleware for the test harness.
  *
- * Wired into `getTestApp()` so EVERY JSON response produced by EVERY test is
- * validated against its OpenAPI response schema — turning the whole suite into
- * a contract gate. This catches the drift class the static `verify-openapi`
- * gate structurally cannot reach: "reverse-lies" where the spec marks a
- * response field required / non-nullable but the handler can omit or null it on
- * some path, plus undeclared response fields and undeclared status codes.
+ * Wired into `getTestApp()` so EVERY exchange of EVERY test is held against its OpenAPI operation,
+ * turning the whole suite into a contract gate. This catches the drift class the static
+ * `verify-openapi` gate structurally cannot reach: a field the spec marks required that the
+ * handler can omit on some path, an undeclared field, status, media type or query parameter.
  *
- * Behavior:
- *   - Only `application/json` 2xx/3xx/4xx bodies are checked. `application/
- *     problem+json` (RFC 9457 errors), SSE streams, blobs, and empty bodies
- *     are skipped — error envelopes are covered by their own tests.
- *   - A request path that maps to no spec operation is skipped (e.g. `/invite`,
- *     module public pages). Everything under a documented path IS checked.
- *   - A response a proxy relays from its upstream (`Proxy-Status: …;
- *     received-status=<n>`) is the upstream's, not a platform contract: a
- *     non-2xx one, or one whose status the operation does not list, is checked
- *     against the operation's documented `default` response.
- *   - On a JSON response whose status is NOT declared for the matched operation,
- *     or whose body is missing a required field / carries an undeclared
- *     top-level field, the middleware THROWS. The error surfaces through the
- *     app's `onError` handler as a 500, failing the test fail-closed with a
- *     `[response-contract]` message naming the operation and the exact drift.
+ * What it checks, on a request path that maps to an operation (anything else is skipped, e.g.
+ * `/invite` or a module's public pages):
+ *   - The status is declared, whatever the body. A refusal a request-level middleware answers
+ *     (`REQUEST_LEVEL_PROBLEMS`) is documented once in the API description, never per operation.
+ *   - The body's media type is one the status declares.
+ *   - An `application/json` body matches its schema: no missing required field, no undeclared one.
+ *     `application/problem+json` bodies are covered by their own tests.
+ *   - A request answered 2xx is one the operation declares: its query parameters, the media type
+ *     of its body and, in `application/json`, the body itself. Otherwise the server reads what the
+ *     spec does not say, or ignores what the client asked.
+ *   - A response a proxy relays from its upstream (`Proxy-Status: …; received-status=<n>`) is the
+ *     upstream's, not a platform contract: a non-2xx one, or one whose status the operation does
+ *     not list, is checked against the operation's documented `default` response.
+ *
+ * On a breach the middleware THROWS. The error surfaces through the app's `onError` handler as a
+ * 500, failing the test fail-closed with a `[response-contract]` message naming the operation and
+ * the exact drift.
  *
  * Schemas and path matchers are precompiled once at middleware construction, so
  * per-response cost is a regex scan + a cached AJV `validate()` call.
  */
 import type { MiddlewareHandler } from "hono";
 import { isRelayedResponse } from "../../src/lib/proxy-status.ts";
+import { isRequestLevelProblem } from "../../src/openapi/request-level-problems.ts";
 import { createOpenApiValidator } from "./openapi-validator.ts";
+
+type Content = Record<string, { schema?: unknown }>;
+
+interface SpecOperation {
+  parameters?: unknown[];
+  requestBody?: unknown;
+  responses?: Record<string, unknown>;
+}
 
 interface SpecLike {
   paths: Record<string, Record<string, unknown>>;
@@ -48,29 +57,34 @@ interface PathMatcher {
   methods: Set<string>;
 }
 
-/** A precompiled, dereferenced response schema + its AJV validator. */
-interface CompiledResponse {
-  validate: (body: unknown) => { valid: boolean; errors: string[]; extraFields: string[] };
+/** What an operation declares of one body: its request's, or the response's of one status. */
+interface DeclaredBody {
+  mediaTypes: string[];
+  /** Validates an `application/json` body; `null` when the spec leaves it opaque. */
+  validateJson:
+    ((body: unknown) => { valid: boolean; errors: string[]; extraFields: string[] }) | null;
 }
 
-const STATUS_HAS_NO_BODY = new Set(["204", "304"]);
+const mediaTypeOf = (headers: Headers) =>
+  (headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
 
-/** Outcome of resolving a (path, method, status) to a response schema. */
-type Resolved =
-  | { kind: "validate"; compiled: CompiledResponse }
-  | { kind: "skip" } // declared, but intentionally opaque / no JSON body to check
-  | { kind: "undeclared" }; // status not declared at all for this operation
+/**
+ * Operations whose schema is what a client must send, while the server takes a body that breaks it:
+ * the end of a run is recorded whatever its runner's version (`RunResultSchema`).
+ */
+const TOLERANT_OF_ITS_BODY = new Set(["/api/runs/{id}/events/finalize"]);
 
-// Path params that carry a full `@scope/name` package id — a SINGLE template
-// param that spans TWO request segments (a literal `/` inside it, kept verbatim
-// by `encodePackageIdPath`; Hono matches it via `:packageId{@[^/]+/[^/]+}`).
-// Rendering these as the default single-segment `[^/]+` makes the matcher fail
-// to match every package-scoped path (e.g. `/api/integrations/@my/gmail/...`),
-// silently SKIPPING response-contract validation for that whole surface — the
-// exact hole that let an undeclared `id` field + undocumented 4xx statuses ship
-// unnoticed. Allow one optional extra segment so both `@scope/name` and a bare
-// id match. (The `{scope}`+`{name}` two-param shape already matches natively.)
-const SLASH_BEARING_PARAMS = new Set(["packageId", "agentPackageId"]);
+const hasBody = async (res: Response) => (await res.clone().text()) !== "";
+
+const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
+
+// A param that carries a full `@scope/name` package id is a SINGLE template param that spans TWO
+// request segments (a literal `/` inside it, kept verbatim by `encodePackageIdPath`; Hono matches
+// it via `:packageId{@[^/]+/[^/]+}`). As a single-segment `[^/]+` the matcher would match no
+// package-scoped path (e.g. `/api/integrations/@my/gmail/...`) and silently SKIP the whole
+// surface. One optional extra segment matches both `@scope/name` and a bare id. (The
+// `{scope}`+`{name}` two-param shape already matches natively.)
+const PACKAGE_ID_PARAM = /^\{(?:[a-z]\w*)?[pP]ackageId\}$/;
 
 function buildPathMatchers(spec: SpecLike): PathMatcher[] {
   const matchers: PathMatcher[] = [];
@@ -78,16 +92,15 @@ function buildPathMatchers(spec: SpecLike): PathMatcher[] {
     const segments = specPath.split("/");
     const pattern = segments
       .map((seg) => {
-        const param = /^\{(.+)\}$/.exec(seg);
-        if (!param) return escapeRegex(seg);
-        return SLASH_BEARING_PARAMS.has(param[1]!) ? "[^/]+(?:/[^/]+)?" : "[^/]+";
+        if (!/^\{.+\}$/.test(seg)) return escapeRegex(seg);
+        return PACKAGE_ID_PARAM.test(seg) ? "[^/]+(?:/[^/]+)?" : "[^/]+";
       })
       .join("/");
     const specificity = segments.filter((seg) => !/^\{.+\}$/.test(seg)).length;
     const methods = new Set(
       Object.keys(operations)
         .map((m) => m.toLowerCase())
-        .filter((m) => ["get", "post", "put", "patch", "delete", "head", "options"].includes(m)),
+        .filter((m) => HTTP_METHODS.has(m)),
     );
     matchers.push({ specPath, regex: new RegExp(`^${pattern}$`), specificity, methods });
   }
@@ -101,40 +114,50 @@ function escapeRegex(s: string): string {
 }
 
 export function createResponseValidationMiddleware(spec: unknown): MiddlewareHandler {
-  const validator = createOpenApiValidator(spec);
+  const { resolve, dereference, validateResponse } = createOpenApiValidator(spec);
+  const paths = (spec as SpecLike).paths;
   const matchers = buildPathMatchers(spec as SpecLike);
-  // Lazy cache of resolutions, keyed by `${method} ${specPath} ${status}`.
-  const cache = new Map<string, Resolved>();
+  const declaredBodies = new Map<string, DeclaredBody | null>();
+  const declaredQuery = new Map<string, Set<string>>();
 
-  function resolve(specPath: string, method: string, status: string): Resolved {
-    const key = `${method} ${specPath} ${status}`;
-    const hit = cache.get(key);
+  const operationOf = (specPath: string, method: string) =>
+    paths[specPath]![method] as SpecOperation;
+
+  /**
+   * The body an operation declares, of its request (`"request"`) or of the response of a status;
+   * `null` when it declares no such request or response.
+   */
+  function declaredFor(specPath: string, method: string, of: string): DeclaredBody | null {
+    const key = `${method} ${specPath} ${of}`;
+    const hit = declaredBodies.get(key);
     if (hit !== undefined) return hit;
+    const operation = operationOf(specPath, method);
+    const raw = of === "request" ? operation.requestBody : operation.responses?.[of];
+    let declared: DeclaredBody | null = null;
+    if (raw !== undefined) {
+      const { content = {} } = resolve(raw) as { content?: Content };
+      const schema = content["application/json"]?.schema;
+      const json = schema === undefined ? null : dereference(schema);
+      declared = {
+        mediaTypes: Object.keys(content),
+        validateJson: json === null ? null : (body) => validateResponse(body, json),
+      };
+    }
+    declaredBodies.set(key, declared);
+    return declared;
+  }
 
-    let schema: unknown;
-    try {
-      schema = validator.getResponseSchema(specPath, method, status);
-    } catch {
-      // getResponseSchema throws only when the status (or method/path) is not
-      // declared for this operation — a genuine contract breach.
-      const r: Resolved = { kind: "undeclared" };
-      cache.set(key, r);
-      return r;
+  function queryOf(specPath: string, method: string): Set<string> {
+    const key = `${method} ${specPath}`;
+    let names = declaredQuery.get(key);
+    if (!names) {
+      const shared = (paths[specPath]!.parameters as unknown[] | undefined) ?? [];
+      const own = operationOf(specPath, method).parameters ?? [];
+      const parameters = [...shared, ...own].map((p) => resolve(p) as { in: string; name: string });
+      names = new Set(parameters.filter((p) => p.in === "query").map((p) => p.name));
+      declaredQuery.set(key, names);
     }
-    // Declared, but no application/json schema attached — an intentional opaque
-    // body (e.g. the LLM proxy's `application/json: {}` upstream passthrough) or
-    // a no-content response. Nothing to validate; not a breach.
-    if (schema == null) {
-      const r: Resolved = { kind: "skip" };
-      cache.set(key, r);
-      return r;
-    }
-    const r: Resolved = {
-      kind: "validate",
-      compiled: { validate: (body) => validator.validateResponse(body, schema) },
-    };
-    cache.set(key, r);
-    return r;
+    return names;
   }
 
   function matchSpecPath(reqPath: string, method: string): string | null {
@@ -144,68 +167,97 @@ export function createResponseValidationMiddleware(spec: unknown): MiddlewareHan
     return null;
   }
 
+  /** What `body` breaks of a declared schema, `null` when nothing. */
+  function violation(declared: DeclaredBody, body: unknown): string | null {
+    const result = declared.validateJson!(body);
+    if (result.valid && result.extraFields.length === 0) return null;
+    const extra = result.extraFields.map((f) => `undeclared field "${f}"`);
+    return [...result.errors, ...extra].join("; ");
+  }
+
+  const accepts = (declared: DeclaredBody, mediaType: string) =>
+    declared.mediaTypes.includes(mediaType) || declared.mediaTypes.includes("*/*");
+
   return async (c, next) => {
+    const method = c.req.method.toLowerCase();
+    const url = new URL(c.req.url);
+    const specPath = matchSpecPath(url.pathname, method);
+    if (!specPath) return next(); // undocumented surface (invite, module pages)
+
+    // Copied ahead of the handler, which consumes the body; read once it has answered.
+    const sentType = c.req.raw.body ? mediaTypeOf(c.req.raw.headers) : "";
+    const sent = sentType === "application/json" ? c.req.raw.clone() : null;
+
     await next();
 
     const res = c.res;
     if (!res) return;
-    const contentType = res.headers.get("content-type") ?? "";
-    // Only structured JSON success/data bodies. Excludes problem+json errors,
-    // text/event-stream, octet-stream blobs, html.
-    if (!contentType.includes("application/json")) return;
-    if (STATUS_HAS_NO_BODY.has(String(res.status))) return;
+    const breach = (what: string) =>
+      new Error(`[response-contract] ${method.toUpperCase()} ${specPath} ${what}`);
+    const mediaType = mediaTypeOf(res.headers);
+    const isProblem = mediaType === "application/problem+json";
 
-    const method = c.req.method.toLowerCase();
-    const reqPath = new URL(c.req.url).pathname;
-    const specPath = matchSpecPath(reqPath, method);
-    if (!specPath) return; // undocumented surface (invite, module pages)
-
-    const relayed = isRelayedResponse(res.headers);
+    // A problem document is the platform's own account of what the upstream answered.
+    const relayed = isRelayedResponse(res.headers) && !isProblem;
     const status = relayed && res.status >= 300 ? "default" : String(res.status);
+    let declared = declaredFor(specPath, method, status);
+    if (relayed && !declared) declared = declaredFor(specPath, method, "default");
 
-    let resolved = resolve(specPath, method, status);
-    if (relayed && resolved.kind === "undeclared") resolved = resolve(specPath, method, "default");
-    if (resolved.kind === "skip") return;
-
-    let body: unknown;
-    let parsed = true;
-    try {
-      body = await res.clone().json();
-    } catch {
-      parsed = false;
-    }
-    if (!parsed) {
-      // A response that advertises application/json but emits a body that does
-      // not parse is a contract breach when the spec expects a JSON schema for
-      // this status. (Undeclared status is reported below regardless.)
-      if (resolved.kind === "validate") {
-        throw new Error(
-          `[response-contract] ${method.toUpperCase()} ${specPath} -> ${status} ` +
-            `declares an application/json body but emitted unparseable JSON.`,
-        );
-      }
-      return;
-    }
-
-    if (resolved.kind === "undeclared") {
-      // A JSON body on a status the spec does not declare for this operation
-      // is itself a contract breach.
-      throw new Error(
-        `[response-contract] ${method.toUpperCase()} ${specPath} returned ${status} with a JSON body, ` +
-          `but that status is not declared for the operation.`,
+    if (!declared) {
+      const code = isProblem ? ((await res.clone().json()) as { code?: unknown }).code : undefined;
+      // Whatever its shape, a 500 is the server failing: Better Auth answers its own with no body.
+      if (res.status === 500 || isRequestLevelProblem(res.status, code)) return;
+      // `judgeAgain` (`routes/responses.ts`) asks a retrieve for its verdict alone: no client gets it.
+      if (specPath === "/api/responses/{id}" && res.status === 204) return;
+      throw breach(
+        `returned ${res.status}${code ? ` \`${code}\`` : ""}, a status not declared for the operation.`,
       );
     }
 
-    const result = resolved.compiled.validate(body);
-    if (result.valid && result.extraFields.length === 0) return;
+    if (res.ok) {
+      const known = queryOf(specPath, method);
+      const unknown = [...new Set(url.searchParams.keys())].filter((name) => !known.has(name));
+      if (unknown.length > 0) {
+        throw breach(`answered ${res.status} to undeclared query parameter(s): ${unknown}.`);
+      }
+      const request = declaredFor(specPath, method, "request");
+      if (sentType !== "" && !(request && accepts(request, sentType))) {
+        throw breach(`answered ${res.status} to a \`${sentType}\` body it does not declare.`);
+      }
+      if (sent && request?.validateJson && !TOLERANT_OF_ITS_BODY.has(specPath)) {
+        const text = await sent.text();
+        const problems = text === "" ? null : violation(request, JSON.parse(text));
+        if (problems) {
+          throw breach(`answered ${res.status} to a body its schema refuses: ${problems}`);
+        }
+      }
+    }
 
-    const problems = [
-      ...result.errors,
-      ...result.extraFields.map((f) => `undeclared field "${f}"`),
-    ];
-    throw new Error(
-      `[response-contract] ${method.toUpperCase()} ${specPath} -> ${status} body violates its OpenAPI schema: ` +
-        problems.join("; "),
-    );
+    // An upstream's media type is its own, and nothing reads the body of a redirect.
+    const redirects = res.status >= 300 && res.status < 400;
+    const typed = mediaType !== "" && (declared.mediaTypes.length > 0 || (await hasBody(res)));
+    if (!relayed && !redirects && typed && !accepts(declared, mediaType)) {
+      throw breach(
+        `-> ${status} is \`${mediaType}\`, not a media type it declares ` +
+          `(${declared.mediaTypes.join(", ") || "none"}).`,
+      );
+    }
+
+    if (mediaType !== "application/json" || !declared.validateJson) return;
+
+    // A client that left has its answer cut: nobody reads what remains.
+    const text = await res
+      .clone()
+      .text()
+      .catch(() => null);
+    if (text === null || c.req.raw.signal.aborted) return;
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw breach(`-> ${status} declares an application/json body but emitted unparseable JSON.`);
+    }
+    const problems = violation(declared, body);
+    if (problems) throw breach(`-> ${status} body violates its OpenAPI schema: ${problems}`);
   };
 }

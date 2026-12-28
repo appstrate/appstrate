@@ -49,7 +49,8 @@ Standard OTLP wire vars (`OTEL_EXPORTER_OTLP_HEADERS`,
   telemetry middleware delegates per-request).
 - **Metrics**: `appstrate.run.duration`, `appstrate.run.terminal`,
   `appstrate.run.container_spawn`, `appstrate.llm.latency`,
-  `appstrate.process.anomaly`, `appstrate.scheduler.queue_depth` — all with
+  `appstrate.process.anomaly`, `appstrate.scheduler.queue_depth`,
+  `appstrate.storage_deletion.*` and `appstrate.files.*`, all with
   bounded-cardinality labels.
 - No tables, no routes, no permissions, no shutdown hook (flush stays
   core-driven at the documented invariant point in the shutdown sequence).

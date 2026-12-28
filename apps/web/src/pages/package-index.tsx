@@ -121,8 +121,7 @@ function PackageIndexBody({
   );
   const space = useSpaceFilter(type === "agent" ? "agents" : "skills", spanning);
   // The collection's own filters stay on the whole list; this one narrows the rows before them.
-  const narrowed = items && space.narrow(items, (item) => item.spaceIds);
-  const shownItems = narrowed?.rows;
+  const shownItems = items && space.narrow(items, (item) => item.spaceIds);
   const words = presentation(type, t);
   const {
     canCreate,
@@ -161,18 +160,6 @@ function PackageIndexBody({
         tableId={`packages-${type}`}
         items={shownItems}
         extraFilters={space.filter ? [space.filter] : undefined}
-        spaceNarrowing={
-          space.mode === "team"
-            ? {
-                hiddenCount: narrowed?.hiddenCount ?? 0,
-                message:
-                  type === "agent"
-                    ? t("common:spaceFilter.empty.agents")
-                    : t("common:spaceFilter.empty.skills"),
-                showAll: space.showAll,
-              }
-            : undefined
-        }
         isLoading={isLoading}
         error={error}
         holds={type}

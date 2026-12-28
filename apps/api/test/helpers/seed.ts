@@ -46,6 +46,11 @@ import {
   SYSTEM_STORAGE_NAMESPACE,
   uploadPackageFiles,
 } from "../../src/services/package-items/storage.ts";
+import {
+  buildShadowLoadedPackage,
+  insertShadowPackage,
+} from "../../src/services/inline-shadow-package.ts";
+import type { AgentManifest } from "../../src/types/index.ts";
 import { extractKeyPrefix, generateApiKey, hashApiKey } from "../../src/services/api-keys.ts";
 
 // ─── Packages / Agents ───────────────────────────────────
@@ -108,6 +113,19 @@ export async function seedPackage(
 
 /** Alias for seedPackage — the default type is already "agent". */
 export const seedAgent = seedPackage;
+
+/** The stored definition of an inline run, under the id it returns. */
+export async function seedInlineAgent(params: {
+  orgId: string;
+  createdBy: string | null;
+  manifest: AgentManifest;
+  prompt: string;
+}): Promise<string> {
+  const { manifest, prompt, ...owner } = params;
+  const agent = buildShadowLoadedPackage(manifest, prompt);
+  await insertShadowPackage({ ...owner, agent });
+  return agent.id;
+}
 
 /** A shipped skill's canonical row and file tree, as installed by system package sync. */
 export async function seedSystemSkill(

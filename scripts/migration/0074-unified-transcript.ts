@@ -7,7 +7,7 @@
  * read watermarks are rewritten to entry ids. `run_logs` is left alone: nothing reads it, and it
  * is dropped with this script. Run after drizzle `0136`, before the release first serves
  * (`pg_dump` first): the `0074` entry of `PENDING_DATA_SCRIPTS` refuses the boot until then. The
- * mapping, what is lost, and rollback: scripts/migration/README.md, "Detail — one transcript".
+ * mapping, what is lost, and rollback: scripts/migration/README.md, "`0074`: one transcript".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0074-unified-transcript.ts \
  *     [--apply] [--batch-size <conversations, 100>]

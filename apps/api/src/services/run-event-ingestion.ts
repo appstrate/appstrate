@@ -404,7 +404,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     const outputEmitted = isPlainRecord(result.output);
     const outputRecord = isPlainRecord(result.output) ? result.output : {};
     const validation = validateOutput(outputRecord, asJSONSchemaObject(outputSchema));
-    if (!validation.valid) {
+    // A run that handed a call over owes no output yet: the run that has the result gives it.
+    if (!validation.valid && (outputEmitted || !result.handedOver)) {
       status = "failed";
       // A run delivers structured output only through the `output` tool the
       // runner injects from the declared `output.schema`.
@@ -559,7 +560,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //     call's usage tap ends, possibly after its loop settled on that last
   //     message: await those still metered in this process (bounded). A row
   //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
-  await awaitRunProxyMetering(run.id);
+  if (status !== "cancelled") await awaitRunProxyMetering(run.id);
 
   const now = new Date();
   const packageEphemeral = isInlineShadowPackageId(run.packageId);

@@ -17,6 +17,8 @@ import type { createOrgOnlyClient } from "../../helpers/api-client.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
 import type { OrgResult } from "../../helpers/seed.ts";
 
+const PANEL = "Contexte de la conversation";
+
 const CALL = [
   userEntry(1, "Compare les fournisseurs"),
   toolCallEntry(2, { id: "call_1", name: "read_page", arguments: {} }),
@@ -57,7 +59,7 @@ async function openPanel(
   add(stub.runs);
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
   await page.getByRole("button", { name: "Afficher le contexte" }).click();
-  const panel = page.getByRole("complementary", { name: "Contexte de la conversation" });
+  const panel = page.getByRole("complementary", { name: PANEL });
   return {
     ...stub,
     panel,
@@ -188,12 +190,17 @@ test("an agent takes two lines, whatever its name and its facts, down to a phone
       runs.find((run) => run.id === "brouillon")!.agent_name = long;
     },
   );
-  for (const width of [1280, 390]) {
+  // A column beside the thread, then a sheet on a phone: the page swaps one for the other once it has
+  // seen the new width. Read in the container of its width, a line is never the one going away.
+  for (const [width, container] of [
+    [1280, "complementary"],
+    [390, "dialog"],
+  ] as const) {
     await page.setViewportSize({ width, height: 844 });
+    const panel = page.getByRole(container, { name: PANEL });
     const heights = await Promise.all(
       [/^Veille concurrentielle/, long].map(async (name) => {
-        // The panel is a sheet on a phone: its lines come after the thread's.
-        const opener = page.getByRole("button", { name }).last();
+        const opener = panel.getByRole("button", { name });
         await expect(opener).toBeVisible();
         return (await opener.boundingBox())!.height;
       }),

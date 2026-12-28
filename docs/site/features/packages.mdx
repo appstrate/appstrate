@@ -92,7 +92,7 @@ curl -X POST https://your-instance/api/packages/import-github \
 
 - `GET /api/agents/{scope}/{name}/bundle` streams the agent and all its dependencies as a deterministic `.afps-bundle` (`?source=published` by default, `?source=draft` for authors).
 - `GET /api/packages/{scope}/{name}/{version}/download` returns one package as a ZIP. `version` can be a version, a dist-tag, a range or `draft` (authors only).
-- `GET /api/packages/{scope}/{name}/files` lists the files of a package and returns small text files inline.
+- `GET /api/packages/{scope}/{name}/files` lists the files of a package and returns small text files inline. `GET .../files/content?path=` returns one file. Both take `?version=`.
 
 If the organization sets `restrict_package_copy`, copying a package out (fork, download, export) requires `share` in its home space. Skills and system packages are exempt. See [Organizations](/features/organizations#organization-settings).
 
@@ -104,7 +104,7 @@ The [CLI](/using-appstrate/cli) edits packages as local folders: `appstrate pack
 
 A package belongs to the organization and has a **home space**. Other spaces get it through **shares** and run it once they **activate** it. Moving a home, sharing, and the library views are in [Library and sharing](/features/library).
 
-Creating a package needs the type's `write` permission (`agents:write`, `skills:write`, `integrations:write`) in the space you create it from, which becomes its home. `DELETE /api/packages/{type}/{scope}/{name}` removes a package, and is refused while it is in use.
+Creating a package needs the type's `write` permission (`agents:write`, `skills:write`, `integrations:write`) in the space you create it from, which becomes its home. `DELETE /api/packages/{type}/{scope}/{name}` removes a package. It is refused while another package depends on it (`409 in_use`), and for an agent while one of its runs is pending or running (`409 agent_in_use`).
 
 ## Forking
 

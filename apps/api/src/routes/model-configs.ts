@@ -3,6 +3,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { MODEL_CONFIG_PROVIDED_BY } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { AppEnv } from "../types/index.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -28,7 +29,7 @@ const modelConfigProvidedBySchema = z.enum(MODEL_CONFIG_PROVIDED_BY);
 export const createModelConfigSchema = z
   .object({
     providerId: z.string().min(1, "providerId is required"),
-    label: z.string().trim().min(1).max(120).optional(),
+    label: z.string().overwrite(toPgSafe).trim().min(1).max(120).optional(),
     /** Required for a gateway provider (its endpoint), refused for any other. */
     base_url: endpointUrlSchema.optional(),
     /** Which side's connections serve it (default `organization`). */
@@ -38,7 +39,7 @@ export const createModelConfigSchema = z
 
 export const updateModelConfigSchema = z
   .object({
-    label: z.string().trim().min(1).max(120).optional(),
+    label: z.string().overwrite(toPgSafe).trim().min(1).max(120).optional(),
     /** A gateway's endpoint; refused for any other provider. Cannot move while the configuration has connections. */
     base_url: endpointUrlSchema.optional(),
     /** Cannot change while the configuration has connections of the side it leaves. */

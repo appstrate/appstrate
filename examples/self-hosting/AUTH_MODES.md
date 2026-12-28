@@ -26,7 +26,7 @@ bootstrap the first owner safely.
 
 ## Reference — env variables
 
-All flags default to "off" so an existing `.env` keeps working unchanged.
+All flags default to "off".
 
 ### `AUTH_DISABLE_SIGNUP`
 
@@ -42,9 +42,8 @@ through, in priority order:
    controls that address** (same proof, see "Accounts the environment
    names" below).
 3. A non-expired `pending` invitation exists for the email in
-   `org_invitations` — the **invitation override** that prevents the
-   common Infisical-style breakage where invite links stop working when
-   signup is locked.
+   `org_invitations` — the **invitation override**: invite links keep
+   working when signup is locked.
 
 Existing users continue to log in normally. Closed mode only prevents the
 **creation** of brand-new Better Auth users.
@@ -205,8 +204,7 @@ install, writes it to `.env`, and prints a banner with the redemption URL.
 
 The platform reads the token at boot, holds it in memory, and lets the
 **first** POST to `/api/auth/bootstrap/redeem` matching that token claim
-ownership of the instance — closing the historical "silent open mode
-after `curl|bash`" footgun.
+ownership of the instance.
 
 State machine:
 
@@ -279,13 +277,14 @@ the generated `.env`. Empty input keeps the default open mode.
 **Non-interactive** (`curl|bash`, CI, Ansible, cloud-init):
 
 ```sh
-APPSTRATE_BOOTSTRAP_OWNER_EMAIL=admin@acme.com \
-APPSTRATE_BOOTSTRAP_ORG_NAME="Acme" \
-curl -fsSL https://get.appstrate.dev | bash
+curl -fsSL https://get.appstrate.dev | \
+  APPSTRATE_BOOTSTRAP_OWNER_EMAIL=admin@acme.com \
+  APPSTRATE_BOOTSTRAP_ORG_NAME="Acme" \
+  bash -s -- --yes
 ```
 
-Same result, no prompt. The env vars are read by the installer and
-written into the generated `.env`.
+Same result, no prompt. The variables go before `bash`, not before `curl`:
+the installer is what reads them.
 
 After install, the CLI opens the dashboard in your browser and prints the
 next step:
@@ -462,8 +461,7 @@ To go back to open mode, unset the flags and restart. No data migration.
   user-already-owns-an-org).
 - **`AUTH_BOOTSTRAP_OWNER_EMAIL` without a token** — the sign-up form
   refuses that address like any address it will not register, and the
-  server log says why. This is the state of an instance installed before
-  the token accompanied a named owner, if its owner never signed up. Add
+  server log says why. Add
   `AUTH_BOOTSTRAP_TOKEN=<openssl rand -base64 32 | tr '+/' '-_' | tr -d '='>`
   to `.env` by hand, restart, and claim the instance at `/claim`. The token is redeemable only while the instance has no
   organization at all.
@@ -499,8 +497,6 @@ To go back to open mode, unset the flags and restart. No data migration.
 
 ## See also
 
-- `examples/self-hosting/.env.example` — copy-paste starting point.
+- [`.env.example`](./.env.example) — copy-paste starting point.
 - `apps/api/scripts/bootstrap-org.ts` — manual bootstrap script.
-- Issue [appstrate#228](https://github.com/appstrate/appstrate/issues/228)
-  — design rationale and SOTA references (Langfuse, Infisical, Better
-  Auth).
+- [Production checklist](https://docs.appstrate.com/self-hosting/production-checklist) — SMTP, social sign-in and the rest of a public deployment.

@@ -39,6 +39,7 @@ const RUN_LIST_FIELD_FLAGS = {
   scheduleId: true,
   status: true,
   input: true,
+  client_tools: true,
   result: true,
   artifacts: true,
   checkpoint: true,
@@ -94,7 +95,7 @@ const RUN_LIST_FIELD_FLAGS = {
   true
 >;
 
-const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
+export const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
 
 /** The `?fields=` projection of every run list; `null` = the full row. */
 export function parseRunListFields(c: Context<AppEnv>): Set<string> | null {

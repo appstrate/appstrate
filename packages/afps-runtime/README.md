@@ -1,35 +1,31 @@
 # @appstrate/afps-runtime
 
-> **Status:** pre-1.0, not published — a private workspace package (`"private": true`) consumed inside the Appstrate monorepo.
+A portable runtime for [AFPS](https://github.com/afps-spec/afps-spec) (Agent Format Packaging
+Standard) bundles. It loads, validates and signs bundles, renders their prompts, and defines how a run
+reports what it did. Appstrate uses it, and so can any other machine that runs AFPS agents.
 
-Portable, open-source runtime for loading, validating, signing, and executing
-[AFPS](https://github.com/afps-spec/afps-spec) (Agent Format Packaging
-Standard) bundles. The same runtime powers Appstrate's hosted execution and
-any machine — CI, edge, enterprise VM — that wants to run an AFPS agent
-locally.
+> **Status:** pre-1.0 and not published. It is a private workspace package of the Appstrate
+> monorepo.
 
-- **Execution-contract parity.** Appstrate and external runners load the
-  exact same bundle through the exact same interfaces.
-- **Zero coupling.** The runtime has no knowledge of Appstrate. Appstrate
-  ships its own event sinks and resolvers against the runtime's open
-  surface.
-- **Reproducible.** A run's event stream can be captured to `.jsonl` by any
-  `EventSink` you supply, then replayed via the library API
-  (`reduceEvents` + `EventSink.handle`) for deterministic regression
-  fixtures.
-- **Apache-2.0.** Toolbox, not a platform — build whatever you want on top.
+It does not call a model: it defines the run surface (`RunOptions`) and ships no LLM-backed runner.
+A host such as Appstrate drives that surface with its own session backend.
 
 ## Install
 
-Not on npm: depend on it from another monorepo workspace with
-`"@appstrate/afps-runtime": "workspace:*"`.
+Depend on it from another workspace of the monorepo:
 
-The package is Bun-first; Node ≥ 20 works for library usage but the `afps`
-CLI shebang assumes `bun`.
+```json
+"@appstrate/afps-runtime": "workspace:*"
+```
+
+The package ships TypeScript sources and targets Bun.
 
 ## CLI
 
-Run from the Appstrate monorepo root after installing dependencies with `bun install`.
+The `afps` command works on bundle files. It never talks to a running platform. To run an agent with
+a model and credentials, use [`appstrate run`](../../apps/cli).
+
+Run it from the monorepo root, after `bun install`:
 
 ```
 bun packages/afps-runtime/bin/afps.ts <command> [options]
@@ -42,55 +38,35 @@ bun packages/afps-runtime/bin/afps.ts <command> [options]
   conformance         Run the AFPS conformance suite (L1–L4)
 ```
 
-The `afps` binary is bundle tooling: it operates on `.afps` / `.afps-bundle`
-archives and never talks to a running platform. Live LLM execution — with
-credential injection, event telemetry, and auth against an Appstrate
-instance — is handled by the [`appstrate run`](../../apps/cli) command,
-which bundles this runtime as a workspace dependency.
+`<bundle>` is an `.afps-bundle` file. Each command explains its options with `--help`.
 
-Each command exposes `--help` with per-option documentation.
-
-### End-to-end example
+### Sign and check a bundle
 
 ```sh
 # 1. Generate a signing key pair
 bun packages/afps-runtime/bin/afps.ts keygen --out key.json
 
-# 2. Produce a trust root mapping keyId → public key
+# 2. Make a trust root: keyId → public key
 jq '{ keys: [{keyId: .keyId, publicKey: .publicKey}] }' key.json > trust.json
 
-# 3. Sign an existing bundle
+# 3. Sign the bundle
 bun packages/afps-runtime/bin/afps.ts sign my-agent.afps-bundle --key key.json
 
-# 4. Verify
+# 4. Verify it
 bun packages/afps-runtime/bin/afps.ts verify my-agent.afps-bundle --trust-root trust.json
-# → ✓ manifest + template valid (3 files)
-# → ✓ signature valid (keyId: …)
 
-# 5. Inspect
+# 5. Inspect it
 bun packages/afps-runtime/bin/afps.ts inspect my-agent.afps-bundle --json | jq
 
-# 6. Contract-test your implementation
+# 6. Run the conformance suite
 bun packages/afps-runtime/bin/afps.ts conformance --json | jq '.summary'
-```
-
-### Replay a recorded run (library API)
-
-For fixture-based regression, fold recorded events with `reduceEvents`
-from a `.ts` file:
-
-```ts
-import { reduceEvents, type RunEvent } from "@appstrate/afps-runtime";
-
-const events: RunEvent[] = await Bun.file("events.json").json();
-console.log(reduceEvents(events));
 ```
 
 ## Library
 
 ```ts
 import {
-  loadBundleFromFile,
+  readBundleFromFile,
   validateBundle,
   canonicalBundleDigest,
   readBundleSignature,
@@ -100,25 +76,24 @@ import {
   type RunEvent,
 } from "@appstrate/afps-runtime";
 
-const bundle = await loadBundleFromFile("./agent.afps");
+const bundle = await readBundleFromFile("./my-agent.afps-bundle");
 
-// Validation
+// Validate
 const validation = validateBundle(bundle);
 if (!validation.valid) throw new Error(validation.issues[0].message);
 
-// Signature verification
-const sig = readBundleSignature(bundle);
-if (sig) {
+// Check the signature
+const signature = readBundleSignature(bundle);
+if (signature) {
   const trustRoot = { keys: [{ keyId: "…", publicKey: "…" }] };
-  const digest = canonicalBundleDigest(bundle.files);
-  const result = verifyBundleSignature(digest, sig, trustRoot);
+  const result = verifyBundleSignature(canonicalBundleDigest(bundle), signature, trustRoot);
   if (!result.ok) throw new Error(`signature invalid: ${result.reason}`);
 }
 
-// Render the prompt — memories / state / history travel on the
-// ExecutionContext; no integration bridge is involved.
+// Render the prompt
+const root = bundle.packages.get(bundle.root)!;
 const prompt = await renderPrompt({
-  template: bundle.prompt,
+  template: new TextDecoder().decode(root.files.get("prompt.md")),
   context: {
     runId: "run_1",
     input: { topic: "birds" },
@@ -126,111 +101,96 @@ const prompt = await renderPrompt({
   },
 });
 
-// Consume an event stream through a sink (produced by a runner you wire
-// up externally — one that takes the `RunOptions` shape from
-// `@appstrate/afps-runtime/runner`) and fold it into a RunResult.
+// Fold a run's events into its result
 const events: RunEvent[] = [
   { type: "output.emitted", timestamp: Date.now(), runId: "run_1", data: { done: true } },
 ];
-const result = reduceEvents(events);
-console.log(result.output); // { done: true }
+console.log(reduceEvents(events).output); // { done: true }
 ```
 
-### Package subpath exports
+For a single-package `.afps` archive, build the bundle first:
+`buildBundleFromAfps(bytes, emptyPackageCatalog)`.
 
-| Subpath                               | What                                                                                                              |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `@appstrate/afps-runtime`             | Everything — re-exports all modules                                                                               |
-| `@appstrate/afps-runtime/bundle`      | Loader, validator, hash, signing, prompt rendering                                                                |
-| `@appstrate/afps-runtime/runner`      | `RunOptions`, `reduceEvents`, `RunResult`                                                                         |
-| `@appstrate/afps-runtime/interfaces`  | `EventSink` contract                                                                                              |
-| `@appstrate/afps-runtime/sinks`       | `HttpSink`, `CompositeSink`                                                                                       |
-| `@appstrate/afps-runtime/resolvers`   | `LocalIntegrationResolver`, `RemoteAppstrateIntegrationResolver`, `IntegrationApiCallResolver`, `makeApiCallTool` |
-| `@appstrate/afps-runtime/events`      | CloudEvents envelope + Standard Webhooks signing                                                                  |
-| `@appstrate/afps-runtime/template`    | Logic-less Mustache with JSON sanitisation                                                                        |
-| `@appstrate/afps-runtime/conformance` | Adapter interface + built-in cases + report runner                                                                |
-| `@appstrate/afps-runtime/types`       | `RunEvent`, `ExecutionContext`, `RunResult`, …                                                                    |
+To replay a recorded run, save the events your `EventSink` receives and pass them to `reduceEvents`.
+
+### Subpath exports
+
+| Subpath                   | Content                                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `@appstrate/afps-runtime` | Most of the public API                                                                                            |
+| `…/bundle`                | Read, write, build, validate, hash, sign; prompt rendering                                                        |
+| `…/runner`                | `RunOptions`, `reduceEvents`, `RunResult`                                                                         |
+| `…/interfaces`            | The `EventSink` contract                                                                                          |
+| `…/sinks`                 | `HttpSink`, `CompositeSink`                                                                                       |
+| `…/resolvers`             | `LocalIntegrationResolver`, `RemoteAppstrateIntegrationResolver`, `IntegrationApiCallResolver`, `makeApiCallTool` |
+| `…/resolvers/upload`      | Chunked upload protocols                                                                                          |
+| `…/events`                | CloudEvents envelope, Standard Webhooks signing                                                                   |
+| `…/transport`             | W3C Trace Context                                                                                                 |
+| `…/conformance`           | Adapter interface, built-in cases, report                                                                         |
+| `…/types`                 | `RunEvent`, `ExecutionContext`, `RunResult` and related types                                                     |
+| `…/errors`                | The error classes                                                                                                 |
+| `…/cli`                   | The `afps` commands                                                                                               |
 
 ## Conformance
 
-The runtime ships a portable conformance suite (`L1`–`L4`) that a
-third-party implementation passes by supplying a `ConformanceAdapter`:
+A third-party implementation passes the suite by supplying a `ConformanceAdapter`:
 
 ```ts
 import { createDefaultAdapter, runConformance, formatReport } from "@appstrate/afps-runtime";
 
 const report = await runConformance(createDefaultAdapter());
-console.log(formatReport(report));
-// → 19/19 passed, 0 failed
+console.log(formatReport(report)); // each case, then "Summary: N/N passed, 0 failed"
 ```
 
-Levels (from the spec):
+| Level  | Scope           | Example case                                             |
+| ------ | --------------- | -------------------------------------------------------- |
+| **L1** | Bundle loader   | Rejects a ZIP with no `manifest.json`                    |
+| **L2** | Prompt renderer | Strips function-valued context fields                    |
+| **L3** | Signing         | Verifies a one-step trust chain, rejects an unknown root |
+| **L4** | Execution       | Events arrive in order, `sink.finalize()` runs once      |
 
-| Level  | Scope           | Representative case                                     |
-| ------ | --------------- | ------------------------------------------------------- |
-| **L1** | Bundle loader   | Rejects a ZIP missing `manifest.json`                   |
-| **L2** | Prompt renderer | Strips function-valued context fields                   |
-| **L3** | Signing         | Verifies a 1-hop trust chain, rejects untrusted root    |
-| **L4** | Execution       | Events emitted in arrival order, `sink.finalize()` once |
+The adapter's `runScripted` method is optional. Without it, the L4 cases are reported as skipped.
 
-The L4 `runScripted` adapter method is optional — implementations that
-only cover loading/rendering/signing have L4 cases automatically marked
-`skipped`.
+### Reference fixtures for other languages
 
-### Implementing the adapter in another language
-
-Fixtures under [`fixtures/reference/`](./fixtures/reference) ship the
-reference inputs + expected outputs so a Go / Rust / Python / whatever
-runtime can prove parity without running this TypeScript code:
+[`fixtures/reference/`](./fixtures/reference) holds inputs that a runtime in another language can use
+to compare its results:
 
 ```
 fixtures/reference/
-├── bundle.afps             # signed reference bundle (ZIP)
-├── bundle-unsigned.afps    # same bundle without signature.sig
+├── bundle.afps             # signed reference package (ZIP)
+├── bundle-unsigned.afps    # the same without signature.sig
 ├── key.json                # { keyId, publicKey, privateKey } (Ed25519, raw 32-byte base64)
 ├── trust-root.json         # { keys: [{ keyId, publicKey }] }
-├── events.json             # RunEvent[] scripted replay (type/timestamp/runId + payload)
-├── context.json            # ExecutionContext passed to render
-└── snapshot.json           # { memories?, state?, history? } merged onto the context
+├── events.json             # RunEvent[] to replay
+├── context.json            # ExecutionContext for rendering
+└── snapshot.json           # { memories?, checkpoint?, history? } merged into the context
 ```
 
-Regenerate with `bun run scripts/build-fixtures.ts` (keys rotate each run
-— fixtures pin the _structure_, not byte values).
+`bun run fixtures:build` regenerates them. Keys change each time: compare the structure, not the
+bytes.
 
-A non-TS runner loads these, executes the same pipeline, and compares its
-`RunResult` against the reference — ideally by running its own conformance
-harness, but a simple golden-file diff is sufficient for L1-L3.
+## Signing
 
-## Signing model
+Signatures are **Ed25519** and detached. `signature.sig` holds `{ alg, keyId, signature, chain? }`.
+`verifyBundleSignature` trusts a key by its `keyId` and raw public key in a `TrustRoot`.
 
-Artifacts are signed with **Ed25519 detached signatures**. `signature.sig`
-holds `{ alg, keyId, signature, chain? }`; `verifyBundleSignature` pins trust
-by `keyId + raw publicKey` in a `TrustRoot`. `canonicalBundleDigest` gives a
-re-packing-stable digest (ZIP bytes are not a stable contract).
+The signature covers `canonicalBundleDigest`, which stays the same when a bundle is re-zipped. Any
+`alg` other than `ed25519` fails with `alg_unsupported`.
 
-`alg` is `ed25519` today and any other value fails verification with
-`alg_unsupported`. A second format (Sigstore keyless being the likely
-candidate) would be added as a new accepted `alg` if and when it is needed.
-
-Event-transport signing (Standard Webhooks HMAC-SHA256) is orthogonal and
-lives under `@appstrate/afps-runtime/events` — see the signing module for
-details.
+Signing of the event transport (Standard Webhooks, HMAC-SHA256) is separate, in `…/events`.
 
 ## Dependencies
 
-Runtime dependencies are intentionally minimal:
-
-- **[`@afps-spec/schema`](https://www.npmjs.com/package/@afps-spec/schema)** — Zod schemas for AFPS manifests (CC-BY-4.0 / MIT)
-- **[`fflate`](https://github.com/101arrowz/fflate)** — ZIP encode/decode (MIT, zero-dep, ~8 KB)
-- **[`mustache`](https://github.com/janl/mustache.js)** — logic-less template rendering (MIT, zero-dep)
-- **[`zod`](https://zod.dev)** — runtime type validation (MIT)
-
-The runtime defines the run invocation surface — `RunOptions` under
-`@appstrate/afps-runtime/runner` — but ships no concrete LLM-backed
-runner. Downstream projects (including Appstrate itself) drive that
-surface with their own session backend.
+| Package                                    | Use                                |
+| ------------------------------------------ | ---------------------------------- |
+| `@afps-spec/schema`, `@afps-spec/types`    | AFPS manifest schemas and types    |
+| `@appstrate/afps-shared`                   | Code shared with `@appstrate/core` |
+| `fflate`, `file-type`                      | ZIP, file type detection           |
+| `mustache`                                 | Logic-less templates               |
+| `semver`, `zod`                            | Version ranges, validation         |
+| `@earendil-works/pi-ai`, `pi-coding-agent` | Optional peers                     |
 
 ## License
 
-Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for
-third-party attributions.
+Apache-2.0. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for third-party attributions.

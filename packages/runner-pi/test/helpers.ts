@@ -40,7 +40,7 @@ export interface FakeSession extends DrivableSession, PromptableSession, ToolWid
   endMessage(message: Record<string, unknown>): void;
   /** Every message passed to `prompt()`, in order. */
   prompts: string[];
-  /** Times the driver's `onOutputSettled` fired (stands in for `session.abort()`). */
+  /** Times the driver's `onLoopSettled` fired (stands in for `session.abort()`). */
   aborts: number;
   /** Test hook: drives what the session does during a `prompt()` turn. */
   onPrompt?: (message: string) => void | Promise<void>;
@@ -304,7 +304,7 @@ export class ScriptedPiRunner extends PiRunner {
     const driver = driveRunTranscript(session, internalSink, context.runId, {
       ...(this.requests ? { requests: this.requests } : {}),
       outputRequired,
-      onOutputSettled: () => {
+      onLoopSettled: () => {
         session.aborts += 1;
       },
       ...(signal ? { stopSignal: signal } : {}),

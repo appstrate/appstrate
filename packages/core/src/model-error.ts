@@ -27,6 +27,8 @@
  * vendor input to reconcile.
  */
 
+import { asRecordOrNull, isPlainObject } from "./safe-json.ts";
+
 /**
  * Stable, provider-neutral class for a failed model call.
  *
@@ -129,8 +131,12 @@ function statusFromMessage(message: string): number | undefined {
 /**
  * The agent SDK's wording of a provider refusal: `<status> <JSON body>`. The status is an HTTP
  * one (100–599), the range `runs.model_error_status` accepts.
+ * Google's client gives the body alone, or behind `got status: <status>. ` inside a stream.
  */
-const PROVIDER_REFUSAL = /^([1-5]\d\d) (\{[\s\S]*\})$/;
+const PROVIDER_REFUSAL = /^(?:([1-5]\d\d) |got status: [^{]*\. )?(\{[\s\S]*\})$/;
+
+const isErrorStatus = (code: unknown): code is number =>
+  typeof code === "number" && Number.isInteger(code) && code >= 400 && code < 600;
 
 /** The JSON object of a provider refusal body, or undefined when it is not one. */
 function refusalBody(body: string): Record<string, unknown> | undefined {
@@ -144,19 +150,42 @@ function refusalBody(body: string): Record<string, unknown> | undefined {
   }
 }
 
+function readProviderError(text: string) {
+  const refusal = PROVIDER_REFUSAL.exec(text.trim());
+  let body = refusal ? refusalBody(refusal[2]!) : undefined;
+  if (!refusal || !body) return undefined;
+  // Google's client nests a body not sent as JSON, its streaming endpoint's, as text in its own.
+  const wrapped = asRecordOrNull(body["error"])?.["message"];
+  const inner = typeof wrapped === "string" ? refusalBody(wrapped) : undefined;
+  if (inner && isPlainObject(inner["error"])) body = inner;
+
+  const error = asRecordOrNull(body["error"]) ?? body;
+  const code = error["code"];
+  const reason = asRecordOrNull(error["details"])?.["error_code"];
+  const sentence = error["message"] ?? body["message"];
+  return {
+    status: refusal[1] ? Number(refusal[1]) : isErrorStatus(code) ? code : undefined,
+    reason:
+      typeof reason === "string" &&
+      Object.prototype.hasOwnProperty.call(REASON_BY_PROVIDER_ERROR_CODE, reason)
+        ? REASON_BY_PROVIDER_ERROR_CODE[reason]
+        : undefined,
+    message: typeof sentence === "string" ? sentence.trim() || undefined : undefined,
+    // Google words a throttle as it would a dead account: "check your plan and billing details".
+    // A quota of 0 is one: the key's plan does not include the model, and no wait changes that.
+    isGoogleThrottle:
+      code === 429 &&
+      error["status"] === "RESOURCE_EXHAUSTED" &&
+      !(typeof sentence === "string" && /\blimit: 0\b/.test(sentence)),
+  };
+}
+
 /**
  * The reason a `<status> <JSON body>` refusal names in `error.details.error_code`. Read from
  * that structured code only — never from the provider's prose nor from the model id.
  */
 export function modelErrorReason(message: string): ModelErrorReason | undefined {
-  const refusal = PROVIDER_REFUSAL.exec(message);
-  const body = refusal ? refusalBody(refusal[2]!) : undefined;
-  const { error } = (body ?? {}) as { error?: { details?: { error_code?: unknown } } };
-  const code = error?.details?.error_code;
-  return typeof code === "string" &&
-    Object.prototype.hasOwnProperty.call(REASON_BY_PROVIDER_ERROR_CODE, code)
-    ? REASON_BY_PROVIDER_ERROR_CODE[code]
-    : undefined;
+  return readProviderError(message)?.reason;
 }
 
 /**
@@ -200,12 +229,16 @@ function isTerminalRequestStatus(status: number | undefined): status is number {
 export function classifyModelError(input: ModelErrorInput): ModelErrorClassification {
   const message = input.message.trim();
   const normalized = message.toLowerCase();
-  const status = input.status ?? statusFromMessage(message);
+  const provider = readProviderError(message);
+  const status =
+    input.status ??
+    (isErrorStatus(provider?.status) ? provider.status : statusFromMessage(message));
   const requestId = /\b(req_[A-Za-z0-9_-]+)\b/.exec(message)?.[1];
-  const reason = modelErrorReason(message);
 
   let category: ModelErrorCategory;
-  if (
+  if (provider?.isGoogleThrottle) {
+    category = "rate_limited";
+  } else if (
     status === 401 ||
     status === 402 ||
     status === 403 ||
@@ -245,7 +278,7 @@ export function classifyModelError(input: ModelErrorInput): ModelErrorClassifica
     category,
     retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY[category],
     ...(requestId ? { requestId } : {}),
-    ...(reason ? { reason } : {}),
+    ...(provider?.reason ? { reason: provider.reason } : {}),
   };
 }
 
@@ -261,27 +294,18 @@ export interface ModelFailure extends ModelErrorClassification {
 /**
  * Read one failed model call's text ONCE, server-side, into what a reader branches on — so no
  * client parses the SDK's English. The status comes from the `<status> <body>` envelope, else
- * from the text; the provider's sentence from the body's `error.message` or `message`.
+ * from the body's `error.code`, else from the text; the provider's sentence from the body.
  */
 export function describeModelFailure(message: string, reportedCategory?: unknown): ModelFailure {
   const trimmed = message.trim();
-  const refusal = PROVIDER_REFUSAL.exec(trimmed);
-  const status = refusal ? Number(refusal[1]) : statusFromMessage(trimmed);
-  const providerMessage = refusal ? providerSentence(refusal[2]!) : undefined;
+  const provider = readProviderError(trimmed);
+  const status = provider?.status ?? statusFromMessage(trimmed);
   const category = MODEL_ERROR_CATEGORIES.find((value) => value === reportedCategory);
   return {
     ...(category
       ? { category, retryable: MODEL_ERROR_RETRYABLE_BY_CATEGORY[category] }
       : classifyModelError({ message: trimmed, ...(status !== undefined ? { status } : {}) })),
     ...(status !== undefined ? { status } : {}),
-    ...(providerMessage ? { providerMessage } : {}),
+    ...(provider?.message ? { providerMessage: provider.message } : {}),
   };
-}
-
-function providerSentence(body: string): string | undefined {
-  const parsed = refusalBody(body);
-  if (!parsed) return undefined;
-  const { error, message } = parsed as { error?: { message?: unknown }; message?: unknown };
-  const found = error?.message ?? message;
-  return typeof found === "string" && found.trim() ? found.trim() : undefined;
 }

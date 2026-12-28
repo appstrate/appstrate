@@ -2,8 +2,9 @@
 
 /**
  * A run's transcript as the output items of a response: one message per text the agent wrote, one
- * `mcp_call` per tool call, then the run's `output` as a last message. Reasoning, the messages the
- * run was given and the platform's steps are no items.
+ * `mcp_call` per tool call, the run's `output` as a last message, then one `function_call` per call
+ * handed over to the application. Reasoning, the messages the run was given, the platform's steps
+ * and the application's calls that were not handed over are no items.
  *
  * One projection serves the streamed answer, the waited one and a later read, so an item has the
  * same id and content in all three: its id names the run, then the key a message streams under, which
@@ -19,7 +20,14 @@ import {
   type TranscriptPartial,
 } from "@appstrate/core/transcript";
 import { isPlainObject } from "@appstrate/core/safe-json";
-import type { McpCallItem, MessageItem, OutputEvent, OutputItem } from "./schema.ts";
+import type { PendingCall } from "../client-tool-results.ts";
+import type {
+  FunctionCallItem,
+  McpCallItem,
+  MessageItem,
+  OutputEvent,
+  OutputItem,
+} from "./schema.ts";
 
 type AssistantEntry = Extract<TranscriptEntry | PublicTranscriptEntry, { role: "assistant" }>;
 type ToolCallPart = Extract<AssistantEntry["parts"][number], { type: "tool_call" }>;
@@ -41,8 +49,8 @@ export interface OutputProjection {
   entry(entry: TranscriptEntry | PublicTranscriptEntry): void;
   /** A piece of a message not stored yet. */
   live(frame: TranscriptLiveFrame): void;
-  /** The run has ended with `result`, every entry of it given. */
-  finish(result: unknown): void;
+  /** The run has ended with `result`, every entry of it given, and handed `calls` over. */
+  finish(result: unknown, calls?: readonly PendingCall[]): void;
   output(): OutputItem[];
 }
 
@@ -78,7 +86,7 @@ function resultText(response: unknown): string {
 
 /** The run an item's id names. */
 export function runOfItem(itemId: string): string | undefined {
-  return /^(?:msg|mcp)_(run_[^_]+)(?:_|$)/.exec(itemId)?.[1];
+  return /^(?:msg|mcp|fc)_(run_[^_]+)(?:_|$)/.exec(itemId)?.[1];
 }
 
 /** `emit` receives, in order, the events that build the items; none for a read of what is stored. */
@@ -214,6 +222,24 @@ export function projectOutput(
     done(placed);
   }
 
+  function handOver(call: PendingCall, rank: number): void {
+    const placed = add<FunctionCallItem>({
+      type: "function_call",
+      id: `fc_${runId}_${rank}`,
+      call_id: call.id,
+      name: call.name,
+      arguments: "",
+      status: "in_progress",
+    });
+    const { item, index } = placed;
+    const place = { output_index: index, item_id: item.id };
+    item.arguments = JSON.stringify(call.arguments ?? {});
+    item.status = "completed";
+    emit({ type: "response.function_call_arguments.delta", ...place, delta: item.arguments });
+    emit({ type: "response.function_call_arguments.done", ...place, arguments: item.arguments });
+    done(placed);
+  }
+
   function assistant(entry: AssistantEntry): void {
     const key = entry.message;
     const written = key === undefined ? undefined : messages.get(key);
@@ -229,6 +255,8 @@ export function projectOutput(
       entry.finish_reason && CUT_SHORT.has(entry.finish_reason) ? "incomplete" : "completed";
     let rank = 0;
     entry.parts.forEach((part, position) => {
+      // Whether the application's call was handed over is known once the run has ended.
+      if (part.type === "tool_call" && part.client) return;
       if (part.type === "tool_call") return call(part, `mcp_${runId}_${entry.id}_${position}`);
       if (part.type !== "text" || !part.content) return;
       const placed = written?.texts[rank] ?? openText(textId(key ?? entry.id, rank));
@@ -265,16 +293,18 @@ export function projectOutput(
       }
       writeOldest();
     },
-    finish(result) {
+    finish(result, calls = []) {
       for (const key of messages.keys()) abandon(key);
       for (const placed of unanswered.splice(0)) {
         placed.item.status = "incomplete";
         done(placed);
       }
-      if (!isPlainObject(result) || result.output === undefined) return;
-      const placed = openText(`msg_${runId}`);
-      write(placed, JSON.stringify(result.output));
-      closeText(placed, "completed");
+      if (isPlainObject(result) && result.output !== undefined) {
+        const placed = openText(`msg_${runId}`);
+        write(placed, JSON.stringify(result.output));
+        closeText(placed, "completed");
+      }
+      calls.forEach(handOver);
     },
     output: () => items.filter((item) => item !== undefined),
   };

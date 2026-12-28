@@ -7,6 +7,7 @@
  */
 
 import { Hono, type Context } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { z } from "zod";
 import { listResponse, parseListPagination, parseStrictQuery } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -47,7 +48,7 @@ export const connectionRequestCreateSchema = z
       .refine((ids) => new Set(ids).size === ids.length, {
         message: "recipient_user_ids must not contain duplicates",
       }),
-    message: z.string().trim().max(MESSAGE_MAX).optional(),
+    message: z.string().overwrite(toPgSafe).trim().max(MESSAGE_MAX).optional(),
   })
   .strict();
 

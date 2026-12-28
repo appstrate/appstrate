@@ -66,23 +66,15 @@ replacement is 🟡 at best. (Same discipline as `/audit-overengineering`.)
 
 **Verify a sub-agent's blast-radius claim before acting on it.** A sub-agent
 reads a slice of the tree and reasons confidently from it; the slice can be the
-wrong one. The first run of this audit reported `run_logs.event='document'` as
-live data loss — "every DB upgraded from ≤beta.51 silently drops attachments" —
-and it was **wrong**: both readers take the file list from the `files` TABLE
-(`producedRunFiles` over `/api/files`; the chat card unions that read over its
-log chips), and the log event is only a live-frame invalidation nudge, which a
-historical row cannot be. A migration nearly got written for a bug that does not
-exist. So: before consolidating any finding that claims data loss, a security
-hole, or a broken user-visible path, **trace the consumer yourself** — find who
-actually reads the value and what else supplies it. Report the correction in the
-consolidated report; do not quietly drop it, and do not repeat it.
+wrong one, and a claimed data loss can rest on a value that nothing actually
+reads. Before consolidating any finding that claims data loss, a security hole or
+a broken user-visible path, **trace the consumer yourself**: find who reads the
+value and what else supplies it. Report the correction in the consolidated
+report; do not quietly drop it, and do not repeat it.
 
-The reverse discipline applies too: a sub-agent that calls something clean has
-only proven it is clean on the surface it swept. Three agents independently
-classified `RETIRED_ENV_RENAMES` as exemplary — correctly, on §1's terms — and
-none of them was asked whether the guard should exist at all. That question
-became §4 and deleted it. A dimension nobody assigned is a dimension nobody
-swept.
+The reverse applies too: a sub-agent that calls something clean has only proven
+it clean on the surface it swept, for the question it was asked. A dimension
+nobody assigned is a dimension nobody swept.
 
 ## Behavior
 
@@ -104,7 +96,8 @@ a current and a former field name, `in` checks branching on shape, Zod
 "deprecated", "compat", "fallback", "v1", "old" identifier. For each: is the
 retired form still WRITTEN anywhere? If not, it is a 🔴.
 
-**Agent B — Drizzle migrations.** Read every `packages/db/drizzle/*.sql`.
+**Agent B — Drizzle migrations.** Read every `packages/db/drizzle/*.sql` and
+`packages/module-billing/drizzle/migrations/*.sql`.
 Classify each statement as schema (DDL) or data (DML). Report every `UPDATE` /
 `INSERT` / `DELETE` / `TRUNCATE` that rewrites row contents, EXCEPT the two
 shapes §2 licences on the **same table**, in the same file: a backfill that is
@@ -118,20 +111,22 @@ limit it does not reach, and note that only an `UPDATE` is ever licenced — an 
 the easiest to miss: it evaluates against every existing row and stores the
 result, so a repair written there rewrites contents exactly as an `UPDATE` would
 while passing through no DML keyword. A pure conversion (a bare column, a cast,
-an `AT TIME ZONE`) is not a write; anything else is. The gate scans it now —
-verify the gate still matches §2 rather than assuming, and remember `USING` is
-also a common keyword (`CREATE INDEX … USING btree`, `ON UPDATE no action`).
-Also flag migrations
+an `AT TIME ZONE`) is not a write; anything else is. The gate
+(`scripts/verify-no-migration-dml.ts`) scans it: verify it still matches §2
+rather than assuming, and remember `USING` is also a common keyword
+(`CREATE INDEX … USING btree`, `ON UPDATE no action`). Also flag migrations
 whose header argues its own necessity from a read-time alias that no longer
-exists — that pairing is what produced `0046`. Note: existing files are
-permanent and cannot be deleted; the finding is about the PATTERN and what to do
-for the next one. Report counts, not a demand to rewrite history.
+exists — that pairing is what produced `0046`. Note: a shipped file is never
+edited (`bun run db:squash` folds those up to the upgrade floor); the finding is
+about the PATTERN and what to do for the next one. Report counts, not a demand to
+rewrite history.
 
 **Agent C — Dead scaffolding.** Sweep the whole workspace for feature flags
 whose branch is decided (grep the flag, then check whether both arms are
 reachable), `@deprecated` exports and their caller count, shims/adapters/wrappers
 named for a transition, re-export barrels with a single consumer, and
-`scripts/` entries that were one-off operational tasks already run. Cross-check
+`scripts/` entries that were one-off tasks already run (never
+`scripts/migration/*`: those stay). Cross-check
 `knip.config.ts` output for unused exports that are transition residue.
 
 **Agent D — Wire & storage contracts.** `apps/api/src/openapi`,
@@ -142,8 +137,10 @@ key. Also: storage keys, ids, and URI schemes where the code tolerates an old
 prefix.
 
 **Agent E — Env, config & modules.** `packages/env/src/index.ts`,
-`docker-compose*.yml`, `.env.example`, `apps/api/src/modules/**`. Check the current env schema and the generic unread-key diagnostic. Verify any
-named retirement guard still has a pending transition under §4. Find keys read under two names; find module-contract branches keyed on a
+`docker-compose*.yml`, `.env.example`, `apps/api/src/modules/**`. Check the
+current env schema and the generic unread-key diagnostic
+(`apps/api/src/lib/unread-env-keys.ts`). Verify any named retirement guard still
+has a pending transition under §4. Find keys read under two names; find module-contract branches keyed on a
 version or capability that every module now has.
 
 **Agent F — Cross-repo & tests.** `connect-helper/`, `github-action/`,
@@ -152,10 +149,7 @@ plus `test/` fixtures across the workspace.
 **Agent G — Retirement machinery (the inverse sweep).** A–F look for
 accept-paths: code that TOLERATES a retired form. G looks for the opposite —
 **rejection machinery**, code whose only purpose is to detect and refuse one.
-This dimension exists because nobody had ever costed that family as a family,
-and the first sweep found 16 guards carrying ~257 lines of code behind ~517
-lines of prose and ~750 of test, with exactly one recording any condition for
-its own removal. Grep `RETIRED`, `retired`, `renamed to`, `no longer read`,
+Its cost is mostly prose and tests, so cost it as a family. Grep `RETIRED`, `retired`, `renamed to`, `no longer read`,
 `was renamed`, `grandfathered`, plus any constant mapping an old name to a new
 one. For each: what does it refuse, lines of code vs lines of prose, what does
 it cost a FRESH install (usually zero at runtime — the cost is reader cost), and
@@ -163,8 +157,7 @@ it cost a FRESH install (usually zero at runtime — the cost is reader cost), a
 deleted, not dated. Two verdicts G must reach explicitly, because they are where
 the dimension earns its keep: (a) would deleting it make the old form SILENT —
 and note that RELOCATING the table into a tool is NOT an answer, since a tool's
-always-run path is as permanent as the platform's; §4 records that exact wrong
-turn, taken and reversed in this repo; (b) is it load-bearing for data that
+always-run path is as permanent as the platform's (§4); (b) is it load-bearing for data that
 works TODAY — a
 published content-addressed artifact, a stored token — in which case it was
 never transitional and §4 does not reach it. `scripts/migration/*` is NOT in
@@ -172,14 +165,10 @@ scope: the doc says those stay.
 
 > **Read `git show origin/main:<path>` in sibling repos, never the working tree.**
 > A sibling checkout sits on whatever branch someone left it on, which can
-> predate main by weeks. Confirm each repo is actually cloned before sweeping it:
-> `github-action/` was NOT present locally on the last run, and the correct
-> report is "absent, not swept", never an invented finding. The first run of this audit reported `cloud` pinned to
-> `@appstrate/core >=8.0.0` — true of its working tree, which was parked on a
-> feature branch, and false of `origin/main`, which had been bumped to `>=9.0.0`
-> hours earlier. Run `git -C <repo> fetch -q origin` first, then read from
-> `origin/main`. Also confirm each repo's path before sweeping it: the workspace
-> layout in `AGENTS.md` is not always where a clone actually lives. Out-of-tree consumers are the ONE
+> predate main by weeks. Run `git -C <repo> fetch -q origin` first, then read
+> from `origin/main`. Confirm each repo is actually cloned, and where, before
+> sweeping it: for one that is absent the correct report is "absent, not swept",
+> never an invented finding. Out-of-tree consumers are the ONE
 > legitimate reason a shape survives its in-tree caller — so a finding here must
 > state whether the consumer still needs it (check the consumer's source, do not
 > assume). Also flag test fixtures that pin a retired shape, which is how a

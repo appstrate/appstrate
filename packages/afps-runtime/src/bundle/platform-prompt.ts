@@ -189,13 +189,20 @@ export interface PlatformPromptOptions {
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
 
+  /** The names of the tools the application that launched it executes itself. */
+  clientTools?: readonly string[];
+
   /** The conversation this run goes on from: its task states only what that one does not hold. */
   continues?: {
     known: KnownContext;
+    /** The prompt is what this turn asks, as an inline run's is, not the agent's own: always given. */
+    promptIsRequest?: boolean;
     /** How the run before this one ended, when it did not succeed. */
     previousEnd?: PreviousRunEnd;
     /** The files of its runs this one is not given again. */
     leftOutFiles?: readonly LeftOutFile[];
+    /** It ends on the application's results of the calls the run before this one handed over. */
+    answered?: boolean;
   };
 }
 
@@ -228,7 +235,7 @@ export interface PlatformPrompt {
   /**
    * The run's first user message: the data of this run (input, files, the state
    * left by previous runs), then the agent's template, strictly last. A run that
-   * continues another leaves out what the conversation holds, the template first.
+   * continues another leaves out what the conversation holds, an agent's own template first.
    */
   task: string;
   /** {@link task} in parts, a blank line between two: what `readKnownContext` reads back. */
@@ -479,7 +486,12 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     return prop ? !isFileField(prop) : true;
   });
 
-  if (nonFileInputEntries.length > 0 || (inputProps && Object.keys(inputProps).length > 0)) {
+  // Launched on the application's results alone, it was given no input to list the fields of.
+  const answersAlone = opts.continues?.answered && Object.keys(input).length === 0;
+  if (
+    nonFileInputEntries.length > 0 ||
+    (inputProps && Object.keys(inputProps).length > 0 && !answersAlone)
+  ) {
     const lines = ["## User Input\n"];
     if (inputProps) {
       for (const [key, prop] of Object.entries(inputProps)) {
@@ -515,7 +527,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // --- Checkpoint, pinned slots, memories ---
   taskParts.push(...stateParts(context, opts.continues?.known));
 
-  if (!opts.continues || newInstructions(opts)) {
+  if (!opts.continues || opts.continues.promptIsRequest || newInstructions(opts)) {
     taskParts.push(taskParts.length > 0 ? promptPart(opts.template) : opts.template);
   }
 
@@ -604,9 +616,12 @@ const PREVIOUS_RUN_ENDED: Record<PreviousRunEnd, string> = {
   timeout: "ran out of time",
 };
 
+const EITHER = new Intl.ListFormat("en", { type: "disjunction" });
+
 /** When the run starts, what it may spend, and, for one that continues another, from where. */
 function launchParagraphs(opts: PlatformPromptOptions): string[] {
   const { launchedAt, timeoutSeconds, hostedWorkspace, sharedWorkspaceRoot, continues } = opts;
+  const { clientTools = [] } = opts;
   const paragraphs: string[] = [];
   const terms = [
     ...(launchedAt
@@ -624,12 +639,23 @@ function launchParagraphs(opts: PlatformPromptOptions): string[] {
       `The files placed for you in the shared workspace are under \`${sharedWorkspaceRoot}\`.`,
     );
   }
-  if (continues) {
+  if (clientTools.length > 0) {
     paragraphs.push(
-      (newInstructions(opts)
-        ? "This run continues the conversation above, under new instructions: follow those at the end of this message, no longer the earlier ones."
-        : "This run continues the conversation above: follow the instructions given there again, with what this message gives.") +
-        " What it does not state again has not changed.",
+      `Calling ${EITHER.format(clientTools.map(inlineCode))}, provided by the application that launched this run, ` +
+        "ends the run: the application executes the call and answers it in the next run.",
+    );
+  }
+  if (continues) {
+    const answered = continues.answered ? ", where the application answered your calls" : "";
+    let follow = ": follow the instructions given there again, with what this message gives.";
+    if (continues.promptIsRequest) {
+      follow = ": what to do now is at the end of this message.";
+    } else if (newInstructions(opts)) {
+      follow =
+        ", under new instructions: follow those at the end of this message, no longer the earlier ones.";
+    }
+    paragraphs.push(
+      `This run continues the conversation above${answered}${follow} What it does not state again has not changed.`,
     );
     if (continues.previousEnd) {
       paragraphs.push(

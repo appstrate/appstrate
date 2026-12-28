@@ -1776,7 +1776,7 @@ async function installDockerTier(
         "",
         "  Quick fix:   docker network prune",
         "  Permanent:   tune `default-address-pools` in daemon.json — see",
-        "               https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#docker-network-pool-tuning",
+        "               https://docs.appstrate.com/self-hosting/troubleshooting#docker-network-pool-exhausted",
       ].join("\n"),
       "Docker network pool near capacity",
     );

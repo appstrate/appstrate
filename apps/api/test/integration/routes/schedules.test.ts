@@ -1638,7 +1638,7 @@ describe("Schedules API", () => {
       for (const [label, op] of writes) {
         expect(Object.keys(op.responses), label).toContain("404");
         // The SAME component on both, which is what stops them drifting apart
-        // again: the publish cause is stated once, in the component.
+        // again.
         expect(op.responses["404"].$ref, label).toBe("#/components/responses/NoPublishedVersion");
         // …and the cause the invalid-timezone refusal answers with, which POST
         // never declared either.
@@ -1652,22 +1652,23 @@ describe("Schedules API", () => {
       // that is the CONTROL half of this assertion.
       //
       // A sibling `description` REPLACES the component's in every renderer, so
-      // POST's has to be complete: it must still name the publish cause it is
+      // each has to be complete: it must still name the publish cause it is
       // overriding, or the contract loses it on this operation.
       const createDescription = writes[0]![1].responses["404"].description as string;
       expect(createDescription).toContain("no_published_version");
       expect(createDescription).toContain("agent_not_found");
       expect(createDescription).toContain("agent_not_active_in_space");
-      expect(writes[1]![1].responses["404"].description).toBeUndefined();
+      const patchDescription = writes[1]![1].responses["404"].description as string;
+      expect(patchDescription).toContain("no_published_version");
+      expect(patchDescription).not.toContain("agent_not_found");
+      expect(patchDescription).not.toContain("agent_not_active_in_space");
 
       // The component the two `$ref`s resolve to actually names the code…
       expect(responses.NoPublishedVersion.description).toContain("no_published_version");
-      // …and PUT's OWN dominant 404, which is not the publish cause at all:
-      // `loadScheduleOr404` runs before any manifest resolution, so an unknown
-      // schedule id is what most PUT 404s are. Sharing POST's wording verbatim
-      // left that undocumented — a shared component has to be honest for every
-      // operation that `$ref`s it, not just the one it was written from.
-      expect(responses.NoPublishedVersion.description).toContain("schedule id");
+      // …and PATCH names its OWN dominant 404, which is not the publish cause at
+      // all: `loadScheduleOr404` runs before any manifest resolution, so an
+      // unknown schedule id is what most PATCH 404s are.
+      expect(patchDescription).toContain("schedule id");
     });
 
     it("applies the same manifest choice on PUT", async () => {

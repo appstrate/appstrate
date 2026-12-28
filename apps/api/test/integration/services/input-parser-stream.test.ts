@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration tests for `parseRequestInput`'s streamed file consume — the
+ * Integration tests for `resolveRunInput`'s streamed file consume — the
  * glue that pipes each staged upload straight from the uploads bucket into the
  * run workspace (no full buffer in API memory), writes the files manifest,
  * and rolls the workspace back when a file fails validation.
  *
- * Drives `parseRequestInput` directly with a minimal fake Hono context so the
+ * Drives `resolveRunInput` directly with a minimal fake Hono context so the
  * run-trigger pipeline (Docker, LLM) is not involved. Real Postgres + FS
  * storage.
  */
@@ -24,7 +24,11 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedPackage, seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
-import { parseRequestInput, resolveReplayedRun } from "../../../src/services/input-parser.ts";
+import {
+  requestInputCaller,
+  resolveReplayedRun,
+  resolveRunInput,
+} from "../../../src/services/input-parser.ts";
 import { strippedDataUriName } from "../../../src/services/run-input-files.ts";
 import { createFileFromUpload, createFileFromStream } from "../../../src/services/files.ts";
 import { _resetCacheForTesting } from "@appstrate/env";
@@ -67,9 +71,9 @@ async function seedUpload(
 }
 
 /**
- * Minimal Hono context stub — parseRequestInput reads the JSON body,
- * orgId/spaceId and the acting principal (end-user or dashboard user).
- * A principal is ALWAYS present: the parser resolves it with the strict
+ * Minimal Hono context stub — `requestInputCaller` reads orgId/spaceId and the
+ * acting principal (end-user or dashboard user).
+ * A principal is ALWAYS present: it is resolved with the strict
  * `getActor`, mirroring the fact that every route reaching it sits behind
  * authentication, and it gates both the file ACL and the staged-upload
  * ownership check. Tests that need a specific owner pass one explicitly.
@@ -147,10 +151,10 @@ async function parseReplay(
   agentPackageId = AGENT,
 ) {
   const replayed = await resolveReplayedRun(c, { rerun_from: rerunFrom }, agentPackageId);
-  return parseRequestInput(c, {}, runId, schema, { replayed: replayed!.input });
+  return resolveRunInput(requestInputCaller(c), {}, runId, schema, { replayed: replayed!.input });
 }
 
-describe("parseRequestInput — streamed file consume", () => {
+describe("resolveRunInput — streamed file consume", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -163,8 +167,8 @@ describe("parseRequestInput — streamed file consume", () => {
     await seedUpload(ctx, { id, bytes: PDF_BYTES });
 
     const runId = `run_${crypto.randomUUID()}`;
-    const result = await parseRequestInput(
-      fakeCtx({ ...scope, user: ctx.user }),
+    const result = await resolveRunInput(
+      requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
       { input: { doc: `upload://${id}` } },
       runId,
       fileSchema,
@@ -208,8 +212,8 @@ describe("parseRequestInput — streamed file consume", () => {
 
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      parseRequestInput(
-        fakeCtx({ ...scope, user: ctx.user }),
+      resolveRunInput(
+        requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
         fileSchema,
@@ -238,8 +242,8 @@ describe("parseRequestInput — streamed file consume", () => {
 
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      parseRequestInput(
-        fakeCtx({ ...scope, user: ctx.user }),
+      resolveRunInput(
+        requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
         fileSchema,
@@ -269,8 +273,8 @@ describe("parseRequestInput — streamed file consume", () => {
     const runId = `run_${crypto.randomUUID()}`;
     let thrown: unknown;
     try {
-      await parseRequestInput(
-        fakeCtx({ ...scope, user: ctx.user }),
+      await resolveRunInput(
+        requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
         fileSchema,
@@ -287,7 +291,7 @@ describe("parseRequestInput — streamed file consume", () => {
   });
 });
 
-describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
+describe("resolveRunInput — appfile:// cross-actor ACL (S2)", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -325,8 +329,10 @@ describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
     // ACL already answers not-found, and the creator-only gate would too.
     const newRunId = `run_${crypto.randomUUID()}`;
     await expect(
-      parseRequestInput(
-        fakeCtx({ ...scope, user: { id: memberB.id }, permissions: READS_FILES }),
+      resolveRunInput(
+        requestInputCaller(
+          fakeCtx({ ...scope, user: { id: memberB.id }, permissions: READS_FILES }),
+        ),
         { input: { doc: `appfile://${docA.id}` } },
         newRunId,
         fileSchema,
@@ -348,8 +354,10 @@ describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
     );
 
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await parseRequestInput(
-      fakeCtx({ ...scope, user: { id: ctx.user.id }, permissions: READS_FILES }),
+    const result = await resolveRunInput(
+      requestInputCaller(
+        fakeCtx({ ...scope, user: { id: ctx.user.id }, permissions: READS_FILES }),
+      ),
       { input: { doc: `appfile://${docA.id}` } },
       newRunId,
       fileSchema,
@@ -374,10 +382,12 @@ describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
     );
 
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await parseRequestInput(
+    const result = await resolveRunInput(
       // The output hangs off A's run: B chains it by reading that run, which is
       // `runs:read-all`. The output itself is freely chainable from there (D6).
-      fakeCtx({ ...scope, user: { id: memberB.id }, permissions: READS_EVERY_RUN }),
+      requestInputCaller(
+        fakeCtx({ ...scope, user: { id: memberB.id }, permissions: READS_EVERY_RUN }),
+      ),
       { input: { doc: `appfile://${agentDoc.id}` } },
       newRunId,
       fileSchema,
@@ -386,7 +396,7 @@ describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
   });
 });
 
-describe("parseRequestInput — rerun_from (#634)", () => {
+describe("resolveRunInput — rerun_from (#634)", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -449,8 +459,10 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     // A new run references it by appfile:// — resolved into the new workspace.
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await parseRequestInput(
-      fakeCtx({ ...scope, user: { id: ctx.user.id }, permissions: READS_FILES }),
+    const result = await resolveRunInput(
+      requestInputCaller(
+        fakeCtx({ ...scope, user: { id: ctx.user.id }, permissions: READS_FILES }),
+      ),
       { input: { doc: `appfile://${doc.id}` } },
       newRunId,
       fileSchema,
@@ -466,13 +478,15 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     // Cross-org: another org's run cannot resolve the file → 404.
     const other = await createTestContext({ orgSlug: "org-docref-other" });
     await expect(
-      parseRequestInput(
-        fakeCtx({
-          orgId: other.orgId,
-          spaceId: other.defaultSpaceId,
-          user: { id: other.user.id },
-          permissions: READS_FILES,
-        }),
+      resolveRunInput(
+        requestInputCaller(
+          fakeCtx({
+            orgId: other.orgId,
+            spaceId: other.defaultSpaceId,
+            user: { id: other.user.id },
+            permissions: READS_FILES,
+          }),
+        ),
         { input: { doc: `appfile://${doc.id}` } },
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -481,13 +495,15 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     // Cross-space: same org, foreign space id → 404.
     await expect(
-      parseRequestInput(
-        fakeCtx({
-          orgId: ctx.orgId,
-          spaceId: "spc_not_this_one",
-          user: { id: ctx.user.id },
-          permissions: READS_FILES,
-        }),
+      resolveRunInput(
+        requestInputCaller(
+          fakeCtx({
+            orgId: ctx.orgId,
+            spaceId: "spc_not_this_one",
+            user: { id: ctx.user.id },
+            permissions: READS_FILES,
+          }),
+        ),
         { input: { doc: `appfile://${doc.id}` } },
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -508,8 +524,8 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     _resetCacheForTesting();
     try {
       await expect(
-        parseRequestInput(
-          fakeCtx({ ...scope, user: { id: ctx.user.id } }),
+        resolveRunInput(
+          requestInputCaller(fakeCtx({ ...scope, user: { id: ctx.user.id } })),
           { input: { doc: `upload://${id}` } },
           `run_${crypto.randomUUID()}`,
           fileSchema,
@@ -646,8 +662,8 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
 
     await expect(
-      parseRequestInput(
-        fakeCtx(scope),
+      resolveRunInput(
+        requestInputCaller(fakeCtx(scope)),
         { input: { doc: "data:application/pdf;name=report.pdf;base64," } },
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -729,7 +745,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
   });
 });
 
-describe("parseRequestInput — colliding file names (workspace-name hardening)", () => {
+describe("resolveRunInput — colliding file names (workspace-name hardening)", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -775,8 +791,8 @@ describe("parseRequestInput — colliding file names (workspace-name hardening)"
     const inlineUri = `data:application/pdf;name=report.pdf;base64,${PDF_BYTES.toString("base64")}`;
 
     const runId = `run_${crypto.randomUUID()}`;
-    const result = await parseRequestInput(
-      fakeCtx({ ...scope, user: { id: actor.id }, permissions: READS_FILES }),
+    const result = await resolveRunInput(
+      requestInputCaller(fakeCtx({ ...scope, user: { id: actor.id }, permissions: READS_FILES })),
       { input: { docs: [`upload://${uploadId}`, `appfile://${doc.id}`, inlineUri] } },
       runId,
       arrayFileSchema,

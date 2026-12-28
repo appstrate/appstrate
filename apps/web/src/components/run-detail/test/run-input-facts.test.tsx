@@ -10,7 +10,9 @@
 
 import { describe, it, expect } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { ClientResultItem } from "@appstrate/ui/transcript/rows";
 import agentsFr from "../../../locales/fr/agents.json";
+import commonFr from "../../../locales/fr/common.json";
 import filesFr from "../../../locales/fr/files.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { FileDto } from "../../../hooks/use-files.ts";
@@ -47,11 +49,15 @@ function facts(
     filesDenied?: boolean;
     inputDenied?: boolean;
     loading?: boolean;
+    clientTools?: EnrichedRun["client_tools"];
+    results?: ClientResultItem[];
+    resultsLoading?: boolean;
   } = {},
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
     input: extra.input ?? null,
+    client_tools: extra.clientTools ?? null,
     file_counts: { input: extra.inputCount ?? 0, output: 0 },
   });
   return renderInSpace(
@@ -62,7 +68,9 @@ function facts(
       isLoading={extra.loading ?? false}
       error={null}
       filesDenied={extra.filesDenied ?? false}
-      inputDenied={extra.inputDenied ?? false}
+      canReadAgent={!extra.inputDenied}
+      results={extra.results ?? []}
+      resultsLoading={extra.resultsLoading ?? false}
     />,
     { spanning: false, queryClient: memberSpaceClient([ATELIER]) },
   );
@@ -120,6 +128,52 @@ describe("a run answered without an input", () => {
     const html = facts([]);
     expect(html).toContain(agentsFr["run.snapshotNoInput"]);
     expect(html).not.toContain(INPUT_REFUSED);
+  });
+});
+
+describe("a run launched with external tools", () => {
+  const clientTools = [{ name: "ask", parameters: {} }];
+  const results: ClientResultItem[] = [
+    {
+      kind: "client_result",
+      id: "client_result:c1",
+      entryId: "1",
+      callId: "c1",
+      name: "find_slots",
+      response: {
+        type: "tool_call_response",
+        id: "c1",
+        name: "find_slots",
+        response: { content: [{ type: "text", text: "Mardi 10 h" }] },
+        is_error: false,
+      },
+    },
+  ];
+  const unread = agentsFr["run.snapshotResultsUnread"];
+  const none = agentsFr["run.snapshotNoInput"];
+
+  it("shows the results it received, beside its message when it has one", () => {
+    for (const input of [undefined, { message: "Et jeudi ?" }]) {
+      const html = facts([], { clientTools, results, input });
+      expect(html).toContain(commonFr.externalTool);
+      expect(html).toContain("find_slots");
+      expect(html).toContain("Mardi 10 h");
+      expect(html.includes("Et jeudi ?")).toBe(input !== undefined);
+      expect(html).not.toContain(none);
+    }
+  });
+
+  it("never says it received nothing while they load, nor once they could not be read", () => {
+    const loading = facts([], { clientTools: [], resultsLoading: true });
+    expect(loading).toContain("animate-pulse");
+    const failed = facts([], { clientTools: [] });
+    expect(failed).toContain(unread);
+    for (const html of [loading, failed]) expect(html).not.toContain(none);
+  });
+
+  it("claims nothing of them for a run given an input, nor to a role that may not read it", () => {
+    expect(facts([], { clientTools, input: { message: "Bleu" } })).not.toContain(unread);
+    expect(facts([], { clientTools, inputDenied: true })).not.toContain(unread);
   });
 });
 

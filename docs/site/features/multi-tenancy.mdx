@@ -39,7 +39,7 @@ Each authenticated request goes through the same steps, in order:
 1. **Authentication.** Module strategies (OAuth tokens) are tried first, then an API key (`apst_`), then the cookie session.
 2. **Organization context.** The organization comes from the key, or from the `X-Org-Id` header for a session, and the caller must be a member. With an API key the `X-Org-Id` header is ignored.
 3. **Permissions.** The organization role is resolved, then the credential's ceiling (key scopes) applied.
-4. **Space context.** For space-scoped routes (agents, runs, schedules, end-users, API keys, notifications, packages, integrations, files, uploads), the space comes from the key, or from `X-Space-Id` for a session. An `X-Space-Id` that contradicts the key is a `403`. The caller's role **in that space** is resolved and the effective permissions become `(organization ∪ space) ∩ ceiling`. No role in the space is a `403 not_a_space_member`, or a `404` for a private space.
+4. **Space context.** For space-scoped routes (agents, runs, the Responses API, schedules, end-users, API keys, notifications, packages, integrations, connection requests, files, uploads), the space comes from the key, or from `X-Space-Id` for a session. A session that names no space gets a `400`, and an `X-Space-Id` that contradicts the key is a `403`. The caller's role **in that space** is resolved and the effective permissions become `(organization ∪ space) ∩ ceiling`. No role in the space is a `403 not_a_space_member`, or a `404` for a private space.
 5. **API version and idempotency**, then the route handler.
 
 Routes of the `/api/orgs/{orgId}` family carry the organization in the path instead of a header. Webhooks name their own space in the body or query. See [Spaces](/features/spaces#space-ids-and-the-header) for the transports.
@@ -54,7 +54,9 @@ Sessions carry a **realm**. Dashboard users have the realm `platform`. When the 
 
 ## Credential isolation
 
-Credentials (OAuth tokens, API keys, custom fields) are encrypted at rest with `CONNECTION_ENCRYPTION_KEY` and belong to their owner, a member or an end-user. A member's connection is organization-wide, and usable in every space the member works in, unless it was made through a space's own OAuth client. That one, and an end-user's connection, stay confined to their space. At run time the agent never receives a credential. The platform injects it on outbound requests (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). A member's connection is theirs. Others use it only when its owner shares it into their space. The details are in [Isolation and Security](/self-hosting/isolation-and-security).
+Credentials (OAuth tokens, API keys, custom fields) are encrypted at rest with `CONNECTION_ENCRYPTION_KEY` and belong to their owner, a member or an end-user. At run time the agent never receives a credential: the platform injects it on outbound requests (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). The details are in [Isolation and Security](/self-hosting/isolation-and-security).
+
+A connection a member makes in their own session is usable in every space they work in. One made by an end-user, or with a credential limited to one space, stays in that space. No connection is wider than the OAuth client that made it (see [where a connection works](/integrations/connecting-accounts#where-a-connection-works)). Others use a member's connection only when its owner shares it into their space.
 
 ## Audit
 

@@ -104,10 +104,10 @@ function syntheticAliasErrorResponse(
 
 /**
  * Upper bound on usage-bearing frames retained by {@link tapSseUsage}.
- * Real providers emit at most two (Anthropic: `message_start` + terminal
+ * Most providers emit at most two (Anthropic: `message_start` + terminal
  * `message_delta`; OpenAI-compatible: the terminal frame when
  * `stream_options.include_usage` is set). The cap only guards against a
- * pathological upstream stamping usage on every frame.
+ * provider stamping usage on every frame, as Google does.
  */
 const MAX_RETAINED_USAGE_FRAMES = 64;
 
@@ -131,6 +131,10 @@ const TERMINAL_FRAME_OUTPUT_MARGIN = 4 * 1024 * 1024;
 export function usageFrameBound(maxRequestBytes: number): number {
   return maxRequestBytes + TERMINAL_FRAME_OUTPUT_MARGIN;
 }
+
+/** The blank line ending an SSE frame, LF or CRLF (Google's). */
+const FRAME_DELIMITER = /\r?\n\r?\n/g;
+const DELIMITER_TAIL = 3;
 
 /** Nesting a skeleton keeps: `{"response":{"usage":{"input_tokens_details":{…}}}}`. */
 const SKELETON_MAX_DEPTH = 4;
@@ -327,18 +331,20 @@ export async function tapSseUsage(
       if (value) buffer += decoder.decode(value, { stream: true });
       // Split on SSE frame delimiter (blank line). Keep the tail in the
       // buffer until the next chunk — a frame may straddle chunks.
-      let idx: number;
-      while ((idx = buffer.indexOf("\n\n", scanFrom)) !== -1) {
-        const frame = buffer.slice(0, idx);
+      for (;;) {
+        FRAME_DELIMITER.lastIndex = scanFrom;
+        const delimiter = FRAME_DELIMITER.exec(buffer);
+        if (!delimiter) break;
+        const frame = buffer.slice(0, delimiter.index);
         if (oversized) {
           oversized.push(frame);
           considerOversized(oversized);
           oversized = null;
         } else considerFrame(frame);
-        buffer = buffer.slice(idx + 2);
+        buffer = buffer.slice(delimiter.index + delimiter[0].length);
         scanFrom = 0;
       }
-      scanFrom = Math.max(0, buffer.length - 1);
+      scanFrom = Math.max(0, buffer.length - DELIMITER_TAIL);
       if (oversized || buffer.length > maxFrameChars) {
         if (!oversized) {
           logger.warn("llm-proxy: SSE frame above the usage-frame bound — metering its skeleton", {
@@ -346,9 +352,9 @@ export async function tapSseUsage(
           });
           oversized = frameSkeleton();
         }
-        // The last char may be the first half of the delimiter.
-        oversized.push(buffer.slice(0, -1));
-        buffer = buffer.slice(-1);
+        // The last chars may be the start of a `\r\n\r\n`.
+        oversized.push(buffer.slice(0, -DELIMITER_TAIL));
+        buffer = buffer.slice(-DELIMITER_TAIL);
         scanFrom = 0;
       }
     }
@@ -673,10 +679,11 @@ export function drainProxyMetering(
 /**
  * Bound of {@link awaitRunProxyMetering}. The tap of a stream whose client read
  * it to the end ends with it, leaving one ledger insert: well under this. A tap
- * still reading after a cancel or a kill is a generation the provider has not
- * finished (the upstream fetch outlives its client), which no short wait covers
- * and a long one would hold the cancel request, or a stop-time finalize within
- * `PLATFORM_STOP_FINALIZE_TIMEOUT_MS`, on.
+ * still reading after a kill is a generation the provider has not finished (the
+ * upstream fetch outlives its client), which no short wait covers and a long one
+ * would hold a stop-time finalize within `PLATFORM_STOP_FINALIZE_TIMEOUT_MS` on.
+ * A cancelled run does not wait at all (`finalizeRun`): its last call is still
+ * generating, and the run can be continued only once it has ended.
  */
 export const RUN_PROXY_METERING_WAIT_MS = 2_000;
 

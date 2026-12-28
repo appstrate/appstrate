@@ -27,6 +27,7 @@ import {
 import type { LlmUsageEntry } from "../../src/services/llm-usage-ledger.ts";
 import { anthropicMessagesAdapter } from "../../src/services/llm-proxy/anthropic.ts";
 import { openaiCompletionsAdapter } from "../../src/services/llm-proxy/openai.ts";
+import { googleGenerativeAiAdapter } from "../../src/services/llm-proxy/google.ts";
 import type { UpstreamUsage } from "../../src/services/llm-proxy/types.ts";
 import type { BoundModel } from "../../src/services/org-models.ts";
 
@@ -288,6 +289,52 @@ describe("tapSseUsage (anthropic-messages)", () => {
   });
 });
 
+describe("tapSseUsage — CRLF frames, as Google sends them", () => {
+  for (const [adapter, parts] of [
+    [
+      googleGenerativeAiAdapter,
+      [
+        `data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":1}}`,
+        `data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":8}}`,
+      ],
+    ],
+    [
+      anthropicMessagesAdapter,
+      [
+        `event: message_start\r\ndata: {"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}`,
+        `event: message_delta\r\ndata: {"type":"message_delta","usage":{"output_tokens":8}}`,
+      ],
+    ],
+  ] as const) {
+    const text = parts.map((part) => `${part}\r\n\r\n`).join("");
+    // At 20 characters, every frame is above the buffer bound.
+    for (const maxFrameChars of [undefined, 20]) {
+      it(`${adapter.apiShape}: meters whatever chunk the delimiter straddles, bound ${maxFrameChars}`, async () => {
+        const splits = Array.from(text, (_, at) => [text.slice(0, at), text.slice(at)]);
+        for (const chunks of [...splits, [...text]]) {
+          const usage = await tapSseUsage(streamFrom(chunks), adapter, { maxFrameChars });
+          expect({ chunks, usage }).toEqual({
+            chunks,
+            usage: { inputTokens: 10, outputTokens: 8 },
+          });
+        }
+      });
+    }
+  }
+
+  it("keeps the newest of the usages Google repeats on every chunk", async () => {
+    const chunks = Array.from(
+      { length: 200 },
+      (_, i) =>
+        `data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":${i + 1}}}\r\n\r\n`,
+    );
+    expect(await tapSseUsage(streamFrom(chunks), googleGenerativeAiAdapter)).toEqual({
+      inputTokens: 10,
+      outputTokens: 200,
+    });
+  });
+});
+
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
   const dec = new TextDecoder();
   const reader = stream.getReader();
@@ -376,9 +423,8 @@ describe("guardSseTeardown", () => {
   //
   // `guardSseTeardown` also bounds how long the UPSTREAM may stay silent
   // between two chunks (`LLM_STREAM_IDLE_TIMEOUT_MS`, 120 s in production;
-  // passed as a few ms here). Four of the ten api shapes this platform maps
-  // ignore pi-ai's own `timeoutMs`, so before this bound a stalled
-  // Gemini/Vertex/Bedrock stream on the chat path had no deadline at all.
+  // passed as a few ms here). Pi's Gemini client ignores pi-ai's own
+  // `timeoutMs`: this bound is the only deadline of a stalled stream there.
   //
   // Two invariants are pinned below: expiry follows the module's
   // never-error contract (report via `onTeardownError`, close cleanly), and a

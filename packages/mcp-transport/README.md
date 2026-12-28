@@ -187,18 +187,22 @@ documents link here rather than restate it.
 (which answers `[]` to a server advertising no `tools` capability).
 `listTools()` walks every page, up to 64, and throws past that, or past 1 000
 tools or 8 MiB of descriptors, never a partial list. It answers the usable `tools` and the `excluded` ones, each
-with a one-line reason naming what is wrong. One rule, in either era, since
-every reader (the platform's run loop and chat, the sidecar, the CLI, the
-server's tool sync) serves or proposes the tools to a run, whose local tools
-cross the sidecar's 2026-07-28 `/mcp` and whose model is handed each input
-schema: an entry is kept,
-verbatim, when it is a `Tool` as that client reads one (the SDK's `ToolSchema`
+with a one-line reason naming what is wrong.
+
+One rule applies in either era. Every reader (the platform's run loop and chat,
+the sidecar, the CLI, the server's tool sync) serves or proposes the tools to a
+run, whose local tools cross the sidecar's 2026-07-28 `/mcp` and whose model is
+handed each input schema.
+
+An entry is kept, verbatim, when it is a `Tool` as that client reads one (the SDK's `ToolSchema`
 with the wire's `inputSchema.$schema` string and without `execution`, which
 the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
 private), its `inputSchema.properties` and `required`, if any, are an object
 and an array of strings (JSON Schema's own constraint, which the model
 provider may enforce on the whole request) and its `x-mcp-header` declarations
-are valid (SEP-2243). `listTools()` also excludes a tool whose `outputSchema`
+are valid (SEP-2243).
+
+`listTools()` also excludes a tool whose `outputSchema`
 does not compile: the SDK would refuse each of its calls. A session that reads
 pages alone keeps it, and validates no result.
 `_meta` is not judged: sanitising drops one that is not an object. An entry
@@ -320,11 +324,19 @@ and `data` on either era; any other error is an internal error (-32603). For
 anything else, import from `@modelcontextprotocol/server` or
 `@modelcontextprotocol/client` directly.
 
-## Stability
+### Other exports
 
-Public API is stable across minor versions. Breaking changes land behind
-a major version bump.
+| Export                                                      | Use                                                                    |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `SubprocessTransport`                                       | stdio transport to a child MCP server, with line, rate and stderr caps |
+| `sanitiseToolDescriptor`, `stripReservedResultMeta`         | What a third party's descriptor or result loses before it is relayed   |
+| `toolDefinitionFingerprint`                                 | Fingerprint of a listed tool, computed before sanitising               |
+| `scrubSecretMaterial`                                       | Redacts secret-looking material from an error message                  |
+| `withConnectionParam`, `connectionSelectionMessage`         | The parameter by which a call selects one of several connections       |
+| `UPSTREAM_META_KEY`, `markRelayedResult`, `isRelayedResult` | The `dev.appstrate/*` result markers (`docs/architecture/SIDECAR.md`)  |
+| `mcpFetch`                                                  | A `fetch` for an MCP client transport                                  |
 
-## License
+`src/index.ts` is the authoritative surface. The package is private to the
+workspace.
 
 Apache-2.0

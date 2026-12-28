@@ -687,6 +687,51 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
     expect((await submit()).status).toBe(200);
   });
 
+  it("refuses an authorization endpoint that is no http(s) URL on the hosted form, which submits again once it is corrected", async () => {
+    const authored = (authorization_endpoint: string) => {
+      const manifest = forgeManifest("@myorg/authored", false);
+      const mcp_config = { command: "node", args: ["server/index.js"] };
+      const server = { type: "node", entry_point: "server/index.js", mcp_config };
+      Object.assign(manifest, { source: { kind: "local", server } });
+      Object.assign(manifest.auths!.oauth!, {
+        authorization_endpoint,
+        token_endpoint: `${base}/oauth/token`,
+        authorized_uris: [`${base}/api/v4/**`],
+      });
+      return manifest;
+    };
+    await seedIntegration(ctx.orgId, authored("app:authorize"));
+    const registered = await app.request(
+      "/api/integrations/@myorg/authored/auths/oauth/oauth-clients",
+      {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: "manual", token_endpoint_auth_method: "none" }),
+      },
+    );
+    expect(registered.status).toBe(201);
+
+    const session = await openHosted(ctx, "@myorg/authored", "oauth");
+    const submit = () => submitHosted(session, { variables: { base_url: base } });
+    const refused = await submit();
+    expect(refused.status).toBe(409);
+    const problem = (await refused.json()) as Record<string, unknown>;
+    expect(problem.code).toBe("connection_not_ready");
+    expect(problem.connect_session_ended).toBeUndefined();
+    expect(problem).not.toHaveProperty("redirect_url");
+
+    await db
+      .update(packages)
+      .set({
+        draftManifest: authored(`${base}/oauth/authorize`) as unknown as Record<string, unknown>,
+      })
+      .where(eq(packages.id, "@myorg/authored"));
+    const started = await submit();
+    expect(started.status).toBe(200);
+    const { redirect_url } = (await started.json()) as { redirect_url: string };
+    expect(new URL(redirect_url).origin).toBe(base);
+  });
+
   it("refuses a manual OAuth client for such an auth", async () => {
     const res = await app.request("/api/integrations/@myorg/forge/auths/oauth/oauth-clients", {
       method: "POST",

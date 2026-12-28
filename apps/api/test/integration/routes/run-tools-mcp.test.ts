@@ -14,11 +14,16 @@ import { encrypt } from "@appstrate/connect";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
+  chatSessions,
+  endUsers,
   notifications,
   organizationMembers,
   packagePersistence,
   packages,
+  profiles,
   runs,
+  schedules,
+  user,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
@@ -27,9 +32,18 @@ import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../helpers/mcp.ts";
 import {
+  bearerApiKeyAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
+import {
   seedAgent,
+  seedApiKey,
   seedEndUser,
   seedRun,
+  seedSchedule,
   seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
@@ -123,7 +137,7 @@ describe("run MCP server", () => {
 
   beforeEach(async () => {
     await truncateAll();
-    ctx = await createTestContext({ orgSlug: "runtoolsorg" });
+    ctx = await createTestContext({ orgSlug: "runtoolsorg", orgName: "Run Tools" });
     await seedAgent({ id: pkgId, orgId: ctx.orgId, createdBy: ctx.user.id });
   });
 
@@ -147,7 +161,7 @@ describe("run MCP server", () => {
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
       const manifest = (await Bun.file(
         new URL(
-          "../../../../../scripts/system-packages/integration-platform-1.1.0/manifest.json",
+          "../../../../../scripts/system-packages/integration-platform-1.2.0/manifest.json",
           import.meta.url,
         ).pathname,
       ).json()) as { tools_policy: Record<string, unknown>; default_tools: string[] };
@@ -157,16 +171,29 @@ describe("run MCP server", () => {
       const outputs = (envelope.result!.tools as Array<{ name: string; outputSchema?: unknown }>)
         .filter((tool) => tool.outputSchema)
         .map((tool) => tool.name);
-      expect(outputs).toEqual(["recall_memory", "run_history"]);
-      expect(names).toEqual(["log", "note", "pin", "recall_memory", "run_history", "notify"]);
+      expect(outputs).toEqual(["recall_memory", "run_history", "run_context"]);
+      expect(names).toEqual([
+        "log",
+        "note",
+        "pin",
+        "recall_memory",
+        "run_history",
+        "run_context",
+        "notify",
+      ]);
       // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has.
       expect(Object.keys(manifest.tools_policy).sort()).toEqual(
         [...names, "start_run", "cancel_run"].sort(),
       );
-      // `notify` reaches people: an agent receives it by selecting it, never by default.
-      expect([...manifest.default_tools].sort()).toEqual(
-        names.filter((n) => n !== "notify").sort(),
-      );
+      // `notify` reaches people and `run_context` returns personal data: an agent receives them by
+      // selecting them, never by default.
+      expect(manifest.default_tools).toEqual([
+        "log",
+        "note",
+        "pin",
+        "recall_memory",
+        "run_history",
+      ]);
     });
 
     it("gives each tool a display title, the name the run journal shows", async () => {
@@ -689,6 +716,321 @@ describe("run MCP server", () => {
     });
   });
 
+  describe("`run_context`", () => {
+    const ORIGIN = "http://localhost:3000";
+
+    /** What the tool answers `run`, its structured content and its text being the same. */
+    async function contextOf(run: { id: string }): Promise<Record<string, unknown>> {
+      const result = await callTool(path, bearer(run.id), "run_context", {});
+      expect(result.isError, result.content[0]!.text).toBeUndefined();
+      expect(result.structuredContent).toEqual(JSON.parse(result.content[0]!.text));
+      return result.structuredContent!;
+    }
+
+    async function seedChatSession(id = `chs_${crypto.randomUUID()}`): Promise<string> {
+      await db.insert(chatSessions).values({ id, orgId: ctx.orgId, userId: ctx.user.id });
+      return id;
+    }
+
+    it("tells a run launched from the chat its person, its space and the conversation", async () => {
+      await db
+        .update(profiles)
+        .set({ displayName: "Ada L.", language: "en" })
+        .where(eq(profiles.id, ctx.user.id));
+      await seedChatSession("chs_ada");
+      const run = await seedRunningRun({ id: "run_ada", originChatSessionId: "chs_ada" });
+      expect(await contextOf(run)).toEqual({
+        run: {
+          id: "run_ada",
+          url: `${ORIGIN}/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@runtoolsorg/agent/runs/run_ada`,
+        },
+        launched_by: "chat",
+        person: {
+          type: "user",
+          id: ctx.user.id,
+          name: "Ada L.",
+          email: ctx.user.email,
+          language: "en",
+          role: "owner",
+        },
+        organization: { id: ctx.orgId, name: "Run Tools" },
+        space: { id: ctx.defaultSpaceId, name: "Default", personal: false },
+        chat_session: { id: "chs_ada", url: `${ORIGIN}/o/${ctx.orgId}/s/all/chat/chs_ada` },
+        conversation_id: "run_ada",
+        schedule: null,
+      });
+    });
+
+    /** A run of this run's tree, as `start_run` creates it: its parent's actor and key, its root's id. */
+    const seedChild = (parent: Awaited<ReturnType<typeof seedRun>>, id: string) =>
+      seedRunningRun({
+        id,
+        originRunId: parent.id,
+        rootRunId: parent.rootRunId ?? parent.id,
+        userId: parent.userId,
+        endUserId: parent.endUserId,
+        apiKeyId: parent.apiKeyId,
+      });
+
+    it("gives a child and a grandchild the person and the chat conversation of their root", async () => {
+      await seedChatSession("chs_tree");
+      const root = await seedRunningRun({ id: "run_root", originChatSessionId: "chs_tree" });
+      const child = await seedChild(root, "run_child");
+      const grandchild = await seedChild(child, "run_grandchild");
+      for (const [run, id] of [
+        [child, "run_child"],
+        [grandchild, "run_grandchild"],
+      ] as const) {
+        expect(await contextOf(run)).toMatchObject({
+          run: { id },
+          launched_by: "run",
+          person: { type: "user", id: ctx.user.id },
+          chat_session: {
+            id: "chs_tree",
+            url: `${ORIGIN}/o/${ctx.orgId}/s/all/chat/chs_tree`,
+          },
+          conversation_id: id,
+          schedule: null,
+        });
+      }
+    });
+
+    it("gives a run launched through the MCP server by a run, and its child, neither person nor conversation", async () => {
+      const caller = await seedRunningRun({ originChatSessionId: await seedChatSession() });
+      const run = await seedRunningRun({ originRunId: caller.id });
+      const child = await seedChild(run, "run_mcp_child");
+      for (const launched of [run, child]) {
+        expect(await contextOf(launched)).toMatchObject({
+          launched_by: "run",
+          person: null,
+          chat_session: null,
+          schedule: null,
+        });
+      }
+    });
+
+    it("keeps the person of a dashboard run in its child", async () => {
+      const child = await seedChild(await seedRunningRun(), "run_direct_child");
+      expect(await contextOf(child)).toMatchObject({
+        launched_by: "run",
+        person: { type: "user", id: ctx.user.id },
+        chat_session: null,
+      });
+    });
+
+    it("names the schedule of a scheduled run and of its descendants", async () => {
+      const seeded = { packageId: pkgId, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      await seedSchedule({
+        ...seeded,
+        id: "sched_daily",
+        userId: ctx.user.id,
+        name: "Daily digest",
+      });
+      await seedSchedule({ ...seeded, id: "sched_unnamed", userId: ctx.user.id });
+      const run = await seedRunningRun({ scheduleId: "sched_daily" });
+      expect(await contextOf(run)).toMatchObject({
+        launched_by: "schedule",
+        person: { type: "user", id: ctx.user.id },
+        chat_session: null,
+        schedule: { id: "sched_daily", name: "Daily digest" },
+      });
+      const grandchild = await seedChild(await seedChild(run, "run_s1"), "run_s2");
+      expect(await contextOf(grandchild)).toMatchObject({
+        launched_by: "run",
+        schedule: { id: "sched_daily", name: "Daily digest" },
+      });
+      const unnamed = await seedRunningRun({ scheduleId: "sched_unnamed" });
+      expect((await contextOf(unnamed)).schedule).toEqual({ id: "sched_unnamed", name: null });
+    });
+
+    it("names the end-user a schedule acts as", async () => {
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const eu = await seedEndUser({ ...scope, externalId: "crm-7" });
+      const actor = { userId: null, endUserId: eu.id };
+      const schedule = await seedSchedule({ ...scope, ...actor, packageId: pkgId });
+      const run = await seedRunningRun({ ...actor, scheduleId: schedule.id });
+      expect(await contextOf(run)).toMatchObject({
+        launched_by: "schedule",
+        person: { type: "end_user", id: eu.id, externalId: "crm-7" },
+      });
+    });
+
+    it("names nobody for a run launched with an API key alone, nor for its child", async () => {
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+      });
+      const run = await seedRunningRun({ apiKeyId: key.id });
+      expect(await contextOf(run)).toMatchObject({ launched_by: "api_key", person: null });
+      const child = await seedChild(run, "run_key_child");
+      expect(await contextOf(child)).toMatchObject({ launched_by: "run", person: null });
+    });
+
+    it("names the end-user an API key launched the run for, never their metadata", async () => {
+      const key = await seedApiKey({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      await seedEndUser({
+        id: "eu_grace",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        externalId: "crm-42",
+        name: "Grace",
+        email: "grace@example.com",
+        metadata: { plan: "metadata-canary" },
+      });
+      const run = await seedRunningRun({ userId: null, endUserId: "eu_grace", apiKeyId: key.id });
+      const answer = await contextOf(run);
+      expect(answer).toMatchObject({ launched_by: "api_key" });
+      expect(answer.person).toEqual({
+        type: "end_user",
+        id: "eu_grace",
+        name: "Grace",
+        email: "grace@example.com",
+        externalId: "crm-42",
+      });
+      const raw = await callTool(path, bearer(run.id), "run_context", {});
+      expect(JSON.stringify(raw)).not.toContain("metadata");
+    });
+
+    it("gives null for what the application did not record of its end-user", async () => {
+      await seedEndUser({ id: "eu_bare", orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const run = await seedRunningRun({ userId: null, endUserId: "eu_bare" });
+      expect(await contextOf(run)).toMatchObject({
+        launched_by: "direct",
+        person: { type: "end_user", id: "eu_bare", name: null, email: null, externalId: null },
+      });
+    });
+
+    it("answers `direct` for a run nothing else launched, the account's name standing for a display name", async () => {
+      await db.update(user).set({ name: "Account Name" }).where(eq(user.id, ctx.user.id));
+      await db.update(profiles).set({ displayName: null }).where(eq(profiles.id, ctx.user.id));
+      const run = await seedRunningRun();
+      expect(await contextOf(run)).toMatchObject({
+        launched_by: "direct",
+        person: { name: "Account Name", language: "fr" },
+        chat_session: null,
+        schedule: null,
+      });
+    });
+
+    it("names the run's actor, not the owner of the connection it uses", async () => {
+      const owner = await memberContext(ctx, "admin");
+      const integrationId = "@runtoolsorg/crm";
+      await seedProxyIntegration(
+        ctx,
+        apiIntegrationManifest({
+          name: integrationId,
+          apiCall: { authKey: "api_key" },
+          auths: { api_key: bearerApiKeyAuth(["https://api.example.test/**"]) },
+        }),
+      );
+      const connectionId = await seedProxyConnection(owner, integrationId, "api_key", {
+        token: "t",
+      });
+      const run = await seedRunningRun({
+        resolvedConnections: {
+          [integrationId]: [
+            { connectionId, source: "admin_pin", label: "acct-1", accountId: "acct-1" },
+          ],
+        },
+      });
+      expect((await contextOf(run)).person).toMatchObject({ id: ctx.user.id, role: "owner" });
+    });
+
+    it("gives a continued run its own person and the id of the run that opened the chain", async () => {
+      const other = await memberContext(ctx, "member");
+      const first = await seedRunningRun({ id: "run_first", status: "success" });
+      const second = await seedRunningRun({
+        userId: other.user.id,
+        previousRunId: first.id,
+        conversationId: first.id,
+      });
+      expect(await contextOf(second)).toMatchObject({
+        person: { type: "user", id: other.user.id, email: other.user.email, role: "member" },
+        conversation_id: "run_first",
+      });
+      const key = await seedApiKey({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const third = await seedRunningRun({
+        apiKeyId: key.id,
+        previousRunId: second.id,
+        conversationId: first.id,
+      });
+      expect(await contextOf(third)).toMatchObject({
+        launched_by: "api_key",
+        person: null,
+        conversation_id: "run_first",
+      });
+    });
+
+    it("answers null for a conversation, a schedule, an account or an agent deleted since", async () => {
+      const gone = await memberContext(ctx, "member");
+      const schedule = await seedSchedule({
+        packageId: pkgId,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+      });
+      const chatSessionId = await seedChatSession();
+      const chatted = await seedRunningRun({
+        originChatSessionId: chatSessionId,
+        originToolCallId: "toolu_chat_1",
+      });
+      const scheduled = await seedRunningRun({ scheduleId: schedule.id });
+      const orphan = await seedRunningRun({ userId: gone.user.id });
+
+      expect(await contextOf(chatted)).toMatchObject({
+        launched_by: "chat",
+        person: { type: "user", id: ctx.user.id },
+      });
+      await db.delete(chatSessions).where(eq(chatSessions.id, chatSessionId));
+      // Its tool call id remains, as for a run launched by a run deleted since: nobody is named.
+      expect(await contextOf(chatted)).toMatchObject({
+        launched_by: "direct",
+        person: null,
+        chat_session: null,
+      });
+      await db.delete(schedules).where(eq(schedules.id, schedule.id));
+      expect(await contextOf(scheduled)).toMatchObject({ launched_by: "direct", schedule: null });
+      await db.delete(user).where(eq(user.id, gone.user.id));
+      expect((await contextOf(orphan)).person).toBeNull();
+      await db.delete(packages).where(eq(packages.id, pkgId));
+      expect((await contextOf(chatted)).run).toEqual({ id: chatted.id, url: null });
+    });
+
+    it("names nobody once the end-user a key launched the run for is deleted", async () => {
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const key = await seedApiKey({ ...scope, createdBy: ctx.user.id });
+      const eu = await seedEndUser(scope);
+      const run = await seedRunningRun({ userId: null, endUserId: eu.id, apiKeyId: key.id });
+      expect((await contextOf(run)).person).toMatchObject({ type: "end_user", id: eu.id });
+      await db.delete(endUsers).where(eq(endUsers.id, eu.id));
+      expect(await contextOf(run)).toMatchObject({ launched_by: "api_key", person: null });
+    });
+
+    it("gives a null role to a person who left the organization", async () => {
+      const left = await memberContext(ctx, "member");
+      const run = await seedRunningRun({ userId: left.user.id });
+      await db.delete(organizationMembers).where(eq(organizationMembers.userId, left.user.id));
+      expect((await contextOf(run)).person).toMatchObject({ id: left.user.id, role: null });
+    });
+
+    it("says a personal space is one, and gives an inline run its address there", async () => {
+      const space = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
+      await seedAgent({ id: "@inline/r-1", orgId: ctx.orgId, ephemeral: true });
+      const run = await seedRunningRun({
+        id: "run_inline",
+        packageId: "@inline/r-1",
+        spaceId: space.id,
+      });
+      expect(await contextOf(run)).toMatchObject({
+        run: {
+          url: `${ORIGIN}/o/${ctx.orgId}/s/${space.id}/agents/@inline/r-1/runs/run_inline`,
+        },
+        space: { id: space.id, personal: true },
+      });
+    });
+  });
+
   describe("`notify`", () => {
     const notificationsOf = (runId: string) =>
       db.select().from(notifications).where(eq(notifications.runId, runId));
@@ -854,6 +1196,17 @@ describe("run MCP server", () => {
         spaceId: ctx.defaultSpaceId,
         actorType: "user",
         actorId: ctx.user.id,
+      });
+    });
+
+    it("serves `run_context` to a remote run", async () => {
+      const run = await seedRemoteRun();
+      const result = await callTool(path(run.id), signed(SECRET), "run_context", {});
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({
+        run: { id: run.id },
+        launched_by: "direct",
+        person: { type: "user", id: ctx.user.id },
       });
     });
 

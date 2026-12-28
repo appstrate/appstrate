@@ -79,7 +79,13 @@ export const oauthClientMetadataPaths = {
       tags: ["Integrations"],
       summary: "OAuth client metadata document",
       description:
-        "Public. This instance's OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document) for one authorization server: its URL is the `client_id` an auto-provisioned integration auth (remote MCP, or a server chosen per connection — `token_endpoint_auth_method: none`) presents to a server whose validated metadata advertises `client_id_metadata_document_supported` and RFC 9207 `authorization_response_iss_parameter_supported` (the `iss` check is what refuses a response another server returns on this redirect URI), which fetches it — the client registration MCP 2026-07-28 prefers to dynamic registration (RFC 7591), the fallback otherwise. `document` is `<base64url(issuer)>.json`, and the document names that server's own redirect URI (`/api/integrations/callback/cimd/<tag>`), so each server is given a `client_id` and a redirect URI of its own (RFC 9700 §4.4). Presented only when the instance can serve it (see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md); otherwise new connections register by DCR. Disabling new document clients keeps this URL available for authorization servers serving previously issued clients. Computed from `APP_URL` and the issuer, nothing stored.",
+        "Serves the document by which this instance presents itself to one authorization server (OAuth Client ID Metadata Document, `draft-ietf-oauth-client-id-metadata-document`). It is public: the authorization server fetches it. The URL of the document is the instance's `client_id` on that server.\n\n" +
+        "**When it is used.** A connection to a remote MCP server, or to a server chosen for each connection, registers this way when both conditions hold:\n\n" +
+        "- the instance can serve the document: a public `https` `APP_URL`, and `INTEGRATION_OAUTH_CIMD` not `off`;\n" +
+        "- the server's metadata advertises `client_id_metadata_document_supported` and `authorization_response_iss_parameter_supported` (RFC 9207), which lets the platform refuse a response sent by another server.\n\n" +
+        "Otherwise the connection registers dynamically (RFC 7591).\n\n" +
+        "**One client per server.** `document` is `<base64url(issuer)>.json`, and the document names a redirect URI kept for that server (`/api/integrations/callback/cimd/<tag>`), as RFC 9700 §4.4 recommends.\n\n" +
+        "The URL stays available after the setting is turned off, for the connections already made with it. The document is computed from `APP_URL` and the issuer; nothing is stored.",
       security: [],
       parameters: [
         {

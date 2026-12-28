@@ -51,7 +51,7 @@ import {
   enrichTerminalStartRunStep,
   launchStartRun,
   waitForStartRunCompletion,
-  CONTINUE_RUN_RULE,
+  continueRunRule,
   INLINE_MANIFEST_RULE,
   START_RUN_MAX_MS,
   START_RUN_CHAT_RESUME,
@@ -1286,7 +1286,7 @@ function encodePathSegment(value: string): string {
 function isSafePathParamValue(value: string): boolean {
   if (value === "") return false;
   // oxlint-disable-next-line no-control-regex -- intentionally matching control chars
-  if (/[\u0000-\u001f\u007f\\]/.test(value)) return false;
+  if (/[\u0000-\u001f\u007f\\]/.test(value) || !value.isWellFormed()) return false;
   const segments = value.split("/");
   for (const seg of segments) {
     if (seg === "" || seg === "." || seg === "..") return false;
@@ -2114,7 +2114,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
         },
         previous_response_id: {
           type: "string",
-          description: `${inline ? "kind:agent ONLY. " : ""}${CONTINUE_RUN_RULE}`,
+          description: continueRunRule(inline),
         },
         ...(inline ? INLINE_ONLY_START_RUN_PROPERTIES : {}),
         wait: {

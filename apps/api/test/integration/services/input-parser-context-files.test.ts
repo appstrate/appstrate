@@ -2,7 +2,7 @@
 
 /**
  * Integration tests for the reserved context-files field END TO END through
- * `parseRequestInput` — the proof that declaring the field is ALL the work:
+ * `resolveRunInput` — the proof that declaring the field is ALL the work:
  * from there the URIs travel the ordinary file-ref path (container ACL, byte +
  * count caps, streaming into `files/`, `file_links` consumption).
  *
@@ -17,7 +17,7 @@ import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
-import { parseRequestInput } from "../../../src/services/input-parser.ts";
+import { requestInputCaller, resolveRunInput } from "../../../src/services/input-parser.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { CONTEXT_FILES_FIELD, injectContextFiles } from "../../../src/services/inline-run.ts";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
@@ -92,7 +92,7 @@ async function seedRunFile(
   return row.id;
 }
 
-describe("parseRequestInput — reserved context-files field", () => {
+describe("resolveRunInput — reserved context-files field", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -118,8 +118,8 @@ describe("parseRequestInput — reserved context-files field", () => {
       fileUri(mdId),
     ]);
     const runId = `run_${crypto.randomUUID()}`;
-    const parsed = await parseRequestInput(
-      fakeCtx(scope, ctx.user.id),
+    const parsed = await resolveRunInput(
+      requestInputCaller(fakeCtx(scope, ctx.user.id)),
       {},
       runId,
       asJSONSchemaObject(manifest.input!.schema),
@@ -177,8 +177,8 @@ describe("parseRequestInput — reserved context-files field", () => {
       ids.map((id) => fileUri(id)),
     );
     const runId = `run_${crypto.randomUUID()}`;
-    const parsed = await parseRequestInput(
-      fakeCtx(scope, ctx.user.id),
+    const parsed = await resolveRunInput(
+      requestInputCaller(fakeCtx(scope, ctx.user.id)),
       {},
       runId,
       asJSONSchemaObject(manifest.input!.schema),
@@ -216,8 +216,10 @@ describe("parseRequestInput — reserved context-files field", () => {
     const { manifest, inputPatch } = injectContextFiles(inlineManifest(), [fileUri(foreignId)]);
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      parseRequestInput(
-        fakeCtx({ orgId: other.orgId, spaceId: other.defaultSpaceId }, other.user.id),
+      resolveRunInput(
+        requestInputCaller(
+          fakeCtx({ orgId: other.orgId, spaceId: other.defaultSpaceId }, other.user.id),
+        ),
         {},
         runId,
         asJSONSchemaObject(manifest.input!.schema),
@@ -235,8 +237,8 @@ describe("parseRequestInput — reserved context-files field", () => {
       "appfile://file_00000000-0000-0000-0000-000000000000",
     ]);
     await expect(
-      parseRequestInput(
-        fakeCtx({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, ctx.user.id),
+      resolveRunInput(
+        requestInputCaller(fakeCtx({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, ctx.user.id)),
         {},
         `run_${crypto.randomUUID()}`,
         asJSONSchemaObject(manifest.input!.schema),

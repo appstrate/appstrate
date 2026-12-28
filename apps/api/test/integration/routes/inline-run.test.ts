@@ -15,6 +15,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { db } from "../../helpers/db.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { packages } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { resetRateLimiters } from "../../../src/middleware/rate-limit.ts";
@@ -122,7 +123,7 @@ describe("POST /api/runs/inline — validation", () => {
   });
 });
 
-describe("POST /api/runs/inline — input file fields (parseRequestInput wiring)", () => {
+describe("POST /api/runs/inline — input file fields (resolveRunInput wiring)", () => {
   // Inline runs share the agent-route input parser: file fields resolve
   // `upload://` / `appfile://` / `data:` URIs before the pipeline fires.
   // Success would launch the pipeline (out of scope, see the dependency-
@@ -184,15 +185,13 @@ describe("POST /api/runs/inline — input file fields (parseRequestInput wiring)
     expect(res.status).toBe(400);
   });
 
-  it("rejects rerun_from with 400 (agent-route concept, not half-applied)", async () => {
+  it("rejects rerun_from with 400: it replays a saved agent's run", async () => {
     const res = await post({
       manifest: validManifest(),
       prompt: "hi",
       rerun_from: "run_00000000-0000-0000-0000-000000000000",
     });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { detail?: string };
-    expect(body.detail ?? "").toMatch(/rerun_from/);
+    await expectRejectedField(res, "rerun_from");
   });
 
   it("does not leak a shadow row when input resolution fails", async () => {

@@ -35,7 +35,7 @@ export const metaPaths = {
               schema: { type: "object" },
               example: {
                 openapi: "3.1.0",
-                info: { title: "Appstrate API", version: "2026-03-21" },
+                info: { title: "Appstrate API", version: "1.0.0" },
               },
             },
           },

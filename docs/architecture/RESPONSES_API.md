@@ -12,9 +12,11 @@ transcript under the same rules and cancels with the same cancel. It stores noth
 | `POST /api/responses/{id}/cancel` | `POST /api/runs/{id}/cancel`                                  |
 
 Code: `apps/api/src/routes/responses.ts` (guards and transport), `apps/api/src/services/responses/`
-(`request.ts` reads a request, `references.ts` the items it names by id, `items.ts` projects the transcript, `response.ts` builds the object,
-`follow.ts` follows a run, `held-body.ts` keeps the connection, `error.ts` the refusals, `schema.ts`
-the wire format, from which the OpenAPI schemas are derived).
+(`request.ts` reads a request, `tools.ts` the tools it declares, `references.ts` the items it names by
+id, `items.ts` projects the transcript, `response.ts` builds the object, `follow.ts` follows a run,
+`held-body.ts` keeps the connection, `error.ts` the refusals, `schema.ts` the wire format, from which
+the OpenAPI schemas are derived), and `apps/api/src/services/client-tool-results.ts` (the calls a run
+handed over, and their results).
 
 ## Who may call
 
@@ -29,14 +31,16 @@ credential bound to a space, an API key or an end user's token, needs no header;
   dist-tag, a range or `draft`.
 - `input`, a text or a list of messages, becomes the agent's input: the user messages that end the
   list, joined by a blank line, go to its `message` field, and what precedes them to its `history`
-  field, a list of `{ role, text }`. Tool calls and reasoning are dropped, images and files refused.
+  field, a list of `{ role, text }`. Tool calls and reasoning are dropped (but for the results of client
+  tools, below), images and files refused.
   An `item_reference`, the way a client sends back an item of a stored response, is first replaced by
   the item it names (`references.ts`): the item's id names its run, which is read as
   `GET /api/responses/{id}` reads it, so an item of a run the caller may not read is a missing one.
   The agent's own schema then judges the whole, as at any launch. An agent that declares no `message`
   is refused, and so are earlier messages when it declares no `history`.
 - `previous_response_id` is the launch parameter of that name (`RUN_TREES.md`), and `input` then holds
-  the new message alone.
+  what is new alone: the results of the calls that response handed over, a message, or both.
+- `tools` declares client tools, below.
 - `stream` and `background` choose the answer, below.
 
 Every other parameter is refused by name with `400 unsupported_parameter`, unless it is null, empty,
@@ -58,12 +62,79 @@ format is refused until somebody decides what it means here.
 | `previous_response_id` | the run it continues                                                                                                                   |
 | `output`               | what the caller may read of its transcript                                                                                             |
 
-An output item is a text the agent wrote (`message`) or a tool call (`mcp_call`, whose `server_label`
-is the integration's namespace). The system prompt, the task, reasoning and the platform's
+An output item is a text the agent wrote (`message`), a call to one of its tools (`mcp_call`, whose
+`server_label` is the integration's namespace) or a call to a client tool (`function_call`). The system prompt, the task, reasoning and the platform's
 steps are no items. What the run delivered with `output` is the last
-message, as JSON text. An item has the same id, content and place in the stream, in the final response and in
+message, as JSON text. `tools` gives back those the request declared. An item has the same id, content and place in the stream, in the final response and in
 a later read: `projectOutput` makes all three, and the live transcript sends a message only once the
 one before it can be read.
+
+## Client tools
+
+`tools` of type `function` are the calling application's, which executes them itself. They are added
+beside the agent's own, for one run. The run's loop never executes one: a call is handed over to the
+application, and the result comes back in the next request, with `previous_response_id`.
+
+**A call ends the run.** A valid call ends it as a `success`, through the stop a successful `output`
+uses. The other choice was a run that waits for the answer. It would hold a run slot, a sandbox and its
+timeout for as long as a person or another system takes, and would need a second way to resume a loop.
+Ending costs a new run per answer, and reuses what continuing a run already gives: the whole
+conversation, the prompt cache, the access rules and a run of its own to bill, cancel or continue
+again. It is also what the format describes: a response that ends on its calls.
+
+- The calls to the agent's own tools made in the same message run to their end first, so that nothing
+  is left without a result but what the application owes.
+- A call the application could not use never reaches it. The arguments are checked against the
+  tool's schema as the model wrote them, with no coercion, and an invalid call goes back to the model as
+  an error, whatever `strict` says. The loop's own validator (`compileClientToolParameters`) is the
+  one judge: a declaration it cannot compile is refused at the request. A call whose arguments the
+  transcript entry does not hold whole goes back too, told to be shorter (`clientCallRefusal`). So does
+  a call made while a run of the tree below is open (`RUN_TREES.md`, "Notices and the waiting parent").
+- A run that handed a call over owes no `output`, even when its agent declares a schema: the run that
+  finishes the work gives it.
+- The tools are offered after every tool of the agent's, which stay the prefix the provider cached.
+  They are the root run's alone: a child run is given none.
+- The task message says that calling them ends the run and that the answer comes in the next one.
+- A name cannot be one the platform gives a run (`RUN_OWN_TOOLS`), nor hold the `__` of an
+  integration's tool, so a client tool never replaces one of the agent's.
+
+**Where things are stored.** The declared tools are on the run (`runs.client_tools`): NULL when the
+request declared none and answered no call, empty when it only answered some. The call is in the
+transcript like any other, marked `client`, with no response. The result belongs to the run that
+answers: `createRun` writes one `tool` message per result, in the order of the calls, in the
+transaction that creates the run, before anything its loop records. The run that made the call is
+finished and never changes, so it can be answered several times, each answer on its own path. Every
+later run of the conversation finds the results where the loop reads its history.
+
+**Which calls wait for an answer** is read from the transcript by one function, `pendingCalls`: the
+client calls of the last assistant message that nothing answers, for a run that succeeded. A run that
+failed, timed out or was cancelled handed nothing over: its response shows no `function_call`, and the
+next request brings no result. The projection and the launch both use it, so a response never shows a
+call that could not be answered.
+
+**Which door owes the results.** This route speaks for the application, and says so by passing
+`application` to `launchAgentRun`: each pending call must then have exactly one result, or the request
+is refused, a message alone included. The refusals of a missing or an unknown result have
+OpenAI's words. The other doors (the run
+API, the chat, `start_run`) do not know the tools. They may continue such a run without a result, and
+the model is told that the call has none.
+
+- Results come before the message, as the model reads them. With results alone, the run has no input
+  and the agent's input schema judges nothing.
+- A result with no `previous_response_id`, after the last item the model wrote, is refused: there is no
+  stored call it could answer. An older one is dropped with the calls of the history.
+- A result over the size of a transcript entry is refused, never cut.
+- Tools are not inherited from the response continued: the application states at each request what it
+  can execute now.
+
+**Why the calls come last.** A `function_call` item tells the application to act, and only the end of
+the run says that the call stands: before it, the model may still be corrected, or the run be cancelled
+or fail. The items are therefore made from the stored calls once the run has succeeded, after every
+other item, with the arguments whole. In a stream they come in one piece just before
+`response.completed`.
+
+`rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an
+input, and neither the tools nor the results are part of it.
 
 ## The answer, and a client that leaves
 

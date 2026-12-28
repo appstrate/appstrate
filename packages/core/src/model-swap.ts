@@ -4,10 +4,11 @@
  * Model-alias swap: callers see a vanity id (`alias`); the real upstream id
  * (`real`) stays server-side. Requests are rewritten alias→real and responses
  * real→alias, in JSON and in SSE, by the platform gateway (`apps/api`,
- * `/api/llm-proxy/*`). Matching is by exact
- * value at known JSON locations, never a blind replace.
+ * `/api/llm-proxy/*`), at known JSON locations, never by a blind replace.
  */
 
+import { asRecordOrNull, isPlainObject } from "./safe-json.ts";
+import { parseSseJsonData } from "./sse.ts";
 import type { ModelSwap } from "./sidecar-types.ts";
 
 /**
@@ -17,8 +18,7 @@ import type { ModelSwap } from "./sidecar-types.ts";
  *   - `oauth_provider` — an oauth subscription run calls its upstream with the token
  *     alone, carrying no `modelSwap`, so an alias there could never be swapped.
  *
- * No shape rule: a backing's shape is its provider's, and every `ModelApiShape`
- * carries the model id in the request body.
+ * No shape rule: a backing's shape is its provider's.
  */
 export type AliasInvariantViolation = "missing_label" | "oauth_provider";
 
@@ -40,6 +40,8 @@ function rewriteModelRealToAlias(obj: unknown, swap: ModelSwap): void {
   if (!obj || typeof obj !== "object") return;
   const o = obj as Record<string, unknown>;
   if (o["model"] === swap.real) o["model"] = swap.alias;
+  // Google names a dated version of the id requested: any value is the backing.
+  if ("modelVersion" in o) o["modelVersion"] = swap.alias;
   // `message` (Anthropic `message_start`) and `response` (OpenAI Responses
   // events) are one-level nestings that also hold the model id.
   for (const key of ["message", "response"] as const) {
@@ -97,9 +99,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *
  * 1. VENDOR IDENTITY — may the number be disclosed at all? A status normally
  *    describes the TRANSACTION, not the backing: every candidate backing
- *    (`ModelApiShape` — `anthropic-messages`,
- *    `openai-completions`, `openai-responses`, `openai-codex-responses`,
- *    `mistral-conversations`) answers 429 when throttled and 400 on a bad
+ *    (every `ModelApiShape`) answers 429 when throttled and 400 on a bad
  *    request, so forwarding one costs no opacity. A status only SOME of them
  *    can answer is different: it names the backing as surely as the prose this
  *    boundary scrubs. Those are collapsed.
@@ -140,6 +140,7 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *   - `400` `401` `403` `404` `408` `409` `429` `500` `502` `503` `504` —
  *     FORWARDED. Generic on axis 1 (every candidate answers them alike), and
  *     verbatim forwarding is exact on axis 2 by construction.
+ *     Google's 400 for a refused key is as terminal as the others' 401.
  *   - `405` `413` `415` — FORWARDED. These are verdicts on the request's HTTP
  *     framing (method, body size, media type), not entries in a model API's
  *     error vocabulary: any HTTP server can answer them and no candidate is
@@ -279,6 +280,8 @@ export function syntheticAliasClassifierMessage(status?: number): string {
 export function syntheticAliasErrorBody(swap: ModelSwap, status?: number): string {
   return llmProxyErrorBody("upstream_error", syntheticAliasClassifierMessage(status), {
     model: swap.alias,
+    // Google's SDK skips an error frame without a numeric code.
+    ...(isDisclosableAliasStatus(status) ? { code: status } : {}),
   });
 }
 
@@ -295,10 +298,6 @@ export function llmProxyErrorBody(
   return JSON.stringify({ type: "error", error: { type, message, ...extra } });
 }
 
-function isErrorObject(value: unknown): boolean {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 // An error frame is Anthropic's `{"type":"error"}`, an OpenAI-family top-level
 // `error` object, or the OpenAI Responses nesting `{"response":{"error":{…}}}`.
 // The `choices` guard keeps a hybrid frame that also carries generated content on
@@ -307,59 +306,101 @@ function isSseErrorFrame(obj: unknown): boolean {
   if (!obj || typeof obj !== "object") return false;
   const o = obj as Record<string, unknown>;
   if (o["type"] === "error") return true;
-  if (isErrorObject(o["error"]) && !("choices" in o)) return true;
+  if (isPlainObject(o["error"]) && !("choices" in o)) return true;
   const response = o["response"];
-  return isErrorObject(response) && isErrorObject((response as Record<string, unknown>)["error"]);
+  return isPlainObject(response) && isPlainObject(response["error"]);
 }
 
-function rewriteSseLine(line: string, swap: ModelSwap): string {
-  if (!line.startsWith("data:")) return line;
-  const payload = line.slice("data:".length).trimStart();
-  // Fast skip: [DONE] and chunks naming neither the real id nor `"error"` need no
-  // parse. A false positive on the probe costs a parse, never a wrong rewrite.
-  if (payload === "[DONE]" || (!payload.includes(swap.real) && !payload.includes(`"error"`))) {
-    return line;
-  }
-  try {
-    const obj = JSON.parse(payload);
-    // Error frames name the backing in free-form prose, so they are replaced
-    // wholesale; they carry no generated content, so the caller loses nothing.
-    if (isSseErrorFrame(obj)) {
-      return `data: ${syntheticAliasErrorBody(swap)}`;
-    }
-    rewriteModelRealToAlias(obj, swap);
-    return `data: ${JSON.stringify(obj)}`;
-  } catch {
-    return line;
-  }
+function sseErrorStatus(frame: Record<string, unknown> | null): number | undefined {
+  const code = asRecordOrNull(frame?.["error"])?.["code"];
+  return typeof code === "number" && code >= 400 && code < 600
+    ? projectAliasUpstreamStatus(code)
+    : undefined;
 }
+
+const SSE_DATA_LINE = /^data(?::|\r?$)/;
+const SSE_LINE = /^(?:(?:data|event|id|retry)(?::|\r?$)|:|\s*$)/;
+
+const isDataLine = (line: string): boolean => SSE_DATA_LINE.test(line);
+const crOf = (line: string): string => (line.endsWith("\r") ? "\r" : "");
+const parseRecord = (text: string) => asRecordOrNull(parseSseJsonData(text));
 
 /**
- * Streaming (SSE) transform: rewrite `model` real→alias in each `data:` frame.
- * Line-buffered so a frame split across chunk boundaries is still rewritten.
+ * Streaming (SSE) transform: rewrite `model` real→alias in each event's data. ONE error frame
+ * replaces what is not SSE carrying JSON (a bare error body, an HTML page): it may name the backing.
  */
 export function createSseModelSwapStream(swap: ModelSwap): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = "";
+  let event: string[] = [];
+  let namesEvents = false;
+  let failed = false;
+
+  /** What stands for `lines`, the last one being what follows the event's last newline. */
+  function rewriteEvent(lines: string[]): string {
+    namesEvents ||= lines.some((line) => line.startsWith("event:"));
+    const stray = lines.filter((line) => !SSE_LINE.test(line));
+    const data = lines
+      .filter(isDataLine)
+      .map((line) => line.slice("data:".length))
+      .join("\n")
+      .trim();
+    const isEmpty = data === "" || data === "[DONE]";
+    const frame = parseRecord(data);
+
+    if (stray.length > 0 || (!isEmpty && !frame)) {
+      if (failed) return "";
+      failed = true;
+      const body = parseRecord([data, ...stray].join("\n")) ?? parseRecord(stray.join("\n"));
+      const status = sseErrorStatus(body) ?? ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS;
+      const end = `${crOf(lines[0]!)}\n`;
+      // Anthropic's clients read an event by its name; Google's reads only one that opens on `data:`.
+      const name = namesEvents ? `event: error${end}` : "";
+      return `${name}data: ${syntheticAliasErrorBody(swap, status)}${end}${end}`;
+    }
+
+    // Comments and named fields are free text too: neither may carry the backing out.
+    const kept = lines
+      .map((line) => (line.startsWith(":") ? `:${crOf(line)}` : line))
+      .filter((line) => isDataLine(line) || !line.includes(swap.real));
+    let rewritten: string;
+    if (isSseErrorFrame(frame)) {
+      rewritten = syntheticAliasErrorBody(swap, sseErrorStatus(frame));
+    } else if (data.includes(swap.real) || data.includes(`"modelVersion"`)) {
+      rewriteModelRealToAlias(frame, swap);
+      rewritten = JSON.stringify(frame);
+    } else {
+      return kept.join("\n");
+    }
+    const at = kept.findIndex(isDataLine);
+    return kept
+      .filter((line) => !isDataLine(line))
+      .toSpliced(at, 0, `data: ${rewritten}${crOf(kept[at]!)}`)
+      .join("\n");
+  }
+
+  function takeLine(line: string): string {
+    event.push(line);
+    // A comment between two events is a heartbeat: it does not wait for a blank line.
+    const isHeartbeat = event.length === 1 && line.startsWith(":");
+    if (line !== "" && line !== "\r" && !isHeartbeat) return "";
+    const lines = [...event, ""];
+    event = [];
+    return rewriteEvent(lines);
+  }
+
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       buffer += decoder.decode(chunk, { stream: true });
-      const newlineEnd = buffer.lastIndexOf("\n");
-      if (newlineEnd === -1) return; // no complete line yet — keep buffering
-      const ready = buffer.slice(0, newlineEnd + 1);
-      buffer = buffer.slice(newlineEnd + 1);
-      // `ready` ends in "\n", so split's last element is "" and rewriteSseLine
-      // returns it untouched — hence no trailing-element guard.
-      const rewritten = ready
-        .split("\n")
-        .map((line) => rewriteSseLine(line, swap))
-        .join("\n");
-      controller.enqueue(encoder.encode(rewritten));
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      const ready = lines.map(takeLine).join("");
+      if (ready) controller.enqueue(encoder.encode(ready));
     },
     flush(controller) {
-      buffer += decoder.decode();
-      if (buffer) controller.enqueue(encoder.encode(rewriteSseLine(buffer, swap)));
+      const rest = rewriteEvent([...event, buffer + decoder.decode()]);
+      if (rest) controller.enqueue(encoder.encode(rest));
     },
   });
 }

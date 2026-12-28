@@ -75,12 +75,16 @@ const RUN_SECRET = "a".repeat(43); // matches mintSinkCredentials base64url(32 b
 /** serialization_failure — transient: the ingest must roll back so the runner retries. */
 const TRANSIENT_SQLSTATE = "40001";
 
+/** The type `HttpSink` sends a body in: an event is a CloudEvent, the end of the run plain JSON. */
+const sentAs = (body: string) =>
+  "specversion" in JSON.parse(body) ? "application/cloudevents+json" : "application/json";
+
 function signedHeaders(secret: string, body: string) {
   const msgId = `msg_${crypto.randomUUID()}`;
   const timestampSec = Math.floor(Date.now() / 1000);
   const headers = sign({ msgId, timestampSec, body, secret });
   return {
-    "Content-Type": "application/json",
+    "Content-Type": sentAs(body),
     "webhook-id": headers["webhook-id"],
     "webhook-timestamp": headers["webhook-timestamp"],
     "webhook-signature": headers["webhook-signature"],
@@ -768,7 +772,13 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
         role: "assistant",
         parts: [
           { type: "reasoning", content: "thinking", signature: "sig" },
-          { type: "tool_call", id: "c1", name: "read", arguments: { path: "a.txt" } },
+          {
+            type: "tool_call",
+            id: "c1",
+            name: "read",
+            arguments: { path: "a.txt" },
+            signature: "call_sig",
+          },
         ],
         finish_reason: "tool_call",
         model: "m",
@@ -2486,6 +2496,33 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     expect(row?.status).toBe("failed");
     expect(row?.error).toMatch(/without calling the required `output` tool/);
     expect(row?.error).not.toMatch(/^Output validation failed/);
+  });
+
+  it("takes no output for a run that handed a call over, but still judges the one it gave", async () => {
+    const usage = { input_tokens: 100, output_tokens: 50 };
+    const ended = async (result: Partial<TerminalRunResult>) => {
+      const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+      await finalizeHosted(runId, { handedOver: true, usage, ...result });
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+      return row!;
+    };
+    expect(await ended({})).toMatchObject({ status: "success", error: null, result: null });
+    const wrong = await ended({ output: { wrong: 1 } });
+    expect(wrong.status).toBe("failed");
+    expect(wrong.error).toMatch(/^Output validation failed/);
+  });
+
+  it("does not take a remote runner's word that it handed a call over", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+    const res = await postFinalize(runId, {
+      status: "success",
+      handedOver: true,
+      usage: { input_tokens: 100, output_tokens: 50 },
+    });
+    expect(res.status).toBe(200);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row?.status).toBe("failed");
+    expect(row?.error).toMatch(/without calling the required `output` tool/);
   });
 
   it("a platform-SYNTHESISED success still gets the `output` tool wording when the schema was unmet", async () => {

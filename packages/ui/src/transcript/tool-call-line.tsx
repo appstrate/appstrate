@@ -33,8 +33,9 @@ export interface ToolCallLineProps {
 
 /**
  * A tool call's line: what it acted on (its subject's glyph, else its tool's icon), its name and
- * target, its duration once answered, a cross named with the HTTP status when it failed or never
- * answered; its detail (what it was given, what it answered) opens under it.
+ * target, its duration once answered, that its tool is an external one, a cross named with the HTTP
+ * status when it failed or never answered; its detail (what it was given, what it answered) opens
+ * under it.
  */
 export function ToolCallLine({
   item,
@@ -78,6 +79,7 @@ export function ToolCallLine({
       {duration === undefined ? null : (
         <span className="shrink-0 text-xs tabular-nums">{formatDuration(duration, locale)}</span>
       )}
+      {item.client ? <span className="shrink-0 text-xs">{t("common:externalTool")}</span> : null}
     </>
   );
   if (onOpen) {

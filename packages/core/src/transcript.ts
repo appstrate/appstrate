@@ -20,15 +20,17 @@
  * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message. A
  * chat turn the platform starts because runs ended opens on one too ({@link RUNS_ENDED_REASON}).
  *
- * System instructions. A run's transcript opens with one `system` message: the instructions its
+ * System instructions. A run's transcript holds one `system` message: the instructions its
  * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,
- * however many requests carry them; its `user` message is then the run's task alone. A
+ * however many requests carry them; its `user` message is then the run's task alone. It opens the
+ * transcript, but for the application's results (`tool` messages) to the calls the run before
+ * handed over, which come first: they belong right after those calls. A
  * conversation records none: the chat's system prompt is the assistant's server-side
  * configuration, rebuilt every turn, not the conversation's history, and the store refuses a
  * `system` message on a conversation.
  *
  * Provider state. The `signature` of a reasoning part (the provider's opaque proof, or the
- * encrypted payload of a fully redacted block) and of a text (the item it was, on the wire), and
+ * encrypted payload of a fully redacted block), a text (its item on the wire) or a tool call, and
  * the `effort` a message was asked for, are stored so the loop can hand the conversation back to
  * the model as it was, and never leave the server: the API serves
  * {@link publicTranscriptEntrySchema}, which {@link toPublicTranscriptEntry} produces.
@@ -88,12 +90,22 @@ const toolCallPartSchema = z.strictObject({
    * can fold the call among the consultations before its response lands.
    */
   lookup: z.literal(true).optional(),
+  /**
+   * The tool is the calling application's (`@appstrate/core/client-tools`). Of a run that
+   * succeeded, such a call with no response was handed over; a refused one has its error.
+   */
+  client: z.literal(true).optional(),
+});
+const storedToolCallPartSchema = toolCallPartSchema.extend({
+  signature: z.string().min(1).optional(),
 });
 
 const toolCallResponsePartSchema = z.strictObject({
   type: z.literal("tool_call_response"),
   /** The `id` of the `tool_call` it answers. */
   id: z.string().min(1),
+  /** The tool's name, on a client tool's result only: its call is in the run before. */
+  name: z.string().min(1).optional(),
   response: z.unknown(),
   is_error: z.boolean(),
   duration_ms: z.number().int().nonnegative().optional(),
@@ -209,9 +221,10 @@ const storedAssistantShape = { effort: z.string().min(1).optional() };
 function entrySchema<
   T extends z.ZodType,
   R extends z.ZodType,
+  C extends z.ZodType,
   A extends z.ZodRawShape,
   X extends z.ZodRawShape,
->(assistant: { text: T; reasoning: R; shape: A }, extra: X) {
+>(assistant: { text: T; reasoning: R; toolCall: C; shape: A }, extra: X) {
   return z.discriminatedUnion("kind", [
     z.discriminatedUnion("role", [
       z
@@ -222,7 +235,7 @@ function entrySchema<
           parts: z.array(textPartSchema).min(1),
         })
         .describe(
-          "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, first in the run's transcript. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history.",
+          "A run's system instructions: what its model is given apart from the conversation (OpenTelemetry `gen_ai.system_instructions`), recorded once, before the message that launched it. A conversation's transcript never holds one: the chat's system prompt is the assistant's server-side configuration, not the conversation's history.",
         ),
       z.strictObject({
         ...extra,
@@ -244,7 +257,7 @@ function entrySchema<
         ...assistant.shape,
         kind: z.literal("message"),
         role: z.literal("assistant"),
-        parts: z.array(z.union([assistant.text, assistant.reasoning, toolCallPartSchema])),
+        parts: z.array(z.union([assistant.text, assistant.reasoning, assistant.toolCall])),
         /**
          * The key its pieces streamed live under (the `message` of the `partial`, `delta` and
          * `settled` frames): the entry replaces that message in progress. Absent when nothing of
@@ -298,7 +311,12 @@ function entrySchema<
  * no id: its position is assigned when it is stored.
  */
 export const transcriptEntryBodySchema = entrySchema(
-  { text: storedTextPartSchema, reasoning: storedReasoningPartSchema, shape: storedAssistantShape },
+  {
+    text: storedTextPartSchema,
+    reasoning: storedReasoningPartSchema,
+    toolCall: storedToolCallPartSchema,
+    shape: storedAssistantShape,
+  },
   {},
 );
 export type TranscriptEntryBody = z.infer<typeof transcriptEntryBodySchema>;
@@ -311,7 +329,12 @@ export type TranscriptEntry = TranscriptEntryBody & { id: string; turn_id: strin
 
 /** A served entry: its position, its turn and its body without its provider's state. */
 export const publicTranscriptEntrySchema = entrySchema(
-  { text: textPartSchema, reasoning: publicReasoningPartSchema, shape: {} },
+  {
+    text: textPartSchema,
+    reasoning: publicReasoningPartSchema,
+    toolCall: toolCallPartSchema,
+    shape: {},
+  },
   {
     id: z.string().min(1),
     /** The turn the entry belongs to: the run id for a run's entries, the turn's id in a conversation. */
@@ -332,10 +355,11 @@ export function withoutProviderState(entry: TranscriptEntryBody): TranscriptEntr
   const { effort: _effort, ...message } = entry;
   return {
     ...message,
-    parts: entry.parts.map((part) => {
-      if (part.type === "tool_call") return part;
+    parts: entry.parts.flatMap((part) => {
+      // An empty text was there for its signature alone.
+      if (part.type === "text" && !part.content) return [];
       const { signature: _signature, ...rest } = part;
-      return rest;
+      return [rest];
     }),
   };
 }
@@ -379,7 +403,7 @@ export function isCutPart(content: string): boolean {
 /**
  * `entry` with each part within `partBudgetBytes`, by the rule of `@appstrate/core/bounded-content`:
  * text and reasoning content, tool arguments, tool responses and each value of a step's `data`.
- * Its structure is kept: same entry, same parts, same keys. A text or a reasoning part whose
+ * Its structure is kept: same entry, same parts, same keys. An assistant's part whose
  * content is cut loses its `signature`, which only names the whole text. Two exceptions: a `user`
  * entry's `text` parts, what a person wrote, get {@link USER_TEXT_BUDGET_FACTOR} times the budget;
  * a tool call's arguments and response get `toolBudgetBytes`.
@@ -435,8 +459,12 @@ export function boundTranscriptEntry(
               const { signature: _signature, ...rest } = part;
               return { ...rest, content };
             }
-            case "tool_call":
-              return { ...part, arguments: boundContent(part.arguments, toolBudgetBytes) };
+            case "tool_call": {
+              const args = boundContent(part.arguments, toolBudgetBytes);
+              if (args === part.arguments) return part;
+              const { signature: _signature, ...rest } = part;
+              return { ...rest, arguments: args };
+            }
           }
         }),
       };

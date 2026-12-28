@@ -37,7 +37,7 @@ Five secrets are required, and each rotates independently:
 | `RUN_TOKEN_SECRET`          | At least 16 characters | Invalidates tokens of in-flight runs                                                                                                                                                            |
 | `CONNECT_SESSION_SECRET`    | At least 16 characters | Invalidates in-flight connect sessions                                                                                                                                                          |
 
-The installer generates them. If you do it by hand, use `openssl rand -hex 32` for the first four and `openssl rand -base64 32` for the encryption key. Keep them in a secret manager, never in git, and keep an offline copy of `CONNECTION_ENCRYPTION_KEY`: without it, no backup of the database can decrypt the credentials it holds.
+The installer generates them. If you do it by hand, use `openssl rand -base64 32` for `CONNECTION_ENCRYPTION_KEY` and `openssl rand -hex 32` for the four others. Keep them in a secret manager, never in git, and keep an offline copy of `CONNECTION_ENCRYPTION_KEY`: without it, no backup of the database can decrypt the credentials it holds.
 
 ## Close the instance
 
@@ -73,9 +73,14 @@ Appstrate needs at least one LLM provider. Either set `SYSTEM_PROVIDER_KEYS` (a 
 
 ## Review egress
 
-Agents can only reach hosts that an integration's `authorized_uris` allows, and private ranges are blocked. If an integration must call an internal API, add its host to `EGRESS_ALLOW_INTERNAL_HOSTS`. That is an instance-wide trust decision: a listed host also opens at the TCP level to the local integration runners of every organization, on the ports their `authorized_uris` names literally. List only hosts that every organization may reach. That includes `host.docker.internal`, often listed for a local model: it is not loopback, so listing it opens the Docker host's declared ports to those runners. On `SANDBOX_ADAPTER=firecracker`, a private host also needs its range left out of the runner's deny list, see [Firecracker](/self-hosting/firecracker#network-and-egress-policy). The platform and the sidecar need working DNS. See [Isolation and Security](/self-hosting/isolation-and-security#egress-rules).
+An integration reaches only the hosts its `authorized_uris` allows, and private ranges are blocked. The rules are in [Isolation and Security](/self-hosting/isolation-and-security#egress-rules). Four decisions are yours:
 
-The API process itself also makes outbound requests to `get.appstrate.dev` to read the live model catalog. On a network that must stay closed, set `MODEL_CATALOG_URL=off` (see [Isolation and Security](/self-hosting/isolation-and-security#live-model-catalog)).
+- **The code agents run.** With `@appstrate/sandbox`, commands and scripts reach any public host by default. Set `SANDBOX_EGRESS=closed` to cut them off the Internet (see [Network policy](/features/sandbox-and-sidecar#network-policy)).
+- **Internal hosts.** If an integration must call an internal API, add its host to `EGRESS_ALLOW_INTERNAL_HOSTS`. This is an instance-wide trust decision, so list only hosts that every organization may reach (see [Internal hosts](/self-hosting/isolation-and-security#internal-hosts)). `host.docker.internal`, often listed for a local model, counts: it is not loopback, so listing it opens the Docker host's declared ports to the local integrations of every organization.
+- **Firecracker.** A private host also needs its range left out of the runner's deny list (see [Firecracker](/self-hosting/firecracker#network-and-egress-policy)).
+- **The model catalog.** The API process reads `get.appstrate.dev` every hour. On a network that must stay closed, set `MODEL_CATALOG_URL=off` (see [Live model catalog](/self-hosting/isolation-and-security#live-model-catalog)).
+
+The platform needs working DNS.
 
 ## Configure email
 
@@ -115,15 +120,21 @@ MICROSOFT_TENANT_ID=organizations
 
 The sign-in always shows Microsoft's account picker, so a user signed in to several Microsoft accounts chooses which one to use.
 
-Appstrate checks the tenant itself: the token's issuer must name the account's own tenant, and `MICROSOFT_TENANT_ID` must admit that tenant. Guest users of a tenant are always refused: an account is accepted only when a member signs in to their own tenant. A personal account is a member of Microsoft's consumer tenant.
+The rest of this section says what Appstrate refuses, and why.
 
-`xms_edov` is required. An Entra administrator can set any email address on a user, so an address alone proves nothing. Appstrate accepts a Microsoft identity only when Entra asserts, through `xms_edov`, that the tenant verified the domain of that address. For a personal account the claim means less: Microsoft verified that the user controlled the address, and no organization vouches for its domain. Under `common` or `consumers`, `AUTH_ALLOWED_SIGNUP_DOMAINS` and the linking to an existing account with the same address rest on that verification. Without the claim, or when it is false, the sign-in is refused with `email_not_found`, and linking a Microsoft account from the preferences page is refused too. Each refusal is logged as `auth: Microsoft sign-in refused`, with the tenant id and the reason: if every member of a tenant is refused at once, check that the app registration still emits `xms_edov`.
+**The tenant is checked.** The token's issuer must name the account's own tenant, and `MICROSOFT_TENANT_ID` must admit that tenant. Guest users of a tenant are always refused: an account is accepted only when a member signs in to their own tenant. A personal account is a member of Microsoft's consumer tenant.
 
-Never set `removeUnverifiedEmailClaim` to `false` on the app registration (`authenticationBehaviors` in Microsoft Graph). Its default removes the `email` claim when Entra cannot verify the domain, and it is the first line of defense against forged addresses.
+**`xms_edov` is required.** An Entra administrator can set any email address on a user, so an address alone proves nothing. Appstrate accepts a Microsoft identity only when Entra asserts, through `xms_edov`, that the tenant verified the domain of that address. Without the claim, or when it is false, the sign-in is refused with `email_not_found`, and so is linking a Microsoft account from the preferences page.
 
-An instance that serves a single organization is simpler to run with its tenant GUID in `MICROSOFT_TENANT_ID`: only that tenant's administrator can then set the addresses its members sign in with.
+**A personal account proves less.** For it, the claim means that Microsoft verified that the user controlled the address, and no organization vouches for its domain. Under `common` or `consumers`, `AUTH_ALLOWED_SIGNUP_DOMAINS` and the linking to an existing account with the same address rest on that verification.
 
-A tenant that restricts user consent needs an administrator to grant consent once before its members can sign in.
+**Refusals are logged.** Each one writes `auth: Microsoft sign-in refused` with the tenant id and the reason. If every member of a tenant is refused at once, check that the app registration still emits `xms_edov`.
+
+Three points on the Entra side:
+
+- Never set `removeUnverifiedEmailClaim` to `false` on the app registration (`authenticationBehaviors` in Microsoft Graph). Its default removes the `email` claim when Entra cannot verify the domain, and it is the first line of defense against forged addresses.
+- An instance that serves a single organization is simpler to run with its tenant GUID in `MICROSOFT_TENANT_ID`: only that tenant's administrator can then set the addresses its members sign in with.
+- A tenant that restricts user consent needs an administrator to grant consent once before its members can sign in.
 
 ## Choose your modules
 
@@ -135,9 +146,9 @@ The `docker` backend needs the socket, and access to it is root on the host. Kee
 
 ## Set up monitoring
 
-- **Health.** `GET /health` returns `healthy`, `degraded`, `unhealthy`, `starting` or `draining` with per-subsystem checks, answering `503` when the database is unhealthy, the server is still starting, or it is shutting down (`draining`: point the load balancer's health check at `/health` so it stops routing to a replica that is draining). Right after startup it reports `degraded` for a short window while the run capacity initializes, and launches answer `503` `run_capacity_starting` (retry after `Retry-After`) until it is ready. `GET /` serves the dashboard and is not a health signal.
+- **Health.** Monitor `GET /health`, and point the load balancer's health check at it, so that it stops routing to a replica that is shutting down. What each status means is in [Monitoring](/self-hosting/monitoring#health-check). `GET /` serves the dashboard and is not a health signal.
 - **Logs.** The platform writes structured JSON to stdout. `LOG_LEVEL=info` is the default. Use `debug` during incidents (it adds one access line per request), and `warn` for steady state. Forward the logs to your stack and correlate on the `Request-Id` response header.
-- **Traces and metrics.** Append `@appstrate/module-observability` to `MODULES` and set `OTEL_EXPORTER_OTLP_ENDPOINT` to export OpenTelemetry over OTLP/HTTP. It is off by default. See [OBSERVABILITY.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/OBSERVABILITY.md).
+- **Traces and metrics.** Append `@appstrate/module-observability` to `MODULES` and set `OTEL_EXPORTER_OTLP_ENDPOINT` to export OpenTelemetry over OTLP/HTTP. It is off by default. See [Monitoring](/self-hosting/monitoring#opentelemetry-traces-and-metrics).
 - Log levels and messages change between releases. Check the operator notes before you rely on a log line for an alert.
 
 ## Plan backups

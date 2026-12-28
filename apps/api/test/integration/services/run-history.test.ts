@@ -95,8 +95,8 @@ describe("loadRunHistory", () => {
       Array.from({ length: 20 }, () => body("x".repeat(500_000))),
     );
 
-  const load = (turns: RunContinuation["turns"], model = MODEL) =>
-    loadRunHistory({ orgId: ctx.orgId }, { conversationId: turns[0].runId, turns }, model);
+  const load = (turns: RunContinuation["turns"], model = MODEL, runId = "run_next") =>
+    loadRunHistory({ orgId: ctx.orgId }, runId, { conversationId: turns[0].runId, turns }, model);
 
   const textsOf = async (loading: ReturnType<typeof load>) =>
     (await loading).history.entries.flatMap((entry) =>
@@ -187,6 +187,53 @@ describe("loadRunHistory", () => {
     const { turns } = await conversation();
     await db.delete(transcriptEntries).where(eq(transcriptEntries.runId, turns[1]!.runId));
     await expect(load(turns)).rejects.toThrow(`run '${turns[1]!.runId}' has no transcript left`);
+  });
+
+  describe("the results the run opens on", () => {
+    const result = (output: string): TranscriptEntryBody => ({
+      kind: "message",
+      role: "tool",
+      parts: [
+        {
+          type: "tool_call_response",
+          id: "call_a",
+          name: "ask_question",
+          response: { content: [{ type: "text", text: output }] },
+          is_error: false,
+        },
+      ],
+    });
+    const next = async (previous: string, output: string) => {
+      const run = await seedTurn(ctx, agentId, {
+        previous: { id: previous, conversationId: null },
+        taskStored: false,
+      });
+      return { runId: run.id, entry: await append(run.id, result(output)) };
+    };
+
+    it("come last, and are told from those of the turns before", async () => {
+      const { turns } = await conversation();
+      const { runId, entry } = await next(turns[2]!.runId, "Blue.");
+      const opened = await load(turns, MODEL, runId);
+      expect(opened.history.entries.at(-1)!.id).toBe(entry);
+      expect(opened.continues.answered).toBe(true);
+      expect((await load(turns)).continues).not.toHaveProperty("answered");
+      const answered = await conversation({}, async ({ at, runId }) =>
+        at === 1 ? append(runId, result("Red.")) : undefined,
+      );
+      expect((await load(answered.turns)).continues).not.toHaveProperty("answered");
+    });
+
+    it("are never what the size of the conversation leaves out", async () => {
+      const { turns } = await conversation({}, async ({ at, runId, answer }) => {
+        if (at === 1) await append(runId, summary(answer));
+        if (at === 2) await fill(runId);
+      });
+      const { runId, entry } = await next(turns[2]!.runId, "x".repeat(500_000));
+      expect((await load(turns, MODEL, runId)).history.entries.at(-1)!.id).toBe(entry);
+      await fill(turns[2]!.runId);
+      await expect(load(turns, MODEL, runId)).rejects.toThrow("more than 16 MiB");
+    });
   });
 
   it("gives reasoning back to the model that wrote it, on the connection it was served by", async () => {

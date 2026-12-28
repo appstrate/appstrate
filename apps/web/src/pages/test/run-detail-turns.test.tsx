@@ -8,6 +8,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Route, Routes } from "react-router";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -91,6 +92,8 @@ async function page(
   shown: EnrichedRun,
   permissions = ["runs:read", "agents:read", "agents:run"],
   agent: Partial<typeof AGENT> = {},
+  transcript: PublicTranscriptEntry[] = [],
+  tab = "",
 ) {
   leave();
   read = [];
@@ -105,7 +108,9 @@ async function page(
         ? runs.find(({ id }) => id === params.path?.id)
         : path === "/api/packages/agents/{scope}/{name}"
           ? { ...AGENT, ...agent }
-          : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
+          : path === "/api/runs/{id}/transcript"
+            ? list(transcript)
+            : list(params.query?.previous_response_id === "run_2" ? [runs[1]] : []),
       response: new Response(),
     };
   }) as never);
@@ -122,7 +127,7 @@ async function page(
       </Routes>
     </ShellFrameProvider>,
     [testSpace("spc_a", permissions)],
-    `/o/acme/s/spc_a/agents/${AGENT.id}/runs/${shown.id}`,
+    `/o/acme/s/spc_a/agents/${AGENT.id}/runs/${shown.id}${tab}`,
   );
   leave = () => {
     mounted.unmount();
@@ -177,6 +182,58 @@ describe("« Relancer » on a run someone else launched", () => {
   it("stays open to who reads the agent", async () => {
     const mounted = await page(theirs(), ["runs:read-all", "agents:read", "agents:run"]);
     expect(rerun(mounted).hasAttribute("disabled")).toBe(false);
+  });
+});
+
+describe("« Relancer » on a run with external tools", () => {
+  it("is refused before the press, given the tools or results alone, and says why", async () => {
+    const tools = [{ name: "ask_question", parameters: { type: "object" } }];
+    for (const client_tools of [tools, []]) {
+      for (const permissions of [undefined, ["runs:read", "agents:run"]]) {
+        const mounted = await page(run({ client_tools }), permissions);
+        expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
+        expect(mounted.text()).toContain(
+          "Ce run dépend d'outils externes : seul le service qui les fournit peut le relancer. Lancez un nouveau run.",
+        );
+      }
+    }
+  });
+});
+
+describe("the activity counted on a run's page", () => {
+  it("takes the call of an external tool for no error, and its result for no call", async () => {
+    const entries = [
+      {
+        role: "tool",
+        parts: [
+          { type: "tool_call_response", id: "c0", name: "ask", response: "Bleu", is_error: false },
+        ],
+      },
+      {
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true }],
+      },
+    ].map((entry, id) => ({ id: String(id), turn_id: "run_2", kind: "message", ...entry }));
+    const counted = async (status: EnrichedRun["status"]) =>
+      (
+        await page(run({ status }), undefined, undefined, entries as PublicTranscriptEntry[])
+      ).text();
+    expect(await counted("success")).toMatch(/Appels d’outils1.*Erreurs0/);
+    expect(await counted("failed")).toMatch(/Appels d’outils1.*Erreurs1/);
+  });
+});
+
+describe("the results of a run that called an external tool", () => {
+  it("say it ended on the call only when the run succeeded", async () => {
+    const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
+    const entry = { id: "0", turn_id: "run_2", kind: "message", role: "assistant", parts: [call] };
+    const results = async (status: EnrichedRun["status"]) => {
+      const transcript = [entry] as PublicTranscriptEntry[];
+      const shown = run({ status, file_counts: { input: 0, output: 0 } });
+      return (await page(shown, undefined, undefined, transcript, "#results")).text();
+    };
+    expect(await results("success")).toContain("l’appel d’un outil externe");
+    expect(await results("failed")).toContain("Ce run n’a produit aucun résultat");
   });
 });
 

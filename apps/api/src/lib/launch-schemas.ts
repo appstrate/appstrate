@@ -9,10 +9,9 @@
  *     and refuse an undeclared key through {@link connectionOverrideRefusals}.
  *     The remote surface adds a rule of its own in `run-creation.ts`: a remote
  *     run binds one connection per integration (`remote_binds_one_connection`).
- *   - `dependency_overrides`: remote and schedules take
- *     {@link dependencyOverridesSchema}; inline declares none; the agent run
- *     declares a bare record and leaves the VALUE gate to `input-parser.ts`,
- *     the one layer that can name the offending key.
+ *   - `dependency_overrides`: the agent run, the remote run and schedules take
+ *     {@link dependencyOverridesSchema}; an inline run declares none, its
+ *     manifest stating its own versions.
  */
 
 import { z } from "zod";
@@ -20,10 +19,12 @@ import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
 } from "@appstrate/core/dependencies";
+import { isProtectedTag, isValidDistTag } from "@appstrate/core/dist-tags";
 import type { OverrideRefusalCode } from "@appstrate/core/integration";
+import { isValidRange } from "@appstrate/core/semver";
 import { ApiError, validationFailed, type ValidationFieldError } from "./errors.ts";
 import { connectionIdSetSchema } from "./connection-set.ts";
-import { isValidDependencyOverride } from "../services/input-parser.ts";
+import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
 
 /**
  * Per-integration connection picks: `{ "@scope/integration": ["<connection_id>", ...] }`.
@@ -31,30 +32,45 @@ import { isValidDependencyOverride } from "../services/input-parser.ts";
  * The uuid gate keeps a malformed id off the uuid column, where Postgres would
  * reject the query instead of the resolver refusing the pick.
  *
- * It is also owned here rather than delegated to `parseRequestInput`:
- * `POST /api/runs/inline/validate` never calls the parser, so the guard would
- * have no owner there and the validator would disagree with the launch on the
- * same body.
+ * It is also owned here rather than by the launch: `POST /api/runs/inline/validate`
+ * launches nothing, so the guard would have no owner there and the validator
+ * would disagree with the launch on the same body.
  */
 export const connectionOverridesSchema = z.record(z.string(), connectionIdSetSchema);
 
 /**
- * Per-dependency version overrides: `{ "@scope/dep": "draft" | "<spec>" }`.
- * Keys may name a declared skill OR integration; the KEY gate and pin
- * resolution happen later, in `freezeRunSpawnDependencies`.
- *
- * The VALUE gate has to live in the schema for the surfaces that never reach
- * `parseRequestInput`: a schedule resolves its input through
- * `resolveEffectiveInput` + `validateInput` and never calls the parser, so an
- * unresolvable value used to freeze onto the row and fail at EVERY fire
- * instead of at the write.
+ * A run-scoped dependency override value is valid when it is the literal
+ * `draft` selector OR a resolvable version spec (semver range / exact version
+ * via `isValidRange`, or a dist-tag name). The other protected names
+ * (`published`, `latest`) carry no per-dependency override meaning
+ * (`isProtectedTag`): `published` names no tag at all, and `latest` is the
+ * platform's own pointer — what a dependency resolves to when nothing pins it,
+ * not something a pin says. Accepting either would let a value 400 should
+ * reject sail through the gate and die later as a confusing 422. Reject them
+ * syntactically so the caller gets a clean 400.
+ * Deep "does this version exist" checks happen at resolution time (422
+ * `dependency_unresolved`); this is the cheap syntactic gate.
  */
-export const dependencyOverridesSchema = z
-  .record(z.string(), z.string())
-  .refine(
-    (m) => Object.values(m).every(isValidDependencyOverride),
-    '`dependency_overrides` values must be "draft" or a valid version spec (semver range or dist-tag)',
-  );
+function isValidDependencyOverride(value: string): boolean {
+  if (value === VERSION_SELECTOR_DRAFT) return true;
+  if (isProtectedTag(value)) return false;
+  return isValidRange(value) || isValidDistTag(value);
+}
+
+/**
+ * Per-dependency version overrides: `{ "@scope/dep": "draft" | "<spec>" }`.
+ * Keys may name a declared skill OR integration; which ones needs the manifest:
+ * {@link assertDependencyOverrideKeysDeclared}.
+ */
+export const dependencyOverridesSchema = z.record(
+  z.string(),
+  z
+    .string()
+    .refine(
+      isValidDependencyOverride,
+      'must be "draft" or a valid version spec (semver range or dist-tag)',
+    ),
+);
 
 /**
  * Refuse a `dependency_overrides` KEY that names nothing the effective

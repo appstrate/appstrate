@@ -5,7 +5,7 @@ import {
   pgTable,
   text,
   timestamp,
-  jsonb,
+  json,
   uuid,
   index,
   bigserial,
@@ -38,7 +38,11 @@ export const transcriptEntries = pgTable(
      */
     turnId: text("turn_id").notNull(),
     kind: text("kind").notNull().$type<TranscriptEntryBody["kind"]>(),
-    entry: jsonb("entry").$type<TranscriptEntryBody>().notNull(),
+    /**
+     * `json`, not `jsonb`, which reorders an object's keys: a tool call's arguments go back to the
+     * model in the order it wrote them, the only one its provider may hold in its prompt cache.
+     */
+    entry: json("entry").$type<TranscriptEntryBody>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

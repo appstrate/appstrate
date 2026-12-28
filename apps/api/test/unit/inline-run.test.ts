@@ -3,6 +3,7 @@
 /** Unit tests for the prompt check of services/inline-run.ts. */
 
 import { describe, it, expect } from "bun:test";
+import { extractFileIdsFromText } from "@appstrate/core/file-uri";
 import { assertPromptFilesCoveredByInput } from "../../src/services/inline-run.ts";
 import { ApiError } from "../../src/lib/errors.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
@@ -63,6 +64,17 @@ describe("inline-run helpers", () => {
       expect(() =>
         assertPromptFilesCoveredByInput(`Read ${DOC_A}`, { file: DOC_A, also: DOC_B }, FILE_SCHEMA),
       ).not.toThrow();
+    });
+
+    it("counts a file the run is given back as mounted, and only that one", () => {
+      const prompt = `${DOC_A} and ${DOC_B}`;
+      const [a, b] = extractFileIdsFromText(prompt);
+      expect(() =>
+        assertPromptFilesCoveredByInput(prompt, null, undefined, [a!, b!]),
+      ).not.toThrow();
+      expect(() => assertPromptFilesCoveredByInput(prompt, null, undefined, [a!])).toThrow(
+        ApiError,
+      );
     });
 
     it("rejects when only some prompt URIs are mounted by file fields", () => {

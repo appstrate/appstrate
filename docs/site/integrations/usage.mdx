@@ -1,0 +1,34 @@
+---
+title: Integration Usage
+description: See who calls an integration, how often it fails, and which access nobody uses.
+---
+
+<Callout type="info" title="Preview">
+  The Usage tab is not yet in the latest release.
+</Callout>
+
+The **Usage** tab of an integration's page adds up the calls recorded for it over the last 7, 30 or 90 days. You need `integrations:configure` in the space.
+
+## What the tab shows
+
+- The number of calls and the failure rate, each beside the same days of the period before.
+- The number of agents that called it, and the duration: the median, and the value 95 % of calls stay under.
+- The calls per day, succeeded and failed, in your time zone.
+- Who calls (agents, deleted ones included, inline runs, chat conversations, API and MCP clients) and which tools, or which hosts for plain HTTP calls.
+- The active agents and allowed tools with no recorded call, with the date of the agent's version. This part also needs `agents:read`.
+
+A call counts in the space it is made from. A member who runs a team's agent from their personal space is counted there. So no recorded call in a space does not mean that nobody uses the access.
+
+## Look at the calls
+
+Pick a figure, a day, a caller or a tool to open the **Calls** view. It lists the calls newest first: date, caller, tool, result, duration and connection. A call that its caller stopped, such as in a cancelled run, reads as interrupted and is not a failure.
+
+Click a row for the detail. When an agent's action in a run is known to have made the call, the detail shows the arguments and the response, with a link to the run's Journal. Otherwise it stops at the call, with a link to its run when it has one. A chat conversation is named but not linked, since it is private to its author.
+
+You can filter by day, result, tool and caller. The page address keeps the filters, so you can share it.
+
+## All spaces and retention
+
+Under **All spaces**, the tab adds up every space where you hold `integrations:configure`, and you can filter by space. Calls are kept 90 days, unless the instance sets another length (`CONNECTION_CALLS_RETENTION_DAYS`).
+
+The same data comes from `GET /api/integrations/{packageId}/usage`, `GET /api/integrations/{packageId}/unused-access` and `GET /api/integrations/calls`. Their twins under `/api/orgs/{orgId}/integrations/` answer for every space.

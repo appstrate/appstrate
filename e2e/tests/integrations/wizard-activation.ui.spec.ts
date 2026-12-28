@@ -81,7 +81,7 @@ test("a refused access keeps « Accès » and its refusal, and the inactive step
   // « Accès » shows the refusal, and nothing was switched on here: the step stays.
   await expect(page.getByTestId("audience-error")).toContainText(detail);
   await expect(page.getByTestId("audience-submit")).toBeVisible();
-  await page.getByRole("button", { name: /^(Annuler|Discard)/ }).click();
+  await page.getByRole("button", { name: "Annuler les modifications", exact: true }).click();
   await page.goBack();
   await expect(page.getByTestId("integration-wizard-activate")).toBeVisible();
 });

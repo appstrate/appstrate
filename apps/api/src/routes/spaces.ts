@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getPackageLibrary } from "../services/package-library.ts";
 import type { Context, Next } from "hono";
 import { z } from "zod";
@@ -199,6 +200,7 @@ const spacePackagesQuerySchema = z.strictObject({ type: packageTypeEnum.optional
 /** A team space's name, the one rule for creating, renaming and converting one. */
 const teamSpaceNameSchema = z
   .string()
+  .overwrite(toPgSafe)
   .min(1, "name is required")
   .max(100, "name must be 100 characters or less");
 

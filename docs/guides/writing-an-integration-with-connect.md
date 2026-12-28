@@ -6,7 +6,7 @@ selects a strategy purely from the manifest. This guide maps each declaration to
 strategy it selects, shows the minimal manifest for each, and covers the surrounding
 v2 model (sources, delivery vocabulary, per-tool policy, scope catalog).
 
-> Spec: [`afps-spec/spec.md`](https://github.com/afps-spec/afps-spec/blob/main/spec.md) §3.5 + §7.1–§7.12.
+> Spec: [the AFPS specification](https://github.com/afps-spec/afps-spec/blob/main/spec.md) §3.5 + §7.1–§7.12.
 > Canonical examples: [`afps-spec/examples/integration-oauth2`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-oauth2/manifest.json),
 > [`integration-apikey`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-apikey/manifest.json),
 > [`integration-basic`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-basic/manifest.json).
@@ -397,9 +397,12 @@ the `default_tools` an agent inherits, or `tools: "*"` (every `tools_policy`
 entry). A new connection whose kickoff sends no `scopes` gets `required_scopes` ∪ the
 scopes of the integration's `default_tools`; a reconnect keeps what the
 connection already holds. A tool blocked in the space or by the organization counts for
-none of these. An existing connection is never widened
-on its own when an agent asks for more: the run answers `insufficient_scopes`, and
-the remedy is a new connection (below).
+none of these. An existing connection is never widened on its own when an agent asks for
+more: the run answers `insufficient_scopes`, and its `remedy` says what can be done. The
+owner of a connection with a verifiable account upgrades it or creates a new one
+(`upgrade_or_new`); otherwise a new connection is needed (`new_connection`). A pinned or
+enforced connection is for an administrator to rebind (`rebind_by_admin`), a schedule's
+choice for its owner (`rebind_by_schedule_owner`).
 
 ### Least privilege with connections
 
@@ -865,6 +868,17 @@ origin and strips it otherwise.
 
 ---
 
+## When a connection is optional
+
+`_meta["dev.appstrate/connection"].requirement` states what the integration asks of a
+connection: `required` (it cannot work without one) or `optional` (its `remote` server
+also answers without a credential). Either value needs at least one auth. `optional` is
+refused on another source, beside an auth marked `_meta["dev.appstrate/auth"].required:
+true`, or with a `{$variable.…}` server URL. What a run then does is described in
+[MCP server integrations](../site/integrations/mcp-integrations.mdx#a-connection-that-is-optional).
+
+---
+
 ## `tools_policy` — per-tool authorization metadata
 
 `tools_policy` (renamed from 1.x `tools` in AFPS) is an OPTIONAL table keyed by tool
@@ -876,14 +890,17 @@ Whether its keys also bound the names an agent can select, and the names
   (advisory; absent means the server's own `tools/list` is the catalog at run time). `tools_policy` is a **sparse policy overlay** on it: it need
   not name every tool, and a key adds no tool.
 - `source.kind: "remote"` — the catalog is the endpoint's, read at run time. Once
-  `tools_policy` declares any tool, its keys ARE what an agent can select by name
-  and what `default_tools` may name: another name is refused (`unknown_tool` in an
-  agent's selection, `invalid_manifest` in the default), whatever the endpoint
-  advertises. A tool outside it is reachable only through the `"*"` wildcard, which
-  an agent may use when the integration declares `allow_undeclared_tools: true`. So
-  declare every tool an agent should be able to pick or inherit, with `{}` for one
-  that needs no scope. With no `tools_policy` at all, the manifest names no MCP
-  tool, and a `default_tools` entry is checked only against the names it hides.
+  `tools_policy` declares any tool, its keys are what `default_tools` may name (another
+  name is `invalid_manifest`). On a closed catalog (the default), an agent selects by
+  name a declared tool or one the organization approved; another name is refused
+  (`unknown_tool`), and any other tool the endpoint lists is unavailable until the
+  organization approves it. With `allow_undeclared_tools: true`, an agent may select any
+  name, or `"*"`, and an undeclared tool needs no approval. A tool that holds an
+  approval, declared or not, runs only at an approved definition
+  ([Remote tool approvals](../site/integrations/remote-tool-approvals.mdx)). So declare
+  every tool an agent should be able to pick or inherit, with `{}` for one that needs no
+  scope. With no `tools_policy` at all, the manifest names no MCP tool, and a
+  `default_tools` entry is checked only against the names it hides.
 - `source.kind: "none"` — there is no MCP-tool catalog and `tools_policy` is
   generally not used; the tools are the `api_call` capabilities.
 
@@ -1324,9 +1341,6 @@ UI-side substitution the dashboard performs when rendering the hint):
 ```jsonc
 "callback_url_hint": "https://example.com/oauth/clients/new?redirect_uri={{callback_url}}"
 ```
-
-The top-level `setup_guide.callback_url_hint` from earlier drafts is deprecated;
-consumers MUST keep accepting it as a fallback.
 
 The dashboard substitutes `{{callback_url}}` with the callback it will actually send for
 the client being configured — the client's own `redirect_uri` override when it has one,

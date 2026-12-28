@@ -30,6 +30,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  seedInlineAgent,
   seedSpacePackage,
   seedPackage,
   seedPackageShare,
@@ -44,7 +45,6 @@ import {
 } from "../../../src/services/package-items/storage.ts";
 import { indexEtag, mutatePackageDraftFiles } from "../../../src/services/package-files.ts";
 import { uploadPackageZip, buildMinimalZip } from "../../../src/services/package-storage.ts";
-import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import { isPackageActiveHere } from "../../../src/services/space-packages.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
@@ -588,7 +588,7 @@ describe("package file explorer", () => {
     });
 
     it("404s an ephemeral inline-run shadow package", async () => {
-      await insertShadowPackage({
+      await seedInlineAgent({
         orgId: ctx.orgId,
         createdBy: ctx.user.id,
         manifest: manifestFor("@inline/shadow") as unknown as AgentManifest,

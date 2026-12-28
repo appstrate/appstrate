@@ -18,10 +18,10 @@ import { useAdmittingSpaces } from "./use-spans-spaces";
 
 /**
  * The space filter of a studio list in « Tous les espaces »: one dropdown holding the « Espaces
- * d'équipe » preset (the default) and, while it is not ticked, each space to pick. `filter` is null
- * where nothing is offered (see `resolveSpaceFilter`); `mode`, `spaceIds` and `runs` say what
- * narrows. The choice is pushed to history like the other filters, and a pick is cleared by a
- * page's `reset` (list the `space` key there).
+ * d'équipe » preset and, while it is not ticked, each space to pick. `filter` is null where nothing
+ * is offered (see `resolveSpaceFilter`); `spaceIds` and `runs` say what narrows. The choice is
+ * pushed to history like the other filters, and cleared by a page's `reset` (list the `space` key
+ * there).
  */
 export function useSpaceFilter(list: SpaceList, spanning: boolean) {
   const { t } = useTranslation("common");
@@ -32,8 +32,6 @@ export function useSpaceFilter(list: SpaceList, spanning: boolean) {
     spanning ? admitting : [],
   );
 
-  const choose = (value: string | null) => setParams((prev) => withSpaceChoice(prev, value));
-
   const filter: FilterSpec | null = state.offered
     ? {
         id: SPACE_PARAM,
@@ -41,7 +39,7 @@ export function useSpaceFilter(list: SpaceList, spanning: boolean) {
         options: [
           ...(state.preset ? [{ value: TEAM_PRESET, label: t("spaceFilter.team") }] : []),
           // A preset and individual spaces do not mix: the spaces appear once it is unticked.
-          ...(state.mode === "team"
+          ...(state.ticked.includes(TEAM_PRESET)
             ? []
             : admitting.map((space) => ({
                 value: space.id,
@@ -49,30 +47,16 @@ export function useSpaceFilter(list: SpaceList, spanning: boolean) {
                 icon: <SpaceTile space={space} />,
               }))),
         ],
-        values: state.mode === "team" ? [TEAM_PRESET] : (state.spaceIds ?? []),
-        ...(state.preset && { defaultValues: [TEAM_PRESET] }),
-        onChange: (ticked) => choose(nextSpaceParam(ticked, state.preset)),
+        values: state.ticked,
+        onChange: (ticked) => setParams((prev) => withSpaceChoice(prev, nextSpaceParam(ticked))),
       }
     : null;
 
-  /**
-   * Keeps the rows in the narrowed spaces (`spaceIdsOf`: the spaces a row sits in). `hiddenCount`
-   * is what the team preset dropped, 0 in any other mode: only the preset's empty state reads it.
-   */
+  /** Keeps the rows in the narrowed spaces (`spaceIdsOf`: the spaces a row sits in). */
   const narrow = <T,>(
     rows: readonly T[],
     spaceIdsOf: (row: T) => readonly string[] | undefined,
-  ): { rows: T[]; hiddenCount: number } => {
-    const kept = rows.filter((row) => inSpaces(spaceIdsOf(row), state.spaceIds));
-    return { rows: kept, hiddenCount: state.mode === "team" ? rows.length - kept.length : 0 };
-  };
+  ): T[] => rows.filter((row) => inSpaces(spaceIdsOf(row), state.spaceIds));
 
-  return {
-    filter,
-    mode: state.mode,
-    spaceIds: state.spaceIds,
-    runs: state.runs,
-    narrow,
-    showAll: () => choose("all"),
-  };
+  return { filter, spaceIds: state.spaceIds, runs: state.runs, narrow };
 }

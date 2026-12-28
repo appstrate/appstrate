@@ -13,6 +13,7 @@ import {
 } from "../../helpers/auth.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
+  seedInlineAgent,
   seedApiKey,
   seedSpace,
   seedPackage,
@@ -33,7 +34,6 @@ import {
   integrationConnections,
 } from "@appstrate/db/schema";
 import { seedShares } from "../../helpers/connection-shares.ts";
-import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import { getPackageSettingsInForce } from "../../../src/services/package-settings.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
@@ -504,7 +504,7 @@ describe("Spaces API", () => {
         // by the compaction sweeper. Homing it would make one run enough to
         // wedge its space forever, so shadows carry no home at all — which is
         // what makes the delete below succeed, not a filter on the 409 query.
-        const shadowId = await insertShadowPackage({
+        const shadowId = await seedInlineAgent({
           orgId: ctx.orgId,
           createdBy: ctx.user.id,
           manifest: {

@@ -9,25 +9,15 @@ export const uploadsPaths = {
       tags: ["Uploads"],
       summary: "Create a direct-upload descriptor",
       description:
-        "Reserve an upload slot and return a signed URL the client PUTs the binary to. " +
-        "Full upload→run recipe: " +
-        "(1) POST /api/uploads with the file's `name`, exact `size` in bytes, and `mime` — " +
-        "the response carries a `uri` (e.g. `upload://upl_xxx`), a signed `url`, and `headers`. " +
-        "(2) PUT the raw file bytes (not multipart) to `url`, sending exactly the returned " +
-        "`headers` (`Content-Type`; in direct-presign S3 mode also `If-None-Match: *`, plus " +
-        "`Content-Length` when the storage signs the declared size). The body must then be " +
-        "exactly `size` bytes. A successful direct PUT is create-only: replaying the URL cannot " +
-        "replace the stored bytes. When `sha256` was supplied, the returned signed checksum " +
-        "header is required as well. " +
-        "(3) Call `runAgent` with `uri` as the value of the file-typed input field. The actual " +
-        "byte count must equal the declared `size`, and binary MIMEs are verified by magic-byte " +
-        "sniffing. Consumed uploads are NOT single-use: the bytes stay retained — and the `uri` " +
-        "re-consumable — for `UPLOAD_RETENTION_HOURS` (default 24 h) after the first consume, so " +
-        "the same input can be re-run (e.g. via `rerun_from` after cancelling) without " +
-        "re-uploading. Unconsumed uploads expire with the signed URL. " +
-        "Small files (≤4 MiB decoded) can skip this flow entirely: inline the content directly " +
-        "in the `runAgent` input as `data:<mime>;name=<filename>;base64,<payload>`. " +
-        "Rate-limited to 20/min.",
+        "Reserves an upload and returns a signed URL that takes the file. To give a file to an agent:\n\n" +
+        "1. Call this operation with the file's `name`, its exact `size` in bytes and its `mime`. The answer carries a `uri`, a signed `url` and the `headers` to send.\n" +
+        "2. `PUT` the raw bytes to `url` (not multipart), with exactly those `headers`. The body must be `size` bytes long.\n" +
+        "3. Call `runAgent` with `uri` as the value of the file field.\n\n" +
+        "A small file (up to 4 MiB decoded) can skip this: put it in the `runAgent` input as `data:<mime>;name=<filename>;base64,<payload>`.\n\n" +
+        "**Checks.** When the run starts, the number of bytes must equal `size`, and the content of a binary type must match `mime`.\n\n" +
+        "**One `PUT`.** Once a file is stored, a second `PUT` cannot replace it, whichever storage mode the URL points at. If the first run to use the file refuses it, the file is discarded and the URL takes it again until it expires.\n\n" +
+        "**How long it lasts.** An upload no run has used expires with its signed URL. Once used, its `uri` can serve again for `UPLOAD_RETENTION_HOURS` (24 hours by default) after the first use, to run the agent on the same file without sending it again.\n\n" +
+        "Rate limit: 20 requests per minute. An API key or a token needs the `agents:run` scope.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -194,17 +184,11 @@ export const uploadsPaths = {
       tags: ["Uploads"],
       summary: "Write upload bytes (proxy sink)",
       description:
-        "Public endpoint receiving upload bytes on the app domain — used by filesystem " +
-        "storage, and by S3 storage in proxy mode (`S3_PUBLIC_ENDPOINT` unset; the platform " +
-        "streams the body to the private bucket server-side). Authenticated via HMAC-signed " +
-        "`token` query parameter returned in the upload descriptor. The token binds storage " +
-        "key, declared MIME, declared size and expiry; the size is enforced while the body " +
-        "streams to the backend (chunked uploads cannot exceed it) and re-checked exactly on " +
-        "completion — a body shorter than the declared size is rejected and rolled back so " +
-        "the token stays usable for a retry. The expiry is also enforced during streaming, " +
-        "not just when the PUT starts. In direct-presign S3 mode (`S3_PUBLIC_ENDPOINT` set) " +
-        "the signed URL points directly at the bucket and this endpoint is not used. " +
-        "Rate-limited per IP (60/min).",
+        "Receives the bytes of an upload, when the storage does not take them directly. `createUpload` returns the URL to call, signed: its `token` replaces any other credential.\n\n" +
+        "The body must be exactly the declared size, and match the declared `sha256` when there is one. A longer body is refused as it arrives. A shorter or different one is refused and discarded, and the same URL can then be used again. The URL stops working at its expiry, even during a transfer.\n\n" +
+        "Once a file is stored, another `PUT` is a `409 upload_already_written`.\n\n" +
+        "When the object storage has a public endpoint (`S3_PUBLIC_ENDPOINT`), the signed URL points straight at it and this operation is not used.\n\n" +
+        "Rate limit: 60 requests per minute and per IP address.",
       security: [],
       parameters: [
         {

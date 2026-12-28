@@ -7,7 +7,8 @@
 
 import { describe, expect, it } from "bun:test";
 import type { TranscriptEntry, TranscriptLiveFrame } from "@appstrate/core/transcript";
-import { projectOutput } from "../../../../src/services/responses/items.ts";
+import { projectOutput, runOfItem } from "../../../../src/services/responses/items.ts";
+import type { PendingCall } from "../../../../src/services/client-tool-results.ts";
 import type { OutputEvent, OutputItem } from "../../../../src/services/responses/schema.ts";
 
 let nextId = 0;
@@ -59,7 +60,11 @@ function assemble(events: OutputEvent[]) {
 }
 
 /** Plays `steps` as a stream, then checks that a read of the entries alone gives the same output. */
-function play(steps: (TranscriptEntry | TranscriptLiveFrame)[], result?: unknown) {
+function play(
+  steps: (TranscriptEntry | TranscriptLiveFrame)[],
+  result?: unknown,
+  handedOver: PendingCall[] = [],
+) {
   const events: OutputEvent[] = [];
   const streamed = projectOutput("run_1", (event) => events.push(event));
   const read = projectOutput("run_1");
@@ -70,8 +75,8 @@ function play(steps: (TranscriptEntry | TranscriptLiveFrame)[], result?: unknown
       read.entry(step);
     }
   }
-  streamed.finish(result);
-  read.finish(result);
+  streamed.finish(result, handedOver);
+  read.finish(result, handedOver);
   expect(streamed.output()).toEqual(read.output());
   const done = assemble(events);
   for (const item of read.output()) expect(done).toContainEqual(item);
@@ -269,5 +274,65 @@ describe("a text as it is written", () => {
   it("gives a message stored without its live key an id of its own", () => {
     const { output } = play([wrote(undefined, [text("One"), text("Two")])]);
     expect(new Set(output.map((item) => item.id)).size).toBe(2);
+  });
+});
+
+describe("a call to a tool of the application", () => {
+  const asked = (id: string) => ({ ...call(id, "ask", { q: 1 }), client: true });
+
+  it("is no item while nothing says that it was handed over, nor is its refusal", () => {
+    const { events, output } = play([
+      wrote("m1", [text("Asking."), asked("c1")], "tool_call"),
+      answered("c1", "Invalid arguments", true),
+      wrote("m2", [text("Sorry.")]),
+    ]);
+    expect(output.map(({ type }) => type)).toEqual(["message", "message"]);
+    expect(events.some(({ type }) => type.includes("call"))).toBe(false);
+  });
+
+  it("is an item after all the others once it was handed over, its arguments in one piece", () => {
+    const { events, output } = play(
+      [wrote("m1", [asked("c1"), text("Asking."), asked("c2")], "tool_call")],
+      { output: { n: 1 } },
+      [
+        { id: "c1", name: "ask", arguments: { q: 1 } },
+        { id: "c2", name: "ask", arguments: undefined },
+      ],
+    );
+    expect(output.slice(0, 2).map(({ type }) => type)).toEqual(["message", "message"]);
+    expect(output.slice(2)).toEqual(
+      [
+        ["c1", '{"q":1}'],
+        ["c2", "{}"],
+      ].map(([call_id, args], rank) => ({
+        type: "function_call",
+        id: `fc_run_1_${rank}`,
+        call_id: call_id!,
+        name: "ask",
+        arguments: args!,
+        status: "completed",
+      })),
+    );
+    expect(events.slice(-8, -4)).toEqual([
+      {
+        type: "response.output_item.added",
+        output_index: 2,
+        item: { ...output[2]!, arguments: "", status: "in_progress" } as OutputItem,
+      },
+      {
+        type: "response.function_call_arguments.delta",
+        output_index: 2,
+        item_id: "fc_run_1_0",
+        delta: '{"q":1}',
+      },
+      {
+        type: "response.function_call_arguments.done",
+        output_index: 2,
+        item_id: "fc_run_1_0",
+        arguments: '{"q":1}',
+      },
+      { type: "response.output_item.done", output_index: 2, item: output[2]! },
+    ]);
+    expect(runOfItem(output[2]!.id)).toBe("run_1");
   });
 });

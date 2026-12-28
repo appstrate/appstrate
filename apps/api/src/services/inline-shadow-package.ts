@@ -40,29 +40,25 @@ export function isInlineShadowPackageId(packageId: string | null): boolean {
  * component starting with a letter (defensive against any future tightening
  * of `SLUG_PATTERN`) while the UUID payload makes collisions negligible.
  */
-export function generateShadowPackageId(): string {
+function generateShadowPackageId(): string {
   // UUID is always a valid slug suffix: [0-9a-f-]+, starts with hex.
   return `@${INLINE_SHADOW_SCOPE}/r-${crypto.randomUUID()}`;
 }
 
-interface InsertShadowPackageParams {
+/**
+ * Insert the row of an inline run's definition ({@link buildShadowLoadedPackage}), `ephemeral`.
+ *
+ * On the vanishingly rare UUID collision (~1 per 2^64 inserts at 128 bits) we
+ * surface a clean error and leave the retry decision to the client — no
+ * in-process retry loop.
+ */
+export async function insertShadowPackage(params: {
   orgId: string;
   createdBy: string | null;
-  manifest: AgentManifest;
-  prompt: string;
-}
-
-/**
- * Insert a shadow package row with `ephemeral = true`. Returns the row id.
- *
- * The ID is generated here (not by the caller) so the caller can focus on
- * validation + pipeline dispatch. On the vanishingly rare UUID collision
- * (~1 per 2^64 inserts at 128 bits) we surface a clean error and leave the
- * retry decision to the client — no in-process retry loop.
- */
-export async function insertShadowPackage(params: InsertShadowPackageParams): Promise<string> {
-  const { orgId, createdBy, manifest, prompt } = params;
-  const id = generateShadowPackageId();
+  agent: LoadedPackage;
+}): Promise<void> {
+  const { orgId, createdBy } = params;
+  const { id, manifest, prompt } = params.agent;
 
   try {
     await db.insert(packages).values({
@@ -96,22 +92,18 @@ export async function insertShadowPackage(params: InsertShadowPackageParams): Pr
   }
 
   logger.debug("Inline shadow package inserted", { id, orgId });
-  return id;
 }
 
 /**
- * Build a `LoadedPackage` from an already-inserted shadow row.
+ * An inline run's definition as a `LoadedPackage`, under a new id: judged, then
+ * stored by {@link insertShadowPackage} once the run is launched.
  *
  * A definition is its manifest + prompt. The declared skills are projected off
  * the manifest wherever they are needed (readiness gate; `RunPackageCatalog`
  * for the run's bundle), so nothing derived has to be threaded in here.
  */
-export function buildShadowLoadedPackage(
-  id: string,
-  manifest: AgentManifest,
-  prompt: string,
-): LoadedPackage {
-  return { id, manifest, prompt, source: "local" };
+export function buildShadowLoadedPackage(manifest: AgentManifest, prompt: string): LoadedPackage {
+  return { id: generateShadowPackageId(), manifest, prompt, source: "local" };
 }
 
 /**

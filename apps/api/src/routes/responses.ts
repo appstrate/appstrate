@@ -12,6 +12,7 @@ import { z } from "zod";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { readJsonBody } from "@appstrate/core/request-body";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { ApiError, invalidRequest, notFound } from "../lib/errors.ts";
@@ -26,7 +27,7 @@ import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { isShuttingDown } from "../middleware/shutdown-gate.ts";
 import { authorizationOf } from "../middleware/stream-authorization.ts";
-import { launchAgentRun, readRunInRequestSpace } from "../services/agent-run-launch.ts";
+import { launchAgentRun, readRunInRequestSpace } from "../services/request-run-launch.ts";
 import {
   acquireStreamSlot,
   beginStreamAuthorization,
@@ -51,6 +52,7 @@ import {
 } from "../services/responses/request.ts";
 import { toResponse } from "../services/responses/response.ts";
 import type { ResponseEvent } from "../services/responses/schema.ts";
+import { readTools } from "../services/responses/tools.ts";
 import type { AppEnv } from "../types/index.ts";
 import { cancelRequestedRun, runLaunchIdempotency } from "./runs.ts";
 
@@ -59,13 +61,13 @@ const targets = new WeakMap<Context, ReturnType<typeof parseModel>>();
 const targetOf = (c: Context) => targets.get(c)!;
 
 const readTarget: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const { model } = await readJsonBody(c, z.looseObject({ model: z.string() }));
+  const { model } = await readJsonBody(c, z.object({ model: z.string() }));
   targets.set(c, parseModel(model));
   return next();
 };
 
 const readCreateRequest = async (c: Context) =>
-  parseCreateRequest(await readJsonBody(c, z.looseObject({})));
+  parseCreateRequest(await readJsonBody(c, z.looseObject({}).overwrite(toPgSafe)));
 
 function runReader(c: Context<AppEnv>, runId: string): RunReader {
   return {
@@ -271,10 +273,14 @@ export function createResponsesRouter() {
     runLaunchIdempotency(),
     async (c) => {
       const body = await readCreateRequest(c);
-      const input = readInput(await resolveReferences(body.input, (runId) => runReader(c, runId)));
+      const tools = readTools(body.tools ?? []);
+      const input = readInput(
+        await resolveReferences(body.input, (runId) => runReader(c, runId)),
+        !!body.previous_response_id,
+      );
       if (body.previous_response_id && input.earlier.length > 0) {
         throw invalidRequest(
-          "`previous_response_id` already holds the conversation: send only the new message in `input`",
+          "`previous_response_id` already holds the conversation: send only what is new in `input`, the function call outputs and the message",
           "previous_response_id",
         );
       }
@@ -284,6 +290,7 @@ export function createResponsesRouter() {
         body: { previous_response_id: body.previous_response_id ?? undefined },
         inputFor: (agent) => toAgentInput(agent, input),
         launchedBy: "application",
+        application: { tools, results: input.results },
       });
       return c.json({ ...run, warnings }, 201);
     },

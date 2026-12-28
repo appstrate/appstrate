@@ -67,21 +67,22 @@ anywhere.
 
 Both subscription providers share **one** delivery mechanism. A subscription
 run's loop runs in the platform process and calls the provider directly
-(`runs.inference_route = 'sidecar'`, `inferenceRouteOf` in
+(recorded as `runs.inference_route = 'sidecar'`, `inferenceRouteOf` in
 `apps/api/src/services/run-launcher/subscription-run-policy.ts`). It reads the
 token of the subscription pinned to the run through the run's own door
 (`resolveRunOAuthToken`, `services/model-providers/token-resolver.ts`, which
 checks the run's pin, organization and payer), holds it in memory, and Pi
-sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`). After a
-provider `401` the token is refreshed once and the request replayed. The token
-is never handed to a tool or given to a run's sandbox (whose launch spec
-carries no model credential). The mechanism is provider-neutral — the same code serves Claude and
-Codex; Pi's fingerprint (user-agent, `anthropic-beta`, `chatgpt-account-id`, …)
-is Pi's own.
+sends it on each request (`tokenRequestAuth`, `@appstrate/runner-pi`).
+
+After a provider `401` the token is refreshed once and the request replayed. The
+token is never handed to a tool or given to a run's sandbox (whose launch spec
+carries no model credential). The mechanism is provider-neutral — the same code
+serves Claude and Codex; Pi's fingerprint (user-agent, `anthropic-beta`,
+`chatgpt-account-id`, …) is Pi's own.
 
 Nothing rewrites the body. The platform's model-alias feature is **rejected for
 oauth-subscription providers** at alias creation and update
-(`POST`/`PUT /api/models` → 400), again fail-closed at run launch
+(`POST /api/models`, `PATCH /api/models/{id}` → 400), again fail-closed at run launch
 (`assertOauthRunNotAliased`), and refused by the subscription chat resolver —
 so no alias ever reaches this path. Aliases remain available on API-key
 providers, whose runs are served by the platform LLM proxy, which does the
@@ -98,14 +99,16 @@ an organization one. No impersonation of another client, no forging.
 ### 1.4 Zero platform-side subscription API calls — offline validation only
 
 The platform never sends a request that a subscription token authenticates.
-Two paths that historically would have (connection test + per-model discovery)
-are now **offline**:
+The connection test and model discovery, which would otherwise send one, are
+**offline**:
 
 - **Connection test** (`POST /api/models/test`, `/api/models/:id/test`): for a
   provider that defines the `validateCredential` hook, the platform runs that
   hook instead of any network call — a **structural, offline** check (decode +
   required claims + expiry). There is no flag to set: the hook's presence is the
-  signal (`packages/core/src/module.ts`). Codex decodes the access JWT and
+  signal (`packages/core/src/module.ts`).
+
+  Codex decodes the access JWT and
   confirms it carries `chatgpt_account_id` and has a verifiable, unexpired expiry
   (the row's `expiresAt` or the token's `exp` claim); Claude (whose OAuth tokens
   are not JWTs) confirms the bearer is well-formed and the credential row carries
@@ -169,7 +172,9 @@ subscription, organization or personal:
 (Claude Pro/Max, ChatGPT Plus/Pro/Business), signed in once by that person and
 then spent by every member of the organization and by calls with no user at
 all: schedules, API keys, end users. The vendor sees one account. The code
-places no per-person limit on it. It keeps serving after that person leaves the
+places no per-person limit on it.
+
+It keeps serving after that person leaves the
 organization: the account is still theirs, and they end its use by revoking the
 access at the vendor, which flags the credential for reconnection. This is
 several people and unattended automation sharing one subscription, the use the
@@ -223,8 +228,7 @@ admitted path, whoever owns the credential:
   **Apr 4** billing enforcement → **May 13** reversal explicitly re-allowing
   third-party apps to authenticate via the Agent SDK → a **June 15** credit-pool
   change was **paused**.
-- The June 2026 reading ("aligned with Anthropic's stated position") no longer
-  holds: the October page above excludes this path.
+
 - For production/team automation Anthropic itself recommends **API-key billing**.
 
 > **Earlier wording, Anthropic's Agent SDK docs (quoted verbatim, observed 2026-06-22):**
@@ -257,14 +261,13 @@ by enabling the module, not as a sanctioned integration. Re-verify the live page
   opt-in per app. The Sign in with ChatGPT Terms
   (`openai.com/policies/sign-in-with-chatgpt-terms`) limit plan use to the
   application the user connected.
-- `module-codex` uses the Codex CLI's fixed `client_id` and scopes, and a
-  synthesized `auth.json`. That is outside the registered program above, so it
-  stays in the grey zone described below.
+- `module-codex` uses the Codex CLI's fixed OAuth `client_id`. That is outside
+  the registered program above, so it stays in the grey zone described below.
 - OpenAI has **not** banned subscription-OAuth in third-party/headless tools
   (unlike Anthropic in Feb), and it works. But outside the registered program
   there is **no official endorsement** for automated/third-party use. The path
-  relies on the Codex `client_id` OAuth flow plus a synthesized `auth.json`
-  outside the official login. This is policy-fragile and could be closed at any
+  relies on the Codex CLI's OAuth `client_id`, used outside the official
+  Codex login. This is policy-fragile and could be closed at any
   time, as Anthropic did.
 - This grey-zone status is self-documented in `packages/module-codex/src/index.ts`.
 - For headless/automated work, OpenAI's clean contract is **API-key billing**.

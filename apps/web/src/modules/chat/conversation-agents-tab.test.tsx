@@ -210,6 +210,19 @@ describe("an agent's calls", () => {
     expect(shimmering(await open({ status: "failed" }, () => page([CALL])))).toHaveLength(0);
   });
 
+  it("name the one of an external tool, whose result is none of them", async () => {
+    const [part] = CALL.parts;
+    const answer = { type: "tool_call_response", id: "c_0", name: "pick_color", response: "Bleu" };
+    const asks = { ...CALL, parts: [{ ...part, client: true }] };
+    const opening = { ...CALL, id: "0", role: "tool", parts: [{ ...answer, is_error: false }] };
+    const tab = await open({ status: "success" }, () =>
+      page([opening, asks] as PublicTranscriptEntry[]),
+    );
+    expect(tab.text()).toContain(`${CALLS}1`);
+    expect(tab.text()).toContain("Outil externe");
+    expect(tab.text()).not.toContain("pick_color");
+  });
+
   it("are the first five, then all of them in place", async () => {
     const parts = Array.from({ length: 7 }, (_, i) => ({
       type: "tool_call" as const,

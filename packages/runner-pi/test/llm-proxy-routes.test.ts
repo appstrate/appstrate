@@ -17,13 +17,24 @@ import { describe, expect, it } from "bun:test";
 import {
   LLM_PROXY_ROUTES,
   isProxiedApiShape,
-  llmProxyBaseUrl,
+  llmProxyClientTarget,
+  llmProxyRoutePattern,
+  llmProxyUpstreamPath,
   llmProxyUrlPath,
   type ProxiedApiShape,
 } from "../src/llm-proxy-routes.ts";
 
 const ORIGIN = "https://api.example.com";
 const SHAPES = Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[];
+const PRESET = "team/fast 100%?#é";
+const UPSTREAM = "gemini-4-argon";
+
+const targetOf = (apiShape: string, origin = ORIGIN) =>
+  llmProxyClientTarget(origin, { id: PRESET, modelId: UPSTREAM, apiShape });
+
+/** The URL a vendor client configured with `target` calls. */
+const clientUrl = (shape: ProxiedApiShape, target: { id: string; baseUrl: string }) =>
+  `${target.baseUrl}${LLM_PROXY_ROUTES[shape].sdkPath.replace("{model}", target.id)}`;
 
 describe("llm-proxy route table", () => {
   it("holds at least one shape — an empty table would make every case below vacuous", () => {
@@ -32,36 +43,45 @@ describe("llm-proxy route table", () => {
 
   for (const shape of SHAPES) {
     // THE invariant: what the client is pointed at, plus what the vendor SDK
-    // appends, is exactly what the server mounts. `apps/api` mounts
-    // `llmProxyUrlPath`, chat and the CLI point their clients at
-    // `llmProxyBaseUrl`, and nothing else forces the two to agree.
-    //
-    // Be precise about what this catches, because it is narrower than it looks:
-    // both sides read the same ROW, so no table content can break it. What it
-    // pins is the two FUNCTION BODIES against each other — the mount prefix,
-    // the segment order, and above all that both spend `baseSuffix` exactly
-    // once. Dropping it from `llmProxyUrlPath` fails this case; so does moving
-    // the `/api/llm-proxy` mount on one side only. It has teeth only for rows
-    // whose `baseSuffix` is non-empty (the two OpenAI shapes today), which are
-    // also the only rows where the two functions can disagree at all.
-    it(`${shape}: client base + sdkPath === server mount`, () => {
-      const base = llmProxyBaseUrl(ORIGIN, shape);
-      expect(base).not.toBeNull();
-      const clientUrl = `${base!}${LLM_PROXY_ROUTES[shape].sdkPath}`;
-      expect(clientUrl).toBe(`${ORIGIN}/api/llm-proxy${llmProxyUrlPath(shape)}`);
+    // appends, is exactly what the server mounts. Both sides read the same ROW,
+    // so no table content can break it: this pins the FUNCTION BODIES against
+    // each other, down to each part of the row being spent exactly once.
+    it(`${shape}: client base + SDK path === server mount`, () => {
+      const target = targetOf(shape)!;
+      const mounted = llmProxyUrlPath(shape)
+        .replace("{preset}", encodeURIComponent(PRESET))
+        .replace("{model}", UPSTREAM);
+      expect(clientUrl(shape, target)).toBe(`${ORIGIN}/api/llm-proxy${mounted}`);
+      expect(target.id).toBe(LLM_PROXY_ROUTES[shape].modelIn === "url" ? UPSTREAM : PRESET);
     });
   }
 
   it("routes the OpenAI Responses API with `/v1` in the base, like the OpenAI client", () => {
-    expect(llmProxyBaseUrl(ORIGIN, "openai-responses")).toBe(
-      `${ORIGIN}/api/llm-proxy/openai-responses/v1`,
-    );
+    expect(targetOf("openai-responses")).toEqual({
+      id: PRESET,
+      baseUrl: `${ORIGIN}/api/llm-proxy/openai-responses/v1`,
+    });
     expect(llmProxyUrlPath("openai-responses")).toBe("/openai-responses/v1/responses");
+  });
+
+  it("gives the Appstrate model id its own segment where the URL names the model", () => {
+    expect(targetOf("google-generative-ai")).toEqual({
+      id: UPSTREAM,
+      baseUrl: `${ORIGIN}/api/llm-proxy/google-generative-ai/team%2Ffast%20100%25%3F%23%C3%A9/v1beta`,
+    });
+    expect(llmProxyRoutePattern("google-generative-ai")).toBe(
+      "/google-generative-ai/:preset/v1beta/models/:model{[^/]+:streamGenerateContent}",
+    );
+    expect(llmProxyUpstreamPath("google-generative-ai", "tuned/$& x")).toBe(
+      "/models/tuned%2F%24%26%20x:streamGenerateContent?alt=sse",
+    );
+    expect(llmProxyRoutePattern("anthropic-messages")).toBe("/anthropic-messages/v1/messages");
+    expect(llmProxyUpstreamPath("anthropic-messages", "claude")).toBe("/v1/messages");
   });
 
   it("refuses a shape the table does not carry", () => {
     expect(isProxiedApiShape("openai-codex-responses")).toBe(false);
-    expect(llmProxyBaseUrl(ORIGIN, "openai-codex-responses")).toBeNull();
+    expect(targetOf("openai-codex-responses")).toBeNull();
   });
 
   it("normalises a trailing slash on the origin", () => {
@@ -71,7 +91,7 @@ describe("llm-proxy route table", () => {
     // precondition documented in three places and honoured in two is a bug
     // waiting on whoever sets the variable with a slash.
     for (const shape of SHAPES) {
-      expect(llmProxyBaseUrl(`${ORIGIN}/`, shape)).toBe(llmProxyBaseUrl(ORIGIN, shape));
+      expect(targetOf(shape, `${ORIGIN}/`)).toEqual(targetOf(shape));
     }
   });
 });

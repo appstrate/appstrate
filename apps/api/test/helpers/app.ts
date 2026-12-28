@@ -30,6 +30,7 @@ import { isSpaceScopedPath, requireSpaceContext } from "../../src/middleware/spa
 import { idempotencyGuard } from "../../src/middleware/idempotency-guard.ts";
 import { requestDone } from "../../src/middleware/request-done.ts";
 import { shutdownGate } from "../../src/middleware/shutdown-gate.ts";
+import { storableUrl } from "../../src/middleware/storable-url.ts";
 import { getCachedOrgApiVersion } from "../../src/services/organizations.ts";
 import { initSystemModelProviderKeys } from "../../src/services/model-registry.ts";
 import { initSystemIntegrations } from "../../src/services/integration-client-registry.ts";
@@ -237,6 +238,8 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   if (process.env.DISABLE_RESPONSE_CONTRACT !== "1") {
     app.use("*", createResponseValidationMiddleware(spec));
   }
+
+  app.use("*", storableUrl());
 
   // Health check (no auth)
   app.route("/", healthRouter);

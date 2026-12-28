@@ -24,7 +24,11 @@ import {
   runs,
   type RunArtifactsSummary,
 } from "@appstrate/db/schema";
-import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import {
+  OAUTH_REFRESH_LEAD_MS,
+  type IntegrationSpawnSpec,
+  type ModelApiShape,
+} from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import {
   PLATFORM_MODEL_TRANSPORT,
@@ -86,6 +90,7 @@ import {
   seedOrgModelProviderOAuth,
   seedRun,
 } from "../../helpers/seed.ts";
+import { registerShapeGateway, seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import {
   registerTestOAuthProvider,
@@ -1298,12 +1303,17 @@ describe("through the test app's run llm-proxy, handed over as the composition d
   });
 
   /** A run on an aliased org model, served by the run llm-proxy from the scripted endpoint. */
-  async function proxiedRun() {
+  async function proxiedRun({
+    providerId,
+    apiShape = "openai-completions",
+    baseUrl = UPSTREAM,
+  }: { providerId?: string; apiShape?: ModelApiShape; baseUrl?: string } = {}) {
     const providerKey = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
       label: "Upstream",
-      apiShape: "openai-completions",
-      baseUrl: UPSTREAM,
+      providerId,
+      apiShape,
+      baseUrl,
       apiKey: "sk-upstream-key",
     });
     const preset = await seedOrgModel({
@@ -1319,7 +1329,8 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     const plan = buildPlan({ runToken: signRunToken(runId) });
     plan.llmConfig = {
       ...plan.llmConfig,
-      baseUrl: UPSTREAM,
+      apiShape,
+      baseUrl,
       modelId: REAL,
       aliased: true,
       aliasId: preset.id,
@@ -1362,6 +1373,53 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(JSON.stringify(logs)).not.toContain(`"model":"${REAL}"`);
     expect(JSON.stringify(row)).not.toContain(`"${REAL}"`);
+  });
+
+  // Gemini's URL names the model, so the loop requests the backing itself.
+  it("keeps an alias's Gemini backing out of what the run records, a failed call included", async () => {
+    const gateway = "https://api.example.com/v1beta";
+    registerShapeGateway("test-gateway-google", "google-generative-ai");
+    try {
+      const { runId, plan, preset } = await proxiedRun({
+        providerId: "test-gateway-google",
+        apiShape: "google-generative-ai",
+        baseUrl: gateway,
+      });
+      const chunk = (part: unknown, finishReason?: string) =>
+        `data: ${JSON.stringify({
+          candidates: [{ content: { role: "model", parts: [part] }, finishReason }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10 },
+          modelVersion: `${REAL}-001`,
+        })}\r\n\r\n`;
+      const called: string[] = [];
+      globalThis.fetch = (async (input: string | URL) => {
+        called.push(String(input));
+        return called.length === 1
+          ? new Response(
+              chunk({ text: "Looking." }) +
+                chunk({ functionCall: { name: "no_such_tool", args: {} } }, "STOP"),
+              { headers: { "content-type": "text/event-stream" } },
+            )
+          : Response.json(
+              { error: { code: 404, message: `models/${REAL} is gone`, status: "NOT_FOUND" } },
+              { status: 404 },
+            );
+      }) as unknown as typeof fetch;
+
+      await launch(runId, plan);
+
+      expect(called).toEqual(
+        Array(2).fill(`${gateway}/models/${REAL}:streamGenerateContent?alt=sse`),
+      );
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(row!.status).toBe("failed");
+      expect(row!.error).toContain("status 404");
+      const transcript = await runTranscript(runId);
+      expect(JSON.stringify(transcript)).toContain(`"model":"${preset.id}"`);
+      expect(JSON.stringify([row, transcript])).not.toContain(REAL);
+    } finally {
+      seedTestModelProviders();
+    }
   });
 
   // The billing behaviour: a stopped run's model call is not cut at the provider. The proxy

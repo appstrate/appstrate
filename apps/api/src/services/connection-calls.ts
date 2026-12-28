@@ -22,7 +22,6 @@ import {
   runs,
   type ConnectionCallRow,
 } from "@appstrate/db/schema";
-import { toPgSafe } from "@appstrate/db/pg-safe";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
 import type { ListEnvelope } from "@appstrate/shared-types";
 import { actorFilter, type Actor } from "../lib/actor.ts";
@@ -209,7 +208,7 @@ export function spaceCallFilter(reader: CallReader, filters: SpaceCallFilters): 
     filters.integrationId
       ? and(eq(connectionCalls.integrationId, filters.integrationId), isCall())
       : undefined,
-    filters.toolCallId ? eq(connectionCalls.toolCallId, toPgSafe(filters.toolCallId)) : undefined,
+    filters.toolCallId ? eq(connectionCalls.toolCallId, filters.toolCallId) : undefined,
     filters.toolName ? eq(connectionCalls.toolName, filters.toolName) : undefined,
     filters.agentId ? and(eq(runs.packageId, filters.agentId), namesCallers(reader)) : undefined,
     filters.origin ? eq(callOrigin(), filters.origin) : undefined,

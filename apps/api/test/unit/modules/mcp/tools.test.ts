@@ -584,9 +584,9 @@ describe("describe", () => {
     it.each([
       ["createAgent", "AgentManifest"],
       ["updateAgent", "AgentManifest"],
-      ["runInline", "AgentManifest"],
-      ["validateInlineRun", "AgentManifest"],
-      ["createRemoteRun", "AgentManifest"],
+      ["runInline", "InlineAgentManifest"],
+      ["validateInlineRun", "InlineAgentManifest"],
+      ["createRemoteRun", "InlineAgentManifest"],
       ["createSkill", "SkillManifest"],
       ["updateSkill", "SkillManifest"],
       ["createIntegrationPackage", "IntegrationManifest"],
@@ -924,6 +924,20 @@ describe("invoke_operation", () => {
         noExtra,
       );
     expect(res.isError).toBe(true);
+    expect(calls.length).toBe(0);
+  });
+
+  it("rejects a path param holding an unpaired surrogate, which no URL can carry", async () => {
+    const op = firstOp((o) => o.pathParams.length === 1 && o.pathParams[0] !== "scope");
+    const { byName, calls } = makeTools(["mcp:invoke"]);
+    const res = await byName
+      .get("invoke_operation")!
+      .handler(
+        { operation_id: op.operationId, path_params: { [op.pathParams[0]!]: "a\uD800b" } },
+        noExtra,
+      );
+    expect(res.isError).toBe(true);
+    expect(parseResult(res)).toMatchObject({ code: "missing_argument" });
     expect(calls.length).toBe(0);
   });
 

@@ -5,38 +5,81 @@ description: How to run and write tests in the Appstrate monorepo — bun:test c
 
 # Testing
 
+The suite runs on `bun:test`, in one of two tiers. **Tier 0** uses PGlite and in-memory infra, with no Docker. **Tier 3**, the default, uses real PostgreSQL, Redis, MinIO and Docker-in-Docker, started for you.
+
 ```sh
 bun run test:tier0                # Full suite on PGlite, split across processes — the fast local run
 bun run test:tier0 apps/api/test  # Same, filtered (a path substring, as `bun test` takes it)
 bun run test:tier3                # Full suite on real services, split across processes
 bun test                          # Full suite — core + every module, single process
 bun test apps/api/test            # Core only
-bun test apps/api/src/modules     # All modules
-bun run test:unit                 # API unit tests only (no DB)
+bun test apps/api/src/modules     # All built-in modules
+bun run test:unit                 # API unit tests only
 bun run test:e2e                  # Playwright e2e suite
 bun run test:docker               # test:tier3 + the slow Docker-engine (DinD) tests (TEST_DOCKER=1)
 cd apps/api/src/modules/webhooks && bun test   # Per-module (own bunfig.toml)
 ```
 
-Tier 3 requires Docker (PostgreSQL, Redis, MinIO, DinD — started for you). DinD-dependent tests skip by default locally — opt in with `TEST_DOCKER=1` (or `bun run test:docker`); they always run when `CI=true` (GitHub Actions). Third-party CI that sets `CI=1` must set `TEST_DOCKER=1` explicitly (the tier helper warns). The Tier-0 path (`TEST_TIER=0`, `bun run test:tier0`) runs against PGlite with no Docker.
+A root `bun test` starts the services unless `TEST_TIER=0` is set, unit tests included: the preload runs first.
 
-`bun run test:tier0` and `bun run test:tier3` are `scripts/run-tests.ts`: it collects the test files git knows (tracked, plus untracked-but-not-ignored — scratch dirs and nested worktrees stay out), deals them to several `bun test` processes by their measured duration (`node_modules/.cache/appstrate-test/`, refreshed by every run), and prints each process's output then one summary. `--shards=N` (or `APPSTRATE_TEST_SHARDS`) sets the process count, `--shards=1` streams live. CI also splits the list across machines with `--partition=I/K` (`.github/workflows/test.yml`).
+DinD tests are skipped locally unless `TEST_DOCKER=1` (or `bun run test:docker`). They run when `CI=true` (GitHub Actions); a CI that sets `CI=1` must set `TEST_DOCKER=1` itself (`apps/api/test/helpers/tier.ts` warns).
+
+## The split runner
+
+`bun run test:tier0` and `bun run test:tier3` are `scripts/run-tests.ts`. It collects the test files git knows (tracked, plus untracked but not ignored), deals them to several `bun test` processes by measured duration, and prints each process's output then one summary.
+
+| Flag                                      | Effect                                              |
+| ----------------------------------------- | --------------------------------------------------- |
+| `--shards=N` (or `APPSTRATE_TEST_SHARDS`) | Process count. `--shards=1` streams the output live |
+| `--partition=I/K`                         | Only the I-th of K slices, one per CI machine       |
+| `--path-ignore-patterns=GLOB`             | Excluded in addition to `bunfig.toml`'s list        |
 
 **What isolates the processes.** In tier 0, each one gets its own PGlite directory, storage directory and in-memory infra. In tier 3 (`test/setup/services.ts`):
 
-- the runner starts a stack for the run — compose project `appstrate-test-<pid>`, ports picked by Docker — and removes it at the end (a killed run's stack goes at the next run). Two runs at once share nothing;
+- the runner starts a stack for the run (compose project `appstrate-test-<pid>`, ports picked by Docker) and removes it at the end; a killed run's stack goes at the next run. Two runs at once share nothing;
 - each process gets a database (a clone of one migrated template), a Redis server (`flushRedis()` is a FLUSHALL, and Pub/Sub ignores database indexes) and a bucket;
 - a plain `bun test` uses the machine's one shared stack instead (compose project `setup`: PostgreSQL :5433, Redis :6380, MinIO :9012, DinD :2375) and drops its database on start. It refuses to start while another process is connected to that database: use `bun run test:tier3 <path>` then.
 
-**Marked files.** A line `// @run-tests exclusive — <reason>` puts a test file that rewrites tracked files in a process of its own, after the others. `// @run-tests docker — <reason>` puts a file that needs the Docker engine in the one process that gets one: every file gated by `describeRequiresDocker` or `TEST_DOCKER` must carry it (`scripts/test/run-tests.test.ts` checks), and any other file finds no engine at `DOCKER_SOCKET` under the runner.
+**Marked files.** A comment line at the top level of a test file constrains where the runner puts it.
 
-**Fixed cost per process.** The tier-0 preload seeds its PGlite directory from a cached dump of the migrated database (`apps/api/test/helpers/journal.ts` → `journalDump`, keyed on the migration files, the PGlite build and the builder code), so a process starts in ~4 s instead of ~10 s; the first run after a migration change rebuilds the dump. Migration tests that need the journal replayed up to a tag get a fresh in-memory database from the same cache with `journalPGlite({ through })` — never `new PGlite()` + a replay.
+| Marker                               | For                                 | Runs                                      |
+| ------------------------------------ | ----------------------------------- | ----------------------------------------- |
+| `// @run-tests exclusive — <reason>` | A file that rewrites tracked files  | In a process of its own, after the others |
+| `// @run-tests docker — <reason>`    | A file that needs the Docker engine | In the one process that gets an engine    |
 
-**Per-test timeout: 15 s** under `scripts/run-tests.ts` and in `.github/workflows/test.yml` (10 s for `apps/cli` there), passed as `--timeout` — the only setting that holds for every file: bunfig has no timeout key (a `[test] timeout` there is silently ignored), and `setDefaultTimeout()` in a preload holds for the first file only. A plain `bun test` runs under Bun's own 5 s; a test that needs more than that states its own.
+Every file gated by `describeRequiresDocker` or `TEST_DOCKER` must carry the `docker` marker (`scripts/test/run-tests.test.ts` checks it). Any other file finds no engine at `DOCKER_SOCKET` under the runner.
+
+**Fixed cost per process.** The tier-0 preload seeds its PGlite directory from a cached dump of the migrated database (`journalDump` in `apps/api/test/helpers/journal.ts`), so only the first run after a migration change pays for the rebuild. A migration test that needs the journal replayed up to a tag takes `journalPGlite({ through })`, never `new PGlite()` plus a replay.
+
+**Per-test timeout.**
+
+- `scripts/run-tests.ts` and `.github/workflows/test.yml` pass `--timeout=15000` (10 s for `apps/cli`).
+- A plain `bun test` runs under Bun's own 5 s; a test that needs more states its own.
+- Only the command line holds for every file: bunfig has no timeout key (a `[test] timeout` is silently ignored), and `setDefaultTimeout()` in a preload holds for the first file only.
+
+## What CI runs
+
+`.github/workflows/test.yml`, on every pull request unless said otherwise:
+
+| Job                   | What it runs                                                              | When                                                         |
+| --------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Unit tests            | Everything except `**/test/integration/**` and `e2e/`, plus the CLI suite | Always (plus the public-origin and boot-gate regressions)    |
+| Integration tests     | Every `test/integration/` directory                                       | `integration` label, or push to `main`                       |
+| E2E tests             | Playwright, in 3 shards                                                   | Web, chat UI or spec changes, `e2e` label, or push to `main` |
+| Runtime container e2e | `sandbox/sidecar/test/*.e2e.test.ts` against built images                 | `e2e` label, or push to `main`                               |
+| Container health e2e  | The production image and compose, with and without `module-billing`       | Always                                                       |
+
+A change covered only by integration tests needs the `integration` label: without it they first run on `main`.
 
 ## Configuration
 
-Single root `bunfig.toml` drives core tests; each module has its own pointing at the same root preload. Root preload (`test/setup/preload.ts`) refuses a Bun that does not satisfy the root `engines.bun` (the version CI pins), gets its services with a migrated database, sets env, then auto-discovers built-in modules (`apps/api/src/modules/*/`) **and** workspace modules (`packages/module-*/src/`) and wires:
+The root `bunfig.toml` drives core tests; each module has its own, pointing at the same root preload. That preload (`test/setup/preload.ts`):
+
+1. refuses a Bun that does not satisfy the root `engines.bun` (the version CI pins);
+2. gets the services with a migrated database and sets the environment;
+3. discovers built-in modules (`apps/api/src/modules/*/`) **and** workspace modules (`packages/module-*/src/`), and wires each one's files.
+
+The wired files, all optional but the entry:
 
 - `index.ts` → dynamic-imported, registered in `test-modules.ts` for `getTestApp()`
 - `test/tables.ts` → `string[]` registered via `registerTruncationTables()`
@@ -46,7 +89,7 @@ There is no per-module migration step: **modules own no tables**, so a module's 
 
 Adding a built-in module is mechanical: drop a directory with `index.ts` and `test/tables.ts`. No edits to core test infra.
 
-**Zero-footprint invariant**: core tests have zero knowledge of any module. `getTestApp()` takes optional `{ modules }` — core calls with none, module helpers pass their own. Cross-module behavior covered by e2e, not by loading multiple modules in one process.
+**Zero-footprint invariant**: a core-only app has no module routes and no module permissions. `getTestApp()` with no argument mounts every discovered module; pass `{ modules: [] }` to assert the invariant, or an explicit list to mount only those.
 
 ## Conventions
 

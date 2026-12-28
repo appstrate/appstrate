@@ -1,90 +1,72 @@
 # Webhooks Module
 
-Standard Webhooks delivery for run lifecycle events.
+The `webhooks` module sends signed HTTP callbacks to a subscriber's URL when something happens to a run or a stored credential. It follows the Standard Webhooks specification (HMAC-SHA256 signing, secret rotation, retries, delivery history).
 
-## Purpose
+The user guide, [`docs/site/features/webhooks.mdx`](../../../../../docs/site/features/webhooks.mdx), owns the event list, the envelope, signature verification, retry delays, secret rotation and rate limits. This page covers how the module is built.
 
-Lets spaces subscribe to run status changes (`run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled`), refused kickoffs (`run.connection_missing`) and dead credentials (`credential.needs_reconnection`), and receive signed HTTP callbacks. Implements the Standard Webhooks specification (HMAC-SHA256 signing, secret rotation, 8-attempt exponential backoff, delivery history).
+## Routes and tables
 
-## Tables it reads and writes
+Routes live under `/api/webhooks` (`routes.ts`): create, list, read, update, delete, `POST /{id}/test`, `POST /{id}/rotate` and `GET /{id}/deliveries`.
 
 | Table                | Purpose                                                                                                        |
 | -------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `webhooks`           | Subscription rows (URL, event list, secret, optional package filter, payload mode, enabled flag, org + space). |
 | `webhook_deliveries` | One row per delivery attempt with status code, latency, error, attempt count.                                  |
 
-Both tables live in the **core** schema (`packages/db/src/schema/webhooks.ts`) and migrate with core — this module has no `schema.ts` and owns no tables, per the module contract in `../README.md`. Their FKs are declared there via Drizzle `.references()`. On space delete, webhooks cascade; on package delete, the scoped filter is set to null.
+Both tables live in the **core** schema (`packages/db/src/schema/webhooks.ts`) and migrate with core. The module owns no tables, per the contract in [`../README.md`](../README.md). Deleting a space deletes its webhooks; deleting a package sets a webhook's package filter to null.
 
-## Feature flags contributed
+## Space scoping
 
-```ts
-features: {
-  webhooks: true;
-}
-```
+A webhook has a `level`: `space` (one space) or `org` (every space of the organization).
 
-## Space-scoping
-
-Webhooks routes are not registered in core's `SPACE_SCOPED_PREFIXES`. Each route
-validates the `spaceId` body/query field directly against the caller's
-org (`assertSpaceBelongsToOrg` in `routes.ts`) rather than relying on the
-`X-Space-Id` space-context middleware.
+- `/api/webhooks` is not in core's `SPACE_SCOPED_PREFIXES`, so `X-Space-Id` is optional. When the request names a space (header or credential), the router enters it itself.
+- A `spaceId` in a body or query is checked against the caller's organization (`assertSpaceBelongsToOrg`), and the permission is judged in that space.
+- A credential pinned to a space reaches only that space's webhooks. One confined to several spaces never reaches org-level webhooks.
 
 ## Permissions
 
-Two resources, one per scoping level — an org-level webhook fires for every
-space in the org, so it is not the same grant as administering one space's
-subscriptions.
+Two resources, one per level: an org-level webhook fires for every space, so it is not the same grant as administering one space's subscriptions.
 
 | Resource       | Level | Granted to                 |
 | -------------- | ----- | -------------------------- |
 | `webhooks`     | space | presets `admin`, `builder` |
 | `org-webhooks` | org   | org roles `owner`, `admin` |
 
-Both carry `read`, `write`, `delete`. Only `webhooks` can be put on an API key:
-a key always resolves to one space, so it never reaches an org-level webhook.
+Both carry `read`, `write`, `delete`. Only `webhooks` can be put on an API key: a key never reaches an org-level webhook. `operator` and `viewer` have no access.
 
-Every route picks its resource from the webhook's own level: the `level` field
-of the create body, the stored row's `level` everywhere else. `GET
-/api/webhooks` spans both levels and drops the rows whose level the caller
-cannot read.
-
-`operator` and `viewer` have no access — webhooks are developer tooling and
-live under the governance surface.
+Every route picks its resource from the webhook's own level: the `level` field of the create body, the stored row's `level` everywhere else. `GET /api/webhooks` spans both levels and drops the rows whose level the caller cannot read.
 
 ## Events listened to
 
-- `onCredentialNeedsReconnection` — a stored credential died. Dispatches `credential.needs_reconnection`; payload and reach: `docs/site/features/webhooks.mdx`.
-- `onRunConnectionMissing` — a kickoff was refused because the actor lacks a required connection. Dispatches `run.connection_missing`; no run row exists.
-- `onRunStatusChange` — broadcast from core on every run lifecycle transition. The handler dispatches delivery jobs to the BullMQ webhook queue for every subscription whose event list includes the new status and whose optional package filter matches. Delivery is asynchronous and isolated per subscription.
+| Module event                    | Delivery event                                                             | Note                             |
+| ------------------------------- | -------------------------------------------------------------------------- | -------------------------------- |
+| `onRunStatusChange`             | `run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled` | One per run lifecycle transition |
+| `onRunConnectionMissing`        | `run.connection_missing`                                                   | Refused launch; no run row       |
+| `onCredentialNeedsReconnection` | `credential.needs_reconnection`                                            | A stored credential died         |
 
-## Workers & background activity
+Each matching subscription (enabled, event listed, package filter matching) gets its own job, so delivery is asynchronous and isolated.
 
-- BullMQ `webhook-delivery` worker. Processes delivery jobs, builds the Standard Webhooks envelope, signs it with the subscription's secret, POSTs to the subscriber URL, records the attempt, and schedules retries with exponential backoff (8 attempts total). SSRF protection runs on every delivery URL.
+### `integrationsUnbound` on `run.started`
 
-## Payload
+When the run recorded its connection resolution, `run.started` carries one `{ integrationPackageId, code, source? }` per declared integration that the run starts without, or serves without a credential. It is `[]` when every one is bound. `code` is the resolver's warning code:
 
-```json
-{
-  "id": "evt_…",
-  "object": "event",
-  "type": "run.success",
-  "apiVersion": "2026-…",
-  "timestamp": "2026-09-23T10:31:12.345Z",
-  "data": { "object": { "object": "run", "id": "run_…", "status": "success" } }
-}
-```
+- `not_connected` (never `integration_served_without_connection` on a remote run, whose runner calls no server without a credential);
+- `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_transport_unsupported`;
+- `integration_unbound`, with `source`, the layer that chose no connection;
+- `integration_served_without_connection`, for an optional connection with none in reach.
 
-`run.started` also carries `integrationsUnbound` when the run recorded its connection resolution: one `{ integrationPackageId, code, source? }` per declared integration the run starts without, or serves without a credential — `code` is the resolver's warning code (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_unbound` with the `source` layer that chose no connection, or `integration_served_without_connection` for an optional connection with none in reach — never on a remote run, whose runner calls no server without a credential, so `not_connected` there); `[]` when every one is bound. `run.connection_missing` fires only when a kickoff is refused (a `required` integration), so a run that starts degraded is visible through this field, not through that event.
+`run.connection_missing` fires only when a launch is refused (a `required` integration). A run that starts degraded shows through this field only.
 
-`timestamp` is the Standard Webhooks payload field: when the event occurred, as an RFC 3339 string. It is not the signing time — that is the `webhook-timestamp` header, in Unix seconds as the spec requires.
+## Delivery worker
 
-## Disable behavior
+The `webhook-delivery` queue (BullMQ, or in-memory without Redis) is processed by `processDelivery` in `service.ts`: it signs the envelope, POSTs it, records the attempt and schedules retries on a fixed schedule, 8 attempts in total. SSRF protection runs on every delivery URL.
 
-Remove `webhooks` from `MODULES`:
+## Disabling the module
 
-- `/api/webhooks` and sub-routes → 404.
-- `onRunStatusChange` is still emitted by core, but with no listener attached it is a no-op.
-- No BullMQ delivery worker.
-- Existing `webhooks` and `webhook_deliveries` rows stay in the database, untouched and unused.
-- Frontend: the `features.webhooks` flag is `false`, so the webhook pages and sidebar links are not rendered.
+The module contributes `features.webhooks: true`. Removing `webhooks` from `MODULES` has these effects:
+
+- `/api/webhooks` and its sub-routes answer 404;
+- core still emits the events, with no listener;
+- no delivery worker runs;
+- existing `webhooks` and `webhook_deliveries` rows stay in the database, unused;
+- the web app renders no webhook pages or sidebar links.

@@ -17,6 +17,7 @@ import {
   type SupportedLocale,
 } from "@appstrate/emails";
 import type { BeforeSignupContext, AfterSignupContext } from "@appstrate/core/module";
+import { unstorableTextErrors } from "@appstrate/core/storable-text";
 import { db } from "./client.ts";
 import * as schema from "./schema/index.ts";
 import { profiles, orgInvitations, user } from "./schema/index.ts";
@@ -1033,8 +1034,17 @@ function buildAuth(options: CreateAuthOptions) {
       },
     }),
 
-    // Server-side rather than the client's `revokeOtherSessions`, so every caller gets it.
     hooks: {
+      // What `readJsonBody` refuses on the platform's own routes, in Better Auth's own words.
+      before: createAuthMiddleware(async (ctx) => {
+        const [refused] = unstorableTextErrors({ body: ctx.body, query: ctx.query });
+        if (!refused) return;
+        throw new APIError("BAD_REQUEST", {
+          code: "VALIDATION_ERROR",
+          message: `[${refused.field}] ${refused.message}`,
+        });
+      }),
+      // Server-side rather than the client's `revokeOtherSessions`, so every caller gets it.
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/change-password") return;
         if (isAPIError(ctx.context.returned)) return;

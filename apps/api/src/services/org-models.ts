@@ -18,6 +18,7 @@ import {
   listCatalogModels,
   lookupCatalogDialect,
   lookupCatalogModel,
+  modelGeneration,
   piProviderOf,
 } from "./model-catalog.ts";
 import {
@@ -72,6 +73,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
 import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
+import { refusesApiKey } from "./model-providers/refused-key.ts";
 import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 import {
   MODEL_REASONING_LEVELS,
@@ -519,12 +521,14 @@ export async function listOrgModels(
     mapSystem: (id, def): OrgModelInfo => {
       const defaults = resolveCatalogDefaults(def.providerId, def.modelId, "bundled");
       const metadata = resolveModelMetadata(def, def.modelId, defaults);
+      const dialect = resolvePiDialect(def.providerId, def.modelId, "bundled");
       return {
         id,
         ...metadata,
         generation: generationOf(defaults, {
           providerId: def.providerId,
           apiShape: def.apiShape,
+          dialect,
           reasoning: metadata.reasoning,
           aliased: def.aliased === true,
         }),
@@ -532,7 +536,7 @@ export async function listOrgModels(
         providerId: def.providerId,
         provider_name: getModelProvider(def.providerId)?.displayName ?? null,
         pi_provider: resolvePiProvider(def.providerId),
-        pi_dialect: resolvePiDialect(def.providerId, def.modelId, "bundled"),
+        pi_dialect: dialect,
         base_url: def.baseUrl,
         modelId: def.modelId,
         enabled: def.enabled !== false,
@@ -555,6 +559,7 @@ export async function listOrgModels(
       const providerId = row.configProviderId;
       const defaults = resolveCatalogDefaults(providerId, row.modelId);
       const metadata = resolveModelMetadata(row, row.modelId, defaults);
+      const dialect = resolvePiDialect(providerId, row.modelId);
       const outcome = outcomes.get(row.id)!;
       return {
         id: row.id,
@@ -562,6 +567,7 @@ export async function listOrgModels(
         generation: generationOf(defaults, {
           providerId,
           apiShape: def.apiShape,
+          dialect,
           reasoning: metadata.reasoning,
           aliased: row.aliased,
         }),
@@ -569,7 +575,7 @@ export async function listOrgModels(
         providerId,
         provider_name: def.displayName,
         pi_provider: resolvePiProvider(providerId),
-        pi_dialect: resolvePiDialect(providerId, row.modelId),
+        pi_dialect: dialect,
         base_url: effectiveBaseUrl(def, row.configBaseUrl),
         modelId: row.modelId,
         enabled: row.enabled,
@@ -1059,8 +1065,8 @@ async function assertAliasServable(
 
 /**
  * The write half of {@link setDefaultModel}, inside the caller's transaction: refuses a disabled
- * row (read under its lock), then stores the pointer. `custom` says the id is one of the org's
- * rows (a system id is trusted via the registry). The dead-credential check is the caller's,
+ * model (a row is read under its lock), then stores the pointer. `custom` says the id is one of
+ * the org's rows (a system id is read from the registry). The dead-credential check is the caller's,
  * made before the transaction — it decrypts, which no transaction should wait on.
  */
 export async function writeDefaultModel(
@@ -1069,16 +1075,18 @@ export async function writeDefaultModel(
   modelDbId: string | null,
   custom: boolean,
 ): Promise<void> {
-  // `resolveModel` skips a switched-off row. `enabled` is read under the row
+  // `resolveModel` skips a switched-off model. A row's `enabled` is read under the
   // lock `updateOrgModel` takes before checking the pointer, so a concurrent
   // disable is either seen here or sees this pointer.
-  if (custom && modelDbId !== null) {
-    const [locked] = await tx
-      .select({ enabled: orgModels.enabled })
-      .from(orgModels)
-      .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, modelDbId)] }))
-      .for("update");
-    if (locked && !locked.enabled) {
+  if (modelDbId !== null) {
+    const [target] = custom
+      ? await tx
+          .select({ enabled: orgModels.enabled })
+          .from(orgModels)
+          .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, modelDbId)] }))
+          .for("update")
+      : [getSystemModels().get(modelDbId)];
+    if (target?.enabled === false) {
       throw conflict(
         "model_disabled",
         "A disabled model cannot be the default model. Enable it, or pick another model.",
@@ -1122,7 +1130,7 @@ export interface ResolvedModel extends Pick<
    * a gateway. The key every runtime channel carries — never the Appstrate id.
    */
   piProvider: string | null;
-  /** The Pi dialect of the catalog's record; `null` for a model it does not record. */
+  /** The Pi dialect the catalog finds for it ({@link lookupCatalogDialect}), or `null`. */
   dialect: PiModelDialect | null;
   /** Request controls supported by the backing model in the catalog. */
   generation?: ModelGenerationCapabilities;
@@ -1247,12 +1255,13 @@ export function resolveCatalogDefaults(
 }
 
 /**
- * What decides the controls of a model: its provider and API, its declared
- * reasoning, and whether it is an alias.
+ * What decides the controls of a model: its provider, API and dialect, its
+ * declared reasoning, and whether it is an alias.
  */
 interface GenerationSubject {
   providerId: string;
   apiShape: string;
+  dialect: PiModelDialect | null;
   reasoning: boolean | null;
   aliased: boolean;
 }
@@ -1260,22 +1269,25 @@ interface GenerationSubject {
 /**
  * The controls of a model the catalog has no record of: the reasoning levels Pi
  * takes, and what its `off` sends, for the model a run builds for it
- * ({@link buildPiModel}). Its temperature support stays unknown.
+ * ({@link buildPiModel}). Its temperature support stays unknown unless its
+ * dialect is known.
  */
 function unrecordedGeneration({
   providerId,
   apiShape,
+  dialect,
   reasoning,
 }: GenerationSubject): ModelGenerationCapabilities {
   const model = buildPiModel({
     id: "",
-    dialect: null,
+    dialect,
     apiShape,
     piProvider: resolvePiProvider(providerId),
     // Required by the builder; nothing derived here reads it.
     baseUrl: "",
     reasoning,
   });
+  if (dialect) return modelGeneration(model);
   const levels = new Set<string>(piReasoningLevels(model));
   const off = piReasoningOff(model);
   return {
@@ -1308,7 +1320,7 @@ function resolvePiProvider(providerId: string): string | null {
   return def ? piProviderOf(def) : null;
 }
 
-/** The Pi dialect of the provider's record of `modelId` — what every model builder is handed. */
+/** The Pi dialect of `modelId` ({@link lookupCatalogDialect}) — what every model builder is handed. */
 function resolvePiDialect(
   providerId: string,
   modelId: string,
@@ -1323,10 +1335,11 @@ function buildSystemResolvedModel(def: ModelDefinition): ResolvedModel {
   // The bundled registry alone: the platform pays for a system model.
   const defaults = resolveCatalogDefaults(def.providerId, def.modelId, "bundled");
   const metadata = resolveModelMetadata(def, def.modelId, defaults);
+  const dialect = resolvePiDialect(def.providerId, def.modelId, "bundled");
   return {
     providerId: def.providerId,
     piProvider: resolvePiProvider(def.providerId),
-    dialect: resolvePiDialect(def.providerId, def.modelId, "bundled"),
+    dialect,
     apiShape: def.apiShape,
     baseUrl: def.baseUrl,
     modelId: def.modelId,
@@ -1335,6 +1348,7 @@ function buildSystemResolvedModel(def: ModelDefinition): ResolvedModel {
     generation: generationOf(defaults, {
       providerId: def.providerId,
       apiShape: def.apiShape,
+      dialect,
       reasoning: metadata.reasoning,
       aliased: def.aliased === true,
     }),
@@ -1363,11 +1377,12 @@ export function credentialPayer(ownerUserId: string | null | undefined): {
 function buildResolvedModel(head: ModelHead, serving: ServingCredentials): ResolvedModel {
   const defaults = resolveCatalogDefaults(serving.providerId, head.modelId);
   const metadata = resolveModelMetadata(head, head.modelId, defaults);
+  const dialect = resolvePiDialect(serving.providerId, head.modelId);
   const aliased = head.aliased === true;
   return {
     providerId: serving.providerId,
     piProvider: resolvePiProvider(serving.providerId),
-    dialect: resolvePiDialect(serving.providerId, head.modelId),
+    dialect,
     apiShape: serving.apiShape,
     baseUrl: serving.baseUrl,
     modelId: head.modelId,
@@ -1376,6 +1391,7 @@ function buildResolvedModel(head: ModelHead, serving: ServingCredentials): Resol
     generation: generationOf(defaults, {
       providerId: serving.providerId,
       apiShape: serving.apiShape,
+      dialect,
       reasoning: metadata.reasoning,
       aliased,
     }),
@@ -1430,7 +1446,7 @@ export async function resolveModelCascade(
 
   // 3. System default.
   for (const [id, def] of getSystemModels()) {
-    if (def.isDefault && def.enabled !== false) {
+    if (def.isDefault) {
       const model = await loadModel(orgId, id, null);
       if (model) return { model, unavailableModelId };
     }
@@ -1490,7 +1506,7 @@ export async function loadModel(
   const systemDef = getSystemModels().get(modelDbId);
   if (systemDef) {
     // A built-in model is the platform's whoever calls, and already in memory.
-    return buildSystemResolvedModel(systemDef);
+    return systemDef.enabled === false ? null : buildSystemResolvedModel(systemDef);
   }
   const viaProxy = options?.viaProxy === true;
   return resolveModelCached(orgId, modelDbId, { kind: "payer", payerUserId, viaProxy }, () =>
@@ -1852,6 +1868,11 @@ export function buildModelTestRequest(config: {
       url = `${base}/v1/models`;
       headers["Authorization"] = `Bearer ${config.apiKey}`;
       break;
+    case "google-generative-ai":
+      // Google also takes the key as `?key=`, where every log on the way would keep it.
+      url = `${base}/models`;
+      headers["x-goog-api-key"] = config.apiKey;
+      break;
     default:
       url = `${base}/models`;
       headers["Authorization"] = `Bearer ${config.apiKey}`;
@@ -1973,8 +1994,12 @@ function buildInferenceProbeRequest(config: { baseUrl: string; apiKey: string; m
 }
 
 /** A provider status that failed the test: the key refused, throttled, or the provider erred. */
-export function statusFailure(status: number, latency: number): TestResult & { ok: false } {
-  if (status === 401 || status === 403) {
+export async function replyFailure(
+  res: Response,
+  latency: number,
+): Promise<TestResult & { ok: false }> {
+  const { status } = res;
+  if (status === 403 || (await refusesApiKey(res))) {
     return { ok: false, latency, error: "AUTH_FAILED", message: "Authentication failed", status };
   }
   if (status === 429) {
@@ -2020,9 +2045,12 @@ export async function validateKeyByInference(
   const reply = await guardedProviderFetch(config.baseUrl, url, init);
   if (!reply.ok) return reply;
   const { res, latency } = reply;
-  await res.body?.cancel();
   const accepted = ![401, 403, 429].includes(res.status) && res.status < 500;
-  return accepted ? { ok: true, latency, status: res.status } : statusFailure(res.status, latency);
+  const verdict = accepted
+    ? { ok: true, latency, status: res.status }
+    : await replyFailure(res, latency);
+  await res.body?.cancel();
+  return verdict;
 }
 
 /** Test a model config directly (no DB lookup). */
@@ -2059,7 +2087,7 @@ export async function testModelConfig(config: {
   const reply = await fetchModelListing(config);
   if (!reply.ok) return reply;
   const { res, latency } = reply;
-  return res.ok ? { ok: true, latency, status: res.status } : statusFailure(res.status, latency);
+  return res.ok ? { ok: true, latency, status: res.status } : replyFailure(res, latency);
 }
 
 /** Test a saved model by ID (loads from DB/system registry then delegates to testModelConfig). */

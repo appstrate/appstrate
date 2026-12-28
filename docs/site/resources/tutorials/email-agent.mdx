@@ -30,7 +30,7 @@ It uses two **integrations** (Gmail and Slack), a prompt, an input, an output sc
 
 ### Check the integrations
 
-Open **Integrations** in the sidebar. It lists the integrations active in your space. Look for **Gmail (API)** and **Slack (API)**. If one is missing or marked inactive, a space administrator has to activate it (the **Activate** button, or the **Catalog**, under **Build** in the Studio sidebar). Each integration has its own page, with the tabs **Overview**, **Connections** and **Configuration**, and **Usage** for whoever may configure it.
+Open **Integrations** in the sidebar. It lists the integrations active in your space. Look for **Gmail (API)** and **Slack (API)**. If one is missing or marked inactive, a space administrator has to activate it (the **Activate** button, or the **Catalog** in the sidebar). Each integration has its own page, with the tabs **Overview**, **Connections** and **Configuration**, and **Usage** (Preview) for whoever may configure it.
 
 </Step>
 
@@ -38,7 +38,7 @@ Open **Integrations** in the sidebar. It lists the integrations active in your s
 
 ### Register OAuth clients (self-hosted only)
 
-An OAuth integration needs a client registered with the vendor. If the integration page says _No OAuth client configured_, an administrator opens it and chooses **Register OAuth client**. The dialog shows the **Redirect URI to register at the provider**: copy it into your Google Cloud OAuth client, or your Slack app, then paste the **Client ID** and **Client Secret** back in. The integration page also carries a setup guide that links to the vendor's console. One client per integration serves every user of the spaces its access reaches: its home by default, or more once an administrator widens it.
+An OAuth integration needs a client registered with the vendor. If the integration page says _No OAuth client registered_, an administrator opens it and chooses **Register OAuth client**. The dialog shows the **Redirect URI to register at the provider**: copy it into your Google Cloud OAuth client, or your Slack app, then paste the **Client ID** and **Client Secret** back in. The integration page also carries a setup guide that links to the vendor's console. One client per integration serves every user of the spaces its access reaches: its home by default, or more once an administrator widens it.
 
 </Step>
 
@@ -76,7 +76,7 @@ Then set the rest on the **Definition** tab of the package sheet, in the **AFPS 
 
 **Schemas**: under **Input**, click **Add a field**. Set the **Key** to `channel`, a default of `daily-digest`, and a **Description** such as _Slack channel to post in_. The output schema comes in step 6.
 
-**Integrations**: add **Gmail (API)** and **Slack (API)**. For each, use **Edit allowed tools** and tick **Generic API call (api_call)**, which lets the agent call the vendor's HTTP API with the credential injected for it. For Slack, also open **Advanced: pin extra scopes** and pin **Send messages** (`chat:write`): `api_call` on Slack only requests the scope to read channels. Gmail needs nothing extra, because `api_call` on Gmail already requests read access (its consent screen also lists permission to send mail, which this agent never uses). Confirm with **Apply**.
+**Integrations**: add **Gmail (API)** and **Slack (API)**. For each, use **Edit allowed tools** and tick **Generic API call (api_call)**, which lets the agent call the vendor's HTTP API with the credential injected for it. For Slack, also open **Advanced: pin extra scopes** and pin **Send messages** (`chat:write`): `api_call` on Slack only requests the scope to read channels. Gmail needs nothing extra, because `api_call` on Gmail already requests read access. Confirm with **Apply**.
 
 </Step>
 
@@ -104,7 +104,7 @@ Repeat for `@appstrate/slack`, this time with `{ "scopes": ["channels:read", "ch
 
 ### Run it
 
-On the agent page, click **Run**. The parameters dialog shows the `channel` input. Confirm, and the run starts. Open it to follow along: the run page shows the logs live, each tool call with its arguments and result, then the structured output and any files.
+On the agent page, click **Run**. The parameters dialog shows the `channel` input. Confirm, and the run starts. Open it to follow along: the run page shows the transcript live, with each tool call's arguments and result, then the structured output and any files.
 
 The agent's loop runs in the platform, which calls Gmail and Slack with the stored credentials. This agent declares no local integration, so the run needs no sandbox. If a connection is missing or lacks a scope, **Run** opens a dialog that names it and lets you fix it, then re-run.
 
@@ -159,7 +159,7 @@ An output schema makes the result structured and validated. On the package sheet
 }
 ```
 
-The agent returns it through the `output` tool, which the runner adds because the agent declares an output schema. If the result does not match the schema, the run is marked **failed** and the validation errors are in the run's error. The value appears as `result.output` on the run and in its outcome. Publish a new version after changing the agent.
+The agent returns it through the `output` tool, which the runner adds because the agent declares an output schema. If the result does not match the schema, the run is marked **failed** and the validation errors are in the run's error. The value is `result.output` on the run. Publish a new version after changing the agent.
 
 </Step>
 
@@ -167,7 +167,7 @@ The agent returns it through the `output` tool, which the runner adds because th
 
 ### Schedule it
 
-On the agent page, open the **Actions** menu and choose **New schedule** (an agent with no schedule also offers it under **Configuration › Schedules**). Check that the form targets **Email daily digest**. Set a **Name** (optional), the **Cron expression** `0 8 * * 1-5`, and your **Timezone**. The page also offers presets, such as _Mon-Fri 9am_. The schedule shows its **Next run**.
+On the agent page, open the **Actions** menu and choose **New schedule** (an agent with no schedule also offers it under **Configuration › Schedules**). Check that the form targets **Email daily digest**, and set a **Name** (optional). Under **Repeat**, choose **Cron expression** and enter `0 8 * * 1-5`, or choose **Some days of the week** and pick Monday to Friday at 8:00. Set your **Timezone**. The form lists the **Next runs** before you save.
 
 From the API:
 
@@ -183,7 +183,7 @@ curl -X POST "http://localhost:3000/api/agents/@your-org/email-daily-digest/sche
   }'
 ```
 
-A scheduled run executes as the person who created the schedule, with their connections. If that person's access ends, or one of the connections they used is deleted, the schedule is disabled with a reason you can read on its page, rather than failing silently. See [Scheduling](/features/scheduling).
+A scheduled run executes as the person who created the schedule, with their connections. If that person's access ends, or a connection the schedule names is deleted, the schedule is disabled with a reason you can read on its page, rather than failing silently. See [Scheduling](/features/scheduling).
 
 </Step>
 
@@ -207,7 +207,7 @@ curl -X POST "http://localhost:3000/api/webhooks" \
   }'
 ```
 
-Save the `whsec_...` secret from the response and verify signatures on your side. See [Webhooks](/features/webhooks). The dashboard has the same thing in the Studio sidebar, under **Space › Webhooks**, when the space is selected.
+Save the `whsec_...` secret from the response and verify signatures on your side. See [Webhooks](/features/webhooks). The dashboard has the same thing on the **Webhooks** page of the space's settings.
 
 </Step>
 

@@ -337,6 +337,37 @@ describe("parsePackageZip", () => {
 // zipArtifact / unzipArtifact roundtrip
 // ─────────────────────────────────────────────
 
+describe("parsePackageZip on text PostgreSQL cannot store", () => {
+  const refusal = (entries: Record<string, string>) => {
+    try {
+      parsePackageZip(makeZip(entries));
+    } catch (err) {
+      if (err instanceof PackageZipError) return { code: err.code, message: err.message };
+      throw err;
+    }
+  };
+
+  it("refuses the manifest, naming the field", () => {
+    const manifest = { ...JSON.parse(validAgentManifest()), description: "a\uD800b" };
+    expect(
+      refusal({ "manifest.json": JSON.stringify(manifest), "prompt.md": "Say hi" }),
+    ).toMatchObject({
+      code: "INVALID_MANIFEST",
+      message: expect.stringContaining("description"),
+    });
+  });
+
+  it("refuses the content, and takes a companion file as it is", () => {
+    const manifest = { "manifest.json": validAgentManifest() };
+    expect(refusal({ ...manifest, "prompt.md": "a\u0000b" })).toEqual({
+      code: "INVALID_CONTENT",
+      message: "prompt.md must not hold a NUL character",
+    });
+    const files = { ...manifest, "prompt.md": "Say hi", "data.bin": "a\u0000b" };
+    expect(refusal(files)).toBeUndefined();
+  });
+});
+
 describe("zipArtifact / unzipArtifact roundtrip", () => {
   it("roundtrip preserves content", () => {
     const entries = {

@@ -41,6 +41,10 @@ const app = getTestApp();
 
 const RUN_SECRET = "a".repeat(43); // matches mintSinkCredentials base64url(32 bytes)
 
+/** The type `HttpSink` sends a body in: an event is a CloudEvent, the end of the run plain JSON. */
+const sentAs = (body: string) =>
+  "specversion" in JSON.parse(body) ? "application/cloudevents+json" : "application/json";
+
 function signedHeaders(body: string) {
   const headers = sign({
     msgId: `msg_${crypto.randomUUID()}`,
@@ -49,7 +53,7 @@ function signedHeaders(body: string) {
     secret: RUN_SECRET,
   });
   return {
-    "Content-Type": "application/json",
+    "Content-Type": sentAs(body),
     "webhook-id": headers["webhook-id"],
     "webhook-timestamp": headers["webhook-timestamp"],
     "webhook-signature": headers["webhook-signature"],

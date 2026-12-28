@@ -1,82 +1,81 @@
 # `@appstrate/runner-pi`
 
-`PiRunner` — an AFPS Runner implementation backed by the
-[Pi Coding Agent SDK](https://github.com/badlogic/pi-mono). It executes an AFPS
-agent bundle against an LLM and streams the resulting events to a sink.
+`PiRunner` runs an AFPS agent bundle on a model with the
+[Pi Coding Agent SDK](https://github.com/earendil-works/pi) and streams the resulting events to a
+sink.
 
-This is the runner [Appstrate](https://github.com/appstrate/appstrate)'s run
-loop drives, extracted so the same execution semantics are available in any Bun
-environment with an LLM API key — no platform, no database, no containers
-required.
+It is what [Appstrate](https://github.com/appstrate/appstrate)'s run loop drives, and what
+`appstrate run` uses locally. It needs no platform, database or container: a Bun environment and a
+model API key are enough. The chat shares its session, transcript and model-request code.
 
-> **Status: not published.** A private workspace package (`"private": true`);
-> consume it from the monorepo (`workspace:*`).
+> **Status: not published.** A private workspace package: depend on it with `workspace:*`.
 
-**Requires Bun ≥ 1.3.9.** Ships raw TypeScript sources; Node cannot import it
-directly.
+It requires Bun 1.3.9 or later and ships TypeScript sources.
 
 ## Peer dependencies
 
-The Pi SDK is a peer, pinned exactly — the runner tracks its event and session
-shapes closely enough that a floating range would break silently:
+The Pi SDK is a peer dependency pinned to an exact version, because the runner follows the shapes of
+its events and sessions closely:
 
 ```json
-"@earendil-works/pi-coding-agent": "1.0.4",
-"@earendil-works/pi-ai": "1.0.4"
+"@earendil-works/pi-ai": "1.10.0",
+"@earendil-works/pi-coding-agent": "1.10.0",
+"@earendil-works/pi-schema": "1.10.0"
 ```
 
 ## Exports
 
-Subpaths are declared in `package.json`. `src/index.ts` is the
-authoritative list — the groups below say what each cluster is FOR; they are not
-a narrower "supported subset", and nothing enforces one.
+`package.json` declares the subpaths. `src/index.ts`, the `.` entry, lists a symbol only when code
+outside this package imports it from there. The knip check enforces that. A symbol that is read only
+through a subpath is therefore not in `.`.
 
-The barrel is not a superset of the rest: a symbol sits in `.` only when
-something OUTSIDE this package imports it FROM the barrel, so a subpath is the
-sole route to anything read only through that subpath.
+### Subpaths
 
-| Subpath           | Contents                                                                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------- |
-| `.`               | The clusters listed below.                                                                                 |
-| `./provider-map`  | Provider mapping on its own, for callers that want it without the barrel.                                  |
-| `./model-compat`  | The pi-ai `model.compat` flag bag and its pricing invariants.                                              |
-| `./loop-env`      | `parsePiLoopEnv`: the strict env reader of the Pi loop knobs (retry, compaction, cap).                     |
-| `./harness-tools` | The harness tools `PiRunner` registers (`output`, `publish_file`), `FileUploader` and `filePublishedStep`. |
+| Subpath                | Content                                                                 |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `./harness-tools`      | The `output` and `publish_file` tools that `PiRunner` registers         |
+| `./large-result`       | A tool result too large for the context, kept aside and read in parts   |
+| `./read-resource-tool` | `read_resource`, the read tool of a loop with no file system            |
+| `./llm-proxy-routes`   | The route table of the LLM proxy                                        |
+| `./loopback-token`     | The bearer a loop uses to call its own server                           |
+| `./model-binding`      | How a loop is bound to its model and credential                         |
+| `./model-compat`       | The `model.compat` flags every priced model record carries              |
+| `./model-input`        | What a model of unknown modalities is sent. Safe to import in a browser |
+| `./pi-model`           | What a Pi `Model` is built from                                         |
+| `./pi-reasoning-off`   | What reasoning level `off` sends, per API shape                         |
+| `./provider-map`       | API shape to Pi provider, without loading the SDK                       |
+| `./loop-env`           | Strict reader of the Pi loop settings from the environment              |
 
-From `.`:
+### From `.`
 
-- **Running an agent** — `PiRunner` and its options (`PiRunnerOptions`,
-  `PiModelConfig`), `derivePiCompactionSettings`,
-  `prepareRequestedThinkingLevel`.
-- **Provider mapping** — `deriveProviderFromApi`, `PROVIDER_BY_API`.
-- **Pi SDK import surface** — `unsafeSchema`, `loadPiCodingAgentSdk`, and the SDK types
-  (`Api`, `Model`, `Message`, `ExtensionAPI`, `ExtensionFactory`) re-exported so
-  consumers never import the vendor package directly. See `src/pi-sdk.ts`.
-- **Bundles and extensions** — `prepareBundleForPi`,
-  `buildApiCallExtensionFactory`.
-- **Run plumbing** (what Appstrate's run loop uses) — `pickOperatorSidecarEnv`,
-  `startSinkHeartbeat`.
-- **MCP forwarding** — `mcpContentToPi`, `mcpToolForwardFactory`.
-- **Transcript** — `createTranscriptDriver` (the one Pi session subscriber, run or
-  chat), `createModelRequestMeter`, `settledWithin`, `createAbortRace`.
+| Area             | Main symbols                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| Run an agent     | `PiRunner`, `PiRunnerOptions`, `PiModelConfig`, `derivePiCompactionSettings`            |
+| Pi session       | `createPiSession`, `completeText`, `loadPiCodingAgentSdk`, the SDK types                |
+| Model requests   | `routeModelRequests`, `PLATFORM_MODEL_TRANSPORT`, `deriveProviderFromApi`               |
+| Transcript       | `createTranscriptDriver`, `buildTranscriptHistory`, `reconstructPiSession`              |
+| Tools            | `toolSourceFactories`, `mcpToolForwardFactory`, `buildApiCallExtensionFactory`          |
+| Workspace, files | `WorkspacePort`, `localWorkspacePort`, `createPortFileUploader`, `prepareBundleForPi`   |
+| Child runs       | `ChildRunPort` and related types                                                        |
+| Host plumbing    | `startSinkHeartbeat`, `createConcurrencyGate`, `pickOperatorSidecarEnv`, `untilAborted` |
 
-## What it handles
+Import Pi SDK types from here rather than from the vendor package, so that one place owns that
+surface (`src/pi-sdk.ts`).
 
-- **Run execution** — drives a Pi session over an AFPS bundle and sends its
-  transcript (`appstrate.transcript.entry`) and usage (`appstrate.metric`) to
-  the configured sink.
-  The model input comes in two options: `systemPrompt`, the session's system
-  instructions, recorded once as the transcript's first entry (a `system`
-  message), and `task`, the run's first and only user message (for an AFPS
-  bundle, `renderPlatformPrompt` from `@appstrate/afps-runtime/bundle` returns
-  both). The system text is never sent as a user message.
-- **Provider mapping** — resolves an API shape to its Pi provider
-  (`deriveProviderFromApi`).
-- **Compaction** — derives the Pi context-compaction settings for a run.
-- **Transcript** — the driver (`src/transcript/`) subscribes to a Pi session
-  and settles its messages, tool responses and steps as transcript entries,
-  with the last-turn verdict and the usage of the loop.
+## A run
+
+`PiRunner` drives one Pi session over the bundle. It sends the transcript
+(`appstrate.transcript.entry`) and usage (`appstrate.metric`) to the sink.
+
+The model input comes in two options:
+
+- `systemPrompt`: the system instructions. It is recorded once, as the first transcript entry, and
+  is never sent as a user message.
+- `task`: the run's first user message.
+
+For an AFPS bundle, `renderPlatformPrompt` from `@appstrate/afps-runtime/bundle` returns both. A run
+that continues another also passes `history`, the earlier transcripts.
 
 ## License
 
-Apache-2.0 — see [LICENSE](./LICENSE).
+Apache-2.0. See [LICENSE](./LICENSE).

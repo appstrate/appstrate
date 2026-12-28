@@ -266,10 +266,9 @@ export function reportPricingFaults(faults: PricingFaults, source: string): void
  * An org whose usage was recorded but could not be debited: it has billable
  * ledger rows and NO `ee_billing_accounts` row.
  *
- * This is reachable in production: `onOrgDelete` removes the billing account
- * immediately, but the platform REFUSES to delete an organization while a run
- * is active — so an org can outlive its account. Anything it spends afterwards
- * lands here.
+ * This is reachable in production: an org created while this module was not
+ * loaded, or whose `onOrgCreate` failed, never got an account. Anything it
+ * spends lands here.
  *
  * Treatment (see {@link billLedgerRows}): the org is ISOLATED, never fatal. Its
  * rows are still claimed and its `ee_usage_records` still accumulate — so the

@@ -7,9 +7,10 @@
 
 import { SIDECAR_SIGTERM_GRACE_SECONDS } from "@appstrate/core/sidecar-types";
 
-// Sidecar cgroup memory limit.
+// Sidecar cgroup limits. One CPU: starting the sandbox is CPU work the first tool call waits for.
+// Not more: Docker refuses to create a container whose limit exceeds the host's CPU count.
 export const SIDECAR_MEMORY_BYTES = 256 * 1024 * 1024;
-export const SIDECAR_NANO_CPUS = 500_000_000;
+export const SIDECAR_NANO_CPUS = 1_000_000_000;
 
 // SIGTERM→SIGKILL grace on stop, in seconds, derived from the sidecar's journal-drain budget
 // (`@appstrate/core/sidecar-types`) so a SIGTERM drain ends inside it. Single-sourced across both

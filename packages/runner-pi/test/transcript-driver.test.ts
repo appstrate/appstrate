@@ -96,7 +96,13 @@ describe("transcript driver — assistant messages", () => {
         { type: "thinking", thinking: "", redacted: true, thinkingSignature: "opaque" },
         { type: "text", text: "Looking.", textSignature: "msg_1" },
         { type: "text", text: "" },
-        { type: "toolCall", id: "call_1", name: "gmail__api_call", arguments: { method: "GET" } },
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "gmail__api_call",
+          arguments: { method: "GET" },
+          thoughtSignature: "call_sig_1",
+        },
         { type: "toolCall", id: "call_2", name: "bash", arguments: { cmd: "ls" } },
       ],
     });
@@ -119,6 +125,7 @@ describe("transcript driver — assistant messages", () => {
             method: "GET",
             subject: { kind: "integration", id: "@appstrate/gmail" },
           },
+          signature: "call_sig_1",
         },
         { type: "tool_call", id: "call_2", name: "bash", arguments: { cmd: "ls" }, lookup: true },
       ],
@@ -132,6 +139,49 @@ describe("transcript driver — assistant messages", () => {
         cache_read_input_tokens: 0,
       },
     });
+  });
+
+  it("drops the signature of a call whose arguments it cuts", () => {
+    const { session, messages } = drive({ toolResultByteLimit: 64 });
+    session.endMessage({
+      stopReason: "toolUse",
+      usage: USAGE,
+      content: [
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "bash",
+          arguments: { cmd: "x".repeat(100) },
+          thoughtSignature: "call_sig_1",
+        },
+      ],
+    });
+    const [call] = messages("assistant")[0]!.parts;
+    expect(call).toMatchObject({ arguments: { __truncated: true } });
+    expect(call).not.toHaveProperty("signature");
+  });
+
+  it("keeps an empty text for its signature on Gemini's wire alone", () => {
+    const { session, messages } = drive();
+    for (const api of ["google-generative-ai", "openai-responses"]) {
+      session.endMessage({
+        api,
+        stopReason: "stop",
+        usage: USAGE,
+        content: [
+          { type: "text", text: "Done." },
+          { type: "text", text: "" },
+          { type: "text", text: "", textSignature: "end" },
+        ],
+      });
+    }
+    expect(messages("assistant").map(({ parts }) => parts)).toEqual([
+      [
+        { type: "text", content: "Done." },
+        { type: "text", content: "", signature: "end" },
+      ],
+      [{ type: "text", content: "Done." }],
+    ]);
   });
 
   it("stamps each request's latency, from its response's start, and the window it ran against", () => {
@@ -937,7 +987,7 @@ describe("transcript driver — the `output` tool", () => {
     let settled = 0;
     const { session, driver } = drive({
       outputRequired: true,
-      onOutputSettled: () => {
+      onLoopSettled: () => {
         settled += 1;
       },
     });
@@ -946,7 +996,7 @@ describe("transcript driver — the `output` tool", () => {
     expect(settled).toBe(0);
     outputEnd(session, false, "o2");
     // A call made beside `output` is still running: stopping now would cut it.
-    expect(driver.outputCompleted).toBe(true);
+    expect(driver.completed).toBe(true);
     expect(settled).toBe(0);
     session.emit({ type: "tool_execution_end", toolCallId: "b", toolName: "bash", isError: false });
     turnEnd(session);
@@ -957,7 +1007,7 @@ describe("transcript driver — the `output` tool", () => {
     let settled = 0;
     const { session, driver, steps } = drive({
       outputRequired: true,
-      onOutputSettled: () => {
+      onLoopSettled: () => {
         settled += 1;
       },
     });
@@ -967,7 +1017,7 @@ describe("transcript driver — the `output` tool", () => {
     turnEnd(session);
 
     expect(settled).toBe(1);
-    expect(driver.outputCompleted).toBe(false);
+    expect(driver.completed).toBe(false);
     expect(driver.terminalError()).toMatchObject({ code: "terminal_tool_rejected" });
     expect(steps("error")).toHaveLength(1);
     expect(steps("error")[0]!.data).toMatchObject({ code: "terminal_tool_rejected" });
@@ -1010,6 +1060,34 @@ describe("transcript driver — the `output` tool", () => {
       });
     }
     expect(driver.terminalError()).toBeUndefined();
+  });
+
+  it("fails the loop on its verdict, whatever call is handed over after it", () => {
+    const { session, driver } = drive({
+      outputRequired: true,
+      toolCallStamp: () => ({ client: true }),
+    });
+    session.endMessage({ content: [{ type: "toolCall", id: "c", name: "ask", arguments: {} }] });
+    for (let i = 0; i < MAX_OUTPUT_REJECTIONS; i += 1) outputEnd(session, true, `o${i}`);
+    session.emit({ type: "tool_execution_end", toolCallId: "c", toolName: "ask", isError: false });
+    expect(driver.terminalError()).toMatchObject({ code: "terminal_tool_rejected" });
+  });
+
+  it("hands over no call whose id an earlier message gave to the application's tool", () => {
+    const { session, driver, messages } = drive({
+      toolCallStamp: (name) => (name === "ask" ? { client: true } : undefined),
+    });
+    const call = (name: string, isError: boolean) => {
+      session.endMessage({ content: [{ type: "toolCall", id: "call_0", name, arguments: {} }] });
+      session.emit({ type: "tool_execution_end", toolCallId: "call_0", toolName: name, isError });
+    };
+    call("ask", true);
+    call("bash", false);
+    expect(driver.handedOver).toBe(false);
+    expect(messages("tool")).toHaveLength(2);
+    call("ask", false);
+    expect(driver.handedOver).toBe(true);
+    expect(messages("tool")).toHaveLength(2);
   });
 
   it("reads the loop's own abort after `output` as a requested stop, recording no message", () => {

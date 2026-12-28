@@ -41,6 +41,7 @@ const CORE_PROVIDER_IDS = [
   "cerebras",
   "deepseek",
   "fireworks-ai",
+  "google",
   "groq",
   "mistral",
   "moonshot",
@@ -72,7 +73,7 @@ describe("runtime registry composition", () => {
       expect(cfg.displayName.length).toBeGreaterThan(0);
       expect(cfg.iconUrl.length).toBeGreaterThan(0);
       expect(cfg.apiShape).toMatch(
-        /^(anthropic-messages|openai-completions|openai-responses|openai-codex-responses|mistral-conversations)$/,
+        /^(anthropic-messages|openai-completions|openai-responses|openai-codex-responses|mistral-conversations|google-generative-ai)$/,
       );
       expect(cfg.defaultBaseUrl.length).toBeGreaterThan(0);
       expect(typeof cfg.baseUrlOverridable).toBe("boolean");

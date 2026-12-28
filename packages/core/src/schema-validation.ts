@@ -220,9 +220,7 @@ export function stripEmptyRequired(
  * against. `apps/cli`'s `validateLocalInput` renders `result.errors` and exits
  * 1; `apps/api`'s `PUT …/input-settings` maps them to a 400 `validationFailed`.
  * An exception on either path is a stack trace / a 500 where the whole point of
- * the call is a per-field rejection — the same reasoning that put a `$schema`
- * strip in `apps/api/src/services/schema.ts`, which this module now owns for
- * every caller (see {@link compileCached}).
+ * the call is a per-field rejection.
  *
  * A schema Ajv refuses to compile therefore yields `valid: false` with the
  * compiler's message on an empty `field` (the two callers already render an

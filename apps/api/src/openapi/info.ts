@@ -4,13 +4,58 @@
  * OpenAPI info, servers, security defaults, and tags.
  */
 import { MAX_STREAMS_PER_PRINCIPAL, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
+import { REQUEST_LEVEL_PROBLEMS } from "./request-level-problems.ts";
+
+const description = `The HTTP API of Appstrate, an open-source platform for running autonomous AI agents, with a sandboxed workspace for the ones that execute code. The guides are at https://docs.appstrate.com/api.
+
+## Organization and space
+
+A dashboard session names its organization with \`X-Org-Id\` and, on an operation that takes it, its space with \`X-Space-Id\`. An API key is bound to one space, so it sends neither. A missing header is \`400\` \`invalid_request\`; an organization the caller does not belong to is \`403\`; a space is \`403\` \`not_a_space_member\` when the caller has no role in it, and \`404\` when it is private or does not exist.
+
+## Response headers
+
+- \`Request-Id\` (\`req_\` prefix), on every response: quote it when you report a problem.
+- \`Appstrate-Version\`, on every authenticated response: the API version that answered (\`YYYY-MM-DD\`).
+- \`RateLimit\` and \`RateLimit-Policy\`, on every response of a rate-limited operation, not only its \`429\`.
+- \`X-View-As-Active: 1\`, on a response produced under a role preview.
+- \`Appstrate-Echo: request_done\`, on a mutating request made with a dashboard session and answered below 400, when the platform announced it on the caller's change feed (\`GET /api/realtime/changes\`). A \`request_done\` frame naming the \`Request-Id\` then follows every change frame the request caused. Without the header, nothing is announced: wait for no frame.
+
+## Errors any operation can answer
+
+Errors are \`application/problem+json\` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)); an operation whose errors have another shape declares it. The errors below are raised before the operation is reached, or by a failure of the platform. They are listed here once, not on each operation.
+
+| Status | \`code\` | When |
+| --- | --- | --- |
+${REQUEST_LEVEL_PROBLEMS.map((p) => `| \`${p.status}\` | \`${p.code}\` | ${p.when} |`).join("\n")}
+
+## Extensible code lists
+
+A warning, diagnostic or verdict code that the platform may add to (a \`warnings[].code\`, a run's \`integrations_unbound[].code\`, an integration's \`proxy_connection.status\`) lists the values it knows today under \`x-extensible-enum\` instead of \`enum\`. A new value may appear in any release: accept any string, and handle one you do not know without failing (show the item's \`message\` when it carries one). Removing a listed value is a breaking change.
+
+## Idempotency
+
+An operation honours \`Idempotency-Key\` only when it declares it as a parameter. Any other request with an unsafe method (\`POST\`, \`PUT\`, \`PATCH\`, \`DELETE\`) that carries the header is refused with \`400\` \`idempotency_not_supported\` before it reaches the operation, so do not add the header to every request. Safe methods ignore it. So does \`/api/auth/*\`, which never refuses it either.
+
+On an operation that honours it, a 2xx answer is stored for 24 hours, for this organization, space and caller (the member or end-user, the API key or OAuth client, the authentication method). The same caller repeating the key with the same method, URL and body gets the stored answer again, with \`Idempotent-Replayed: true\`: current permissions apply, and the bearer connect links that the \`warnings\` of a launch carried are left out. Another caller sending the same key gets a new request.
+
+- Same key with a different method, URL or body: \`422\` \`idempotency_conflict\`.
+- Same key while the first request is still running: \`409\` \`idempotency_in_progress\`.
+- A 4xx or 5xx answer is never stored: the key is released, and a retry is judged again.
+
+## Viewing as a role
+
+An organization owner or administrator can preview the API as a lesser role with the \`X-View-As\` header (grammar and examples: the \`X-View-As\` parameter). Every authenticated operation that resolves an organization honours it, not only the few that declare it: every guard, listing and write then answers as the previewed role would.
+
+The preview only removes rights. It is intersected with what the caller holds, carries no grant of its own, and is refused rather than ignored when it cannot apply. The caller's identity is unchanged: audit rows name the real actor, with the persona under \`after.viewAs\`.
+
+Two exceptions. Operations about the person rather than an organization (\`/api/profile*\`, \`/api/me/connections*\`, \`/api/welcome/*\`) ignore the header. The Server-Sent Events routes (\`/api/realtime/*\`, \`/api/orgs/{orgId}/realtime\`) take the same value in the \`view_as\` query parameter, because \`EventSource\` cannot send headers.`;
+
 export const openApiInfo = {
   openapi: "3.1.0",
   info: {
     title: "Appstrate API",
     version: "1.0.0",
-    description:
-      "API for Appstrate — an open-source platform for running autonomous AI agents, with a sandboxed workspace (Docker containers or a Firecracker microVM) for the ones that execute code. Manage agents, runs, schedules, providers, API keys, and more.\n\n## Common Response Headers\n\nAll API responses include a `Request-Id` header (`req_` prefix) for tracing. All authenticated responses additionally include an `Appstrate-Version` header with the resolved API version (format: `YYYY-MM-DD`). Rate-limited endpoints return `RateLimit` and `RateLimit-Policy` headers on every response (not just 429). A mutating request (`POST`, `PUT`, `PATCH`, `DELETE`) made with a dashboard session and answered below 400 carries `Appstrate-Echo: request_done` when the platform announced it on the change feed of the caller (`GET /api/realtime/changes`) as a `request_done` frame naming its `Request-Id`, delivered after every change frame its writes caused; a response without the header announces nothing, so a client waits for that frame only when the header is present. The header is produced by a request-level middleware, so it is documented here rather than on each operation.\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role by sending the `X-View-As` header (grammar, refusal codes and examples: the `X-View-As` parameter, declared on the operations a client derives its permission gates from). **Every authenticated operation that resolves an organization honours it**, not only the ones that declare it: the persona is applied where permissions are resolved, so every subsequent guard, listing and write answers as the previewed role would. It is documented on those few operations rather than on all of them for the same reason `Idempotency-Key` is documented here.\n\nTwo exceptions, both by design. Personal operations that resolve no organization — `/api/profile*`, `/api/me/connections*`, `/api/welcome/*` — accept the header and ignore it: they answer about the person, not about a role in an organization, so there is nothing for a persona to narrow. And the Server-Sent-Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the persona as the `view_as` QUERY parameter rather than the header, because `EventSource` cannot send headers; the value, the validation and the refusals are identical.\n\nThe persona only ever REMOVES: it is intersected with what the caller really holds, it carries no per-principal grants, and it is refused — never silently ignored — when the credential cannot carry it or the caller is not eligible. The authenticated identity is unchanged; audit rows keep the real actor and record the persona under `after.viewAs`. Responses produced under a validated persona carry `X-View-As-Active: 1`.\n\n## Extensible code lists\n\nA warning, diagnostic or verdict code that the platform may add to (a `warnings[].code`, a run's `integrations_unbound[].code`, an integration's `proxy_connection.status`, …) lists the values it knows today under `x-extensible-enum` instead of `enum`. A new value may appear in any release: accept any string, and handle one you do not know without failing (show the item's `message` when it carries one). Removing a listed value is a breaking change.\n\n## Idempotency\n\n`Idempotency-Key` is honoured **only** on the operations that declare it as a parameter. Sending it anywhere else is refused, not ignored: any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`, …) that carries the header is rejected before it reaches the handler with `400` `application/problem+json`, `code: \"idempotency_not_supported\"`. Safe methods (`GET`, `HEAD`, `OPTIONS`) ignore the header — replaying them is already free of effect (RFC 9110 §9.2.1), so there is no guarantee to correct.\n\nThis response is produced by a request-level middleware rather than by any operation, so it is documented here instead of on each of the ~130 operations that can emit it. A client that never sends `Idempotency-Key` outside the operations declaring it will never see it. Do not stamp the header onto every outbound request: on this API that turns a working call into a `400`.\n\nOn the operations that do honour it, a request that executed — a 2xx — is stored for 24h scoped to the organization, the space and the authenticated caller (the member or end-user, the API key or OAuth client, the auth method), so another caller sending the same key gets a new request, never a replay: a repeat by the same caller with the same key and the same method, URL and body re-serves it with `Idempotent-Replayed: true`, under current permissions and without the bearer connect links the `warnings` of a launch carried; the same key with a different method, URL or body is `422` `idempotency_conflict`; a concurrent in-flight duplicate is `409` `idempotency_in_progress`. A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again.\n\n**Not covered:** `/api/auth/*` (Better Auth) terminates the request chain before this middleware runs. Those endpoints — sign-up/sign-in/sign-out, the device flow, `cli/token`, `cli/revoke`, `organization/*` — neither honour nor refuse the header; they ignore it.",
+    description,
     contact: {
       name: "Appstrate",
       url: "https://appstrate.dev",
@@ -73,7 +118,10 @@ export const openApiInfo = {
       description: "Connect, list and disconnect the third-party services an agent can use",
     },
     { name: "Meta", description: "API documentation and specification" },
-    { name: "Spaces", description: "Space management for headless API" },
+    {
+      name: "Spaces",
+      description: "The working areas of an organization: their members, packages and settings",
+    },
     {
       name: "Roles",
       description: "Space-role presets and organization-defined custom role bundles",
@@ -82,9 +130,13 @@ export const openApiInfo = {
       name: "Space Packages",
       description: "Activate, configure and deactivate packages in a space",
     },
-    { name: "End Users", description: "End-user management for headless API" },
-    { name: "Uploads", description: "Direct-upload protocol for agent input files" },
-    { name: "Files", description: "Durable file store — inputs and agent outputs" },
+    {
+      name: "End Users",
+      description:
+        "The users of your own product: create them, then act for them with `Appstrate-User`",
+    },
+    { name: "Uploads", description: "Send a file to give to an agent" },
+    { name: "Files", description: "The files agents produce, and those given to them" },
     {
       name: "Credential Proxy",
       description:

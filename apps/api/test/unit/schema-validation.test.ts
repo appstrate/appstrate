@@ -375,7 +375,7 @@ describe("validateInput", () => {
    * draft-07 — what most JSON Schema tooling emits — makes `ajv.compile` throw
    * "no schema with key or ref …/draft-07/schema" rather than return a
    * validator. That is a 500 on a path whose entire contract is a 400 with
-   * per-field errors. The effective schema must therefore drop `$schema`: it
+   * per-field errors. `compileCached` drops `$schema` for every validator: it
    * declares the document's dialect and asserts nothing about the value.
    */
   it("a schema declaring a foreign $schema dialect validates instead of throwing", () => {

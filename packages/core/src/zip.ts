@@ -23,6 +23,7 @@ import {
 import { stripWrapperPrefix } from "@appstrate/afps-shared/archive-prefix";
 import { PACKAGE_CONTENT_FILE } from "./package-files.ts";
 import { getErrorMessage } from "./errors.ts";
+import { isStorableText, unstorableTextErrors } from "./storable-text.ts";
 
 export type { Zippable };
 export { unzipBounded, DecompressionLimitError };
@@ -406,6 +407,14 @@ export function parsePackageZip(
     });
   }
 
+  const [unstorable] = unstorableTextErrors(manifestRaw);
+  if (unstorable) {
+    throw new PackageZipError(
+      "INVALID_MANIFEST",
+      `manifest.json: ${unstorable.field}: ${unstorable.message}`,
+    );
+  }
+
   const validation = validateManifest(manifestRaw, {
     retiredDependencyKeys: opts.retiredDependencyKeys ?? "reject",
   });
@@ -465,6 +474,14 @@ export function parsePackageZip(
     }
     default:
       throw new PackageZipError("INVALID_MANIFEST", `Unsupported package type: "${type}"`);
+  }
+
+  // Refused, never cleaned: an archive's bytes are its integrity.
+  if (!isStorableText(content)) {
+    throw new PackageZipError(
+      "INVALID_CONTENT",
+      `${PACKAGE_CONTENT_FILE[type]} must not hold a NUL character`,
+    );
   }
 
   // Canonical AFPS identity, type-agnostic: every package type stores `@scope/name` at the

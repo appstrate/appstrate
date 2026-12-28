@@ -13,9 +13,8 @@ import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedRun, seedPackage } from "../../helpers/seed.ts";
+import { seedInlineAgent, seedRun, seedPackage } from "../../helpers/seed.ts";
 import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
-import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
 const manifest = {
@@ -62,7 +61,7 @@ describe("compactInlineRuns", () => {
   });
 
   it("leaves recent shadows alone (younger than retention window)", async () => {
-    const shadowId = await insertShadowPackage({
+    const shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -78,7 +77,7 @@ describe("compactInlineRuns", () => {
   });
 
   it("NULLs manifest + prompt for shadows older than retention, deletes their transcript, preserves runs rows", async () => {
-    const shadowId = await insertShadowPackage({
+    const shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -128,7 +127,7 @@ describe("compactInlineRuns", () => {
   });
 
   it("is idempotent — re-running on already-compacted shadows is a no-op", async () => {
-    const shadowId = await insertShadowPackage({
+    const shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -147,7 +146,7 @@ describe("compactInlineRuns", () => {
   it("skips shadows with active runs (running/pending) and preserves their logs", async () => {
     // Operator lowers retention near the timeout ceiling — a still-running run
     // on an old shadow must NOT see its logs wiped mid-flight.
-    const runningShadow = await insertShadowPackage({
+    const runningShadow = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -155,7 +154,7 @@ describe("compactInlineRuns", () => {
     });
     await backdatePackage(runningShadow, 60);
 
-    const pendingShadow = await insertShadowPackage({
+    const pendingShadow = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -200,7 +199,7 @@ describe("compactInlineRuns", () => {
     // Re-running compaction after status flips from running → success must
     // now clean up the shadow. Confirms the guard doesn't permanently
     // block compaction.
-    const shadowId = await insertShadowPackage({
+    const shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -227,7 +226,7 @@ describe("compactInlineRuns", () => {
   });
 
   it("honors the retentionDays parameter (shorter window compacts more)", async () => {
-    const shadow1 = await insertShadowPackage({
+    const shadow1 = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,
@@ -235,7 +234,7 @@ describe("compactInlineRuns", () => {
     });
     await backdatePackage(shadow1, 10);
 
-    const shadow2 = await insertShadowPackage({
+    const shadow2 = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
       manifest,

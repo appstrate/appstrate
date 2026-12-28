@@ -80,7 +80,7 @@ const INTERNAL_ENV_VARS = new Set([
 
 /** Replaces ENV.md's own intro, which is written for contributors (the gate and its populations). */
 const ENV_INTRO = [
-  'Appstrate validates these variables at boot and refuses to start when one is invalid or a required one is missing; a name it does not know is ignored without a warning.',
+  'Appstrate validates these variables at boot and refuses to start when one is invalid or a required one is missing; a name it does not read has no effect, and boot logs one warning for those in a platform namespace ([Unread keys](/self-hosting/environment-variables#unread-keys)).',
   'A row tagged **[not in the Zod schema]** is read by a module, the sidecar or the agent runtime instead of the platform schema, and is still set in the platform environment.',
 ].join(' ');
 
@@ -92,7 +92,9 @@ async function writeEnvPage() {
     .slice(tableStart + 1)
     .split('\n')
     .filter((line) => !INTERNAL_ENV_VARS.has(/^\| `([A-Z0-9_]+)`/.exec(line)?.[1] ?? ''))
-    .join('\n');
+    .join('\n')
+    // A section whose every row was internal keeps no reader: drop its heading and table header.
+    .replace(/^## .+\n\n\| Variable .+\n\| -.+\n(?=\n)/gm, '');
   const page = [
     '---',
     'title: Environment Variables',

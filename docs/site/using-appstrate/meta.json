@@ -2,5 +2,15 @@
   "title": "Using Appstrate",
   "collapsible": false,
   "defaultOpen": true,
-  "pages": ["webapp", "chat", "cli", "skill", "claude-code-plugin", "mcp-clients"]
+  "pages": [
+    "webapp",
+    "chat",
+    "chat-agents",
+    "cli",
+    "headless-runs",
+    "skill",
+    "claude-code-plugin",
+    "mcp-clients",
+    "mcp-tools"
+  ]
 }

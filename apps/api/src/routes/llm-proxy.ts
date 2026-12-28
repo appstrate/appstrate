@@ -4,7 +4,7 @@
  * `/api/llm-proxy/<api>/*` — server-side LLM model injection for
  * remote-backed AFPS runs.
  *
- * Four protocol families ship today. Each shape's path mirrors the upstream
+ * One route per protocol family. Each shape's path mirrors the upstream
  * SDK's own convention, so a stored `baseUrl` produces the same final URL
  * whether pi-ai calls the upstream directly or via this proxy:
  *
@@ -12,6 +12,7 @@
  *   - `openai-responses`     → `/v1/responses`
  *   - `anthropic-messages`   → `/v1/messages`
  *   - `mistral-conversations` → `/v1/chat/completions`
+ *   - `google-generative-ai` → `/{preset}/v1beta/models/{model}:streamGenerateContent`
  *
  * Those paths are NOT written here. They come from `LLM_PROXY_ROUTES`
  * (`@appstrate/runner-pi`), the one table that also builds the base URL chat
@@ -68,7 +69,11 @@ import { invalidRequest, forbidden, notFound } from "../lib/errors.ts";
 import { isInProcessDispatch } from "../services/run-launcher/run-transport.ts";
 import { assertBearerOnly, bearerCaller } from "../lib/bearer-only.ts";
 import { proxyStatusMarker } from "../lib/proxy-status.ts";
-import { LLM_PROXY_ROUTES, llmProxyUrlPath, type ProxiedApiShape } from "@appstrate/runner-pi";
+import {
+  LLM_PROXY_PRESET_PARAM,
+  llmProxyRoutePattern,
+  type ProxiedApiShape,
+} from "@appstrate/runner-pi/llm-proxy-routes";
 import { isServedByLlmProxy, requireAttributableRun } from "../services/state/runs.ts";
 import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
 import { enforceSystemProxyAdmission } from "../services/system-proxy-admission.ts";
@@ -83,6 +88,7 @@ import { openaiCompletionsAdapter } from "../services/llm-proxy/openai.ts";
 import { openaiResponsesAdapter } from "../services/llm-proxy/openai-responses.ts";
 import { anthropicMessagesAdapter } from "../services/llm-proxy/anthropic.ts";
 import { mistralConversationsAdapter } from "../services/llm-proxy/mistral.ts";
+import { googleGenerativeAiAdapter } from "../services/llm-proxy/google.ts";
 import type { LlmProxyAdapter } from "../services/llm-proxy/types.ts";
 import { buildLlmProxyPrincipal } from "../services/llm-proxy/types.ts";
 import { getLlmProxyLimits, type LlmProxyLimits } from "../services/proxy-limits.ts";
@@ -96,6 +102,7 @@ const ADAPTERS: Record<ProxiedApiShape, LlmProxyAdapter> = {
   "openai-responses": openaiResponsesAdapter,
   "anthropic-messages": anthropicMessagesAdapter,
   "mistral-conversations": mistralConversationsAdapter,
+  "google-generative-ai": googleGenerativeAiAdapter,
 };
 
 const PROXIED_API_SHAPES = Object.keys(ADAPTERS) as ProxiedApiShape[];
@@ -110,7 +117,7 @@ export function createLlmProxyRouter() {
     // decides — a jwt principal may only bill a run it launched
     // (`requireAttributableRun`).
     router.post(
-      llmProxyUrlPath(apiShape),
+      llmProxyRoutePattern(apiShape),
       rateLimit(limits.rate_per_min),
       requirePermission("llm-proxy", "call"),
       async (c) => handleProxy(c, apiShape, limits),
@@ -128,7 +135,7 @@ export function createLlmProxyRouter() {
  * A platform run's own inference, at `RUN_LLM_PROXY_MOUNT`, called with the run
  * token by the loop this process hosts, through its in-process transport
  * (`services/run-launcher/run-transport.ts`). Serves the run's pinned model whatever the body
- * names. Rate-limited by the `/internal/*` limiter; the body cap below is the
+ * or the URL names. Rate-limited by the `/internal/*` limiter; the body cap below is the
  * only one (`index.ts` exempts the mount from the global cap).
  */
 export function createRunLlmProxyRouter() {
@@ -144,7 +151,7 @@ export function createRunLlmProxyRouter() {
   router.use("/*", bodyLimit(limits.max_request_bytes));
 
   for (const apiShape of PROXIED_API_SHAPES) {
-    router.post(llmProxyUrlPath(apiShape), async (c) => {
+    router.post(llmProxyRoutePattern(apiShape), async (c) => {
       const { runId, run } = await verifyRunToken(c);
       if (!isServedByLlmProxy(run) || run.modelId === null) {
         throw forbidden("This run's inference is not served by the platform LLM proxy");
@@ -227,6 +234,7 @@ async function handleProxy(
     payerUserId: requestPayerUserId(c),
     runId,
     chatSessionId,
+    presetId: c.req.param(LLM_PROXY_PRESET_PARAM),
     beforeUpstream: (resolved) => enforceSystemProxyAdmission({ orgId, resolved, usageContext }),
   });
 }
@@ -267,8 +275,6 @@ async function proxyAndLog(
       ...caller,
       adapter,
       requestId: c.get("requestId"),
-      // `sdkPath` doubles as the upstream path — see the note on the table.
-      upstreamPath: LLM_PROXY_ROUTES[apiShape].sdkPath,
       incomingHeaders: c.req.raw.headers,
       rawBody,
       maxRequestBytes: limits.max_request_bytes,

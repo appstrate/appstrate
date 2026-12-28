@@ -18,11 +18,9 @@ API. Today that is exactly one repo:
 
 - `appstrate/connect-helper`
 
-`appstrate/cloud` was the second entry until the billing module came in-tree as
-`packages/module-billing`. A `workspace:*` package resolves core from the monorepo
-and is never published, so gating a core publish on it would gate it on a
-version that does not exist on npm yet — the same deadlock `packages/module-*`
-has always been kept out of. Its `CONSUMERS` entry is gone.
+The packages of this repository are not consumers: a `workspace:*` package
+resolves core from the monorepo, so gating a core publish on it would gate it on
+a version that does not exist on npm yet.
 
 Membership is not a release-time decision. The rule for adding and removing
 entries lives in the `CONSUMERS` doc-comment in that script — it addresses
@@ -104,15 +102,10 @@ unbumped consumer does not stay quiet, it blocks the next publish.
 
 A breaking change that is right to keep out of an unrelated PR gets parked until
 the next major. The gate above does not track those, and nothing else does
-either — so a park written as "next core major" is a park with no owner and no
-trigger, and it misses its window.
-
-Measured: `resolveSubscriptionChatModel` / `SubscriptionChatResolution` were
-parked on exactly those terms during the post-Pi-unification cleanup. The 7.0.0
-major then arrived and passed **without** the rename, which cost a second major
-(8.0.0) to carry work that had been ready the whole time. When you park a
-breaking change, name the release that will carry it and the person who will
-notice — in an issue, not in a plan document.
+either — so a park written as "next core major" has no owner and no trigger, and
+misses its window (7.0.0 shipped without a rename that was ready, which cost
+8.0.0). When you park a breaking change, name the release that will carry it and
+the person who will notice, in an issue.
 
 ## 4. Refresh the published-export baseline
 

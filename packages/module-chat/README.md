@@ -1,6 +1,6 @@
 # @appstrate/module-chat
 
-Module Appstrate — chat conversationnel first-party au-dessus de la plateforme.
+Module Appstrate : le chat conversationnel de la plateforme.
 
 Dans la valeur par défaut de `MODULES` ; retirer `@appstrate/module-chat` de `MODULES` le désactive. Désactivé = zéro empreinte (pas de routes, pas de flag, pas de RBAC ; les tables `chat_sessions` et `transcript_entries` vivent dans le schéma core et restent inertes).
 
@@ -9,22 +9,66 @@ Dans la valeur par défaut de `MODULES` ; retirer `@appstrate/module-chat` de `M
 | Surface        | Contenu                                                                                                                                                             |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.` (backend)  | `AppstrateModule` : routes `/api/orgs/:orgId/chat/*`, RBAC `chat:read/write`, flag `features.chat`, contribution OpenAPI (→ auto-exposé en MCP via le module `mcp`) |
-| `./ui` (front) | `ChatPage` (plein écran, lazy-loadé par le shell derrière `features.chat` ; liste de sessions + thread)                                                             |
+| `./ui` (front) | `ChatPage` (le fil et son composer) et `ChatConversationList` (la liste des conversations), que le shell monte derrière `features.chat`                             |
+
+Les autres sous-chemins exportés sont listés dans `package.json` (`exports`).
 
 ## Cerveau LLM
 
-`POST /api/orgs/:orgId/chat` = une seule boucle Pi in-process : la route stocke le message et
-répond `202` ; le tour écrit ses entrées dans le transcript de la conversation et diffuse le
-message en cours sur `GET /api/realtime/transcript?chat_session_id=`, que le client suit :
+`POST /api/orgs/:orgId/chat` lance une seule boucle Pi in-process. La route stocke le message et répond `202`. Le tour écrit ensuite ses entrées dans le transcript de la conversation et diffuse le message en cours sur `GET /api/realtime/transcript?chat_session_id=`, que le client suit.
 
-- **Modèles** : résolus via `GET /api/models` de l'org, inference via le **llm-proxy** de la plateforme (clé injectée côté serveur, métrée) — le module ne détient aucune clé.
-- **Moteur** : TOUS les modèles sont servis par le moteur Pi in-process générique du module (`src/pi-chat/`) — pas de seam par fournisseur, pas de second moteur, pas de binaire externe. Le mode de credential est résolu via les services plateforme (`resolveChatModel`) : un modèle oauth-subscription (ex. claude-code) donne à Pi le vrai token et le baseUrl du fournisseur, et pi-ai en émet nativement le request shape ; un modèle par clé API donne à Pi une clé inerte et une base URL llm-proxy, le vrai secret ne quittant jamais la plateforme.
-- **Outils** : les méta-tools du module `mcp` (`search` / `describe` / `invoke_operation`) exposés via le MCP HTTP de l'organisation (`/api/mcp/o/:org`) — le modèle pilote la plateforme avec les permissions de l'appelant, chaque appel nommant son `space_id`.
-- **Conversations** : un seul type. Une conversation appartient à l'organisation et à son auteur. Son **espace d'origine** (`chat_sessions.space_id`, nullable : l'espace sélectionné à la création, NULL depuis « Tous les espaces ») n'est pas un propriétaire : il donne l'espace par défaut d'une demande sans espace (jamais un épinglage) et l'option **limiter à cet espace** (`restricted` : la conversation agit toujours par l'endpoint MCP de l'organisation, mais le bearer du tour n'autorise que cet espace). Une conversation sans espace d'origine le reçoit seulement en étant limitée : l'espace choisi devient son origine (`PATCH …/sessions/{id}` avec `spaceId` et `restricted: true`), et l'origine ne change plus ensuite. Sans espace d'origine, une demande sans espace va à l'espace personnel de l'appelant, sinon à l'espace par défaut de l'organisation, quand le tour y agit ; le modèle ne demande que si aucun ne l'est. Une conversation n'exécute qu'un tour à la fois : un second tour pendant qu'un premier est en cours est refusé (409 `chat_turn_in_flight`). Un fichier joint depuis l'ordinateur va toujours dans l'espace personnel de l'appelant (« Mon espace »), depuis tous les écrans et sans question ; cet espace n'entre pas dans les espaces de la conversation, qui lit ses propres pièces jointes par son conteneur. Les espaces **touchés** (l'origine plus `chat_session_spaces`) sont un filtre (`GET …/sessions?spaceId=`) et la condition de visibilité (tous lisibles avec `chat:read`).
-- **Identité** : les appels loopback portent un bearer frappé par le module, le pipeline d'auth ré-authentifie chaque saut. Les bearers frappés par le module (`src/loopback-auth.ts`, secret process-local, un tour) déclarent `principalKind: "user"` : le loopback EST l'appelant par un autre transport, donc espaces personnels et grants par principal répondent au tour du moteur exactement comme à sa requête (cf. `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §7.4).
-- **Persistance** : **autoritative côté serveur**. `POST /api/orgs/:orgId/chat` est la seule route qui écrit des messages : elle stocke le message de l'utilisateur comme entrée `user` AVANT l'inférence, puis le tour écrit chaque entrée dans le transcript de la conversation (`transcript_entries`) à mesure qu'elle se fixe (`src/chat-stream.ts`) ; le transcript est le seul historique durable, chaque tour en reconstruit une session Pi en mémoire (`buildTranscriptHistory` de `@appstrate/runner-pi`, à qui `src/pi-chat/transcript-session.ts` donne ce que seul le chat connaît), et `src/persistence.ts` tient la conversation elle-même (`chat_sessions`, espaces touchés, positions de lecture, titre), indépendamment de toute connexion client — quitter la conversation en pleine génération ne perd rien. Il n'existe **aucune route d'écriture de message côté client** : les routes `/api/orgs/:orgId/chat/sessions/*` ne font que du CRUD de session et de la LECTURE d'historique. La session est identifiée par l'id que le client frappe (`mintSessionId`) et transmet dans le corps du tour ; la ligne est créée à la volée (`ensureSession`) — pas de header dédié. Le menu `/` écrit une directive dans le texte (`:skill[nom]{name=@scope/nom}`, `:agent[titre]{name=run-…}`, syntaxe assistant-ui, `src/directives.ts`) que le composer et la bulle dessinent en pastille ; le texte reste tel que tapé, le modèle, le titre et la requête de lancement le lisent avec `/libellé`. Un tour qui lance un agent depuis le menu `/` porte une partie `data-agent-prompt` (`{ name, title }`) ; le tour la résout par `prompts/get` avant de prendre son créneau et son claim, et le texte de lancement obtenu est stocké dans la partie `agent_launch` de l'entrée `user` (borné à 64 Ko, `src/agent-launch.ts`) : le modèle le lit à la place du texte tapé, et les tours suivants le relisent depuis le transcript stocké (`src/pi-chat/transcript-session.ts`, dans un budget de 64 000 caractères, les plus récents d'abord), jamais depuis la copie du navigateur. Le menu lui-même est lu par `GET /api/orgs/:orgId/chat/commands` (`src/chat-commands.ts`). Les compétences d'une conversation sont à l'utilisateur : épinglées sans limite de nombre (`chat_sessions.pinned_skills`), injectées en entier à chaque tour dans l'ordre, dans un budget de 64 000 caractères (une épinglée qui n'y tient pas est `over_budget`), et la découverte automatique (`skill_discovery`) ; `PATCH …/sessions/{id}/skills` remplace l'ensemble, le premier tour d'une conversation le porte (`pins`, `skill_discovery`), et chaque tour écrit son verdict par compétence (`skill_status` : `injected`, `over_budget`, `unavailable`, `unreadable`). Une compétence nommée par une directive `:skill` dans un message utilisateur de l'historique du tour est injectée aussi, après les épinglées et dans le même budget, découverte active ou non (`citedSkills`, `src/message-text.ts`) : elle n'est pas épinglée, n'a pas de verdict, et une qui n'est pas injectée reçoit une ligne d'avis. Envoyer un message n'épingle rien. Une lecture de `SKILL.md` par l'assistant reste une lecture : elle n'épingle rien.
-- **Fin des runs lancés** : tant que `runs.chat_end_owed` est vrai, la conversation qui a lancé un run ne connaît pas encore sa fin ; le marqueur passe à faux dans la transaction qui stocke l'entrée qui la raconte (`src/persistence.ts`) : la réponse d'un appel qui a rendu le run terminé, le `turn_end` du tour réveillé pour lui, ou son avis. Un run qui se termine sans avoir été lu **réveille** la conversation (`src/run-wake.ts`) : la plateforme ouvre par la même route un tour sans message d'utilisateur, avec les choix du dernier envoi (`chat_sessions.turn_choices` : modèle, réglages, langue, aperçu de rôle). L'événement terminal, la fin de chaque tour et un balayage périodique cherchent les fins dues. Quand un tour est refusé pour de bon, arrêté par l'utilisateur ou impossible trop longtemps, un **avis** (`src/run-notice.ts`) raconte la fin sans tour.
-- **Front** : assistant-ui sur un store externe (`useExternalStoreRuntime`) alimenté par le transcript de la conversation ; chaque réponse est dessinée par le rendu partagé du Journal des runs (`ChatReply`, `@appstrate/ui/transcript`), les runs lancés compris ; liste de sessions (`thread-list`) et sélecteur de modèle (`model-select`).
+- **Modèles** : résolus via `GET /api/models` de l'org, inférence via le **llm-proxy** de la plateforme (clé injectée côté serveur, métrée). Le module ne détient aucune clé.
+- **Moteur** : tous les modèles passent par le moteur Pi générique du module (`src/pi-chat/`), sans second moteur ni binaire externe. Un modèle OAuth par abonnement (ex. claude-code) donne à Pi le vrai token et le `baseUrl` du fournisseur. Un modèle par clé API lui donne une clé inerte et une base URL llm-proxy : le vrai secret ne quitte pas la plateforme.
+- **Outils** : ceux du serveur MCP de l'organisation (`/api/mcp/o/:org`, dont `search`, `describe` et `invoke_operation`), avec les permissions de l'appelant. Le chat y ajoute `read_resource` et ses propres `start_run` et `continue_run` (`src/pi-chat/run-tools.ts`).
+- **Identité** : les appels loopback portent un bearer frappé par le module (`src/loopback-auth.ts`, secret local au process, un tour), et le pipeline d'auth ré-authentifie chaque saut. Il déclare `principalKind: "user"` : le loopback est l'appelant par un autre transport, donc ses espaces personnels et ses grants répondent comme à sa requête (`docs/architecture/RBAC_PERMISSIONS_SPEC.md` §7.4).
+
+## Conversations et espaces
+
+Il n'y a qu'un type de conversation. Elle appartient à l'organisation et à son auteur.
+
+- **Espace d'origine** (`chat_sessions.space_id`, nullable) : l'espace sélectionné à la création, `NULL` depuis « Tous les espaces ». Ce n'est pas un propriétaire : il désigne l'espace d'une demande qui n'en nomme pas. Les règles de choix sont celles du serveur MCP (l'espace personnel passe d'abord pour certains actes ; sans destination, le modèle demande).
+- **Limiter à cet espace** (`restricted`) : la conversation passe toujours par le MCP de l'organisation, mais le bearer du tour n'autorise que cet espace. Une conversation sans origine en reçoit une en étant limitée (`PATCH …/sessions/{id}` avec `spaceId` et `restricted: true`), et l'origine ne change plus ensuite.
+- **Espaces touchés** (l'origine et `chat_session_spaces`) : un filtre de liste (`GET …/sessions?spaceId=`) et la condition de visibilité, tous devant être lisibles avec `chat:read`.
+- **Un tour à la fois** : un second tour pendant qu'un premier court est refusé (409 `chat_turn_in_flight`).
+- **Pièces jointes** : un fichier joint depuis l'ordinateur va dans l'espace personnel de l'appelant (« Mon espace »). Cet espace n'entre pas dans les espaces de la conversation, qui lit ses pièces jointes par son conteneur.
+
+## Persistance
+
+La persistance est **autoritative côté serveur**. `POST /api/orgs/:orgId/chat` est la seule route qui écrit des messages : les routes `…/chat/sessions/*` font le CRUD des conversations et la lecture de l'historique.
+
+1. Le message de l'utilisateur est stocké comme entrée `user` avant l'inférence.
+2. Le tour écrit chaque entrée dans `transcript_entries` dès qu'elle est fixée (`src/chat-stream.ts`). Quitter la conversation en pleine génération ne perd rien.
+3. Chaque tour reconstruit une session Pi en mémoire depuis ce transcript (`buildTranscriptHistory` de `@appstrate/runner-pi`, complété par `src/pi-chat/transcript-session.ts`).
+
+`src/persistence.ts` tient la conversation elle-même : `chat_sessions`, espaces touchés, positions de lecture, titre. Le client frappe l'id (`mintSessionId`) et l'envoie dans le corps du tour ; la ligne est créée à la volée (`ensureSession`).
+
+## Menu `/` et agents lancés
+
+Le menu `/`, lu par `GET …/chat/commands` (`src/chat-commands.ts`), écrit une directive dans le texte (`:skill[nom]{name=@scope/nom}`, `:agent[titre]{name=run-…}`, `src/directives.ts`). Le composer et la bulle la dessinent en pastille ; le modèle, le titre et le lancement la lisent comme `/libellé`.
+
+Un tour qui lance un agent depuis ce menu porte une partie `data-agent-prompt` (`{ name, title }`). Le tour la résout par `prompts/get` avant de prendre son créneau et son claim. Le texte obtenu est stocké dans la partie `agent_launch` de l'entrée `user` (64 Ko au plus, `src/agent-launch.ts`). Les tours suivants le relisent depuis le transcript, dans un budget de 64 000 caractères, les plus récents d'abord.
+
+## Compétences d'une conversation
+
+- **Épinglées** (`chat_sessions.pinned_skills`) : sans limite de nombre, injectées en entier à chaque tour, dans un budget de 64 000 caractères.
+- **Découverte automatique** (`skill_discovery`) : désactivée, le tour perd les permissions `skills:*`.
+- **Écriture** : `PATCH …/sessions/{id}/skills` remplace les réglages ; le premier tour d'une conversation peut les porter (`pins`, `skill_discovery`).
+- **Verdict** : chaque tour écrit `skill_status` par compétence (`injected`, `over_budget`, `unavailable`, `unreadable`).
+- **Citation** : une compétence nommée par `:skill` dans un message de l'historique est injectée après les épinglées, dans le même budget, même découverte coupée (`citedSkills`, `src/message-text.ts`). Elle n'est ni épinglée ni jugée ; non injectée, elle reçoit une ligne d'avis.
+
+Ni l'envoi d'un message ni la lecture d'un `SKILL.md` par l'assistant n'épingle quoi que ce soit.
+
+## Fin des runs lancés
+
+Tant que `runs.chat_end_owed` est vrai, la conversation qui a lancé un run ne connaît pas encore sa fin. Le marqueur passe à faux dans la transaction qui stocke l'entrée qui la raconte : la réponse d'un appel qui a rendu le run terminé, le `turn_end` du tour réveillé pour lui, ou son avis.
+
+Un run qui se termine sans avoir été lu **réveille** la conversation (`src/run-wake.ts`). La plateforme ouvre par la même route un tour sans message d'utilisateur, avec les choix du dernier envoi (`chat_sessions.turn_choices` : modèle, réglages, modèle des runs ponctuels, contexte de tous les espaces, langue, aperçu de rôle). L'événement terminal, la fin de chaque tour et un balayage périodique cherchent les fins dues.
+
+Un **avis** (`src/run-notice.ts`) raconte la fin sans tour quand le tour est refusé pour de bon, arrêté par l'utilisateur, impossible trop longtemps, ou que la limite de tours réveillés d'affilée est atteinte.
+
+## Front
+
+assistant-ui sur un store externe (`useExternalStoreRuntime`) alimenté par le transcript de la conversation. Chaque réponse est dessinée par le rendu partagé du Journal des runs (`ChatReply`, `@appstrate/ui/transcript`), runs lancés compris. Les décisions de conception sont dans [`docs/architecture/CHAT.md`](../../docs/architecture/CHAT.md).
 
 ## Lecture des fichiers
 

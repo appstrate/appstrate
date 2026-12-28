@@ -203,6 +203,8 @@ describe("runCallOf", () => {
     expect(runCallLabel({ manifest: { display_name: "Rapport" } })).toBe("Rapport");
     expect(runCallLabel({ agent: "digest" })).toBe("digest");
     expect(runCallLabel({ agent: "digest" }, "@acme/digest")).toBe("@acme/digest");
+    // The package of an inline run names nothing a reader knows.
+    expect(runCallLabel({ agent: "Rapport" }, "@inline/r-1")).toBe("Rapport");
     expect(runCallLabel({ manifest: { name: "Rapport" } }, "@inline/r-1")).toBe("Rapport");
     expect(runCallLabel({})).toBeUndefined();
   });

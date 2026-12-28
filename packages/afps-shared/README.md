@@ -1,21 +1,18 @@
 # `@appstrate/afps-shared`
 
-Zero-internal-dependency leaf package holding the primitives that both
-[`@appstrate/core`](https://www.npmjs.com/package/@appstrate/core) (platform side)
-and the AFPS runtime (in-sandbox side) need to agree on byte-for-byte.
+The rules that [`@appstrate/core`](https://www.npmjs.com/package/@appstrate/core) (the platform) and
+the AFPS runtime (the run) must apply identically. An integrity hash, an SSRF verdict or a token
+signature computed on one side must validate on the other.
 
-It exists so those two layers cannot drift: an integrity hash, an SSRF verdict or
-a capability-token signature computed on one side must validate on the other.
-If you are building on Appstrate, you almost certainly want `@appstrate/core`
-instead — this package is its foundation, published separately because the
-runtime cannot depend on the platform.
+It depends on no other Appstrate package. If you are building on Appstrate, you most likely want
+`@appstrate/core`. This package is published separately because the runtime cannot depend on it.
 
 ```sh
 npm install @appstrate/afps-shared
 ```
 
 **Requires Bun ≥ 1.3.9.** The package ships raw TypeScript sources rather than a
-compiled bundle, so Node cannot import it directly. There is no barrel export —
+compiled bundle, so Node cannot import it directly. There is no barrel export:
 import each module by subpath.
 
 ## Exports
@@ -27,6 +24,9 @@ import each module by subpath.
 | `./signed-token`                     | Keyring-HMAC capability tokens — the one codec behind every short-lived, URL-carried capability (upload URLs, document previews, hosted connect sessions).                                        |
 | `./unzip-bounded`                    | Memory-bounded ZIP decompression for untrusted archives (AFPS bundles, package ZIPs, integration bundles).                                                                                        |
 | `./integrity`                        | Package integrity digests.                                                                                                                                                                        |
+| `./archive-prefix`                   | Removes the single top-level folder that zipping a directory adds.                                                                                                                                |
+| `./mime`                             | Decides whether a media type is text or binary.                                                                                                                                                   |
+| `./request-template`                 | `{{name}}` request templates, shared by substitution and the check at write time.                                                                                                                 |
 | `./companion-files`                  | Companion-file enforcement, shared between the platform ZIP-import path and the runtime bundle loader.                                                                                            |
 | `./credential-template`              | `{$credential.<field>}` and `{$variable.<name>}` template rendering; any other `{$…}` expression throws.                                                                                          |
 | `./connection-variables`             | Connection variables (`{$variable.<name>}`): references and the per-connection rendering of URL templates (`source.remote.url`, `issuer`, login `url`).                                           |
@@ -52,12 +52,12 @@ const res = await guardedFetch(untrustedUrlFromManifest);
 
 ## Versioning
 
-`@appstrate/core` depends on this package by caret range, so **a release here
-must be published before any `@appstrate/core` release that bumps its
-range** — otherwise `npm install @appstrate/core` cannot resolve.
+`@appstrate/core` depends on this package by caret range. **Publish a release here before any
+`@appstrate/core` release that raises that range.** Otherwise `npm install @appstrate/core` cannot
+resolve.
 
-Publishing is triggered by pushing an `afps-shared@X.Y.Z` git tag; CI handles the
-rest (`.github/workflows/publish-afps-shared.yml`).
+Push an `afps-shared@X.Y.Z` git tag to publish. CI does the rest
+(`.github/workflows/publish-afps-shared.yml`).
 
 ## License
 

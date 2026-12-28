@@ -337,7 +337,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "List all agents",
       description:
-        "Returns the agents ACTIVE in the space named by `X-Space-Id`, with running run counts: a system agent, or one placed there (homed there, or holding a row there) and switched on. Active is not launchable: `inactive_required_integrations` names the required integrations not active in this space, each of which refuses the launch (`409`) until it is activated here; the agent stays listed so it can be repaired. An agent placed here and switched OFF is NOT on it — that is the space library's subject (`GET /api/spaces/{id}/library`), which names each placement's origin and state and carries the switch that activates it; the agent's own detail opens either way. Requires `X-Org-Id` header for cookie auth. Two tiers of read: `agents:read` returns every field, while `agents:run` alone returns a summary that omits `dependencies.skills` — the skills the agent is built from — and keeps `dependencies.integrations` and `integrations` along with the identity, labels and run counters a launcher picks an agent by.",
+        "Returns the agents active in the space named by `X-Space-Id`, each with its running and unread run counts. An active agent is a system agent, or one placed there (homed there, or holding a row there) and switched on.\n\nActive does not mean launchable: `inactive_required_integrations` names the required integrations not active in this space. Each refuses the launch (`409`) until it is activated here.\n\nAn agent placed here and switched off is not listed. `GET /api/spaces/{id}/library` lists it, with the switch that activates it.\n\n`agents:read` returns every field. `agents:run` alone returns a summary without `dependencies.skills`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -354,7 +354,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "List agents across the organization's spaces",
       description:
-        "Read-only agent index of every space of the organization where the caller holds `agents:read` or `agents:run`: one row per agent ACTIVE in at least one of those spaces, in the order of the single-space index (by id). `space_ids` names those spaces (map them to names with `GET /api/spaces`), the agent's home first when it is one of them, then in the order of `GET /api/spaces`. `dependencies.skills` is withheld unless one of them grants `agents:read` (`agents:run` alone is a summary read); `running_runs` / `unread_count` add up the agent's runs in every space read, each space counting every run there under `runs:read-all`, the caller's own runs otherwise. A caller who reads agents in no space gets an empty list. An unknown query parameter is rejected with `400`. " +
+        "One row per agent active in at least one space where the caller holds `agents:read` or `agents:run`, ordered by id. A caller who reads agents in no space gets an empty list.\n\n- `space_ids` names those spaces (names: `GET /api/spaces`), the agent's home first when it is one of them.\n- `dependencies.skills` is withheld unless one of them grants `agents:read`.\n- `running_runs` and `unread_count` add up the runs of every space read: every run with `runs:read-all` there, the caller's own otherwise.\n\nAn unknown query parameter is a `400`.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }],
       responses: {
@@ -369,7 +369,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Save agent input settings",
       description:
-        "Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default` and no entry in `values` — is refused with 400 `locked_required_field_empty`.",
+        "Stores the input values and field locks of the agent for this space. Requires `agents:configure`. Both members replace what was stored.\n\n`values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.\n\nLocking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`.\n\nA locked field is also removed from the stored input of this agent's schedules in the space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -422,7 +422,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Get agent run size",
       description:
-        "Returns the run size stored for this agent in the current space, the size a run launched now gets, and every size this instance knows with its memory and CPU allocation and whether the instance ceiling allows it.",
+        "Returns the run size stored for this agent in the space, the size a run launched now gets, and every size of this instance with its memory, CPUs and whether the instance ceiling allows it. Requires `agents:read`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -445,7 +445,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent run size",
       description:
-        "Set the run size of this agent in the current space, or null to inherit the organization's size (else the default size). A size above the instance ceiling is a 400 naming `run_size`.",
+        "Sets the run size of this agent in the space; `null` inherits the organization's size, else the default size. A size above the instance ceiling is a `400` on `run_size`. Requires `agents:configure`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -490,7 +490,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Bulk integration connection readiness for an agent",
       description:
-        "Single call replacing N per-integration resolutions. `blocks_run`/`errors` are the authoritative run-blocking verdict: the run-kickoff 409 (run semantics, includeInert false + required-auth carve-out; a required integration switched off in the space is `integration_not_active`), plus `agent_not_active` when the SPACE has switched the agent off. This is a READ and answers 200 either way — the execution doors answer `404 agent_not_active_in_space` for the same state, and a panel that 404s cannot tell anyone what to fix. `integrations[]` lists every declared integration with its management verdict (includeInert true), in the resolver's own vocabulary (`source` + `error_code`) plus the agent's `required` flag and, under an admin pin, whether members may add to the imposed set (`additional_connections_allowed`), so the Connexions tab and the launch badge share one source of truth. A non-required integration the run would start without is not in `errors`: its `resolution.warning` says why.",
+        "Says what would keep a launch of this agent from starting, for the calling actor. It answers `200` either way. Requires `integrations:read`.\n\n- `blocks_run` and `errors` are the verdict: the connection refusals of the launch `409`, plus `agent_not_active` (the space switched the agent off) and `sandbox_backend_missing`.\n- `integrations[]` lists every declared integration, including those a run would not start, with its resolution and, under an admin pin, `additional_connections_allowed`.\n- A non-required integration the run would start without is not an error: its `resolution.warning` says why.\n\nModel, input and version checks of a launch are not made here.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -509,7 +509,12 @@ export const agentsPaths = {
           required: false,
           schema: { type: "string" },
           description:
-            "Which agent definition to assess: `draft` (the live editor working copy), `published` (the latest published version), or a version spec (exact version, dist-tag, or semver range). Omitted judges EXACTLY what the agent detail page rendered — the draft for a caller who may WRITE the agent, otherwise the latest published version, and the draft in read-only when nothing is published — so the badge can never 404 a page that just loaded. `draft` named explicitly requires that write authority and answers `403 draft_not_writable` otherwise. Pass a concrete version to get the same run-blocking verdict the run would produce for it, so the modal and badge never disagree with the actual run. Ignored for system agents.",
+            "Which definition of the agent to check. Give the one the run will use, to get the verdict that run would get.\n\n" +
+            "- Omitted: the definition the agent's detail reads. The draft for a caller who may write the agent, else the latest published version, else the draft when nothing is published yet.\n" +
+            "- `published`: the latest published version.\n" +
+            "- `draft`: the author's working copy, reserved to callers who may write the agent (`403 draft_not_writable` otherwise).\n" +
+            "- Any other value: an exact version, a dist-tag or a semver range.\n\n" +
+            "A system agent has a single definition: every value but `draft` reads it.",
         },
       ],
       responses: {
@@ -539,7 +544,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "List unified agent persistence (pinned slots + memories)",
       description:
-        "Returns the agent's named pinned slots and archive memories visible to the caller's actor scope. Pinned slots include the `checkpoint` carry-over slot alongside Letta-style named blocks (`persona`, `goals`, …). A caller holding `persistence:delete` who names no `actor_type` sees every actor's rows in both halves; `runId` only narrows the rows to one run and never changes whose rows are visible. Every other caller sees their own actor scope plus shared rows, in both halves. An inline run's shadow agent (`@inline/r-…`) is readable here by a caller who may read a run of it in this space, so its run page can show what `note`/`pin` wrote. Every row names its `spaceId`. An unknown query parameter, or a `kind` / `actor_type` outside its set, is a `400`.",
+        "Returns the agent's pinned slots (`checkpoint` and named blocks such as `persona` or `goals`) and its memories, each row naming its `spaceId`. Requires `persistence:read`.\n\nWho sees what:\n\n- a caller holding `persistence:delete` sees every actor's rows, or those of the `actor_type` they name;\n- any other caller sees their own rows and the shared ones.\n\n`runId` narrows to the rows a run wrote; it does not widen what is visible. An inline run's temporary agent (`@inline/r-…`) can be read by a caller who may read a run of it in this space.\n\nAn unknown query parameter, or a `kind` or `actor_type` outside its set, is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -554,7 +559,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Bulk-delete persistence rows for an agent",
       description:
-        "Wipes memories (always) and optionally the `checkpoint` slot (when `actor_type` + `actor_id` resolve to a single scope). Other named pinned slots must be deleted individually via DELETE /persistence/pinned/{id}. Admin-only. Bulk mutation — returns a documented operation result with snake_case counts, not a 204. An unknown query parameter, or a `kind` / `actor_type` outside its set, is a `400`.",
+        "Deletes memories and the `checkpoint` slot of the agent in this space. Requires `persistence:delete`.\n\n- Memories are deleted unless `kind=pinned`. With no `actor_type`, those of every actor are.\n- The `checkpoint` slot is deleted unless `kind=memory`, and only when `actor_type` (with `actor_id`) names one scope.\n- Other pinned slots are deleted one at a time (`DELETE …/persistence/pinned/{id}`).\n\nAnswers `200` with the counts. An unknown query parameter, or a `kind` or `actor_type` outside its set, is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -611,7 +616,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "List an agent's persistence across the organization's spaces",
       description:
-        "Read-only: the agent's pinned slots and memories in every space of the organization where the caller holds `persistence:read` and the space reads the agent (homed, placed or shipped with the deployment), each row naming its `spaceId`. The query and the actor partition are those of `GET /api/agents/{scope}/{name}/persistence`, judged per space: where the caller holds `persistence:delete` they see every actor's rows (or the `actor_type` they name), elsewhere their own actor scope plus the shared rows. Pinned slots come newest update first and memories oldest first, across spaces. `404` when no such space reads the agent. An inline run's shadow agent is not served here. " +
+        "Read-only: the agent's pinned slots and memories in every space of the organization where the caller holds `persistence:read` and the space reads the agent (homed, placed or shipped with the deployment), each row naming its `spaceId`. The query and the actor partition are those of `GET /api/agents/{scope}/{name}/persistence`.\n\nThey are judged per space: where the caller holds `persistence:delete` they see every actor's rows (or the `actor_type` they name), elsewhere their own actor scope plus the shared rows. Pinned slots come newest update first and memories oldest first, across spaces. `404` when no such space reads the agent. An inline run's shadow agent is not served here.\n\n" +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -627,7 +632,8 @@ export const agentsPaths = {
       operationId: "deleteAgentPersistenceMemory",
       tags: ["Agents"],
       summary: "Delete a single memory by id",
-      description: "Admin-only. The id must belong to the targeted agent in the current space.",
+      description:
+        "Requires `persistence:delete`. The id must name a memory of this agent in the current space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -652,7 +658,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Delete a single pinned slot by id",
       description:
-        "Admin-only. Deletes any named pinned slot (`checkpoint`, `persona`, `goals`, …). The id must belong to the targeted agent in the current space.",
+        "Deletes a pinned slot (`checkpoint`, `persona`, `goals`, …). Requires `persistence:delete`. The id must name a slot of this agent in the current space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -704,7 +710,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Set agent model override",
       description:
-        "Set a model override and optional generation defaults for this agent. Pass a model ID, or null to inherit the organization's choice for this agent, else the organization-wide default; null generation settings inherit runtime defaults. The model ID must name a system model preset or an org model owned by the organization — unknown or cross-org IDs are rejected with 404. Merge semantics (RFC 7396): an absent `generation` keeps the stored settings, reconciled against the selected model. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and any write here leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it.",
+        "Sets the model, and optionally the generation settings, of this agent in the space. Requires `agents:configure`. A `null` `modelId` inherits the organization's choice for this agent, else the organization default; `null` generation settings inherit the runtime defaults. An unknown model id is a `404`.\n\nMerge semantics (RFC 7396): without `generation`, the stored settings are kept, adjusted to the selected model.\n\nWhile the organization names a model for this agent and the space names none, generation settings come from the organization: sending them here is a `400` on `generation`, and such a write clears those the space stored.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -757,7 +763,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Export an agent as an .afps-bundle",
       description:
-        "Streams a canonical multi-package .afps-bundle archive containing the agent and all its transitive dependencies: its skills, and its integrations at the version a run resolves (the published version the pin selects, or the system version). The archive is deterministic (byte-identical across calls with the same inputs) and carries per-file RECORD hashes plus a bundle-level SRI digest (also echoed in the `X-Bundle-Integrity` response header). Two modes: `?source=published` (default) exports the `latest` dist-tag, or the version `?version=` pins; `?source=draft` bundles the agent's current draft state as the bundle ROOT — its dependencies are still the PUBLISHED versions the manifest pins select, exactly as a server-side `version=draft` run resolves them, so the archive carries the bytes that run would execute and a dependency with no satisfying published version answers the same `422 dependency_unresolved`. `?source=draft` is reserved to callers who may WRITE the agent (`403 draft_not_writable` otherwise) — handing over the working copy IS running it, once `--local` is in the picture. `?source=draft` cannot be combined with `?version=`. Assembly reads the same stored artifacts a run does, so it reports the same coded bundle failures — see the 422 and 500 responses. This route hands over a COPY of the agent and of every dependency's files, so an organization that sets `restrict_package_copy` narrows it to callers holding the agent's `agents:share` in its HOME space: `403 package_copy_restricted` otherwise, exactly as on `fork` and `download`. That is what the setting means — `appstrate run --local` downloads a bundle, so it is refused there too, while a server-side run is unaffected. Skills and system packages are exempt.",
+        "Returns a `.afps-bundle` archive (ZIP) of the agent and all its dependencies: its skills, and its integrations at the version a run resolves. The same inputs give the same bytes. Each file carries a hash, and `X-Bundle-Integrity` is the digest of the whole response body. 30 requests per minute. Requires `agents:read`, plus `skills:read` or `integrations:read` for the dependencies carried.\n\nWhich definition:\n\n- `source=published` (default): the `latest` version, or the one `version` names.\n- `source=draft`: the agent's draft, with dependencies still taken from published versions, as a `version=draft` run does. Only for a caller who may write the agent (`403 draft_not_writable`). It cannot be combined with `version` (`400 draft_with_version`).\n\nAny other `source` is a `400 invalid_source`.\n\nAn export is a copy of the files. An organization with `restrict_package_copy` allows it only to a caller holding `agents:share` in the agent's home space (`403 package_copy_restricted`), so `appstrate run --local` is refused too. Server-side runs are not affected. Skills and system packages are exempt.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -776,7 +782,7 @@ export const agentsPaths = {
           name: "source",
           required: false,
           description:
-            "Bundle source. `published` (default) exports a published version archive — reproducible and signable. `draft` bundles the agent's live draft state as the ROOT and resolves its dependencies against PUBLISHED versions — the same closure a `version=draft` run gets — so the CLI can run a never-published agent on an explicit `@draft` spec without walking away with a skill's working copy. A dependency's own draft is reachable by the one act that names it, `dependency_overrides`, which asks for write authority on THAT package. It hands over the unpublished manifest and prompt and `--local` executes them, so it is the same act as running the draft and answers to the same authority: `403 draft_not_writable` for a caller who cannot WRITE the agent.",
+            "`published` (default): a published version. `draft`: the agent's draft, for a caller who may write the agent; its dependencies still come from published versions. A dependency's draft is reached only through `dependency_overrides` on a run.",
           schema: { type: "string", enum: ["draft", "published"] },
         },
       ],
@@ -791,7 +797,7 @@ export const agentsPaths = {
             },
             "X-Bundle-Integrity": {
               description:
-                "Bundle-level SRI digest (`sha256-<base64>`) over the canonical packages map — clients may compare this against a client-side recompute to validate the transfer without unzipping.",
+                "SRI digest (`sha256-<base64>`) of the bytes of this response, to check the transfer. It is not the `integrity` recorded inside the archive.",
               schema: { type: "string" },
             },
             "X-Bundle-Version": {

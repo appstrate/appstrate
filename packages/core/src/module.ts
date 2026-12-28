@@ -587,12 +587,11 @@ export interface ModuleEvents {
 // runtime registry consulted by the LLM proxy, OAuth flow, token resolver,
 // and credential refresh sweep.
 //
-// Behavior that varies per provider but stays declarative (apiShape,
-// forceStream, base URL, OAuth endpoints, model catalog, sidecar wire-
-// format quirks) lives in the definition itself. Behavior that requires
-// arbitrary code (JWT decoding, post-refresh enrichment, inference
-// probe construction) lives in `hooks`, which the platform dispatches
-// per provider definition rather than by hook name.
+// Behavior that varies per provider but stays declarative (API shape,
+// base URL, OAuth token endpoint, model catalog) lives in the definition
+// itself. Behavior that requires arbitrary code (reading an identity out
+// of a token, validating a credential offline) lives in `hooks`, which the
+// platform dispatches per provider definition rather than by hook name.
 // ---------------------------------------------------------------------------
 
 /** Per-1M-token cost (USD). All cache fields optional — providers may omit pricing. */

@@ -145,7 +145,11 @@ export const organizationsPaths = {
             },
           },
         },
-        "400": { $ref: "#/components/responses/ValidationError" },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description:
+            "`validation_failed`, `slug_reserved` (a slug the platform owns, or one shaped like an organization id) or `slug_taken` (another organization holds it).",
+        },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           $ref: "#/components/responses/Forbidden",
@@ -270,7 +274,11 @@ export const organizationsPaths = {
             },
           },
         },
-        "400": { $ref: "#/components/responses/ValidationError" },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description:
+            "`validation_failed`, `slug_reserved` (a slug the platform owns, or one shaped like an organization id) or `slug_taken` (another organization holds it).",
+        },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -288,7 +296,10 @@ export const organizationsPaths = {
           description: "Organization deleted",
           headers: STD_RESPONSE_HEADERS,
         },
-        "400": { $ref: "#/components/responses/ValidationError" },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description: "`delete_failed`: a run of the organization is in progress.",
+        },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
       },
@@ -381,7 +392,13 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Change member role",
       description:
-        "Change a member's role. Owners can manage every other member, owners included, and are the only ones who may assign `owner` or change an owner's role; admins can manage guests and members and assign `guest`, `member` or `admin`. Nobody changes their own role. The caller is judged on their current role in the organization. Granting `owner` or changing an owner's role requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403 even when its user is an owner. The member's own role in their personal space (`setMemberPersonalSpaceRole`) is dropped by a promotion to owner or admin (audited as `personalSpaceRoleCleared`) and kept otherwise. What the member's personal space derives from the teams follows their space roles, never their organization role alone, except that an owner or admin holds every team space.",
+        "Changes a member's role in the organization.\n\n" +
+        "**Who may do this.** The caller is judged on their current role:\n\n" +
+        "- An owner may change every other member's role, owners included. Only an owner may give the `owner` role or change an owner's.\n" +
+        "- An admin may change guests and members, never an owner or another admin, and give `guest`, `member` or `admin`.\n" +
+        "- Nobody changes their own role.\n\n" +
+        "Giving `owner` or changing an owner's role takes a dashboard session. An API key, an OAuth or MCP token and the CLI are refused with `403`, even when their user is an owner.\n\n" +
+        "**The member's personal space.** A role of their own there (`setMemberPersonalSpaceRole`) is dropped when they become owner or admin, and kept otherwise. An owner or admin holds every team space; anybody else's personal space offers what their roles in the team spaces give.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         { name: "userId", in: "path", required: true, schema: { type: "string" } },
@@ -440,7 +457,16 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Remove a member",
       description:
-        "Remove a member from the organization. Owners can remove every other member, owners included; admins can remove guests and members. Nobody removes themselves — use `leaveOrganization`. The caller is judged on their current role in the organization; removing an owner requires a dashboard session (any token — API key, OAuth/MCP client, CLI — is refused with 403). The member's explicit space roles and notifications in this organization are deleted, their schedules here disabled, their API keys here revoked, the OAuth tokens bound to this organization deleted, their MCP grants on the organization's endpoints (organization and spaces) ended, and their personal space enters the 30-day offboarding window. An MCP-bound JWT access token is refused from its next request; only a JWT of an org-level OAuth client stays valid until it expires, and the per-request membership check refuses it meanwhile. Other members' schedules naming a connection the member shared are disabled too (`connection_unshared`); `getMemberDepartureImpact` lists, before the removal, every team-space schedule it would stop.",
+        "Removes a member from the organization.\n\n" +
+        "**Who may do this.** An owner may remove every other member, owners included. An admin may remove guests and members. Nobody removes themselves: use `leaveOrganization`. Removing an owner takes a dashboard session; an API key, an OAuth or MCP token and the CLI are refused with `403`.\n\n" +
+        "**What the member loses here:**\n\n" +
+        "- their roles in the spaces and their notifications, deleted;\n" +
+        "- their schedules, disabled;\n" +
+        "- their API keys, revoked, and the OAuth tokens and MCP grants of this organization, ended;\n" +
+        "- their personal model credentials, deleted;\n" +
+        "- their personal space, deleted after 30 days unless an owner or admin converts it to a team space.\n\n" +
+        "A signed access token of an organization's OAuth client stays valid until it expires, but every request made with it is refused meanwhile.\n\n" +
+        "**What others lose.** The schedules of other members that name a connection the member shared are disabled (`connection_unshared`). `getMemberDepartureImpact` lists beforehand every schedule of a team space the removal would stop.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         { name: "userId", in: "path", required: true, schema: { type: "string" } },
@@ -463,7 +489,14 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Set a member's role in their personal space",
       description:
-        "Give one member or guest their own role in their personal space, overriding the organization's `personal_space_role` default Body: exactly one of `preset_role` / `custom_role_id`; a `custom_role_id` must name a role of this organization (404 otherwise). A member holds the chosen role plus, short of `admin`, `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete` there. A guest holds it capped to `operator` (the permissions the chosen role shares with `operator`, plus the deletes), whatever role is set. The personal space is provisioned if the member has none yet. Owners and admins always hold `admin` in their own personal space: targeting one is `409 redundant_space_role`. A change of the member's org role keeps the override, a guest's capped as above, except a promotion to owner or admin, which drops it. A dropped override is recorded in the `org.member_role_updated` audit entry (`personalSpaceRoleCleared`). Leaving or being removed drops it too; nothing restores a dropped override. A custom role named by an override cannot be deleted (`409 role_in_use`). Same guard as `changeMemberRole` (`members:change-role`).",
+        "Gives one member or guest a role of their own in their personal space, in place of the organization's `personal_space_role` default. The body holds exactly one of `preset_role` and `custom_role_id`; the latter names a role of this organization (`404` otherwise).\n\n" +
+        "**What the person holds there:**\n\n" +
+        "- A member holds the chosen role. Unless it is `admin`, they also hold `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete`.\n" +
+        "- A guest holds only what the chosen role shares with `operator`, plus the same four permissions.\n" +
+        "- An owner or admin always holds `admin` in their own personal space: naming one is a `409 redundant_space_role`.\n\n" +
+        "The personal space is created if the member has none yet.\n\n" +
+        "**How long it lasts.** The role stays when the member's role in the organization changes, except on a promotion to owner or admin, which drops it. Leaving or being removed drops it too, and nothing brings it back. While it names a custom role, that role cannot be deleted (`409 role_in_use`).\n\n" +
+        "The permission is the one of `changeMemberRole`: `members:change-role`.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         { name: "userId", in: "path", required: true, schema: { type: "string" } },
@@ -533,7 +566,11 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Preview what a personal-space default would stop",
       description:
-        "What setting the organization's `personal_space_role` to the candidate role would stop, without writing anything (the candidate is the `preset_role` or `custom_role_id` query parameter, exactly one). `schedules` counts the ENABLED schedules in live personal spaces whose actor is the space's owner, a member or guest who follows the default (no override of their own, see `setMemberPersonalSpaceRole`) and would hold, under the candidate, a resolved role without `agents:run` (guest cap and delete floor applied, as the resolver applies them). Each such schedule disables itself at its next fire (`disabled_reason: actor_invalid`), and restoring the role does not re-enable it. `members` counts the distinct owners of those schedules. Owners and admins always hold `admin` in their own personal space and are never counted; a candidate that grants `agents:run` answers `{ schedules: 0, members: 0 }`. A snapshot, which a later change can make stale. It discloses only counts, to a caller who may already rewrite the setting: same guard as `updateOrgSettings` (`org:settings`).",
+        "Counts what would stop if the organization's `personal_space_role` default became another role. It writes nothing. The candidate is the query parameter `preset_role` or `custom_role_id`, exactly one of them.\n\n" +
+        "- `schedules`: the enabled schedules, in personal spaces that follow the default, whose owner could no longer run agents there. Such a schedule disables itself when it next fires (`disabled_reason: actor_invalid`), and giving the role back does not enable it again.\n" +
+        "- `members`: how many people own those schedules.\n\n" +
+        "Owners and admins are never counted, since they always hold `admin` in their own personal space. A candidate that grants `agents:run` answers zero for both.\n\n" +
+        "The counts describe this instant. The permission is the one of `updateOrgSettings`: `org:settings`.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         {
@@ -603,7 +640,16 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Preview what removing a member stops",
       description:
-        "The enabled schedules in TEAM spaces that `removeMember` would disable for this member, in one list whatever the cause: `actor_left_org` for a schedule the member is the actor of, `connection_unshared` for another actor's schedule whose `connection_overrides` name a connection the member shares into that space (the removal withdraws every share of the member's connections). Each item's `lost_integrations` lists the integrations whose named connection belongs to the departing member: reassigning the schedule to another member (`updateSchedule`) is not enough there, a replacement connection is needed too. Read with the same selectors the removal uses, without writing anything: a snapshot, which a later change can make stale before the removal runs. Schedules in personal spaces are left out — the departing member's personal space enters its 30-day offboarding window and an administrator cannot read a live one. A credential confined to spaces (a space-bound token, the chat's bearer) sees only the items in the spaces it may name. Known limit: a binding to the member's connection outside the schedule's own `connection_overrides` — an admin pin, an organization default, or a member pin of the departing member — is not listed, and is not disabled by the removal either (the schedule fails at resolution). Same guard and same per-target rule as `removeMember`: 404 when the user is not a member, 403 when the caller could not remove them (an admin previewing an owner, any token previewing an owner).",
+        "Lists the enabled schedules of team spaces that `removeMember` would disable for this member. It writes nothing, and describes this instant.\n\n" +
+        "Each item says why it would stop:\n\n" +
+        "- `actor_left_org`: the schedule runs as the member.\n" +
+        "- `connection_unshared`: the schedule runs as somebody else and names a connection the member shares into that space.\n\n" +
+        "`lost_integrations` lists the integrations whose named connection belongs to the member. For those, giving the schedule to another member with `updateSchedule` is not enough: it also needs another connection.\n\n" +
+        "**What is not listed:**\n\n" +
+        "- Schedules in personal spaces. The member's own enters its 30-day window, and an administrator cannot read a live one.\n" +
+        "- A schedule that reaches the member's connection by another way than its own `connection_overrides`: an administrator's pin, an organization default or a pin of the member. The removal does not disable it; its runs fail when they look for the connection.\n" +
+        "- For a credential limited to spaces, the schedules of the other spaces.\n\n" +
+        "The permission and the rule about the person are those of `removeMember`: `404` when they are not a member, `403` when the caller could not remove them.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         { name: "userId", in: "path", required: true, schema: { type: "string" } },
@@ -702,7 +748,16 @@ export const organizationsPaths = {
       tags: ["Organizations"],
       summary: "Leave an organization",
       description:
-        "The caller leaves the organization. Any member may leave, whatever their role; the last owner is refused with `409 last_owner` and must first promote another member to owner, or delete the organization. The decision reads the caller's real membership, so an active `X-View-As` preview changes nothing. Leaving has the effects of a removal: the caller's explicit space roles and notifications in this organization are deleted, their schedules here disabled, their API keys here revoked, the OAuth tokens bound to this organization deleted, their MCP grants on the organization's endpoints (organization and spaces) ended, and their personal space enters the 30-day offboarding window (a re-invitation inside it gives the space back; revoked keys and deleted tokens stay gone). An MCP-bound JWT access token is refused from its next request; only a JWT of an org-level OAuth client stays valid until it expires, and the per-request membership check refuses it meanwhile. Leaving requires a dashboard session — any token (API key, OAuth/MCP client, CLI) is refused with 403, as is a caller who is not a member.",
+        "The caller leaves the organization. Anybody may, whatever their role, except the last owner (`409 last_owner`), who first makes another member owner or deletes the organization.\n\n" +
+        "It takes a dashboard session: an API key, an OAuth or MCP token and the CLI are refused with `403`, as is a caller who is not a member. An `X-View-As` preview changes nothing: the caller's real role is read.\n\n" +
+        "**What the caller loses here:**\n\n" +
+        "- their roles in the spaces and their notifications, deleted;\n" +
+        "- their schedules, disabled;\n" +
+        "- their API keys, revoked, and the OAuth tokens and MCP grants of this organization, ended;\n" +
+        "- their personal model credentials, deleted;\n" +
+        "- their personal space, deleted after 30 days unless an owner or admin converts it to a team space. An invitation accepted before then gives it back, but not the keys and tokens.\n\n" +
+        "A signed access token of an organization's OAuth client stays valid until it expires, but every request made with it is refused meanwhile.\n\n" +
+        "**What others lose.** The schedules of other members that name a connection the caller shared are disabled (`connection_unshared`).",
       parameters: [{ name: "orgId", in: "path", required: true, schema: { type: "string" } }],
       responses: {
         "204": {

@@ -589,7 +589,7 @@ codeGroup
 const packagesGroup = program
   .command("packages")
   .description(
-    "Edit a package (skill, agent, integration, MCP server) in a local folder: pull it, compare it, push it back to its draft, publish it",
+    "Edit a package (skill, agent, integration) in a local folder: pull it, compare it, push it back to its draft, publish it",
   );
 
 packagesGroup

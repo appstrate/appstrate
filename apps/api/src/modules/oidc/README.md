@@ -1,24 +1,32 @@
 # OIDC Module
 
-End-User Identity Provider for Appstrate spaces. Turns each space into an OAuth 2.1 / OpenID Connect authorization server for its end-users so satellite apps, mobile clients, and partner integrations can authenticate users through Appstrate and receive Bearer JWTs scoped to the space.
+This module makes Appstrate an OAuth 2.1 / OpenID Connect authorization server. Applications use it to sign in the end-users of a space, or the members of an organization, and receive Bearer JWTs the API accepts. The `appstrate` CLI and MCP clients sign in through it too.
+
+| You want to                                  | Read                                                                                                           |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Add "Sign in with Appstrate" to an app       | [Enabling OAuth for a space](#enabling-oauth-for-a-space), [Satellite example](#satellite-integration-example) |
+| Sign in an admin dashboard at instance level | [Instance-level satellite clients](#instance-level-satellite-clients-via-oidc_instance_clients)                |
+| Find a route, its permission or its limit    | [Routes](#routes), [Rate limits](#rate-limits)                                                                 |
+| Understand who a token stands for            | [Audience isolation](#audience-isolation-userrealm), [Auth strategy](#auth-strategy-contributed)               |
+| Run it in production                         | [Production deployment checklist](#production-deployment-checklist)                                            |
+
+The user-facing guide is [Embedded sign-in](https://docs.appstrate.com/features/embedded-sign-in).
 
 ## Purpose
 
-When an embedding app needs to delegate end-user authentication to Appstrate, this module provides the server-side Authorization Code + PKCE flow. The resulting access token is an ES256-signed JWT carrying `sub` (Better Auth user id), `end_user_id`, and `space_id` claims, accepted as `Authorization: Bearer ey…` on core routes. Core's strict end-user run-visibility filter applies automatically (the strategy sets `endUser` in context).
+An embedding app delegates end-user authentication to Appstrate with the Authorization Code + PKCE flow. The access token is an ES256-signed JWT carrying `sub` (Better Auth user id), `end_user_id` and `space_id`, accepted as `Authorization: Bearer ey…` on core routes. The auth strategy sets `endUser`, so core's strict end-user run-visibility filter applies.
 
-## Status
+## Tables
 
-The module is a fully functional OAuth 2.1 / OIDC authorization server for Appstrate spaces.
-
-## Owned tables
+The tables are defined in the core schema (`packages/db/src/schema/`), like every module's.
 
 | Table                    | Purpose                                                                                                                                               |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jwks`                   | ES256 keypair storage for the Better Auth `jwt` plugin (rotated automatically).                                                                       |
-| `oauth_client`           | Registered OAuth clients: a `level` plus the org or space it is pinned to. SHA-256-hashed `client_secret` at rest.                                    |
-| `oauth_access_token`     | Access-token tracking table used by `@better-auth/oauth-provider` at token exchange + introspection time.                                             |
-| `oauth_refresh_token`    | Refresh-token tracking table used by `@better-auth/oauth-provider` for `grant_type=refresh_token`.                                                    |
-| `oauth_consent`          | Per-user consent grants written by `/api/auth/oauth2/consent` on accept.                                                                              |
+| `jwks`                   | ES256 keypair storage for the Better Auth `jwt` plugin (see [Security notes](#security-notes)).                                                       |
+| `oauth_clients`          | Registered OAuth clients: a `level` plus the org or space it is pinned to. SHA-256-hashed `client_secret` at rest.                                    |
+| `oauth_access_tokens`    | Access-token tracking table used by `@better-auth/oauth-provider` at token exchange + introspection time.                                             |
+| `oauth_refresh_tokens`   | Refresh-token tracking table used by `@better-auth/oauth-provider` for `grant_type=refresh_token`.                                                    |
+| `oauth_consents`         | Per-user consent grants written by `/api/auth/oauth2/consent` on accept.                                                                              |
 | `oidc_end_user_profiles` | Shadow table linking `end_users.id` ↔ Better Auth `user.id` + `active` / `suspended` status                                                           |
 | `space_smtp_configs`     | Per-space SMTP credentials for `level=space` OIDC flows (verification, magic-link, reset-password). Password AES-256-GCM encrypted.                   |
 | `space_social_providers` | Per-space Google/GitHub OAuth App credentials for `level=space` OIDC flows. Client secret AES-256-GCM encrypted. Composite PK `(space_id, provider)`. |
@@ -88,9 +96,7 @@ Non-cookie auth methods (Bearer API key, OIDC JWT auth strategies) are untouched
 
 ### Design trade-off — single user table, global unique email
 
-Decision: keep `user.email` globally unique (not composite `(email, realm)`). Consequence: **one email can only exist in one realm**. A platform admin cannot be an end-user of their own space without signing up with a different email, and an end-user of space A cannot become an end-user of space B with the same email. This matches the Clerk / Auth0 / Keycloak "separate user pool per audience" posture, implemented at the space layer rather than via multiple tables. The alternative (composite unique) would require patching BA's email-based sign-in lookup to be realm-aware, which BA's adapter does not natively support in 1.6.
-
-If the product later needs cross-space shared end-user identities, the composite-unique migration is additive (index swap) — no data loss.
+`user.email` stays globally unique, not composite `(email, realm)`. Consequence: **one email can only exist in one realm**. A platform admin cannot be an end-user of their own space without signing up with a different email, and an end-user of space A cannot become an end-user of space B with the same email. This matches the Clerk / Auth0 / Keycloak "separate user pool per audience" posture, implemented at the space layer rather than via multiple tables. The alternative (composite unique) would require patching BA's email-based sign-in lookup to be realm-aware, which Better Auth's adapter does not support.
 
 ### Test coverage
 
@@ -104,26 +110,18 @@ features: {
 }
 ```
 
-Frontend reads `useAppConfig().features.oidc` to conditionally show the OAuth tab on the space settings page.
+The SPA reads `useAppConfig().features.oidc` to show the OAuth client screens.
 
 ## Public paths (auth bypass)
 
-```ts
-publicPaths: [
-  "/api/oauth/login",
-  "/api/oauth/register",
-  "/api/oauth/consent",
-  "/api/oauth/logout",
-  "/api/oauth/magic-link",
-  "/api/oauth/forgot-password",
-  "/api/oauth/reset-password",
-  "/api/oauth/assets/social-sign-in.js",
-  "/.well-known/openid-configuration",
-  "/.well-known/oauth-authorization-server",
-];
-```
+`publicPaths` in `index.ts` lists them:
 
-The end-user-facing HTML pages (login, register, consent, magic-link, forgot/reset-password, logout) are anonymous — they validate `client_id` against the `oauth_client` registry before rendering. Any unknown or disabled client id returns 404 before the HTML is assembled. The `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` endpoints are served at the HTTP origin root (RFC 5785 / RFC 8414 compliant) — the module router is mounted at `/`, not `/api`, so the module can register any path its routes need. Real-world OIDC client libraries look for discovery at this exact location without applying any path-insertion rules.
+- the hosted pages under `/api/oauth/`: `login`, `register`, `consent`, `logout`, `magic-link`, `magic-link/confirm`, `forgot-password`, `reset-password`;
+- their two scripts, `assets/social-sign-in.js` and `assets/login-expiry.js`;
+- the device-flow pages `/activate`, `/activate/approve` and `/activate/deny`;
+- `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server`.
+
+The end-user-facing HTML pages (login, register, consent, magic-link, forgot/reset-password, logout) are anonymous — they validate `client_id` against the `oauth_clients` registry before rendering. Any unknown or disabled client id returns 404 before the HTML is assembled. The `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` endpoints are served at the HTTP origin root (RFC 5785 / RFC 8414 compliant) — the module router is mounted at `/`, not `/api`, so the module can register any path its routes need. Real-world OIDC client libraries look for discovery at this exact location without applying any path-insertion rules.
 
 ## Routing scope
 
@@ -133,33 +131,40 @@ End-user-facing routes under `/api/oauth/*` resolve the target space from the `c
 
 ## Routes
 
-| Method | Path                                      | Permission             | Purpose                                                                                                                                                                                          |
-| ------ | ----------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| POST   | `/api/oauth/clients`                      | `oauth-clients:write`  | Register a new org- or space-level client. Body requires `level` + `referencedOrgId` or `referencedSpaceId`. Returns plaintext `clientSecret` once.                                              |
-| GET    | `/api/oauth/clients`                      | `oauth-clients:read`   | List every client visible to the current org (org-level pinned to the org + space-level pinned to any space the org owns).                                                                       |
-| GET    | `/api/oauth/scopes`                       | `oauth-clients:read`   | List the OAuth scopes advertised by this instance (identity scopes + `OIDC_ALLOWED_SCOPES` + `OIDC_DASHBOARD_ONLY_SCOPES`).                                                                      |
-| GET    | `/api/oauth/clients/:clientId`            | `oauth-clients:read`   | Get one client (secret hidden).                                                                                                                                                                  |
-| PATCH  | `/api/oauth/clients/:clientId`            | `oauth-clients:write`  | Update `redirectUris`, `postLogoutRedirectUris`, `scopes`, `disabled`, `isFirstParty`, `allowSignup`, `signupRole`, `signupSpaceAssignments`. Client `level` and pinned reference are immutable. |
-| DELETE | `/api/oauth/clients/:clientId`            | `oauth-clients:delete` | Delete a client.                                                                                                                                                                                 |
-| POST   | `/api/oauth/clients/:clientId/rotate`     | `oauth-clients:write`  | Issue a fresh plaintext secret.                                                                                                                                                                  |
-| GET    | `/api/oauth/login`                        | public                 | Server-rendered login form. Validates `client_id`, loads space branding, issues a one-shot CSRF token paired with an httpOnly `oidc_csrf` cookie.                                                |
-| POST   | `/api/oauth/login`                        | public                 | Verifies CSRF, calls `auth.api.signInEmail`, redirects to `/api/auth/oauth2/authorize` on success (preserving the signed query string). Per-email limit 5/15 min.                                |
-| GET    | `/api/oauth/register`                     | public                 | Server-rendered sign-up form (only available when the client's `allowSignup` policy permits it). Same CSRF contract as login.                                                                    |
-| POST   | `/api/oauth/register`                     | public                 | Creates the Better Auth user, fires verification email if SMTP is configured, then forwards to authorize.                                                                                        |
-| GET    | `/api/oauth/magic-link`                   | public                 | Server-rendered magic-link request form (enter email → receive one-time sign-in link).                                                                                                           |
-| POST   | `/api/oauth/magic-link`                   | public                 | Issues a signed magic-link token, emails it via the `oidc-magic-link` template.                                                                                                                  |
-| GET    | `/api/oauth/forgot-password`              | public                 | Server-rendered "enter your email" form.                                                                                                                                                         |
-| POST   | `/api/oauth/forgot-password`              | public                 | Emails a password-reset token via the `oidc-reset-password` template. Always returns 200 (no user enumeration).                                                                                  |
-| GET    | `/api/oauth/reset-password`               | public                 | Server-rendered new-password form, gated on a valid reset token.                                                                                                                                 |
-| POST   | `/api/oauth/reset-password`               | public                 | Validates the reset token, updates the Better Auth password, redirects to login.                                                                                                                 |
-| GET    | `/api/oauth/consent`                      | public                 | Server-rendered consent form with space branding + scope descriptions + CSRF token.                                                                                                              |
-| POST   | `/api/oauth/consent`                      | public                 | Verifies CSRF, calls `auth.api.oauth2Consent` (accept/deny), forwards the plugin's redirect response.                                                                                            |
-| GET    | `/api/oauth/logout`                       | public                 | Clears the Better Auth session cookie and redirects to the client's registered `postLogoutRedirectUri` (OIDC RP-Initiated Logout).                                                               |
-| GET    | `/api/oauth/assets/social-sign-in.js`     | public                 | Static JS asset served by the login/register pages to bootstrap provider-specific social sign-in flows.                                                                                          |
-| GET    | `/.well-known/openid-configuration`       | public                 | RFC-compliant OIDC discovery document at the HTTP origin root. Proxies `auth.api.getOpenIdConfig`.                                                                                               |
-| GET    | `/.well-known/oauth-authorization-server` | public                 | RFC 8414 authorization server metadata at the HTTP origin root. Proxies `auth.api.getOAuthServerConfig`.                                                                                         |
+| Method           | Path                                         | Permission             | Purpose                                                                                                                                                                                          |
+| ---------------- | -------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST             | `/api/oauth/clients`                         | `oauth-clients:write`  | Register a new org- or space-level client. Body requires `level` + `referencedOrgId` or `referencedSpaceId`. Returns plaintext `clientSecret` once.                                              |
+| GET              | `/api/oauth/clients`                         | `oauth-clients:read`   | List every client visible to the current org (org-level pinned to the org + space-level pinned to any space the org owns).                                                                       |
+| GET              | `/api/oauth/scopes`                          | `oauth-clients:read`   | List the OAuth scopes advertised by this instance (identity scopes + `OIDC_ALLOWED_SCOPES` + `OIDC_DASHBOARD_ONLY_SCOPES`).                                                                      |
+| GET              | `/api/oauth/clients/:clientId`               | `oauth-clients:read`   | Get one client (secret hidden).                                                                                                                                                                  |
+| PATCH            | `/api/oauth/clients/:clientId`               | `oauth-clients:write`  | Update `redirectUris`, `postLogoutRedirectUris`, `scopes`, `disabled`, `isFirstParty`, `allowSignup`, `signupRole`, `signupSpaceAssignments`. Client `level` and pinned reference are immutable. |
+| DELETE           | `/api/oauth/clients/:clientId`               | `oauth-clients:delete` | Delete a client.                                                                                                                                                                                 |
+| POST             | `/api/oauth/clients/:clientId/rotate`        | `oauth-clients:write`  | Issue a fresh plaintext secret.                                                                                                                                                                  |
+| GET              | `/api/oauth/login`                           | public                 | Server-rendered login form. Validates `client_id`, loads space branding, issues a one-shot CSRF token paired with an httpOnly `oidc_csrf` cookie.                                                |
+| POST             | `/api/oauth/login`                           | public                 | Verifies CSRF, calls `auth.api.signInEmail`, redirects to `/api/auth/oauth2/authorize` on success (preserving the signed query string). Per-email limit 5/15 min.                                |
+| GET              | `/api/oauth/register`                        | public                 | Server-rendered sign-up form (only available when the client's `allowSignup` policy permits it). Same CSRF contract as login.                                                                    |
+| POST             | `/api/oauth/register`                        | public                 | Creates the Better Auth user, fires verification email if SMTP is configured, then forwards to authorize.                                                                                        |
+| GET              | `/api/oauth/magic-link`                      | public                 | Server-rendered magic-link request form (enter email → receive one-time sign-in link).                                                                                                           |
+| GET, POST        | `/api/oauth/magic-link/confirm`              | public                 | Confirmation step of an emailed magic link: the click on the page is what signs in.                                                                                                              |
+| POST             | `/api/oauth/magic-link`                      | public                 | Issues a signed magic-link token, emails it via the `oidc-magic-link` template.                                                                                                                  |
+| GET              | `/api/oauth/forgot-password`                 | public                 | Server-rendered "enter your email" form.                                                                                                                                                         |
+| POST             | `/api/oauth/forgot-password`                 | public                 | Emails a password-reset token via the `oidc-reset-password` template. Always returns 200 (no user enumeration).                                                                                  |
+| GET              | `/api/oauth/reset-password`                  | public                 | Server-rendered new-password form, gated on a valid reset token.                                                                                                                                 |
+| POST             | `/api/oauth/reset-password`                  | public                 | Validates the reset token, updates the Better Auth password, redirects to login.                                                                                                                 |
+| GET              | `/api/oauth/consent`                         | public                 | Server-rendered consent form with space branding + scope descriptions + CSRF token.                                                                                                              |
+| POST             | `/api/oauth/consent`                         | public                 | Verifies CSRF, calls `auth.api.oauth2Consent` (accept/deny), forwards the plugin's redirect response.                                                                                            |
+| GET              | `/api/oauth/logout`                          | public                 | Clears the Better Auth session cookie and redirects to one of the client's registered `postLogoutRedirectUris` (OIDC RP-Initiated Logout).                                                       |
+| GET              | `/api/oauth/assets/social-sign-in.js`        | public                 | Static JS asset served by the login/register pages to bootstrap provider-specific social sign-in flows.                                                                                          |
+| GET              | `/api/oauth/assets/login-expiry.js`          | public                 | Static JS asset of the login pages.                                                                                                                                                              |
+| GET, POST        | `/activate`                                  | public                 | Device-flow page where the user enters the code `appstrate login` shows.                                                                                                                         |
+| POST             | `/activate/approve`, `/activate/deny`        | public                 | Approve or deny the device. CSRF-checked.                                                                                                                                                        |
+| GET              | `/.well-known/openid-configuration`          | public                 | RFC-compliant OIDC discovery document at the HTTP origin root. Proxies `auth.api.getOpenIdConfig`.                                                                                               |
+| GET              | `/.well-known/oauth-authorization-server`    | public                 | RFC 8414 authorization server metadata at the HTTP origin root. Proxies `auth.api.getOAuthServerConfig`. Both documents are also served with the `/api/auth` suffix.                             |
+| GET, PUT, DELETE | `/api/spaces/:id/smtp-config`                | `space-settings:write` | The space's SMTP server for its sign-in emails.                                                                                                                                                  |
+| POST             | `/api/spaces/:id/smtp-config/test`           | `space-settings:write` | Send a test email.                                                                                                                                                                               |
+| GET, PUT, DELETE | `/api/spaces/:id/social-providers/:provider` | `space-settings:write` | The space's Google or GitHub OAuth App.                                                                                                                                                          |
 
-The OAuth 2.1 / OIDC protocol endpoints themselves (`/api/auth/oauth2/authorize`, `/token`, `/introspect`, `/revoke`, `/userinfo`, plus `/api/auth/jwks` and `/api/auth/.well-known/openid-configuration`) are wired by Better Auth's `oauthProvider` + `jwt` plugins — they are not registered in this module's router. They follow RFC 6749 / RFC 8414 / RFC 7662 / RFC 7009 exactly and are therefore deliberately omitted from the Appstrate OpenAPI spec; satellites consume them through discovery. See _Better Auth plugins contributed_ below for the wiring details.
+Better Auth plugins serve the protocol endpoints, not this module's router: `/api/auth/oauth2/authorize`, `token`, `userinfo`, `introspect` and `revoke`, `/api/auth/jwks`, `/api/auth/device/code`, and the CLI's `/api/auth/cli/token` and `/api/auth/cli/revoke`. They follow RFC 6749, 7009, 7662, 8414 and 8628, and `openapi/paths.ts` documents them. See [Better Auth plugins contributed](#better-auth-plugins-contributed).
 
 `oauth-clients` and `access-grants` are RBAC resources this module contributes through `permissionsContribution()` (`index.ts`).
 
@@ -167,24 +172,42 @@ The OAuth 2.1 / OIDC protocol endpoints themselves (`/api/auth/oauth2/authorize`
 
 An **access grant** is something a person has let act for them outside the browser. There are two kinds, each kept in its own storage and read through one shape (`services/access-grants.ts`):
 
-- **CLI session** (`crf_…`) — a refresh-token family of `cli_refresh_tokens`, backing `appstrate login` (RFC 8628 device flow, `auth/cli-plugin.ts`). Its head row carries the device metadata (`device_name`, `user_agent`, `created_ip`, `last_used_ip`, `last_used_at`), captured at issuance only, so the row stays a stable identity for the device. It acts in every org of its owner.
-- **MCP client grant** (`mcg_…`) — one per (user, OAuth client, MCP endpoint), `services/mcp-grants.ts`. Its tokens live in Better Auth's `oauth_refresh_tokens` / `oauth_access_tokens`; `oauth_grant_states` holds its revocation watermark, its last issuance (`last_issued_at`) and its last use (`last_used_at`, `last_used_ip`). The access token is a JWT verified without a database read, so the `oidc-jwt` strategy checks the watermark on every request bound to an MCP resource: a JWT issued at or before it is refused, which makes a revocation take effect on the client's next request instead of when its token expires. A grant is listed while it holds a live refresh token, or while an access token issued without one may still be valid (access tokens live one hour); a grant whose org or space is gone is not. `read_only` says whether none of its live authorizations carries `mcp:invoke`, read from the scopes of their refresh tokens; it is `null` for a grant that holds none, since the scopes of an access token issued alone are not recorded, and for a CLI session.
+| Kind                           | What it is and where it lives                                                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CLI session** (`crf_…`)      | A refresh-token family of `cli_refresh_tokens`, behind `appstrate login` (RFC 8628 device flow, `auth/cli-plugin.ts`). It acts in every org of its owner.      |
+| **MCP client grant** (`mcg_…`) | One per (user, OAuth client, MCP endpoint), `services/mcp-grants.ts`. Tokens in `oauth_refresh_tokens` / `oauth_access_tokens`, state in `oauth_grant_states`. |
+
+A CLI session's head row carries the device metadata (`device_name`, `user_agent`, `created_ip`, `last_used_ip`, `last_used_at`), captured at issuance only, so the row stays a stable identity for the device.
+
+For an MCP grant:
+
+- `oauth_grant_states` holds the revocation watermark, the last issuance (`last_issued_at`) and the last use (`last_used_at`, `last_used_ip`).
+- The access token is a JWT verified without a database read. So the `oidc-jwt` strategy checks the watermark on every request bound to an MCP resource, and refuses a JWT issued at or before it: a revocation takes effect on the client's next request, not at token expiry.
+- The grant is listed while it holds a live refresh token, or while an access token issued without one may still be valid (one hour). A grant whose org or space is gone is not listed.
+- `read_only` says that no live authorization carries `mcp:invoke`, read from the scopes of the refresh tokens. It is `null` for a CLI session, and for a grant with no refresh token: the scopes of an access token issued alone are not recorded.
 
 `accessGrantsPlugin` hooks `/oauth2/token`, where those tokens are issued. Before the request it notes when the authority it presents was established: the code's issuance (`verification.created_at`, found by the code's digest, which is why `storeTokens` is set explicitly to the provider's default) or, for a refresh, the request's start. After the tokens are minted, `admitMcpTokenIssuance` records the issuance and refuses the response with `invalid_grant` when the grant's watermark is at or after that instant: a code given before a revocation, or a refresh that read its token before the revocation deleted it. Issuance, member exit, password change and grant revocation take the same per-user transaction lock before writing OAuth rows. Issuance also withdraws every resource revoked since the authorization from the returned refresh token, including resources other than the JWT audience.
 
 Ending an MCP grant withdraws its endpoint from its tokens and from the user's consent to the client (reconnecting shows the consent screen again), and raises the watermark. One authorization may cover several endpoints (the client listed several `resource`s at `/oauth2/authorize`; each token request then picks one), so a row still covering another endpoint keeps it, and only a row left with none is deleted. Refresh tokens are deleted, never marked revoked: Better Auth takes a revoked refresh token presented again for a stolen one and drops every refresh token of the (client, user) pair, ending the client's grants on other endpoints.
 
-A refresh token a client revokes itself at `/oauth2/revoke` is deleted once Better Auth has marked it (`auth/access-grants-plugin.ts`), so refreshing with it again is a plain refusal, never a family teardown. The endpoint searches across token types regardless of the client's hint and preserves malformed-request errors. A revoke of an invalid token, that one included, is answered 200 per RFC 7009 §2.2 by the same plugin: Better Auth's own intended 200 never matches (it tests `error.name === "BAD_REQUEST"`, its `APIError.name` is `"APIError"`). A token Better Auth rotated out is still treated as stolen once the 30 s window (`refreshTokenReuseInterval`, `auth/plugins.ts`) has passed: upstream's reuse detection, whose (client, user) scope is better-auth/better-auth#12154 (fix proposed in #12159). Within the window, where MCP clients present one refresh token twice, a matching second presentation after the rotation committed gets the rotation's response again; a truly concurrent one (the replay is stored only once the response is built) or a mismatched one gets a plain `invalid_grant`. Three triggers remain upstream's: `/oauth2/revoke` of a rotated-out token (Better Auth checks `revoked` first), a concurrent refresh between Better Auth's mark at `/oauth2/revoke` and the plugin's delete, and the refresh tokens without `offline_access` that Better Auth marks at sign-out (`applyBackchannelLogoutPlan`).
+A client that revokes its own refresh token at `/oauth2/revoke` gets it deleted once Better Auth has marked it (`auth/access-grants-plugin.ts`). Refreshing with it again is then a plain refusal, never a family teardown.
 
-| Method | Path                                      | Auth         | Permission             | Purpose                                                                                                                                                                                        |
-| ------ | ----------------------------------------- | ------------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/auth/access-grants`                 | session only | —                      | The caller's grants, both kinds. Backs Account › Authorized apps, and the caller's own list on Settings › Me here › Connect an app.                                                            |
-| POST   | `/api/auth/access-grants/revoke`          | session only | —                      | End one grant by `{ id }`. CLI reason: `user_revoked`.                                                                                                                                         |
-| POST   | `/api/auth/access-grants/revoke-all`      | session only | —                      | End every grant of the caller. CLI reason: `user_revoked_all`.                                                                                                                                 |
-| GET    | `/api/orgs/:orgId/access-grants`          | session/key  | `access-grants:read`   | The grants reaching `orgId` held by its current members: their CLI sessions, and their MCP grants on the org's endpoint or a space the admin can see (another member's personal space is not). |
-| DELETE | `/api/orgs/:orgId/access-grants/:grantId` | session/key  | `access-grants:delete` | End one. A CLI session of a member who also belongs to another org is refused (404, `revocable: false` in the list): it serves orgs outside this admin's reach.                                |
+- The endpoint searches all token types whatever the client's hint, and keeps the errors for a malformed request.
+- A revoke of an invalid token, that one included, answers 200 (RFC 7009 §2.2). The plugin does it: Better Auth's own intended 200 never matches, since it tests `error.name === "BAD_REQUEST"` while its `APIError.name` is `"APIError"`.
+- A token Better Auth rotated out is treated as stolen once the 30 s window (`refreshTokenReuseInterval`, `auth/plugins.ts`) has passed. That is upstream's reuse detection; its (client, user) scope is better-auth/better-auth#12154 (fix proposed in #12159).
+- Within the window, where MCP clients present one refresh token twice, a matching second presentation after the rotation committed gets the rotation's response again. A truly concurrent one (the replay is stored only once the response is built) or a mismatched one gets `invalid_grant`.
 
-The personal routes are Better Auth endpoints, so **only a browser session reaches them** — a leaked API key, or an agent acting through an MCP client, cannot list a person's devices or sign them all out. The org-scoped admin routes accept a session or an API key, gated by the `access-grants: read | delete` resource the module contributes via `permissionsContribution()` (granted to owner + admin by default; not API-key-grantable, not end-user-grantable). An MCP grant's revocation is written to its org's audit log (`oauth_grant.revoked`).
+Three triggers of that teardown remain upstream's: `/oauth2/revoke` of a rotated-out token (Better Auth checks `revoked` first), a concurrent refresh between Better Auth's mark at `/oauth2/revoke` and the plugin's delete, and the refresh tokens without `offline_access` that Better Auth marks at sign-out (`applyBackchannelLogoutPlan`).
+
+| Method | Path                                      | Auth                | Permission             | Purpose                                                                                                                                                                                        |
+| ------ | ----------------------------------------- | ------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/auth/access-grants`                 | session only        | —                      | The caller's grants, both kinds. Backs Account › Authorized apps, and the caller's own list on Settings › Me here › Connect an app.                                                            |
+| POST   | `/api/auth/access-grants/revoke`          | session only        | —                      | End one grant by `{ id }`. CLI reason: `user_revoked`.                                                                                                                                         |
+| POST   | `/api/auth/access-grants/revoke-all`      | session only        | —                      | End every grant of the caller. CLI reason: `user_revoked_all`.                                                                                                                                 |
+| GET    | `/api/orgs/:orgId/access-grants`          | session, user token | `access-grants:read`   | The grants reaching `orgId` held by its current members: their CLI sessions, and their MCP grants on the org's endpoint or a space the admin can see (another member's personal space is not). |
+| DELETE | `/api/orgs/:orgId/access-grants/:grantId` | session, user token | `access-grants:delete` | End one. A CLI session of a member who also belongs to another org is refused (404, `revocable: false` in the list): it serves orgs outside this admin's reach.                                |
+
+The personal routes are Better Auth endpoints, so **only a browser session reaches them** — a leaked API key, or an agent acting through an MCP client, cannot list a person's devices or sign them all out. The org-scoped admin routes are gated by the `access-grants: read | delete` resource the module contributes: granted to owner and admin, and neither API-key-grantable nor end-user-grantable, so an API key never holds it. An MCP grant's revocation is written to its org's audit log (`oauth_grant.revoked`).
 
 A password change or reset revokes every family of the account too (reason `password_changed`), along with its OAuth refresh and access tokens and its device codes, approved or not, and raises the watermark of each of its MCP grants, so an MCP access token already issued is refused from its next request (consents stay): `services/credential-change.ts`, installed at `init()` through `setCredentialChangeHook` and called by core's `endOtherAccessAfterCredentialChange` (`packages/db/src/credential-change.ts`) once the other Better Auth sessions have ended.
 
@@ -206,7 +229,7 @@ An end-user token is refused when:
 `betterAuthPlugins()` returns the list built in `auth/plugins.ts`, where each entry says why it is there: the module's own `oidcGuardsPlugin`, `socialOverridePlugin`, `cliTokenPlugin` and `accessGrantsPlugin`, and Better Auth's `jwt`, `bearer`, `deviceAuthorization`, `oauthProvider` and `cimd`. The two that make the authorization server:
 
 - **`jwt`**: configured with ES256 keypair. Populates the module's `jwks` table and serves `/api/auth/jwks` automatically. Required by `@better-auth/oauth-provider` (it throws `jwt_config` at token mint time otherwise).
-- **`oauthProvider`**: OAuth 2.1 authorization server. Wires `/api/auth/oauth2/authorize`, `/token`, `/userinfo`, `/revoke`, `/introspect`, plus `/api/auth/.well-known/openid-configuration`. Reads and writes the `oauth_client`, `oauth_access_token`, `oauth_refresh_token`, and `oauth_consent` tables — which live in the **core schema** (`packages/db/src/schema/oidc.ts`) and are resolved by the Better Auth Drizzle adapter from the barrel at boot.
+- **`oauthProvider`**: OAuth 2.1 authorization server. Wires `/api/auth/oauth2/authorize`, `/token`, `/userinfo`, `/revoke`, `/introspect`, plus `/api/auth/.well-known/openid-configuration`. Reads and writes the `oauth_clients`, `oauth_access_tokens`, `oauth_refresh_tokens`, and `oauth_consents` tables — which live in the **core schema** (`packages/db/src/schema/oidc.ts`) and are resolved by the Better Auth Drizzle adapter from the barrel at boot.
 
 Plugin configuration highlights:
 
@@ -251,7 +274,7 @@ Validation happens at resolve time and never throws: a missing, malformed, or un
 
 ## Enabling OAuth for a space
 
-**Admin UI:** Studio sidebar, one space selected › Settings › Space › End users › SSO tab › "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
+**Admin UI:** with the space selected, **Space › End users** in the Studio sidebar, **SSO** tab, "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
 
 **Headless:** `POST /api/oauth/clients` with an admin API key carrying `oauth-clients:write` and the `X-Org-Id` header set. The body is a discriminated union on `level`:
 
@@ -394,7 +417,7 @@ Everything on the page is read from the query `/oauth2/authorize` validated and 
 
 ## Security notes
 
-- **JWKS rotation**: the Better Auth `jwt` plugin auto-rotates the ES256 keypair every 90 days with a 7-day grace window. `services/enduser-token.ts` verifies through `verifyJwsAccessToken`, which trusts a cached keyset for 300 seconds and re-reads it when the token's `kid` is not in that set, so key rotation propagates to verification within one token-verify cycle — no process restart required. External clients that cache the JWKS document directly should stay under a 5-minute ceiling for the same reason.
+- **Signing keys**: ES256, stored in `jwks`. The module configures no rotation interval; how to replace a key is under `BETTER_AUTH_SECRETS` in [`docs/ENV.md`](../../../../../docs/ENV.md). `services/enduser-token.ts` verifies through `verifyJwsAccessToken`, which caches the key set for 300 seconds and reads it again when a token's `kid` is not in it, so a new key is picked up without a restart. A client that caches the JWKS document itself should do the same.
 - **Client secret hashing**: secrets are stored as 64-char hex SHA-256 hashes; the plaintext is returned exactly once on create and rotate. No "show secret" UI — lose it and rotate.
 - **Unverified email guard**: `resolveOrCreateEndUser` throws `UnverifiedEmailConflictError` when an auth identity with an unverified email clashes with an existing `end_users` row in the same space. This prevents silent account takeover via SMTP verification being disabled or an auth provider reporting `emailVerified: false`.
 - **Client pin**: a client row carries `level` and the matching reference, `referenced_org_id` or `referenced_space_id` (neither for an instance client), immutable after creation. The auth strategy double-checks that an end-user's space equals the token's `space_id` on every request.
@@ -409,9 +432,9 @@ For `level=space` OIDC clients, Google/GitHub sign-in routes through the **tenan
 
 **Runtime wiring**:
 
-- `services/social.ts` — resolver with a 60s/30s TTL in-memory cache. Invalidated on every upsert/delete so admin changes are visible within one request.
+- `services/social.ts` — resolver with a 60 s in-memory cache. Invalidated on every upsert/delete so admin changes are visible within one request.
 - `services/ba-social-override-plugin.ts` — a Better Auth plugin whose `before` hook matches `/sign-in/social`, `/link-social` and `/callback/:id`. It decides which OIDC client the transaction serves from its destination — `body.callbackURL` on the outbound leg, the stored state's `callbackURL` on the callback (read without consuming it) — through `analyzeOAuthCallbackURL`, the authority the realm resolver and the sign-in audience check use. No browser cookie plays a part: the browser can withhold it and a second tab can overwrite it. For a `level=space` client it resolves the space's creds for the requested provider and calls `enterSocialOverride()`. A provider Better Auth registers that the space has no readable row for is refused: a JSON `403` on the outbound leg, a redirect to the transaction's `errorURL` with `?error=social_provider_not_configured` on the callback (shown by the login page's banner). The callback's redirect also covers a state replayed on another provider's callback, and falls back to Better Auth's own error page (`${baseURL}/error`) when the sign-in named none. A secret under a missing key answers `503 encryption_key_unavailable`, on either leg. An authorize destination without a resolvable client and an `idToken` sign-in get no override (see above). A destination other than the authorize endpoint (dashboard sign-in, account linking) and org/instance clients stay on the env creds.
-- `packages/db/src/auth.ts` — the `socialProviders.{google,github}.{clientId,clientSecret}` entries are **getters** that first consult `getSocialOverride()` and fall back to env. This relies on Better Auth's provider factories (`@better-auth/core/social-providers/{google,github}.mjs`) reading `options.clientId` / `options.clientSecret` lazily via property access inside `createAuthorizationURL` / `validateAuthorizationCode` rather than destructuring at init time — verified against BA 1.7.28. The override lives in a mutable scope the HTTP mount installs per request (`runWithSocialOverrideScope`, `lib/auth-pipeline.ts`): the hook sets it after `await`s, where an `AsyncLocalStorage.enterWith` would not reach the endpoint's continuation.
+- `packages/db/src/auth.ts` — the `socialProviders.{google,github}.{clientId,clientSecret}` entries are **getters** that first consult `getSocialOverride()` and fall back to env. This relies on Better Auth's provider factories (`@better-auth/core/social-providers/{google,github}.mjs`) reading `options.clientId` / `options.clientSecret` lazily via property access inside `createAuthorizationURL` / `validateAuthorizationCode` rather than destructuring at init time — verified against BA 1.7.31. The override lives in a mutable scope the HTTP mount installs per request (`runWithSocialOverrideScope`, `lib/auth-pipeline.ts`): the hook sets it after `await`s, where an `AsyncLocalStorage.enterWith` would not reach the endpoint's continuation.
 - `loadPageContext` in `routes.ts` populates `ctx.socialProviders` per client: `space` → resolver result for Google and GitHub, Microsoft never (it is platform-level only); `org`/`instance` → env presence (`envSocialProviders`). The pages render a button only for those providers; hiding a button is not an access control (see the plugin's own comment).
 
 **Tenant setup**:
@@ -421,7 +444,26 @@ For `level=space` OIDC clients, Google/GitHub sign-in routes through the **tenan
 3. `PUT /api/spaces/{id}/social-providers/{google|github}` with `{ "client_id": "…", "client_secret": "…", "scopes": ["https://www.googleapis.com/auth/calendar.readonly"] }` (`scopes` optional, added to the provider's defaults).
 4. The provider's button appears on the next login-page render (resolver cache: ≤60s).
 
-**Testing**: `services/social.ts` exposes `_setSocialSpy` (`:79`) so E2E tests can assert which per-space row a given request resolved against — mirrors `_setSmtpSpy` in `services/smtp.ts` (`:72`). Both throw unless `NODE_ENV === "test"`.
+**Testing**: `services/social.ts` exposes `_setSocialSpy` so E2E tests can assert which per-space row a given request resolved against — mirrors `_setSmtpSpy` in `services/smtp.ts`. Both throw unless `NODE_ENV === "test"`.
+
+## Rate limits
+
+Per minute and per client IP, unless the row says otherwise.
+
+| Route                                                 | Limit                               |
+| ----------------------------------------------------- | ----------------------------------- |
+| `/api/auth/oauth2/token`, `authorize`                 | 20, 30                              |
+| `/api/auth/oauth2/introspect`, `revoke`, `register`   | 60, 30, 5                           |
+| `/api/auth/device/code`                               | 10                                  |
+| `/api/auth/cli/token`, `cli/revoke`                   | 30, 30                              |
+| `/api/auth/device/approve`, `deny`                    | 10; 5 failed attempts retire a code |
+| `/activate`, and `/activate/approve`, `deny`          | 30; 5 per 15 minutes                |
+| Login, consent pages                                  | 60                                  |
+| Magic link, forgot and reset password (`GET`, `POST`) | 60, 20                              |
+| Register (`GET`, `POST`), logout                      | 30, 20; 30                          |
+| Login `POST`, per email                               | 5 per 15 minutes                    |
+
+A device code expires after 10 minutes, and the CLI polls every 2 seconds.
 
 ## Production deployment checklist
 
@@ -430,7 +472,7 @@ Before exposing the module to external satellites:
 - **`APP_URL` must match the public issuer**: the seeded `oauth_resources` identifiers derive from `env.APP_URL` (both `APP_URL` and `APP_URL/api/auth`). Satellites will use one of these as their `resource=` value — a mismatch causes `invalid_target` at token exchange.
 - **Rate-limit backend must be Redis** in multi-instance deployments: the guards plugin uses `getRateLimiterFactory()` which falls back to in-memory when `REDIS_URL` is unset. In-memory limits are per-instance and trivially bypassed by round-robin. Every Redis-backed limiter carries an in-memory insurance budget of the same size (`infra/rate-limit/redis-rate-limit.ts`), so a Redis outage degrades each limit to a per-process budget for the length of it rather than refusing or 500ing every call.
 - **Audit log shipping**: the consent POST handler emits `logger.info("oidc: consent decision", { audit: true, ... })` on every accept/deny. Route `module=oidc audit=true` log lines to your SIEM / compliance storage for the full decision trail (RGPD proof-of-consent).
-- **JWKS rotation**: Better Auth's `jwt` plugin auto-rotates the ES256 keypair every 90 days with a 7-day grace window. Satellites that cache JWKS for longer WILL see transient `invalid_signature` errors. Document a 7-day cache ceiling in your satellite integration guide.
+- **JWKS caching**: tell satellite authors to fetch the key set again when a token's `kid` is unknown, rather than cache it for a fixed long time.
 - **`resource` parameter is required**: `/oauth2/token` rejects `authorization_code` / `refresh_token` grants that carry no `resource=` parameter (RFC 8707), and holds a self-service (DCR / CIMD) client to exactly one protected-resource identifier, never the platform audience. Whether a requested identifier EXISTS is the authorization server's own call — it resolves each one against `oauth_resources` and answers `invalid_target` for an identifier it has no row for. See the satellite integration example below for the correct shape.
 - **`TRUST_PROXY` must match the deployment topology**: every rate limiter on these routes keys on the client IP the platform resolved, read via `lib/client-ip.ts` → `getClientIpFromRequest()`. That helper returns `X-Forwarded-For` when `TRUST_PROXY` is `"true"` or a positive integer, otherwise it falls back to the socket peer. If `TRUST_PROXY` is enabled but any hop between the public internet and the app does not strip untrusted XFF, an attacker can spoof the header and mint a fresh bucket per request. Nothing downstream compensates: set `TRUST_PROXY` to the hop count of your topology. `"false"` is right only when nothing proxies the instance, and `@appstrate/env` refuses it in production behind a non-loopback `APP_URL`.
 

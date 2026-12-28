@@ -4,7 +4,7 @@ A sandbox backend: one hardware-isolated [Firecracker](https://firecracker-micro
 
 ## Quickstart
 
-Platform side (the container) reads only these four variables:
+The platform (the container) needs only these, plus the `FIRECRACKER_RUNNER_TLS_REQUIRED` escape hatch:
 
 ```sh
 MODULES=oidc,webhooks,mcp,core-providers,@appstrate/module-chat,firecracker   # add "firecracker"
@@ -16,7 +16,7 @@ FIRECRACKER_RUNNER_URL=unix:///run/appstrate-runner/runner.sock
 FIRECRACKER_RUNNER_TOKEN=<shared secret, >=16 chars>
 ```
 
-The wire carries the bearer token and per-run credentials, so a plaintext `http://` URL to a non-loopback host is refused fail-closed when the runtime first reads it (loopback `http://` and `unix://` are exempt).
+The wire carries the bearer token and per-run credentials, so a plaintext `http://` URL to a non-loopback host is refused fail-closed when the backend first reads it (loopback `http://` and `unix://` are exempt).
 
 The host-side `FIRECRACKER_*` / `FIRECRACKER_RUNNER_*` variables are **daemon-only** — never parsed platform-side. Install the daemon on a fresh KVM host with the CLI (no checkout, no bun, no on-host build):
 
@@ -36,13 +36,18 @@ A sandbox's control URL is `http://127.0.0.1:<port>/<instance key>/sandboxes/<id
 - **A restart.** The forwarder and its records die with the process; the microVMs live on the daemon. `stopSandbox(id)` needs neither `initialize()` nor a record of the id, so the platform's orphan pass stops the sandbox of each run the previous process left unfinished. A sandbox nobody stops is killed by the daemon at its `maxLifetimeSeconds` and reaped.
 - **Leaked sandboxes are listed and stopped.** `listSandboxes()` (`GET /v1/sandboxes`, protocol 5) answers every id the daemon's engine holds, whoever started it, a start still in flight included, and rejects when the daemon does not answer; the platform's sandbox reconciler stops those whose run is terminal in its database, and a stop of a booting one waits for its start.
 - **Open streams end with their sandbox.** Each hop holds one abort signal per sandbox, combined with the request's own: the forwarder's fires on `stopSandbox` and its `shutdown`, the daemon's on the sandbox's teardown (stop, reaper, daemon shutdown) and at its lifetime kill. A killed guest sends no FIN, so without it a stream would stay open on both hops (neither server has an idle timeout).
-- **A failed start stops the sandbox only when its outcome is unknown.** No answer from the daemon, or a 5xx, may have left a booted sandbox: the backend stops it by id, and the daemon's stop waits for a start of that id still in flight, so nothing of it runs or remains once the stop returns. A 4xx is a definitive refusal — a `409` means another process's sandbox owns the id — and is never followed by a stop. The daemon answers a failure with a stable `code` and a message naming no host path or command line; the detail is in its log, and the daemon's address is in the platform's log, never in a run's error.
+- **A failed start stops the sandbox only when its outcome is unknown.** No answer from the daemon, or a 5xx, may have left a booted sandbox: the backend stops it by id, and the daemon's stop waits for a start of that id still in flight, so nothing of it runs or remains once the stop returns.
+
+  A 4xx is a definitive refusal — a `409` means another process's sandbox owns the id — and is never followed by a stop. The daemon answers a failure with a stable `code` and a message naming no host path or command line; the detail is in its log, and the daemon's address is in the platform's log, never in a run's error.
+
 - **The daemon's boot sweep and its shutdown kill every sandbox on the host**, whichever platform instance started it. A restarted daemon has no record of them and cannot relay to any; their platforms see the runs fail.
-- **A stale control URL fails closed.** Control URLs are held in memory only. One minted by an earlier forwarder meets a closed port (connection refused) or, when a new forwarder of this module took the port, a 404 (another instance key). An unrelated listener on a reused port would receive the request and its sidecar token, which grants nothing there: the guest admits its control port from the host end of its /30 only, the host lets only the daemon's uid open a connection to that port (`host-net.ts`), and the daemon bearer never leaves the forwarder. A daemon run as a shared user shares that right with that user's other processes, which still need the sandbox's sidecar token for anything past `/health`.
+- **A stale control URL fails closed.** Control URLs are held in memory only. One minted by an earlier forwarder meets a closed port (connection refused) or, when a new forwarder of this module took the port, a 404 (another instance key).
+
+  An unrelated listener on a reused port would receive the request and its sidecar token, which grants nothing there: the guest admits its control port from the host end of its /30 only, the host lets only the daemon's uid open a connection to that port (`host-net.ts`), and the daemon bearer never leaves the forwarder. A daemon run as a shared user shares that right with that user's other processes, which still need the sandbox's sidecar token for anything past `/health`.
 
 ## Dev loop
 
-- **macOS / Lima + smoke suite**: `bun run test:firecracker` — creates the `appstrate-fc-dev` Lima VM (nested KVM), then starts a real sandbox through the daemon app and calls one integration tool through its control relay (`scripts/dev/`). On Linux/CI it runs the smoke suite directly.
+- **macOS / Lima + smoke suite**: `bun run test:firecracker` — creates the `appstrate-fc-dev` Lima VM (nested KVM), then starts a real sandbox through the daemon app and calls one integration tool through its control relay (`apps/api/src/modules/firecracker/scripts/dev/`). On Linux/CI it runs the smoke suite directly.
 - **Iterating on `guest/`** (supervisor, init): `bun run firecracker:build`, then `FIRECRACKER_ARTIFACTS_LOCAL=1` to skip the boot-time artifact resolver.
 - **Manual daemon**: `bun run firecracker:runner` (the CLI install path is preferred for anything but development).
 

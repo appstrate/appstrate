@@ -156,6 +156,7 @@ export function NestedRunBlock({
   const facts = runId ? host?.runs?.get(runId) : undefined;
   const status = runCallStatus(item, call, facts);
   const terminal = isTerminalRunStatus(status);
+  const succeeded = status === "success";
   const launchEnd = launchEndKey(item, call);
   const launching = runId === null && launchEnd === null;
   const unreadable = slot?.unreadable === true;
@@ -184,8 +185,8 @@ export function NestedRunBlock({
   });
   usePublishedFiles(reading, slot?.onFilesPublished, { firstReadIsNews: true });
   const items = React.useMemo(
-    () => nestedRunItems(reading.entries, reading.live, { running: inFlight }),
-    [reading.entries, reading.live, inFlight],
+    () => nestedRunItems(reading.entries, reading.live, { running: inFlight, succeeded }),
+    [reading.entries, reading.live, inFlight, succeeded],
   );
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
   const read = reading.status === "ready" || blocks.length > 0;

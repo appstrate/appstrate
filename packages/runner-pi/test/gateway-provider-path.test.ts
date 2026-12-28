@@ -24,7 +24,8 @@ describe("PiRunner on a gateway model", () => {
       const { baseSuffix, sdkPath } = LLM_PROXY_ROUTES[apiShape];
       const paths = await requestPaths(apiShape);
       expect(paths.length).toBeGreaterThan(0);
-      expect(new Set(paths)).toEqual(new Set([`${baseSuffix}${sdkPath}`]));
+      const path = `${baseSuffix}${sdkPath.replace("{model}", "gateway-model")}`;
+      expect(new Set(paths)).toEqual(new Set([path]));
     });
   }
 });

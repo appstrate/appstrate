@@ -9,7 +9,9 @@ The model catalog is the registry bundled with the pinned
 catalog adds to it the records of the catalog pi.dev serves to the **pinned**
 version that the pinned Pi code can serve. It never replaces a bundled record:
 prices, limits and dialects of an existing id, removals and anything that needs
-new Pi code still arrive with the SDK bump.
+new Pi code still arrive with the SDK bump. Neither source offers a model the
+vendor serves only through an API that code does not call (`piCanCall` in
+`packages/runner-pi/src/pi-model.ts`: Google's `deep-research-*` agents).
 
 ```
 pi.dev/api/models?pi-version=<version> (JSON data only)
@@ -61,7 +63,7 @@ time in seconds and only ever grows.
 
 ## What an instance accepts
 
-`model-catalog-overlay.ts`, on every read of the channel:
+`model-catalog-overlay.ts` judges every file read from the channel:
 
 1. Ed25519 signature (base64, raw 64 bytes) over the exact bytes,
    against `MODEL_CATALOG_PUBLIC_KEY`, a constant in the source.
@@ -72,14 +74,18 @@ time in seconds and only ever grows.
    knows, mapped to an effort word a bundled record of that API shape uses;
    every `compat` key is used by a bundled record of that API shape, and so is
    every non-boolean `compat` value. The keys `PLATFORM_MODEL_COMPAT` overrides
-   are not weighed: their value is never read.
+   are not weighed: their value is never read. A model `piCanCall` rules out is
+   skipped too.
 5. **Additive only**: a record whose `(provider, id)` the bundled registry has
    is skipped.
 
 A record that fails 4 or 5 is skipped and logged. A file that fails 1 to 3 is
 refused whole and the one held stays. A file replaces the one a process holds
-only with a higher `serial`. Every read that fails or is refused logs one
-warning, so a process that cannot read its channel says so once an hour.
+only with a higher `serial`: the same serial is no change, a lower one is
+refused (`model-catalog-sync.ts`). Every read that fails or is refused logs one
+warning, so a process that cannot read its channel says so once an hour. A
+`404` is not a failure: no file is published for this Pi version, and the
+process stays silent.
 
 ## Who reads it
 
@@ -91,6 +97,14 @@ Catalog lookups take a scope, `all` (bundled plus live) or `bundled`.
   `SYSTEM_PROVIDER_KEYS` models), `verify:system-models`, and a system model's
   price, limits and dialect at run time. Remote data decides neither whether an
   instance starts nor what a model the platform pays for costs.
+
+A gateway (`openai-compatible`, `anthropic-compatible`) has no Pi provider, so no
+record and no offer. One thing is still read for it: how a Claude thinks. Claude 4.7
+and later refuse the token budget Pi sends a model without a dialect, so
+`lookupCatalogDialect` finds Anthropic's id inside the gateway's and takes from that
+record its thinking levels, adaptive thinking and temperature support, never the
+keys that turn on `anthropic-beta` features. The scope is the lookup's: a system
+model behind a gateway reads the bundled registry alone.
 
 ## Sync
 
@@ -183,6 +197,9 @@ nothing.
   behaviour the pinned code lacks is published; the vendor answers 400 at first
   use.
 - **The price of a new model is Pi's**, read by no human before it is offered.
+- **No subscription check.** The producer proves that a request builds, not
+  that a subscription accepts the model. A subscription provider's live records
+  are listed with `subscription_unverified: true`, and the picker warns.
 - **The channel can withhold.** Whoever serves the file can keep serving an old
   one, or none. A signed expiry would close that, at the price of every
   instance dropping its models whenever the producer stops for a few days.

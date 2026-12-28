@@ -105,7 +105,6 @@ Requests that belong to an organization need an `X-Org-Id` header, and space-sco
 - **Sign-up is closed (`signup_disabled`).** The instance runs in closed mode. Ask for an invitation, or see [AUTH_MODES.md](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md).
 - **`/claim` answers 410.** The bootstrap token is only redeemable while the instance has no organization. If you set `AUTH_BOOTSTRAP_TOKEN` and it does nothing, see [A variable in `.env` has no effect](#a-variable-in-env-has-no-effect).
 - **The owner address cannot register.** An address named in `AUTH_BOOTSTRAP_OWNER_EMAIL` or `AUTH_PLATFORM_ADMIN_EMAILS` is not created by the plain sign-up form. Claim it at `/claim` while the instance has no organization (with `AUTH_BOOTSTRAP_OWNER_EMAIL` set, the claim accepts that address only), or use a magic link (SMTP required) or a Google or GitHub sign-in whose provider asserts the address as verified. The server log states the reason.
-- **A magic link or a Google or GitHub sign-in fails right after an upgrade.** Better Auth 1.7.7, shipped in 1.0.0-beta.65, changed how these in-flight values are stored. A link mailed before the restart is refused and a social sign-in started before it must be started again. Ask for a new link. See [Upgrading](/self-hosting/upgrading#2-read-the-operator-notes-of-every-release-you-skip).
 - **Redeem rate-limited.** `/api/auth/bootstrap/redeem` allows 5 attempts per minute per IP. Behind a proxy, set `TRUST_PROXY`.
 
 ## OAuth callback fails
@@ -143,45 +142,11 @@ With Redis, keep its volume if you care about scheduled runs and queued webhook 
 
 ## MinIO crash-loops
 
-`FATAL Unable to initialize backend: Unable to write to the backend` means the `miniodata` volume is not owned by uid 65532. Re-own it once with the stack stopped. The exact commands, with a snapshot step first, are in the [self-hosting README](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/README.md#data-persistence).
+`FATAL Unable to initialize backend: Unable to write to the backend` means that the `miniodata` volume does not belong to uid 65532. See [Repair a MinIO volume](/self-hosting/object-storage#repair-a-minio-volume).
 
-## Stored objects that will not delete
+## Disk or bucket usage does not go down after deletions
 
-Deleting a file, a run workspace, a space or an organization removes its database rows at once and queues the stored objects in a deletion outbox. A background worker purges them. Every `STORAGE_DELETION_WORKER_INTERVAL_MS` (default `60000`, see [Environment Variables](/self-hosting/environment-variables)) it claims a batch of due jobs and deletes the objects. A failed job is retried later, with a delay that doubles after each attempt (about one minute at first, capped at 6 hours, with up to 10% jitter). A job is never abandoned: deletion is retried for as long as it takes.
-
-After 8 attempts a job that is still pending is called a **dead letter**. The threshold only makes the job visible, it does not stop the retries. Dead letters are what to look at when disk or bucket usage does not go down after deletions. With the `@appstrate/module-observability` module, the gauges `appstrate.storage_deletion.backlog`, `appstrate.storage_deletion.oldest_pending_age_seconds` and `appstrate.storage_deletion.dead_letters` report the same state.
-
-List the jobs with the platform-admin API:
-
-```bash
-curl "https://your-instance/api/admin/storage-deletion-jobs?status=dead" \
-  -b cookies.txt
-```
-
-| Query parameter | Values                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `status`        | `pending` (default, every job not yet completed), `dead` (pending with 8 or more attempts) or `completed`                |
-| `limit`         | 1 to 200, default 50                                                                                                     |
-| `startingAfter` | The `id` of the last job of the previous page. Follow the `Link` header with `rel="next"` instead of building it by hand |
-
-The answer is `{ "object": "list", "data": [...], "hasMore": false }`, newest first. Each job has `id`, `bucket`, `storage_key` (the key inside the bucket), `reason` (why the object is purged, for example `file_deleted`, `space_deleted` or `run_workspace_deleted`), `attempts`, `next_attempt_at`, `completed_at`, `last_error` (the message of the last failed attempt) and `createdAt`. The list covers every organization of the instance, and a storage key contains a space id and a file name.
-
-To retry a job without waiting for its next scheduled attempt:
-
-```bash
-curl -X POST "https://your-instance/api/admin/storage-deletion-jobs/$JOB_ID/retry" \
-  -b cookies.txt
-```
-
-It answers `{ "id": "...", "retried": true }` and makes the job due immediately, so the next worker pass picks it up. A job that is already completed, or an unknown id, answers `404`. Retrying does not reset the attempt count, so a dead letter stays one until it succeeds. The two calls are limited to 60 and 30 per minute. Fix the cause shown in `last_error` first (the storage backend, its credentials or its permissions), or the retry fails the same way.
-
-Both calls answer `403 Platform admin access required` unless all of these hold:
-
-- You are signed in with a **dashboard session cookie**. An API key is refused, and so is an OIDC token, whatever its scopes.
-- The session belongs to the `platform` audience. A person who signed in as an end-user of a space is refused.
-- Your email address is in `AUTH_PLATFORM_ADMIN_EMAILS`, a comma-separated list compared without regard to case. With the variable empty, nobody qualifies. The account for a listed address is only created with proof that you own it, see [AUTH_MODES.md](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md).
-
-These two routes need no `X-Org-Id`, so an operator who belongs to no organization can call them.
+Stored objects are deleted by a background worker that retries until it succeeds. See [Objects that will not delete](/self-hosting/object-storage#objects-that-will-not-delete).
 
 ## Rate limit hits (`429`)
 

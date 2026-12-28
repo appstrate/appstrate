@@ -7,7 +7,7 @@ description: "Connect a PostgreSQL database to your Appstrate agents: which acco
 
 SQL lets an agent read a PostgreSQL database, version 14 or later. It does not write. Each connection is one database account on one server.
 
-Integration: `@appstrate/sql`, a local runner. It runs its bundled MCP server in a sandboxed runner container, with the [node-postgres](https://node-postgres.com) client. For how this works, see [How integrations work](/integrations/how-integrations-work). Local runners need the `docker` or `firecracker` run adapter, as described in [Progressive Infrastructure](/self-hosting/progressive-infrastructure).
+Integration: `@appstrate/sql`, a local runner. It runs its bundled MCP server in a sandboxed runner container, with the [node-postgres](https://node-postgres.com) client. For how this works, see [How integrations work](/integrations/how-integrations-work). Local runners need a sandbox backend (`SANDBOX_ADAPTER=docker` or `firecracker`), as described in [Progressive Infrastructure](/self-hosting/progressive-infrastructure).
 
 ## Choose the database account
 

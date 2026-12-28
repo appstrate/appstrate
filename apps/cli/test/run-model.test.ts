@@ -24,6 +24,7 @@ const ENV_KEYS = [
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
   "MISTRAL_API_KEY",
+  "GEMINI_API_KEY",
 ];
 
 let saved: Partial<Record<string, string | undefined>>;
@@ -67,6 +68,16 @@ describe("resolveModel — defaults + flags", () => {
     expect(model.api).toBe("mistral-conversations");
     expect(model.id).toBe("mistral-large");
     expect(model.provider).toBe("mistral");
+  });
+
+  it("calls Google directly with GEMINI_API_KEY", () => {
+    process.env.GEMINI_API_KEY = "AIza-dev";
+    const { model, apiKey } = resolveModel({
+      modelApi: "google-generative-ai",
+      model: "gemini-4-argon",
+    });
+    expect(model).toMatchObject({ provider: "google", id: "gemini-4-argon", baseUrl: "" });
+    expect(apiKey).toBe("AIza-dev");
   });
 
   it("keeps the direct CLI output cap and window, flagged as assumed", () => {
@@ -251,9 +262,8 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
     expect(model.baseUrl).toBe("https://app.example.com/api/llm-proxy/anthropic-messages");
     // pi-ai's Anthropic SDK sends auth as `x-api-key`, but the platform
     // reads `Authorization: Bearer`. We side-channel the bearer via
-    // model.headers and pass a placeholder apiKey — the platform's
-    // anthropic adapter strips the inbound x-api-key (not in
-    // HEADERS_TO_FORWARD) and injects the real upstream key from server
+    // model.headers and pass a placeholder apiKey — the proxy drops every
+    // inbound vendor credential and injects the real upstream key from server
     // storage, so the placeholder never reaches Anthropic.
     expect(model.headers?.["Authorization"]).toBe("Bearer ask_test_bearer");
     expect(model.headers?.["X-Org-Id"]).toBe("org_1");
@@ -286,6 +296,34 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
     expect(apiKey).toBe("ask_test_mistral");
     expect(model.headers).toEqual({ "X-Org-Id": "org_1" });
     expect(model.provider).toBe("mistral");
+  });
+
+  it("reaches a Gemini preset by its URL, the upstream id being Pi's model id", async () => {
+    const { model, apiKey } = await resolvePresetModel({
+      modelId: "house/fast",
+      instance: "https://app.example.com/",
+      bearerToken: "ask_test_google",
+      orgId: "org_1",
+      presetsLoader: async () => [
+        makePreset({
+          id: "house/fast",
+          apiShape: "google-generative-ai",
+          modelId: "gemini-4-argon",
+          pi_provider: "google",
+        }),
+      ],
+    });
+    expect(model.baseUrl).toBe(
+      "https://app.example.com/api/llm-proxy/google-generative-ai/house%2Ffast/v1beta",
+    );
+    expect(model.id).toBe("gemini-4-argon");
+    // Google's SDK sends its key as `x-goog-api-key`, which the platform does not read.
+    expect(model.headers).toEqual({
+      Authorization: "Bearer ask_test_google",
+      "X-Org-Id": "org_1",
+    });
+    expect(apiKey).not.toBe("ask_test_google");
+    expect(apiKey.length).toBeGreaterThan(0);
   });
 
   it("never hands pi-ai an OAuth-shaped placeholder for an Anthropic preset", async () => {
