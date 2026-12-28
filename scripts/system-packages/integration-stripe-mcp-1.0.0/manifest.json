@@ -81,17 +81,18 @@
     }
   },
   "default_tools": [
-    "get_stripe_account_info",
-    "search_stripe_documentation",
+    "list_available_accounts_or_orgs",
     "stripe_api_details",
     "stripe_api_read",
-    "stripe_api_search"
+    "stripe_search"
   ],
   "tools_policy": {
     "atlas_company_formation": {},
     "convert_currency": {},
     "get_balance_summary": {},
     "get_stripe_account_info": {},
+    "list_available_accounts_or_orgs": {},
+    "manage_stripe_accounts": {},
     "search_stripe_documentation": {},
     "send_money": {},
     "send_stripe_feedback": {},
@@ -103,6 +104,7 @@
     "stripe_api_write": {},
     "stripe_directory_search": {},
     "stripe_implementation_planner": {},
+    "stripe_search": {},
     "transfer_money": {}
   },
   "_meta": {

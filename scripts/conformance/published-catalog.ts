@@ -194,11 +194,19 @@ export const PUBLISHED_CATALOGS: Record<string, PublishedCatalog> = {
     kind: "pages",
     urls: ["https://docs.stripe.com/mcp.md"],
     names: (page) => all(page, /^\|(?: \*\*.*?\|)? `([a-z_]+)` \|/gm),
+    absent: {
+      tools: ["list_available_accounts_or_orgs", "manage_stripe_accounts", "stripe_search"],
+      why: "listed by the server and missing from the page",
+    },
   },
   "@appstrate/vapi-mcp": {
     kind: "pages",
     urls: ["https://docs.vapi.ai/sdk/mcp-server.md"],
     names: (page) => all(page, /^\| `(\w+)`\s*\|/gm),
+    absent: {
+      tools: ["create_phone_number", "read_vapi", "send_feedback", "update_phone_number"],
+      why: "listed by the server and missing from the page",
+    },
   },
   // Neither page names every meta tool.
   "@appstrate/composio-mcp": {
