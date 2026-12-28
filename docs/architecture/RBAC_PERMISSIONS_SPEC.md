@@ -2089,7 +2089,8 @@ Three other inputs answer other questions, and none is an identity signal:
   **organization** revokes their keys (§3.6), or a re-invite would revive them.
 - **Kind** `delegate`: a key never reaches a personal space and takes no per-principal grant.
 - **Acting for an end-user** (`Appstrate-User`), it loses `runs:read-all` and keeps `runs:read`, on the
-  request and in the runs it launches (`apiKeyCeiling`). Its other scopes stand.
+  request and in the runs it launches (`apiKeyCeiling`). Its other scopes stand. An audit row
+  whose actor is the key records `after.endUserId`.
 
 Grantability:
 
