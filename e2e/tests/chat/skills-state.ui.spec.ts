@@ -101,7 +101,7 @@ test("a skill the assistant read is pinned from its chip, and unpinned from the 
 
   // The assistant's read is a skill chip.
   const load = page.getByTestId("skill-load");
-  await expect(load.getByTestId("directive-chip")).toHaveText("read");
+  await expect(load.getByTestId("reference-chip")).toHaveText("read");
 
   // The pill counts what the next turn loads: `tone`, and `fresh` pending.
   await expect(page.getByTestId("skill-pill-pinned")).toHaveText(/^\s*2 épinglées\s*$/);

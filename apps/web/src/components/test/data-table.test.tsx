@@ -238,7 +238,7 @@ describe("a column narrower in a narrow table", () => {
 });
 
 describe("a column a narrow table goes without", () => {
-  const columns = COLUMNS.map((c) => (c.id === "when" ? { ...c, narrowWidth: 0 } : c));
+  const columns = COLUMNS.map((c) => (c.id === "when" ? { ...c, wideOnly: true as const } : c));
   const cellsOf = (html: string, id: string) =>
     (html.match(/<t[hd][^>]*>/g) ?? []).filter((at) => at.includes(`data-column="${id}"`));
 

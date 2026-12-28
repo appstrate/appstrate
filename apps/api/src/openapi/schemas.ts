@@ -303,14 +303,6 @@ const AGENT_MESSAGE_FIELD = {
     'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version.',
 };
 
-const AGENT_PUBLISHED = {
-  type: "boolean",
-  description:
-    "True when the agent has a published version other than a prerelease (or is a system agent) — " +
-    "run it via `runAgent` with `version` omitted. False means a draft or prereleases only: " +
-    "omitting `version` answers 404 `no_published_version`.",
-} as const;
-
 export const ORG_SETTINGS_PROPERTIES = {
   restrict_package_copy: {
     type: "boolean",
@@ -1507,7 +1499,13 @@ export const schemas = {
           "Scope from manifest name, including the leading `@` (e.g. `@myorg` from `@myorg/name`). Directly usable as the `{scope}` path parameter of package/agent operations.",
       },
       version: { type: ["string", "null"], description: "Version from manifest" },
-      published: AGENT_PUBLISHED,
+      published: {
+        type: "boolean",
+        description:
+          "True when the agent has a published version other than a prerelease (or is a system agent) — " +
+          "run it via `runAgent` with `version` omitted. False means a draft or prereleases only: " +
+          "omitting `version` answers 404 `no_published_version`.",
+      },
       is_assistant: {
         type: "boolean",
         description:
@@ -1607,7 +1605,6 @@ export const schemas = {
       "scope",
       "version",
       "definition",
-      "published",
       "dependencies",
       "input",
       "running_runs",
@@ -1645,7 +1642,6 @@ export const schemas = {
           "The definition that the fields read from the manifest come from: `draft` is the working copy, `published` a published version, the `latest` one or the one `version` names.\n\n" +
           'Without `version`, a caller who may write the agent receives its draft, and everybody else its latest published version. When nothing is published, everybody receives the draft: `definition: "draft"` with `home_writable: false` means that the agent was never published. A launch that names no version then answers `404 no_published_version`.',
       },
-      published: AGENT_PUBLISHED,
       manifest: {
         type: "object",
         additionalProperties: true,

@@ -9,9 +9,10 @@ import { PanelBand } from "./panel-band";
 /** The column the panel's text and lines keep once it is enlarged; a narrower panel is all column. */
 export const PANEL_COLUMN = "mx-auto w-full max-w-4xl";
 
-/** What a page of the panel needs to know of the stack: where its way back leads, and how to go. */
+/** A page's way back: where it leads, and how to go. */
 export interface PanelNav {
-  back: { label: string; onClick: () => void };
+  label: string;
+  onClick: () => void;
 }
 
 /**
@@ -39,11 +40,11 @@ export function PanelPage({
           size="sm"
           data-panel-back=""
           className="text-muted-foreground hover:text-foreground desktop-pointer:h-8 h-11 min-w-0 px-2"
-          aria-label={t("sidePanel.back", { to: nav.back.label })}
-          onClick={nav.back.onClick}
+          aria-label={t("sidePanel.back", { to: nav.label })}
+          onClick={nav.onClick}
         >
           <ArrowLeftIcon />
-          <span className="truncate">{nav.back.label}</span>
+          <span className="truncate">{nav.label}</span>
         </Button>
       </PanelBand>
       <div className="min-h-0 flex-1 overflow-auto">

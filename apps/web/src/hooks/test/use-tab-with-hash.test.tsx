@@ -14,15 +14,15 @@ installSpaStorage({ location: { pathname: "/", hash: "" } });
 const { mountNode } = await import("../../test/mount-node.tsx");
 const { useTabWithHash } = await import("../use-tab-with-hash.ts");
 
-const RUN = "/o/acme/s/spc_a/agents/@acme/worker/runs/run_1";
+const PAGE = "/o/acme/s/spc_a/integrations/@acme/mail";
 let unmount = () => {};
 afterEach(() => unmount());
 
 describe("useTabWithHash", () => {
-  it("keeps the notification a run's page shows, from tab to tab and back", async () => {
-    let show = (_tab: "overview" | "results") => {};
+  it("keeps the section an integration's page shows, from tab to tab and back", async () => {
+    let show = (_tab: "overview" | "usage") => {};
     function Page() {
-      const [tab, setTab] = useTabWithHash(["overview", "results"] as const, "overview");
+      const [tab, setTab] = useTabWithHash(["overview", "usage"] as const, "overview");
       const { pathname, search, hash } = useLocation();
       useEffect(() => {
         show = setTab;
@@ -31,11 +31,11 @@ describe("useTabWithHash", () => {
       }, [setTab, hash]);
       return <p>{`${tab} ${pathname}${search}${hash}`}</p>;
     }
-    const page = await mountNode(container(), <Page />, [], `${RUN}?notification=ntf_1`);
+    const page = await mountNode(container(), <Page />, [], `${PAGE}?section=tools`);
     unmount = page.unmount;
-    await act(async () => show("results"));
-    expect(page.text()).toBe(`results ${RUN}?notification=ntf_1#results`);
+    await act(async () => show("usage"));
+    expect(page.text()).toBe(`usage ${PAGE}?section=tools#usage`);
     await act(async () => show("overview"));
-    expect(page.text()).toBe(`overview ${RUN}?notification=ntf_1`);
+    expect(page.text()).toBe(`overview ${PAGE}?section=tools`);
   });
 });

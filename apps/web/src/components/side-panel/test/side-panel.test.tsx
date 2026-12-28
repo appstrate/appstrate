@@ -2,7 +2,7 @@
 
 /** A page's side panel, docked in the shell or in a sheet: its room, its sizes, its band and its focus. */
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { act, Profiler, useState, type ReactNode } from "react";
 import {
   elementsOf,
@@ -28,6 +28,7 @@ const { usePageCovered } = await import("../../../hooks/use-page-covered.ts");
 const { HeaderSlotOutlet, ShellFrameProvider, ShellHeaderActions } =
   await import("../../shell-header-slots.tsx");
 const { PanelContent } = await import("../panel-content.tsx");
+const { PanelPage } = await import("../panel-page.tsx");
 const { PanelFrameProvider, usePanelFrame } = await import("../panel-frame.ts");
 const { createPanelWidth } = await import("../panel-width.ts");
 const { SidePanel } = await import("../side-panel.tsx");
@@ -38,27 +39,80 @@ await i18n.changeLanguage("fr");
 
 const width = createPanelWidth(LOCAL_STORAGE_KEYS.chatPanelWidth, 440);
 
-/** What the plain document lacks: ids, and a focus, which nothing `inert` or gone has. */
+/** What the plain document lacks: ids, movements, and a focus, which nothing `inert` or gone has. */
 let focused: Drawn | null = null;
+let moving: { finished: Promise<unknown> }[] = [];
+/** Holds the panel's movement until what it returns is called. */
+const slidesOut = () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  moving = [{ finished: promise }];
+  return () => act(async () => resolve());
+};
 let root: HTMLElement;
+/** The row the panel is docked in. */
+const row = { clientWidth: 1200 };
+/** What the document runs as a control is pressed, before the control itself. */
+const presses = new Set<(event: { target: Drawn }) => void>();
 const inert = (node: Drawn | null): boolean =>
   !!node && (!!node.attributes?.has("inert") || inert(node.parentNode as Drawn | null));
 beforeEach(() => {
   focused = null;
+  moving = [];
 });
+const { ResizeObserver } = globalThis;
+afterAll(() => void Object.assign(globalThis, { ResizeObserver }));
 beforeAll(() => {
   const { document } = globalThis;
+  Object.assign(globalThis, {
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  });
   Object.defineProperty(document, "activeElement", {
     configurable: true,
     get: () => (focused && root.contains(focused) && !inert(focused) ? focused : null),
   });
   const create = document.createElement.bind(document);
   Object.assign(document, {
+    addEventListener: (type: string, listener: never) => type === "click" && presses.add(listener),
+    removeEventListener: (_: string, listener: never) => presses.delete(listener),
     getElementById: (id: string) =>
       elementsOf(root).find((node) => node.attributes.get("id") === id) ?? null,
     createElement: (name: string) => {
       const node = create(name) as unknown as Drawn;
-      return Object.assign(node, { focus: () => (focused = inert(node) ? focused : node) });
+      Object.defineProperties(node, {
+        lastElementChild: { get: () => node.children[node.children.length - 1] },
+        isConnected: { get: () => root.contains(node) },
+        // Base UI sorts the tabs by it, once they are connected.
+        nextElementSibling: {
+          get: () => {
+            const beside = [...(node.parentNode?.children ?? [])];
+            return beside[beside.indexOf(node) + 1] ?? null;
+          },
+        },
+      });
+      return Object.assign(node, {
+        offsetParent: row,
+        closest: () => (/^(BUTTON|A)$/.test(node.tagName) ? node : null),
+        focus: () => (focused = inert(node) ? focused : node),
+        getAnimations: () => moving,
+        // Base UI measures the shown tab.
+        getBoundingClientRect: () => ({
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+        }),
+        // The way back of a page, else the shown tab: the one selector asked for.
+        querySelector: () =>
+          elementsOf(node).find(
+            ({ attributes }) =>
+              attributes.has("data-panel-back") || attributes.get("aria-selected") === "true",
+          ) ?? null,
+      });
     },
   });
 });
@@ -68,6 +122,7 @@ interface SheetProps {
   onOpenChangeComplete: (open: boolean) => void;
 }
 interface ContentProps {
+  "data-side-panel": string;
   finalFocus: () => unknown;
   still: boolean;
 }
@@ -78,6 +133,7 @@ interface Framed {
 let leave = () => {};
 afterEach(() => {
   act(() => width.store.getState().commit(null));
+  row.clientWidth = 1200;
   leave();
   wide = true;
 });
@@ -87,8 +143,11 @@ const pageInert = () =>
     .find(({ tagName }) => tagName === "MAIN")!
     .attributes.has("inert");
 
-/** How often the page and the panel's content rendered, and whether `reachPage` found the page in reach. */
-const seen = { page: 0, content: 0, reached: [] as boolean[] };
+/**
+ * How often the page and the panel's content rendered, whether `reachPage` found the page in reach,
+ * and how many times the panel closed for good.
+ */
+const seen = { page: 0, content: 0, reached: [] as boolean[], closed: 0 };
 
 function Page() {
   const covered = usePageCovered();
@@ -99,7 +158,16 @@ function Page() {
   );
 }
 
-function Content() {
+interface ContentOf {
+  pages?: object[];
+  onBack?: () => void;
+  children?: ReactNode;
+}
+
+const NO_PAGES: object[] = [];
+const noop = () => {};
+
+function Content({ pages = NO_PAGES, onBack = noop, children }: ContentOf) {
   const frame = usePanelFrame();
   return (
     <>
@@ -111,14 +179,19 @@ function Content() {
         ]}
         tab="one"
         onTabChange={() => {}}
-        pages={[]}
+        pages={pages as { page: string }[]}
         pageKey={String}
-        renderPage={() => null}
-        onBack={() => {}}
+        renderPage={(_, { nav }) => (
+          <PanelPage nav={nav}>
+            <button onClick={onBack}>Voir dans un onglet</button>
+          </PanelPage>
+        )}
+        onBack={onBack}
       >
         <p>Contenu</p>
+        {children}
       </PanelContent>
-      <button onClick={() => frame!.reachPage(() => seen.reached.push(!pageInert()))}>Voir</button>
+      <button onClick={() => frame.reachPage(() => seen.reached.push(!pageInert()))}>Voir</button>
     </>
   );
 }
@@ -143,10 +216,11 @@ function Harness({ initiallyOpen }: { initiallyOpen: boolean }) {
         id="p"
         label="Panneau"
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) setEnlarged(false);
+        onClose={() => {
+          setOpen(false);
+          setEnlarged(false);
         }}
+        onClosed={() => (seen.closed += 1)}
         enlarged={enlarged}
         onEnlargedChange={setEnlarged}
         subject="Run #36"
@@ -158,26 +232,62 @@ function Harness({ initiallyOpen }: { initiallyOpen: boolean }) {
   );
 }
 
-/** A page's route, and the way to another page. */
-function Route({ initiallyOpen }: { initiallyOpen: boolean }) {
-  const [here, setHere] = useState(true);
+/** A page of the application whose button opens a page of the panel, and a run to go to. */
+function Journal() {
+  const [open, setOpen] = useState(true);
+  const [enlarged, setEnlarged] = useState(false);
+  const [pages, setPages] = useState(NO_PAGES);
+  const [run, setRun] = useState(1);
+  const show = () => {
+    setOpen(true);
+    setPages([{ page: "page" }]);
+  };
   return (
     <>
-      <a onClick={() => setHere(false)}>Ailleurs</a>
-      {here ? <Harness initiallyOpen={initiallyOpen} /> : null}
+      <button onClick={show}>Mémoire</button>
+      <SidePanelToggle panelId="p" open={open} label="Afficher" onOpen={() => setOpen(true)} />
+      <SidePanel
+        id="p"
+        label="Panneau"
+        open={open}
+        onClose={() => {
+          setOpen(false);
+          setPages(NO_PAGES);
+        }}
+        enlarged={enlarged}
+        onEnlargedChange={setEnlarged}
+        subject="Run #36"
+        width={width}
+      >
+        <Content key={run} pages={pages} onBack={() => setPages(NO_PAGES)}>
+          <button onClick={() => setRun(run + 1)}>Run suivant</button>
+        </Content>
+      </SidePanel>
     </>
   );
 }
 
-async function mount(initiallyOpen = false) {
+/** A page's route, and the way to another page. */
+function Route({ children }: { children: ReactNode }) {
+  const [here, setHere] = useState(true);
+  return (
+    <>
+      <a onClick={() => setHere(false)}>Ailleurs</a>
+      {here ? children : null}
+    </>
+  );
+}
+
+async function mount(open = false, shown = <Harness initiallyOpen={open} />) {
   root = container();
+  seen.closed = 0;
   const page = await mountNode(
     root,
     <TooltipProvider>
       <ShellFrameProvider>
         {counting("page", <Page />)}
         <HeaderSlotOutlet slot="panel" data-outlet="" />
-        <Route initiallyOpen={initiallyOpen} />
+        <Route>{shown}</Route>
       </ShellFrameProvider>
     </TooltipProvider>,
     [],
@@ -199,12 +309,13 @@ async function mount(initiallyOpen = false) {
       page
         .elements()
         .find((node) => node.attributes.has("aria-controls") && node.tagName === "DIV"),
-    /** As a pointer does: the focus goes to the button, then it is pressed. */
+    /** Another run's content comes, nothing of the panel pressed. */
+    next: () => page.press("Run suivant"),
+    /** From the keyboard, or as a pointer does: the focus goes to the button, then it is pressed. */
     press: async (label: string) => {
-      page
-        .buttons()
-        .find((button) => nameOf(button) === label)!
-        .focus();
+      const target = page.buttons().find((button) => nameOf(button) === label)!;
+      target.focus();
+      for (const press of presses) press({ target });
       await page.press(label);
     },
   };
@@ -234,6 +345,27 @@ describe("docked", () => {
   it("takes no focus when the page arrives with it open", async () => {
     await mount(true);
     expect(focused).toBeNull();
+  });
+
+  it("draws its content until it has slid out, and nothing after", async () => {
+    const page = await mount(true);
+    const gone = slidesOut();
+    await page.press("Fermer le panneau");
+    expect(page.panel().textContent).toContain("Contenu");
+    expect(seen.closed).toBe(0);
+    await gone();
+    expect(page.panel().textContent).toBe("");
+    expect(seen.closed).toBe(1);
+  });
+
+  it("keeps its content when it is opened again on its way out", async () => {
+    const page = await mount(true);
+    const gone = slidesOut();
+    await page.press("Fermer le panneau");
+    await page.press("Afficher");
+    await gone();
+    expect(page.panel().textContent).toContain("Contenu");
+    expect(seen.closed).toBe(0);
   });
 
   it("covers the page once enlarged, its room unchanged, and names what it is about", async () => {
@@ -291,6 +423,73 @@ describe("docked", () => {
   });
 });
 
+describe("its width", () => {
+  it("leaves the larger share of a narrow row to the page, from its first frame", async () => {
+    row.clientWidth = 768;
+    const page = await mount(true);
+    expect(page.widthOf(page.panel())).toBe("345.6px");
+    expect(page.widthOf(page.room())).toBe("345.6px");
+  });
+
+  it("is the one a person chose, which may pass that share", async () => {
+    row.clientWidth = 768;
+    act(() => width.store.getState().commit(420));
+    const page = await mount(true);
+    expect(page.widthOf(page.panel())).toBe("420px");
+  });
+});
+
+describe("a page", () => {
+  it("takes the focus as it opens, and gives it back to the button of the page that opened it", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Agrandir le panneau");
+    await page.press("Réduire");
+    await page.press("Mémoire");
+    expect(nameOf(focused!)).toBe("Retour : Un");
+    await page.press("Retour : Un");
+    expect(nameOf(focused!)).toBe("Mémoire");
+  });
+
+  it("does so when the panel was closed, whatever was pressed in it before", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Fermer le panneau");
+    await page.press("Mémoire");
+    expect(nameOf(focused!)).toBe("Retour : Un");
+    await page.press("Retour : Un");
+    expect(nameOf(focused!)).toBe("Mémoire");
+  });
+
+  it("leaves the focus to the tab one of its links leads to", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Mémoire");
+    await page.press("Voir dans un onglet");
+    expect(nameOf(focused!)).toBe("Un3");
+  });
+
+  it("leaves the focus to the tab when what opened it is covered", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Mémoire");
+    await page.press("Agrandir le panneau");
+    await page.press("Retour : Un");
+    expect(nameOf(focused!)).toBe("Un3");
+  });
+});
+
+describe("another content in place of the one that held the focus", () => {
+  it("gives it to the shown tab, and takes none that was elsewhere", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Run suivant");
+    expect(nameOf(focused!)).toBe("Un3");
+    const outside = page.buttons().find((button) => nameOf(button) === "Mémoire")!;
+    outside.focus();
+    await page.next();
+    expect(focused).toBe(outside);
+    focused = null;
+    await page.next();
+    expect(focused).toBeNull();
+  });
+});
+
 describe("the band", () => {
   it("holds the tabs with their counts, then Enlarge and Close", async () => {
     const page = await mount(true);
@@ -330,6 +529,11 @@ describe("on a phone", () => {
     expect(nameOf(page.content().finalFocus() as Drawn)).toBe("Afficher");
   });
 
+  it("is a side panel like the docked one, to a composer that mounts", async () => {
+    const page = await phone(true);
+    expect(page.content()["data-side-panel"]).toBe("");
+  });
+
   it("slides in when it is opened, never when the page arrives with it open", async () => {
     const page = await phone(true);
     expect(page.sheet().open).toBe(true);
@@ -348,10 +552,11 @@ describe("on a phone", () => {
       page.frame().reachPage(() => (done += 1));
       // Read at once: the sheet may be gone by the end of the act.
       expect(page.content().finalFocus()).toBe(false);
-      expect(done).toBe(0);
+      expect([done, seen.closed]).toEqual([0, 0]);
     });
     expect(page.sheet().open).toBe(false);
     for (let turn = 0; turn < 2; turn += 1) page.sheet().onOpenChangeComplete(false);
+    expect(seen.closed).toBeGreaterThan(0);
     expect(done).toBe(1);
   });
 });

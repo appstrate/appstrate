@@ -47,11 +47,10 @@ const countOf = (total: number | undefined, error: unknown) => total ?? (error ?
 export function useConversationTabs(
   chosen: ConversationSidebarTab | null,
   conversationId: string | null,
-  active: boolean,
 ) {
   const readable = useReadableTabs();
-  const summary = useConversationRunsSummary(conversationId, active);
-  const files = useConversationFiles(conversationId, active);
+  const summary = useConversationRunsSummary(conversationId);
+  const files = useConversationFiles(conversationId);
   const counts = {
     agents: countOf(summary.data?.total, summary.error),
     files: countOf(files.total, files.query.error),
@@ -62,8 +61,6 @@ export function useConversationTabs(
   const [opened, setOpened] = useState<{
     conversationId: string | null;
     tab: ConversationSidebarTab;
-    /** The panel closed on it: it stays drawn on its way out, the next opening finds its own. */
-    closed: boolean;
   } | null>(null);
   // The first message saves the conversation the panel is open on: still the same one, where a
   // conversation picked from the list is another.
@@ -71,15 +68,10 @@ export function useConversationTabs(
   const same =
     opened &&
     (opened.conversationId === conversationId || (opened.conversationId === null && saving));
-  const held =
-    same && !(active && opened.closed) && tabs.some(({ id }) => id === opened.tab)
-      ? opened.tab
-      : null;
+  const held = same && tabs.some(({ id }) => id === opened.tab) ? opened.tab : null;
   const first = held ?? firstTab(tabs, conversationId !== null);
-  if (active && first !== null && (held === null || opened?.conversationId !== conversationId)) {
-    setOpened({ conversationId, tab: first, closed: false });
-  } else if (!active && opened && !opened.closed) {
-    setOpened({ ...opened, closed: true });
+  if (first !== null && (held === null || opened?.conversationId !== conversationId)) {
+    setOpened({ conversationId, tab: first });
   }
 
   return {

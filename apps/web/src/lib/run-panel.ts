@@ -4,7 +4,7 @@
 
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { StoredPanelFile } from "../components/side-panel/file-page";
-import type { StackedPage } from "../components/side-panel/panel-content";
+import type { StackedPage } from "../components/side-panel/stacked-page";
 import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "./run-trace";
 import { searchOf } from "./url-search";
 
@@ -33,6 +33,9 @@ export function namedTab({ search, hash }: PanelAddress): RunPanelTab | null {
 
 /** What names `tab` in an address: nothing for the Overview, the panel's first tab. */
 export const tabHash = (tab: RunPanelTab): string => (tab === "overview" ? "" : `#${tab}`);
+
+/** Names the Overview all the same: an address that names a tab opens a closed panel. */
+export const OVERVIEW_HASH = "#overview";
 
 /** The same page on `tab`: the Trace on `filter`, on no line, and the rest of the query kept. */
 export function tabAddress(
@@ -71,10 +74,6 @@ export interface RunPanelState {
   pages: Pages;
   pagesOf: string;
 }
-
-/** The page it shows, null while it shows a tab. */
-export const shownPage = ({ pages }: RunPanelState): RunPanelPage | null =>
-  pages[pages.length - 1]?.page ?? null;
 
 interface Arrival {
   /** What tells this entry of the history from the others. */
@@ -130,7 +129,7 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
     case "open-page":
       return { ...state, pages: [...state.pages, { page: action.page }] };
     case "back":
-      return { ...state, pages: state.pages.length > 1 ? state.pages.slice(0, -1) : NO_PAGES };
+      return { ...state, pages: state.pages.slice(0, -1) };
     case "arrive": {
       const { entry, runId, named, docked } = action;
       const another = runId !== state.runId;

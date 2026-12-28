@@ -24,12 +24,14 @@ const mounted = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { continuing, makeRun, makeRunsSummary, makeSubRuns } =
   await import("../../test/run-fixture.ts");
+const { inPanel } = await import("../../test/panel-frame.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
+const { shownPage } = await import("../../components/side-panel/stacked-page.ts");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { setSessionAwaitingCreation } = await import("@appstrate/module-chat/session-creation");
-const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, shownPage } =
+const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer } =
   await import("./conversation-sidebar-state.ts");
 
 await i18nReady;
@@ -121,12 +123,10 @@ const asked = () =>
       return JSON.parse(JSON.stringify(params.query)) as Query;
     });
 
-const CONVERSATION: { id: string | null; active: boolean } = { id: "chs_1", active: true };
-
 /** Mounts `node`, answered: what it draws, and what the reader does with it. */
 async function mountNode(node: ReactNode) {
   const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read"])];
-  const tab = await mounted.mountNode(container(), node, spaces);
+  const tab = await mounted.mountNode(container(), inPanel(node), spaces);
   unmount = tab.unmount;
   const settled = async () => {
     for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
@@ -169,20 +169,17 @@ function Panel({ agent }: { agent?: string }) {
         })
       : INITIAL_CONVERSATION_SIDEBAR_STATE,
   );
-  const page = shownPage(state);
+  const page = shownPage(state.pages);
   if (page?.kind !== "agent") {
-    return <ConversationAgents conversationId="chs_1" active dispatch={dispatch} />;
+    return <ConversationAgents conversationId="chs_1" dispatch={dispatch} />;
   }
   return (
     <ConversationAgentPage
       key={page.id}
       id={page.id}
-      active
       nav={{
-        back: {
-          label: state.pages[state.pages.length - 1]?.back ?? "Agents",
-          onClick: () => dispatch({ type: "back" }),
-        },
+        label: state.pages[state.pages.length - 1]?.back ?? "Agents",
+        onClick: () => dispatch({ type: "back" }),
       }}
       missing={false}
       onShowInThread={() => {}}
@@ -543,7 +540,7 @@ describe("a large list of agents", () => {
       useEffect(() => {
         show = setId;
       }, []);
-      return <ConversationAgents conversationId={id} active dispatch={() => {}} />;
+      return <ConversationAgents conversationId={id} dispatch={() => {}} />;
     }
     api = { runs: launched(11), matching: () => [] };
     const tab = await mountNode(<Shown />);
@@ -563,48 +560,55 @@ describe("a large list of agents", () => {
 });
 
 describe("the tab the panel opened on", () => {
-  let show: (next: typeof CONVERSATION) => void;
+  let show: (id: string | null) => void;
   function Tab() {
-    const [{ id, active }, setShown] = useState(CONVERSATION);
+    const [id, setId] = useState<string | null>("chs_1");
     useEffect(() => {
-      show = setShown;
+      show = setId;
     }, []);
-    return <p>{useConversationTabs(null, id, active).tab?.id ?? "…"}</p>;
+    return <p>{useConversationTabs(null, id).tab?.id ?? "…"}</p>;
+  }
+  /** The panel's content, drawn anew at each opening. */
+  function Openings() {
+    const [opening, setOpening] = useState(0);
+    return (
+      <>
+        <Tab key={opening} />
+        <button onClick={() => setOpening(opening + 1)}>Rouvrir</button>
+      </>
+    );
   }
   const files = [fileFixture({ name: "rapport.md" })];
 
   it("stays while the counts move, and is found anew at the next opening", async () => {
     api = { runs: [], files };
-    const tab = await mountNode(<Tab />);
-    expect(tab.text()).toBe("files");
+    const tab = await mountNode(<Openings />);
+    expect(tab.text()).toBe("filesRouvrir");
     api = { runs: [agentRun({})], files };
     const queryKey = ["get", "/api/orgs/{orgId}/runs/summary"];
     await act(() => tab.queryClient.invalidateQueries({ queryKey }));
     await tab.settled();
-    expect(tab.text()).toBe("files");
-    // Closing, it stays drawn on its way out.
-    act(() => show({ id: "chs_1", active: false }));
-    expect(tab.text()).toBe("files");
-    act(() => show({ id: "chs_1", active: true }));
-    expect(tab.text()).toBe("agents");
+    expect(tab.text()).toBe("filesRouvrir");
+    await tab.press("Rouvrir");
+    expect(tab.text()).toBe("agentsRouvrir");
   });
 
   it("stays when the first message saves the conversation, and is found anew for another one", async () => {
     api = { runs: [agentRun({})] };
     const tab = await mountNode(<Tab />);
     expect(tab.text()).toBe("agents");
-    act(() => show({ id: null, active: true }));
+    act(() => show(null));
     expect(tab.text()).toBe("conversation");
     setSessionAwaitingCreation("chs_2", true);
-    act(() => show({ id: "chs_2", active: true }));
+    act(() => show("chs_2"));
     act(() => setSessionAwaitingCreation("chs_2", false));
     await tab.settled();
     expect(tab.text()).toBe("conversation");
-    act(() => show({ id: "chs_1", active: true }));
+    act(() => show("chs_1"));
     expect(tab.text()).toBe("agents");
     // Picked from the list, not saved by a first message.
-    act(() => show({ id: null, active: true }));
-    act(() => show({ id: "chs_1", active: true }));
+    act(() => show(null));
+    act(() => show("chs_1"));
     expect(tab.text()).toBe("agents");
   });
 });

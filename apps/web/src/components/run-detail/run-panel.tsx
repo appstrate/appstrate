@@ -31,7 +31,7 @@ import type { RunPanel } from "./use-run-panel";
 
 /**
  * The side panel of a run's page: its Overview, its Results and its Trace (`renderTab`), and the pages
- * over them. It says nothing of another run than the page's, and reads nothing while it is closed.
+ * over them. It says nothing of another run than the page's.
  */
 export function RunSidePanel({
   panel,
@@ -47,10 +47,11 @@ export function RunSidePanel({
   transcript: TranscriptReading;
   renderTab: (tab: RunPanelTab) => ReactNode;
 }) {
-  const { state, dispatch } = panel;
+  const { state } = panel;
   return (
     <RunPanelFrame
       panel={panel}
+      runId={run.id}
       subject={
         <>
           <span className="truncate">{title}</span>
@@ -65,7 +66,7 @@ export function RunSidePanel({
           run={run}
           title={title}
           transcript={transcript}
-          onOpenFile={(file) => dispatch({ type: "open-page", page: { kind: "file", file } })}
+          onOpenFile={panel.openFile}
         />
       )}
       renderTab={renderTab}
@@ -170,7 +171,6 @@ function LinePage({
           <ArtifactAction
             icon={ExternalLinkIcon}
             label={t("run.viewInTrace")}
-            type={undefined}
             render={<Link to={href} />}
           />
         )

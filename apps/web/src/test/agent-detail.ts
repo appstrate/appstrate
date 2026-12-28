@@ -27,7 +27,6 @@ export function reporter(over: Partial<AgentDetail> = {}): AgentDetail {
     version: "1.0.0",
     version_count: 1,
     definition: "published",
-    published: true,
     home_space_id: "spc_b",
     home_writable: false,
     home_deletable: false,

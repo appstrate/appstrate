@@ -944,7 +944,8 @@ picks a model uses this component.
   `ThreadPart` per run, 32px apart. What one shows of a thread, the other shows, but for the list of
   « The Journal and the chat », in the chat's section. **Every run is drawn alike**: the selected
   one, once others are drawn, lies on a pale `primary` tint that takes no room, so that going from
-  one to the other moves nothing. What only one of them would show goes to its Trace.
+  one to the other moves nothing; in the light theme the greys and the blue of what lies on it are
+  darker there, for 4.5:1 (`SELECTED_CLASS`). What only one of them would show goes to its Trace.
   - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration at
     the left, the way to its Trace at the right, an icon alone on a phone. The name of another run
     is the link that selects it. A run alone has its line too, so that nothing comes over it when
@@ -957,13 +958,14 @@ picks a model uses this component.
     retention is said in words in its place; one the reader's role does not show, once, on the first
     part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
-    chat, the output, the files, and a failure as an `Alert` where the answer would be, said once.
+    chat, the output, the files, and a failure as an `Alert` where the answer would be, said once. These come
+    once the transcript is read, or could not be, for it not to push them down.
   - An action, that line or a file opens as a page of the side panel; one of another run selects
     that run. « Voir dans la Trace » leads from an action to its line there.
   - A run it launched leads with its agent's tile and keeps the files it published under its line, folded
-    or not (`sub-run.tsx`); a call keeps its card in view (`call-cards.tsx`): the package it created, the
-    skill it read, the memory it wrote, one line each and nothing to act on. A structured value kept in
-    a memory is named by its key alone.
+    or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
+    keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
+    wrote, one line each and nothing to act on.
   - The row under the reply (`TurnFooter`) is always there, at one height: « Réflexion en cours… 12 s »
     while the run goes, « Copier » and the model once it ended, as in the chat.
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
@@ -984,10 +986,10 @@ picks a model uses this component.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the
     person's side, a message or an answer, and opens the version chosen itself. It replaces the
     address, so Back leaves the page; the switch stays where it was on screen, with the focus.
-  - The thread stands at the entry its address names, else on the card of the question its run waits
-    on (its title at the top when it is taller than the view), else at its end when its run goes on,
-    else at the head of its run, or at the top when that run is the first drawn, and where it is when
-    that run's line is already on screen; the reader's own scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
+  - The thread opens on the card of the question its run waits on (its title at the top when it is
+    taller than the view), else at its end when its run goes on, else at the head of its run, or at the
+    top when that run is the first drawn, and where it is when that run's line is already on screen; the
+    reader's own scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
     move nothing in view: the line of the run under the button keeps its place, or takes the button's
     when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
     question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
@@ -1545,6 +1547,8 @@ What one shows of a thread, the other shows, but for this list:
 | An agent's answer in a frame                                                             | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                    | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
+| « Épingler » on a skill read                                                             | Chat           | A skill is pinned to a conversation                                                               |
+| « Supprimer » on a memory written                                                        | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
 
 ### The thread
 
@@ -1592,8 +1596,9 @@ routine steps are in the run's Trace alone. The turn's own failure is the messag
 step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
 `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
 view under the line whatever the fold: a connect card, a launched run's offers, a created package's
-link, a read skill's chip, a memory written, changed or deleted (`MemoryLine`: one line, «
-Supprimer » beside a memory the latest reply wrote), a change the assistant proposes.
+link, a read skill's chip, a memory written, changed or deleted (`MemoryLine`: one line, a
+structured value named by its key alone, « Supprimer » beside a memory the latest reply wrote), a
+change the assistant proposes.
 
 The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
 model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
@@ -1695,8 +1700,8 @@ and its state, never a frame of its own.
 
 - **Docked** (`SidePanel`, from `lg` up): at the right of the window, its whole height, on `bg-card`
   behind a `border-l`, no radius, no shadow, no margin. The shell's header and the page stand in what
-  it leaves. Closed, it takes no room and stays mounted for its movement: its reads wait until it is
-  open.
+  it leaves. Closed, it takes no room; docked or a sheet, its content is drawn until it has slid out
+  and is then gone: a closed panel reads nothing.
 - **Band** (`PanelBand`): `h-header` high, level with the shell's header. The tabs (`PanelContent`: a
   muted pill under the selected one, the count beside the name), or a page's way back and its
   actions; then Enlarge and Close. Past the panel's width the tabs scroll sideways.
@@ -1708,19 +1713,24 @@ and its state, never a frame of its own.
   is opened, never when the page arrives with it open.
 - **Its button** (`SidePanelToggle`) is in the header only while the panel is closed. The focus goes
   to the panel as it opens from it, and back to the button as the panel closes. A composer that
-  mounts while the focus is in the docked panel leaves it there (`isFocusInSidePanel`).
+  mounts while the focus is in the panel, docked or a sheet, leaves it there (`isFocusInSidePanel`).
 - **From the panel to the page** (`reachPage`): what a control of the panel does in the page waits
   for the page to be in reach, the panel back to its normal size or the sheet closed.
 
 A line opens a PAGE over its tab (`PanelPage`). Its band holds the way back, named after what is
 under it, and the page's actions; its title and its sections scroll under it. Pages stack; what they
-cover stays mounted and hidden (`<Activity>`), so the way back finds the search, the unfolded lines,
-the scroll and the focus as they were.
+cover stays mounted and hidden (`<Activity>`), so the way back finds the search, the unfolded lines
+and the scroll as they were. The focus goes to a page's way back as it opens, then returns to what
+opened it, in the panel or beside it, else to the shown tab, which also takes it when another run's
+content replaces the control that had it (`usePageFocus`).
+
+A link drawn by a package, which knows no router, is a plain `<a href>`: `useInAppLinks`, on the root
+of the run's page and of the chat's, follows it without a reload.
 
 The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address: « Vue d’ensemble »
 (no hash), « Résultats » (`#results`), « Trace » (`#trace`, `?entry=`). It opens as the reader last
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
-without changing that choice, and closing it takes the name off. Its pages are an action, a line of
+without changing that choice, and once it has slid out the address names none. Its pages are an action, a line of
 the Trace, the input, a file. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn
 from the first frame when it will be open, with the blocks of the tab it opens on.
 
@@ -1761,8 +1771,8 @@ that made it (« Voir dans la Trace ») for a reader who has an assistant. An un
 the access alone.
 
 The panel's width is one for every tab and page, from 300 px to 60% of what is beside the sidebar,
-remembered per browser for each user of the panel (`createPanelWidth`): 400 px by default in the
-chat, 440 px on a run's page. Every such width, the sidebar's included, is a `createPanelWidthStore`
+remembered per browser for each user of the panel (`createPanelWidth`): by default 400 px in the chat
+and 440 px on a run's page, or 45% of what is beside the sidebar where that is less. Every such width, the sidebar's included, is a `createPanelWidthStore`
 (`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one
 resize handle for a panel's edge: `edge="left"` for a panel that grows leftward (a side panel),
 `edge="right"` for one that grows rightward (the shell's sidebar). The arrow pointing past the edge

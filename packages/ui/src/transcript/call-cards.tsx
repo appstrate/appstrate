@@ -10,9 +10,8 @@ import type { ReactNode, Ref } from "react";
 import { ArrowUpRightIcon, BrainIcon } from "lucide-react";
 import { ReferenceChip } from "../components/reference-chip.tsx";
 import { ActivityId, ActivityLabel, ActivityLine } from "./activity-line.tsx";
+import type { MemoryWrite } from "./call-outcome.ts";
 import { memoryTitle } from "./memory-title.ts";
-import type { MemoryWrite } from "./memory-write.ts";
-import { skillLoadState, type SkillLoadState } from "./skill-read.ts";
 import type { ToolPhase } from "./tool-result.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
@@ -32,9 +31,9 @@ export function CreatedPackageLine({ packageId, href }: { packageId: string; hre
   );
 }
 
-const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
+const CHIP_CLASS: Record<ToolPhase, string | undefined> = {
   running: "motion-safe:animate-pulse",
-  read: undefined,
+  success: undefined,
   error: "text-muted-foreground border-dashed bg-transparent",
 };
 
@@ -45,25 +44,21 @@ const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
 export function SkillReadLine({
   name,
   phase,
-  said,
   live = false,
   children,
 }: {
   name: string;
   phase: ToolPhase;
-  /** What a screen reader is told of it, in a sentence. */
-  said: string;
   /** The outcome is read out when it lands. */
   live?: boolean;
   children?: ReactNode;
 }) {
   const { t } = useTranscriptText();
-  const state = skillLoadState(phase);
   return (
-    <div data-testid="skill-load" data-phase={phase} data-state={state} className="my-1 text-sm">
+    <div data-testid="skill-load" data-phase={phase} className="my-1 text-sm">
       <span className="flex flex-wrap items-center gap-1.5">
-        <ReferenceChip type="skill" label={name} className={CHIP_CLASS[state]} />
-        {state === "error" && (
+        <ReferenceChip label={name} className={CHIP_CLASS[phase]} />
+        {phase === "error" && (
           <span
             aria-hidden="true"
             data-testid="skill-load-state"
@@ -80,7 +75,7 @@ export function SkillReadLine({
         data-testid="skill-load-live"
         className="sr-only"
       >
-        {said}
+        {t(`skills.load.live.${phase}`, { name })}
       </span>
     </div>
   );

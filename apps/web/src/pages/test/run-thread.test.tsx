@@ -5,7 +5,7 @@
  * and when, and what the page does while the exchange goes on.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { act, type ReactElement } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
@@ -46,6 +46,10 @@ const { TextSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
+const { RunSnapshotInspector } =
+  await import("../../components/run-detail/run-snapshot-inspector.tsx");
+const { RunTrace } = await import("../../components/run-detail/run-trace.tsx");
+const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
 const { ACTION_ROW_CLASS, TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
 
@@ -98,14 +102,27 @@ const ACTS = [
 const panelOf = (page: Page) => {
   const [panel] = page.propsOf(SidePanel);
   if (!panel?.open) return null;
-  const { tab, pages } = (
-    panel.children as ReactElement<{ tab: string; pages: { page: RunPanelPage }[] }>
+  const { tab, pages, onTabChange } = (
+    panel.children as ReactElement<{
+      tab: string;
+      pages: { page: RunPanelPage }[];
+      onTabChange: (tab: string) => void;
+    }>
   ).props;
   return {
     tab,
     page: pages[pages.length - 1]?.page ?? null,
-    close: () => act(async () => panel.onOpenChange(false)),
+    pick: (next: string) => act(async () => onTabChange(next)),
+    close: () => act(async () => panel.onClose()),
   };
+};
+/** The docked panel closed, on its way out until what this returns is called. */
+const slidesOut = async (page: Page) => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const aside = page.elements().find(({ tagName }) => tagName === "ASIDE")!;
+  Object.assign(aside, { getAnimations: () => [{ finished: promise }] });
+  await panelOf(page)!.close();
+  return () => act(async () => resolve());
 };
 const FORBIDDEN = new ApiError("forbidden", "no", 403);
 const agentPage = (id: string) => `/o/acme/s/spc_a/agents/@acme/reporter/runs/${id}`;
@@ -139,6 +156,36 @@ describe("the parts of a thread", () => {
       "true",
       undefined,
     ]);
+  });
+
+  it("tint the page's own once another is drawn, not for being of an exchange", async () => {
+    const page = await view([message(1, null), message(2, 1)], { at: "run_1" });
+    const tinted = () =>
+      page.parts().map((part) => /before:bg-primary/.test(part.attributes.get("class")!));
+    expect(tinted()).toEqual([false]);
+    await page.press("Afficher le run suivant");
+    expect(tinted()).toEqual([true, false]);
+  });
+
+  it("hold their place for the run a plain press opens, not for one opened in another tab", async () => {
+    const page = await view([message(1, null), message(2, 1)], { whole: true });
+    const pick = spyOn(page.propsOf(ThreadScroller)[0]!.scroll, "pick");
+    const links = page
+      .elements()
+      .filter(({ tagName }) => tagName === "A")
+      .slice(0, 2);
+    expect(links.map(({ attributes }) => attributes.get("href"))).toEqual([
+      agentPage("run_1"),
+      traceOf("run_1"),
+    ]);
+    for (const link of links) {
+      for (const held of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
+        propsOf(link).onClick({ button: 0, preventDefault() {}, [held]: true });
+      }
+    }
+    expect(pick).not.toHaveBeenCalled();
+    await page.follow("Run #1");
+    expect(pick.mock.calls).toEqual([["run_1"]]);
   });
 
   it("are a line for the input and the agent's side, when no field of it holds a message", async () => {
@@ -305,6 +352,29 @@ describe("the parts of a thread", () => {
       /Question 1.*Une erreur est survenue.*Réessayer.*Question 2.*Aucun transcript n’est conservé.*Réponse 3/,
     );
   });
+
+  it.each(["read", "refused"])("draw what came of a run once its transcript is %s", async (end) => {
+    const transcript = Promise.withResolvers<unknown>();
+    const run = message(1, null, {
+      file_counts: { input: 0, output: 1 },
+      result: { output: { total_ttc: 42 } },
+    });
+    const page = await view([run], {
+      files: [fileFixture({ name: "bilan.pdf", runId: "run_1" })],
+      transcripts: { run_1: () => transcript.promise },
+    });
+    expect(page.said()).toContain("Question 1");
+    expect(page.said()).not.toMatch(/bilan\.pdf|42/);
+    await act(async () =>
+      end === "read"
+        ? transcript.resolve({ data: [said("Réponse 1")], hasMore: false })
+        : transcript.reject(new ApiError("forbidden", "no", 403)),
+    );
+    await page.settle();
+    expect(page.said()).toMatch(
+      end === "read" ? /Réponse 1.*42.*bilan\.pdf/ : /Une erreur est survenue.*42.*bilan\.pdf/,
+    );
+  });
 });
 
 describe("the side panel of the page", () => {
@@ -355,6 +425,65 @@ describe("the side panel of the page", () => {
     await panelOf(page)!.close();
     expect(page.address()).toBe("REPLACE run_2");
     expect(window.location.search).toBe("");
+  });
+
+  it("stays on its tab until it has slid out, and reads nothing of another", async () => {
+    docked = true;
+    const page = await view(exchange(), { rest: "#trace" });
+    const before = page.reads.length;
+    const gone = await slidesOut(page);
+    await page.settle();
+    expect(page.propsOf(RunTrace)).toHaveLength(1);
+    expect(page.address()).toBe("POP run_2#trace");
+    await gone();
+    await page.settle();
+    expect(page.propsOf(RunTrace)).toHaveLength(0);
+    expect(page.address()).toBe("REPLACE run_2");
+    expect(page.reads.slice(before)).toEqual([]);
+  });
+
+  it("leaves the address alone when it is opened again on its way out", async () => {
+    docked = true;
+    const page = await view(exchange(), { rest: "#trace", whole: true });
+    const gone = await slidesOut(page);
+    await page.go(`${agentPage("run_1")}#results`);
+    await gone();
+    expect(page.address()).toBe("PUSH run_1#results");
+    expect(shows(page)).toEqual(["results", null]);
+  });
+
+  it("leaves the address alone when a link is followed on its way out", async () => {
+    docked = true;
+    const page = await view(exchange(), { rest: "#trace" });
+    const gone = await slidesOut(page);
+    // The page the link leads to is still loading: the router shows this one until then.
+    const { location } = window;
+    Object.assign(window, { location: { ...location, pathname: "/o/acme/s/spc_a/files" } });
+    await gone();
+    Object.assign(window, { location });
+    expect(page.address()).toBe("POP run_2#trace");
+  });
+
+  it("goes to a tab again after Back, on the filter asked for", async () => {
+    docked = true;
+    const page = await view(exchange());
+    for (let time = 0; time < 2; time += 1) {
+      await panelOf(page)!.pick("trace");
+      expect(page.address()).toBe("PUSH run_2#trace");
+      await page.go(-1);
+      expect(page.address()).toBe("POP run_2");
+    }
+    const { onOpenTrace } = page.propsOf(RunSnapshotInspector)[0]!;
+    await act(async () => onOpenTrace("errors"));
+    expect(page.address()).toBe("PUSH run_2#trace");
+    expect(window.location.search).toBe("?traceFilter=errors");
+  });
+
+  it("goes nowhere for the tab it shows, though its address names it", async () => {
+    docked = true;
+    const page = await view(exchange(), { rest: "#overview" });
+    await panelOf(page)!.pick("overview");
+    expect(page.address()).toBe("POP run_2#overview");
   });
 
   it("is closed as a phone opens the page, unless its address names a tab", async () => {

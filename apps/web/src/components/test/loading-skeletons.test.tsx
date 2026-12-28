@@ -306,7 +306,7 @@ describe("detail page skeleton", () => {
   });
 });
 
-describe("integration and run results skeletons", () => {
+describe("integration page skeleton", () => {
   it("draws an integration's Configuration rail as its heading over the sections every integration shows", () => {
     const html = render(<PackageDetailSkeleton type="integration" />, {
       initialEntries: ["/o/acme/s/spc_a/integrations/@acme/crm#configuration"],

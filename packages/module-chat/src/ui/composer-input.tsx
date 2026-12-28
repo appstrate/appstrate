@@ -35,12 +35,10 @@ import { useLatest } from "./use-latest.ts";
 function KeysPlugin({
   onEnter,
   autofocus,
-  sparesSidePanel,
 }: {
   onEnter: () => void;
   /** `false` on a phone: nothing but the user's tap puts the keyboard up. */
   autofocus: boolean;
-  sparesSidePanel: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
   const getOnEnter = useLatest(onEnter);
@@ -67,12 +65,12 @@ function KeysPlugin({
   useEffect(() => {
     if (!autofocus) return;
     const frame = requestAnimationFrame(() => {
-      if (sparesSidePanel && isFocusInSidePanel()) return;
+      if (isFocusInSidePanel()) return;
       const root = editor.getRootElement();
       if (root && root.ownerDocument.activeElement !== root) editor.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [editor, autofocus, sparesSidePanel]);
+  }, [editor, autofocus]);
   // Rendered after the library's focus plugin, so its run-start listener has run when this one does.
   const aui = useAui();
   useEffect(() => {
@@ -118,7 +116,6 @@ export function ComposerEditor({
   label,
   placeholder,
   autofocus,
-  sparesSidePanel = false,
   cancelOnEscape,
   onEnter,
 }: {
@@ -126,8 +123,6 @@ export function ComposerEditor({
   /** What a screen reader hears while the field is empty; the visible one is drawn beside it. */
   placeholder: string;
   autofocus: boolean;
-  /** As it mounts, it does not take the focus out of the page's side panel. */
-  sparesSidePanel?: boolean;
   /** `false`: Escape is the caller's. By default it stops the turn that runs. */
   cancelOnEscape?: boolean;
   onEnter: () => void;
@@ -137,7 +132,7 @@ export function ComposerEditor({
   const [armed, setArmed] = useState(false);
   useChatCommands(armed);
   // Kept from the mount: the library focuses the field each time its `autoFocus` turns true.
-  const [spared] = useState(() => sparesSidePanel && isFocusInSidePanel());
+  const [spared] = useState(isFocusInSidePanel);
   const { add } = useComposerAttach();
   const addPastedFiles = (event: ClipboardEvent) => {
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -161,7 +156,7 @@ export function ComposerEditor({
       onFocus={() => setArmed(true)}
       className={cn(COMPOSER_INPUT_CLASS, "[&_.aui-lexical-placeholder]:hidden")}
     >
-      <KeysPlugin onEnter={onEnter} autofocus={autofocus} sparesSidePanel={sparesSidePanel} />
+      <KeysPlugin onEnter={onEnter} autofocus={autofocus} />
     </LexicalComposerInput>
   );
 }

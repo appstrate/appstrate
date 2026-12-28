@@ -26,7 +26,7 @@ type Run = components["schemas"]["Run"];
 
 /**
  * What a panel read shows: its answer once it has one, kept through a refetch that fails; its
- * error only while it holds nothing; else its wait (on its way, or held while the panel is closed).
+ * error only while it holds nothing; else its wait.
  */
 export function readShown(query: { data: unknown; error: unknown }): "ready" | "error" | "pending" {
   if (query.data !== undefined) return "ready";
@@ -34,12 +34,12 @@ export function readShown(query: { data: unknown; error: unknown }): "ready" | "
 }
 
 /** A read of a conversation's runs, in every space: held until the reader may read some. */
-function useRunsScope(conversationId: string | null, active: boolean) {
+function useRunsScope(conversationId: string | null) {
   const admitting = useAdmittingSpaces("runs", "chat");
   const orgId = useCurrentOrgId();
   return {
     path: { orgId: orgId ?? "" },
-    enabled: !!orgId && !!conversationId && active && admitting.length > 0,
+    enabled: !!orgId && !!conversationId && admitting.length > 0,
   };
 }
 
@@ -66,10 +66,9 @@ const RUNS_PAGE_SIZE = 50;
  */
 export function useConversationRuns(
   conversationId: string | null,
-  active: boolean,
   { search, filter }: AgentsAsked,
 ) {
-  const { path, enabled } = useRunsScope(conversationId, active);
+  const { path, enabled } = useRunsScope(conversationId);
   const launches = search === "" && filter === "all";
   const conversation = conversationId ?? undefined;
   const query = launches
@@ -108,7 +107,7 @@ export function useConversationRuns(
 
 /** The agents a conversation launched itself that go, the latest first; none until they are read. */
 export function useConversationGoingLaunches(conversationId: string): EnrichedRun[] {
-  const { path, enabled } = useRunsScope(conversationId, true);
+  const { path, enabled } = useRunsScope(conversationId);
   const query = {
     chat_session_id: conversationId,
     status: [...activeRunStatusValues],
@@ -128,12 +127,8 @@ export function useConversationGoingLaunches(conversationId: string): EnrichedRu
  * What every agent of a conversation adds up to; with a `level`, the ones it launched itself
  * (`root`) or the ones below those (`sub`).
  */
-export function useConversationRunsSummary(
-  conversationId: string | null,
-  active: boolean,
-  level?: "root" | "sub",
-) {
-  const { path, enabled } = useRunsScope(conversationId, active);
+export function useConversationRunsSummary(conversationId: string | null, level?: "root" | "sub") {
+  const { path, enabled } = useRunsScope(conversationId);
   return $api.useQuery(
     "get",
     "/api/orgs/{orgId}/runs/summary",
@@ -154,7 +149,7 @@ function heldRun(qc: QueryClient, runId: string): TreeRun | undefined {
 }
 
 /** One agent, of any level and space: the row a list holds of it until its own read answers. */
-export function useConversationAgent(runId: string, active: boolean) {
+export function useConversationAgent(runId: string) {
   const orgId = useCurrentOrgId();
   const qc = useQueryClient();
   const query = $api.useQuery(
@@ -162,7 +157,7 @@ export function useConversationAgent(runId: string, active: boolean) {
     "/api/orgs/{orgId}/runs/{id}",
     { params: { path: { orgId: orgId ?? "", id: runId } } },
     {
-      enabled: !!orgId && active,
+      enabled: !!orgId,
       placeholderData: () => heldRun(qc, runId) as Run | undefined,
     },
   );
@@ -175,22 +170,21 @@ export function useConversationAgent(runId: string, active: boolean) {
   };
 }
 
-/** What names, places and draws the agents of a conversation, every space's: read while `shown`. */
-export function useConversationAgentNames(shown: boolean) {
+/** What names, places and draws the agents of a conversation, every space's. */
+export function useConversationAgentNames() {
   return {
     /** Each line names its space once the reader reads runs in several. */
     spanning: useAdmittingSpaces("runs", "chat").length > 1,
-    agentName: useRunAgentName({ spanning: true, enabled: shown }),
-    identityOf: useRunAgentIdentity(true, shown),
+    agentName: useRunAgentName({ spanning: true }),
+    identityOf: useRunAgentIdentity(true),
   };
 }
 
 /** What the lines of one list of agents share, none unfolded at first. */
-export function useConversationAgentLines(active: boolean) {
+export function useConversationAgentLines() {
   const [unfolded, setUnfolded] = useState<string[]>([]);
   return {
-    active,
-    names: useConversationAgentNames(active),
+    names: useConversationAgentNames(),
     /** Whose sub-agents show. Held by the list: a line that changes group keeps its own. */
     isUnfolded: (runId: string) => unfolded.includes(runId),
     onToggle: (runId: string) => setUnfolded((current) => toggleValue(current, runId)),
@@ -204,8 +198,7 @@ export function useConversationAgentLines(active: boolean) {
  */
 export function useConversationFiles(
   conversationId: string | null,
-  active: boolean,
-  asked: Pick<FileListFilters, "search" | "purpose"> = {},
+  asked: Pick<FileListFilters, "search" | "purpose" | "enabled"> = {},
 ) {
   const admitting = useAdmittingSpaces("files", "chat");
   const canRead = admitting.length > 0;
@@ -214,7 +207,7 @@ export function useConversationFiles(
     spanning: true,
     contextChatSessionId: conversationId ?? undefined,
     limit: 100,
-    enabled: canRead && active && !!conversationId,
+    enabled: canRead && !!conversationId && asked.enabled !== false,
   });
   const pages = query.data?.pages;
   const files = useMemo((): FileDto[] => pages?.flatMap((page) => page.data) ?? [], [pages]);
@@ -231,7 +224,7 @@ export function useConversationFiles(
 
 /** {@link useConversationFiles} as the chat's replies read it: the panel's list, under its key. */
 export const useReplyFiles: UseConversationFiles = (conversationId, active) => {
-  const { canRead, files } = useConversationFiles(conversationId, active);
+  const { canRead, files } = useConversationFiles(conversationId, { enabled: active });
   return canRead ? files : null;
 };
 
@@ -240,13 +233,13 @@ export const useReplyFiles: UseConversationFiles = (conversationId, active) => {
  * A run in any space adds to it: the organization stream's terminal `run_update` and
  * `chat_session_update` frames invalidate it (`use-global-run-sync`).
  */
-export function useConversationIntegrations(conversationId: string | null, active: boolean) {
+export function useConversationIntegrations(conversationId: string | null) {
   const orgId = useCurrentOrgId();
   const query = $api.useQuery(
     "get",
     "/api/orgs/{orgId}/chat/sessions/{id}/integrations",
     { params: { path: { orgId: orgId ?? "", id: conversationId ?? "" } } },
-    { enabled: !!orgId && !!conversationId && active },
+    { enabled: !!orgId && !!conversationId },
   );
   return { query, integrations: query.data?.data ?? [] };
 }

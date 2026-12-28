@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
+import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunInTree } from "../hooks/use-run-in-tree";
@@ -37,7 +38,7 @@ import { useRunPanel, type RunPanel } from "../components/run-detail/use-run-pan
 import { RunResultsView } from "../components/run-detail/run-results-view";
 import { RunSnapshotInspector } from "../components/run-detail/run-snapshot-inspector";
 import { RunTrace } from "../components/run-detail/run-trace";
-import type { OpenFile } from "../components/side-panel/file-page";
+import { shownPage } from "../components/side-panel/stacked-page";
 import { RunJournal } from "../components/run-thread/run-journal";
 import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
 import {
@@ -54,7 +55,7 @@ import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
 import { transcriptCounts, transcriptItems } from "@appstrate/ui/transcript/rows";
 import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
-import { shownPage, type RunPanelTab } from "../lib/run-panel";
+import { OVERVIEW_HASH, type RunPanelTab } from "../lib/run-panel";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
@@ -147,6 +148,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const isInlinePath = packageId.startsWith("@inline/");
   const location = useLocation();
   const navigate = useNavigate();
+  const followLink = useInAppLinks();
   const stateNumber = (location.state as { runNumber?: number } | null)?.runNumber;
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -207,7 +209,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const modelFallback = useMemo(() => findModelFallback(transcript.entries), [transcript.entries]);
   const errorReason = useMemo(() => findRunErrorReason(transcript.entries), [transcript.entries]);
   // Run-level memory rows (only those touched during this run), which the panel alone draws.
-  const { state, dispatch } = panel;
+  const { state, dispatch, openFile } = panel;
   const { data: runMemories, isLoading: memoriesLoading } = useRunMemories(packageId, runId, {
     enabled: state.open,
   });
@@ -300,14 +302,11 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     inlineName,
     numberedTitle: runCrumbLabel,
   });
-  const openFile: OpenFile = (file) =>
-    dispatch({ type: "open-page", page: { kind: "file", file } });
   const renderTab = (tab: RunPanelTab) => {
     switch (tab) {
       case "overview":
         return (
           <RunSnapshotInspector
-            key={runId}
             run={enrichedRun}
             turns={turnRows}
             counts={counts}
@@ -328,7 +327,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
       case "results":
         return (
           <RunResultsView
-            key={runId}
             run={enrichedRun}
             packageId={packageId}
             output={finalOutput}
@@ -342,9 +340,9 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         );
       case "trace":
         return (
-          // It starts afresh on another run, and on the line or the filter an address names.
+          // It starts afresh on the line or the filter an address names.
           <RunTrace
-            key={`${runId}${location.search}`}
+            key={location.search}
             run={enrichedRun}
             transcript={transcript}
             onOpenLine={(id) => dispatch({ type: "open-page", page: { kind: "line", id } })}
@@ -356,7 +354,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
 
   return (
     // The Work shell gives such a page its whole height, and none of its column.
-    <div data-page-fill className="flex min-h-80 flex-1 flex-col">
+    <div data-page-fill className="flex min-h-80 flex-1 flex-col" onClick={followLink}>
       <DetailBar
         icon={
           <PackageIcon
@@ -408,7 +406,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         agentName={agent?.display_name || knownAgentName || packageId}
         panel={{
           tab: state.open ? panel.tab : null,
-          page: (state.open && state.pagesOf === runId && shownPage(state)) || null,
+          page: (state.open && state.pagesOf === runId && shownPage(state.pages)) || null,
           onOpen: (opened, page) => {
             dispatch({ type: "show-page", runId: opened.id, page });
             const href = opened.id !== addressed && runHref(opened);
@@ -418,9 +416,9 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           onOpenTree: (opened) => {
             if (opened.id === addressed) return () => panel.selectTab("overview");
             const href = runHref(opened, "overview");
-            // Named, the tab opens a panel that is closed.
             return href
-              ? () => void navigate(`${href}#overview`, { state: { runNumber: opened.runNumber } })
+              ? () =>
+                  void navigate(href + OVERVIEW_HASH, { state: { runNumber: opened.runNumber } })
               : undefined;
           },
         }}

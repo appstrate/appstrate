@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, type Dispatch } from "react";
+import type { Dispatch } from "react";
 import { useTranslation } from "react-i18next";
 import { revealThreadItem } from "@appstrate/module-chat/reveal-tool-call";
 import type { ThreadItem } from "@appstrate/module-chat/ui";
@@ -33,11 +33,11 @@ const PANEL_WIDTH = createPanelWidth(LOCAL_STORAGE_KEYS.chatPanelWidth, 400);
 
 /** The shell header's button for the closed context panel, which counts the agents that go. */
 export function ConversationContextToggle({
-  expanded,
+  open,
   activeRuns,
   dispatch,
 }: {
-  expanded: boolean;
+  open: boolean;
   /** The agents the conversation launched that go. */
   activeRuns: number;
   dispatch: Dispatch<ConversationSidebarAction>;
@@ -48,7 +48,7 @@ export function ConversationContextToggle({
   return (
     <SidePanelToggle
       panelId={CONVERSATION_CONTEXT_PANEL_ID}
-      open={expanded}
+      open={open}
       label={going ? `${show} · ${t("agentsBand.running", { count: activeRuns })}` : show}
       lead={
         going ? (
@@ -73,7 +73,6 @@ function OpenPage({
   page,
   nav,
   missing,
-  active,
   conversationId,
   dispatch,
   onShowInThread,
@@ -82,7 +81,6 @@ function OpenPage({
   nav: PanelNav;
   /** The thread does not hold the item it shows. */
   missing: boolean;
-  active: boolean;
   /** "See in the thread": bring a call's or an agent's line into view. */
   onShowInThread: (item: ThreadItem) => void;
 } & Pick<ConversationContextProps, "conversationId" | "dispatch">) {
@@ -91,7 +89,6 @@ function OpenPage({
       return (
         <ConversationAgentPage
           id={page.id}
-          active={active}
           nav={nav}
           missing={missing}
           onShowInThread={() => onShowInThread({ kind: "run", id: page.id })}
@@ -101,19 +98,11 @@ function OpenPage({
     case "file":
       return <FilePage file={page.file} nav={nav} />;
     case "calls":
-      return (
-        <AssistantCallsPage
-          conversationId={conversationId}
-          active={active}
-          nav={nav}
-          dispatch={dispatch}
-        />
-      );
+      return <AssistantCallsPage conversationId={conversationId} nav={nav} dispatch={dispatch} />;
     case "call":
       return (
         <AssistantCallPage
           conversationId={conversationId}
-          active={active}
           callId={page.id}
           nav={nav}
           missing={missing}
@@ -134,17 +123,15 @@ function pageKey(page: Page): string {
 
 /** What the panel holds, docked or in the phone's sheet: its three tabs, and the pages over them. */
 export function ConversationContext({ conversationId, state, dispatch }: ConversationContextProps) {
-  // The docked panel stays mounted while closed (for its movement): its reads wait until it is open.
-  const active = state.expanded;
   const { t } = useTranslation(["chat", "agents"]);
-  const { tabs, tab, going } = useConversationTabs(state.activeTab, conversationId, active);
+  const { tabs, tab, going } = useConversationTabs(state.activeTab, conversationId);
   const frame = usePanelFrame();
   const showInThread = (item: ThreadItem) =>
-    frame?.reachPage(() =>
+    frame.reachPage(() =>
       // Missed, the panel opens again on the call or the agent to say so.
       dispatch({ type: "revealed", item, found: revealThreadItem(item) }),
     );
-  const tabProps = { conversationId, active, dispatch };
+  const tabProps = { conversationId, dispatch };
 
   return (
     <PanelContent
@@ -201,22 +188,14 @@ export function ConversationSidebar({
 }) {
   const { t } = useTranslation("chat");
   const { state, dispatch } = context;
-  const setOpen = useCallback(
-    (open: boolean) => dispatch({ type: open ? "open" : "close" }),
-    [dispatch],
-  );
-  const setEnlarged = useCallback(
-    (enlarged: boolean) => dispatch({ type: "enlarge", enlarged }),
-    [dispatch],
-  );
   return (
     <SidePanel
       id={CONVERSATION_CONTEXT_PANEL_ID}
       label={t("context.label")}
-      open={state.expanded}
-      onOpenChange={setOpen}
+      open={state.open}
+      onClose={() => dispatch({ type: "close" })}
       enlarged={state.enlarged}
-      onEnlargedChange={setEnlarged}
+      onEnlargedChange={(enlarged) => dispatch({ type: "enlarge", enlarged })}
       subject={<span className="truncate">{title}</span>}
       width={PANEL_WIDTH}
     >

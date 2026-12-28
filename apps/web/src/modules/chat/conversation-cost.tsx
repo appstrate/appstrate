@@ -116,22 +116,20 @@ function TokensLine({ usage }: Pick<Session, "usage">) {
  */
 export function ConversationCost({
   session: { id, usage, cost, cost_pricing_status },
-  active,
   className,
   onShowAgents,
 }: {
   session: Session;
-  active: boolean;
   className: string;
   onShowAgents: () => void;
 }) {
   const { t } = useTranslation("chat");
   const headingId = useId();
   const readsRuns = useAdmittingSpaces("runs", "chat").length > 0;
-  const every = useConversationRunsSummary(id, active);
+  const every = useConversationRunsSummary(id);
   const launchedSome = (every.data?.total ?? 0) > 0;
-  const launched = useConversationRunsSummary(id, active && launchedSome, "root");
-  const below = useConversationRunsSummary(id, active && launchedSome, "sub");
+  const launched = useConversationRunsSummary(launchedSome ? id : null, "root");
+  const below = useConversationRunsSummary(launchedSome ? id : null, "sub");
   const reads = launchedSome ? [every, launched, below] : readsRuns ? [every] : [];
 
   const own: Spend = { cost, pricingStatus: cost_pricing_status, inFlight: false };

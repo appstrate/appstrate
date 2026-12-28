@@ -124,7 +124,7 @@ export function RunInputFacts({
                     compact: true,
                   }}
                   display="compact"
-                  onOpen={({ id, name, spaceId }) => onOpenFile({ id, name, spaceId })}
+                  onOpen={onOpenFile}
                   footer={
                     inputsCut && (
                       <p className="text-muted-foreground text-xs">

@@ -23,7 +23,7 @@ export function ThreadScroller({
   itemId,
   start,
   grows,
-  wide = false,
+  inPanel = false,
   children,
 }: {
   runId: string;
@@ -35,7 +35,7 @@ export function ThreadScroller({
   /** Lines still come at its end, or it waits on its question: a reader who left is offered the way back. */
   grows: boolean;
   /** In the column of a side panel, not of a thread. */
-  wide?: boolean;
+  inPanel?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation("agents");
@@ -58,10 +58,10 @@ export function ThreadScroller({
         aria-label={t("log.listLabel")}
         className={cn(
           "absolute inset-0 overflow-x-hidden overflow-y-auto [overflow-anchor:none]",
-          !wide && "scroll-pb-14 [scrollbar-gutter:stable_both-edges]",
+          !inPanel && "scroll-pb-14 [scrollbar-gutter:stable_both-edges]",
         )}
       >
-        {wide ? (
+        {inPanel ? (
           <div className={cn(PANEL_COLUMN, "px-4 pb-4")}>{content}</div>
         ) : (
           <ThreadColumn>{content}</ThreadColumn>
@@ -71,7 +71,7 @@ export function ThreadScroller({
         <Button
           variant="secondary"
           size="sm"
-          className={cn("absolute right-3 shadow-md", wide ? "bottom-3" : "bottom-14")}
+          className={cn("absolute right-3 shadow-md", inPanel ? "bottom-3" : "bottom-14")}
           onClick={() => (start === "question" ? scroll.toQuestion(runId) : scroll.follow(true))}
         >
           <ArrowDown />

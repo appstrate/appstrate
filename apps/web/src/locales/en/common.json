@@ -58,7 +58,7 @@
   "panelDialog.menu": "Menu",
   "sidePanel.resize": "Resize the panel",
   "sidePanel.enlarge": "Enlarge the panel",
-  "sidePanel.reduce": "Reduce",
+  "sidePanel.reduce": "Restore",
   "sidePanel.close": "Close the panel",
   "sidePanel.back": "Back: {{to}}",
   "nav.settings": "Settings",

@@ -28,6 +28,7 @@ import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
 import { useActiveSessionRead } from "@appstrate/module-chat/unread";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
+import { useInAppLinks } from "../../hooks/use-in-app-links";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
@@ -88,6 +89,7 @@ export function ChatModulePage() {
   // updates out of the back-history.
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
+  const followLink = useInAppLinks();
   const chat = useChatPath();
   // Context starts closed on every viewport. Selecting a context tab or opening
   // something of the thread expands it through the reducer's single action path.
@@ -277,69 +279,71 @@ export function ChatModulePage() {
   return (
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange}>
-        <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
-        {!pending && (
-          <ShellHeaderActions>
-            <ChatConversationMenu
-              activeId={conversationId ?? null}
+        <div className="contents" onClick={followLink}>
+          <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
+          {!pending && (
+            <ShellHeaderActions>
+              <ChatConversationMenu
+                activeId={conversationId ?? null}
+                t={translate}
+                can={can}
+                renderSpaces={renderSpaces}
+                contextViews={contextViews}
+              />
+              <ConversationContextToggle
+                open={sidebarState.open}
+                activeRuns={activeRuns}
+                dispatch={dispatchSidebar}
+              />
+            </ShellHeaderActions>
+          )}
+          <ConversationSidebar
+            conversationId={conversationId ?? null}
+            title={
+              conversation ? (conversation.title ?? translate("threads.new")) : t("products.chat")
+            }
+            state={sidebarState}
+            dispatch={dispatchSidebar}
+          />
+          {pending ? (
+            <ChatConversationSkeleton panelOpen={sidebarState.open} />
+          ) : (
+            <ChatPage
+              transport={transport}
+              conversationId={conversationId ?? null}
+              newChatKey={location.key}
+              initialDraft={readChatDraft(location.state)}
+              onConversationChange={onConversationChange}
+              composerBand={runningAgents}
+              onOpenFile={presentFile}
+              onOpenThreadItem={presentThreadItem}
+              useFileImageSrc={useFileImageSrc}
+              useConversationFiles={useReplyFiles}
+              uploadFile={uploadFile}
               t={translate}
               can={can}
+              canIn={canIn}
+              actingSpaceIds={actingSpaceIds}
+              attachTarget={attachTarget}
+              modelConfigs={modelConfigs}
+              assistantModel={assistantModel}
+              modelCredentials={modelCredentials}
+              formatBytes={formatBytes}
+              lang={i18n.language}
+              modelCompaction={modelCompaction}
+              onPackagesChanged={onPackagesChanged}
+              deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
+              ProposalCard={ProposalCard}
+              firstName={firstName || null}
               renderSpaces={renderSpaces}
-              contextViews={contextViews}
+              runHref={runHref}
+              packageHref={packageHref}
+              orgHref={orgHref}
+              assistantSettings={assistantSettings}
+              useSpaceLabelOf={useSpaceLabelOf}
             />
-            <ConversationContextToggle
-              expanded={sidebarState.expanded}
-              activeRuns={activeRuns}
-              dispatch={dispatchSidebar}
-            />
-          </ShellHeaderActions>
-        )}
-        <ConversationSidebar
-          conversationId={conversationId ?? null}
-          title={
-            conversation ? (conversation.title ?? translate("threads.new")) : t("products.chat")
-          }
-          state={sidebarState}
-          dispatch={dispatchSidebar}
-        />
-        {pending ? (
-          <ChatConversationSkeleton panelOpen={sidebarState.expanded} />
-        ) : (
-          <ChatPage
-            transport={transport}
-            conversationId={conversationId ?? null}
-            newChatKey={location.key}
-            initialDraft={readChatDraft(location.state)}
-            onConversationChange={onConversationChange}
-            composerBand={runningAgents}
-            onOpenFile={presentFile}
-            onOpenThreadItem={presentThreadItem}
-            useFileImageSrc={useFileImageSrc}
-            useConversationFiles={useReplyFiles}
-            uploadFile={uploadFile}
-            t={translate}
-            can={can}
-            canIn={canIn}
-            actingSpaceIds={actingSpaceIds}
-            attachTarget={attachTarget}
-            modelConfigs={modelConfigs}
-            assistantModel={assistantModel}
-            modelCredentials={modelCredentials}
-            formatBytes={formatBytes}
-            lang={i18n.language}
-            modelCompaction={modelCompaction}
-            onPackagesChanged={onPackagesChanged}
-            deleteMemory={assistantAccess === "granted" ? deleteMemory : null}
-            ProposalCard={ProposalCard}
-            firstName={firstName || null}
-            renderSpaces={renderSpaces}
-            runHref={runHref}
-            packageHref={packageHref}
-            orgHref={orgHref}
-            assistantSettings={assistantSettings}
-            useSpaceLabelOf={useSpaceLabelOf}
-          />
-        )}
+          )}
+        </div>
       </SelectConversationProvider>
     </ChatTransportProvider>
   );

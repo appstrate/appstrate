@@ -47,6 +47,6 @@ export function RunningAgentsBand({
 }
 
 function RunningAgents({ runs, opening }: { runs: readonly TreeRun[]; opening: AgentOpening }) {
-  const names = useConversationAgentNames(true);
+  const names = useConversationAgentNames();
   return runs.map((run) => <AgentLine key={run.id} run={run} names={names} opening={opening} />);
 }

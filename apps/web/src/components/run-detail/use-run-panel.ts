@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
@@ -13,12 +13,13 @@ import {
   type RunPanelState,
   type RunPanelTab,
 } from "../../lib/run-panel";
+import type { StoredPanelFile } from "../side-panel/file-page";
 
 /** The reader's last choice on a docked panel. */
 const panelOpenStore = createLocalStore(LOCAL_STORAGE_KEYS.runPanelOpen, flagCodec(true));
 
-/** The panel of the skeleton on screen while the page's code loads: the page starts from it. */
-let loading: RunPanelState | null = null;
+/** The panel on screen: the page starts from the one its route's skeleton drew while its code loaded. */
+let shown: RunPanelState | null = null;
 
 /**
  * The state of the side panel on the page of run `runId`: its tab is the address's, the rest is
@@ -34,55 +35,53 @@ export function useRunPanel(runId: string) {
   const tab = namedTab(location);
   const arrival = { entry, runId, named: tab !== null, docked };
   const [state, dispatch] = useReducer(runPanelReducer, null, () =>
-    loading?.entry === entry
-      ? loading
+    shown?.entry === entry
+      ? shown
       : initialRunPanel({ ...arrival, remembered: panelOpenStore.read() }),
   );
   if (state.entry !== entry) dispatch({ type: "arrive", ...arrival });
+  useEffect(() => {
+    shown = state;
+    return () => {
+      shown = null;
+    };
+  }, [state]);
 
-  // A tab press activates twice before the address follows: a second push would leave Back on the same tab.
-  const asked = useRef<{ entry: string; tab: RunPanelTab } | null>(null);
   /** Opens the panel on a tab, the Trace on `filter`. */
   const selectTab = (next: RunPanelTab, filter?: TranscriptFilter) => {
     dispatch({ type: "open" });
-    if (asked.current?.entry === entry && asked.current.tab === next) return;
-    asked.current = { entry, tab: next };
-    const address = tabAddress({ search, hash }, next, filter);
-    if (address.search === search && address.hash === hash) return;
+    // A tab press activates twice before React renders again: the live address knows of the first.
+    const live = window.location;
+    const address = tabAddress(live, next, filter);
+    if (address.search === live.search && next === (namedTab(live) ?? "overview")) return;
     void navigate({ pathname, ...address });
   };
+  /** The reader's own choice, which a docked panel remembers. */
+  const choose = (type: "open" | "close") => () => {
+    dispatch({ type });
+    if (docked) panelOpenStore.write(type === "open");
+  };
+  /** Its address names no tab once it has slid out: until then, the tab is drawn. */
+  const onClosed = () => {
+    // A link followed meanwhile, whose page is still to come.
+    if (window.location.pathname !== pathname) return;
+    const address = tabAddress(location, "overview");
+    if (address.search === search && address.hash === hash) return;
+    void navigate({ pathname, ...address }, { replace: true, state: location.state });
+  };
 
-  const historyState: unknown = location.state;
-  const setOpen = useCallback(
-    (open: boolean) => {
-      dispatch({ type: open ? "open" : "close" });
-      if (docked) panelOpenStore.write(open);
-      if (open) return;
-      const closed = tabAddress({ search, hash }, "overview");
-      if (closed.search === search && closed.hash === hash) return;
-      void navigate({ pathname, ...closed }, { replace: true, state: historyState });
-    },
-    [docked, pathname, search, hash, historyState, navigate],
-  );
-  const setEnlarged = useCallback(
-    (enlarged: boolean) => dispatch({ type: "enlarge", enlarged }),
-    [],
-  );
-
-  return { state, dispatch, tab: tab ?? ("overview" as const), selectTab, setOpen, setEnlarged };
+  return {
+    state,
+    dispatch,
+    tab: tab ?? ("overview" as const),
+    selectTab,
+    onOpen: choose("open"),
+    onClose: choose("close"),
+    onClosed,
+    /** From inside the panel, over what it shows. */
+    openFile: (file: StoredPanelFile) =>
+      dispatch({ type: "open-page", page: { kind: "file", file } }),
+  };
 }
 
 export type RunPanel = ReturnType<typeof useRunPanel>;
-
-/** {@link useRunPanel} for the skeleton of a page whose code loads: what is done to it is kept. */
-export function useLoadingRunPanel(runId: string): RunPanel {
-  const panel = useRunPanel(runId);
-  const { state } = panel;
-  useEffect(() => {
-    loading = state;
-    return () => {
-      loading = null;
-    };
-  }, [state]);
-  return panel;
-}

@@ -86,17 +86,11 @@ export function useLaunchedRuns(
 }
 
 /**
- * What the lines of a transcript read in `spaceId` say of the runs `launched`, by id. The agents are
- * named as far as another surface read them.
+ * What the lines of a transcript say of the runs `launched`, by id. The agents are named from the
+ * list their tiles are read from, as far as a surface read it.
  */
-export function useLaunchedRunFacts(
-  spaceId: string,
-  launched: readonly TreeRun[],
-): ReadonlyMap<string, RunFacts> {
-  const agentName = useRunAgentName({
-    spanning: launched.some((run) => run.spaceId !== spaceId),
-    enabled: false,
-  });
+export function useLaunchedRunFacts(launched: readonly TreeRun[]): ReadonlyMap<string, RunFacts> {
+  const agentName = useRunAgentName({ spanning: true, enabled: false });
   return useMemo(
     () =>
       new Map(

@@ -263,7 +263,7 @@ export function RunTrace({
           runId={run.id}
           scroll={scroll}
           itemId={focus?.id ?? null}
-          wide
+          inPanel
           start={running ? "end" : "top"}
           grows={running && shown.length > 0}
         >

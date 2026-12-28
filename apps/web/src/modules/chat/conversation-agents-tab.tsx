@@ -104,7 +104,7 @@ export function SubAgents({
 }) {
   const { t } = useTranslation("chat");
   const total = parent.sub_runs?.total ?? 0;
-  const tree = useRunTree(parent.root_run_id ?? parent.id, { enabled: lines.active });
+  const tree = useRunTree(parent.root_run_id ?? parent.id);
   const { rows, loading, failure } = runsBelow(tree, parent, {
     expected: total,
     isUnfolded: () => false,
@@ -200,17 +200,9 @@ export function AgentsSkeleton({
 }
 
 /** The agent `runId` on its own line, as the lists draw it. */
-export function AgentLineOf({
-  runId,
-  active,
-  onOpen,
-}: {
-  runId: string;
-  active: boolean;
-  onOpen: AgentLines["onOpen"];
-}) {
-  const { query, run } = useConversationAgent(runId, active);
-  const names = useConversationAgentNames(active);
+export function AgentLineOf({ runId, onOpen }: { runId: string; onOpen: AgentLines["onOpen"] }) {
+  const { query, run } = useConversationAgent(runId);
+  const names = useConversationAgentNames();
   if (run) return <AgentLine run={run} names={names} opening={{ onOpen }} />;
   if (query.error) return <ErrorState error={query.error} compact />;
   return (
@@ -316,11 +308,9 @@ const EVERY_LAUNCH: AgentsAsked = { search: "", filter: "all" };
 
 function SavedConversationAgents({
   conversationId,
-  active,
   dispatch,
 }: {
   conversationId: string;
-  active: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
@@ -329,13 +319,13 @@ function SavedConversationAgents({
   const typed = search.trim();
   // The search asks once the typing pauses; clearing it asks at once.
   const settled = useDebouncedValue(typed);
-  const summary = useConversationRunsSummary(conversationId, active);
+  const summary = useConversationRunsSummary(conversationId);
   const large = (summary.data?.total ?? 0) > LARGE_LIST;
   // Without its toolbar, nothing would show or undo a search.
   const asked = large ? { search: typed && settled, filter } : EVERY_LAUNCH;
-  const read = useConversationRuns(conversationId, active, asked);
+  const read = useConversationRuns(conversationId, asked);
   const lines: AgentLines = {
-    ...useConversationAgentLines(active),
+    ...useConversationAgentLines(),
     onOpen: ({ id }) => dispatch({ type: "open-page", page: { kind: "agent", id } }),
   };
   const shown = readShown(read.query);
@@ -360,7 +350,7 @@ function SavedConversationAgents({
       {shown === "error" ? (
         <ErrorState error={read.query.error} compact />
       ) : shown === "pending" || waiting || readShown(summary) === "pending" ? (
-        // Not answered, held while the panel is closed, or not known to be a large list yet.
+        // Not answered, or not known to be a large list yet.
         <AgentsSkeleton launches={read.launches} large={large} />
       ) : (
         <AgentRows read={read} asked={asked} large={large} sum={summary.data} lines={lines} />
@@ -378,7 +368,6 @@ export function ConversationAgents({
   ...props
 }: {
   conversationId: string | null;
-  active: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");

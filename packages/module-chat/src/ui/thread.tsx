@@ -648,7 +648,6 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
                   placeholder={placeholder}
                   // A phone would open its keyboard on arrival, before anything was asked for.
                   autofocus={autofocus}
-                  sparesSidePanel
                   onEnter={enter}
                 />
               </div>

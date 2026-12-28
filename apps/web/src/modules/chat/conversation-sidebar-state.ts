@@ -2,7 +2,7 @@
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import type { PanelFile } from "../../components/side-panel/file-page";
-import type { StackedPage } from "../../components/side-panel/panel-content";
+import { shownPage, type StackedPage } from "../../components/side-panel/stacked-page";
 
 const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation"] as const;
 
@@ -40,7 +40,7 @@ export type PanelPage =
   | { kind: "access" };
 
 export interface ConversationSidebarState {
-  expanded: boolean;
+  open: boolean;
   /** Over the whole page, thread included; the desktop's alone. */
   enlarged: boolean;
   /** Null: nobody chose, the panel opens on the first tab that holds something. */
@@ -65,7 +65,7 @@ export type ConversationSidebarAction =
   | { type: "conversation-change" };
 
 export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
-  expanded: false,
+  open: false,
   enlarged: false,
   activeTab: null,
   pages: [],
@@ -110,7 +110,7 @@ export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
 function showPage(state: ConversationSidebarState, page: PanelPage): ConversationSidebarState {
   return {
     ...state,
-    expanded: true,
+    open: true,
     activeTab: TAB_OF[page.kind],
     pages: page.kind === "call" ? [{ page: { kind: "calls" } }, { page }] : [{ page }],
     revealMissed: false,
@@ -118,7 +118,7 @@ function showPage(state: ConversationSidebarState, page: PanelPage): Conversatio
 }
 
 /**
- * State behind the chat's context panel. Collapsing keeps the pages, so they stay drawn while the
+ * State behind the chat's context panel. Closing keeps the pages, so they stay drawn while the
  * panel slides out; the next opening drops them. A reveal that missed (the phone's sheet closed for
  * it) opens the panel again where it was, saying so.
  */
@@ -128,13 +128,13 @@ export function conversationSidebarReducer(
 ): ConversationSidebarState {
   switch (action.type) {
     case "open":
-      return state.expanded ? state : { ...state, ...ON_TAB, expanded: true };
+      return state.open ? state : { ...state, ...ON_TAB, open: true };
     case "close":
-      return { ...state, expanded: false, enlarged: false };
+      return { ...state, open: false, enlarged: false };
     case "enlarge":
       return { ...state, enlarged: action.enlarged };
     case "select-tab":
-      return { ...state, ...ON_TAB, expanded: true, activeTab: action.tab };
+      return { ...state, ...ON_TAB, open: true, activeTab: action.tab };
     case "open-page":
       return {
         ...state,
@@ -148,10 +148,10 @@ export function conversationSidebarReducer(
     case "revealed": {
       if (action.found) return { ...state, revealMissed: false };
       const page = threadItemPage(action.item);
-      const shown = shownPage(state);
+      const shown = shownPage(state.pages);
       const same = shown?.kind === page.kind && "id" in shown && shown.id === action.item.id;
       return {
-        ...(same ? { ...state, expanded: true } : showPage(state, page)),
+        ...(same ? { ...state, open: true } : showPage(state, page)),
         revealMissed: true,
       };
     }
@@ -161,13 +161,8 @@ export function conversationSidebarReducer(
   }
 }
 
-/** The page the panel shows, null while it shows a tab. */
-export function shownPage({ pages }: ConversationSidebarState): PanelPage | null {
-  return pages[pages.length - 1]?.page ?? null;
-}
-
 /**
- * The object URL of the picked file a page of the stack draws, revoked once none does. A collapsed
+ * The object URL of the picked file a page of the stack draws, revoked once none does. A closed
  * panel still holds it: it stays drawn while the panel slides out.
  */
 export function heldLocalUrl({ pages }: ConversationSidebarState): string | null {

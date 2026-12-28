@@ -6,11 +6,11 @@
 // ---------------------------------------------------------------------------
 // AFPS agent manifests carry a wrapper around a pure JSON Schema 2020-12
 // document plus three pieces of UI metadata (file constraints, UI hints,
-// property order). This module owns the wrapper types, a handful of
-// narrow detection helpers, the author-default reader every input
-// resolver builds on, and the single transformation that bridges the
-// AFPS wrapper to a React JSON Schema Form `<Form>` input shape
-// (`schema` + `uiSchema`).
+// property order); the platform adds a fourth, the message field. This
+// module owns the wrapper types, a handful of narrow detection helpers,
+// the author-default reader every input resolver builds on, and the
+// single transformation that bridges the AFPS wrapper to a React JSON
+// Schema Form `<Form>` input shape (`schema` + `uiSchema`).
 //
 // Client-side form rendering is fully delegated to RJSF — this file no
 // longer contains field descriptors, form value initializers, or
@@ -55,7 +55,7 @@ export interface UIHint {
   placeholder?: string;
 }
 
-/** Wrapper combining a JSON Schema object with AFPS-specific metadata (file constraints, UI hints, ordering). */
+/** A JSON Schema object with its form metadata: AFPS's (file constraints, UI hints, ordering) and the platform's. */
 export interface SchemaWrapper {
   /** The JSON Schema object defining the form structure. */
   schema: JSONSchemaObject;
@@ -65,7 +65,7 @@ export interface SchemaWrapper {
   ui_hints?: Record<string, UIHint>;
   /** Ordered list of property names controlling form field display order. */
   property_order?: string[];
-  /** The property that holds what a person says to the agent, as the platform's API returns it beside the schema. */
+  /** The platform's own: the property that holds what a person says to the agent. */
   message_field?: string;
 }
 

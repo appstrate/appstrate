@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import {
@@ -28,35 +28,26 @@ export function RunPanelToggle({ panel }: { panel: RunPanel }) {
       panelId={RUN_PANEL_ID}
       open={panel.state.open}
       label={t("run.panel.show")}
-      onOpen={() => panel.setOpen(true)}
+      onOpen={panel.onOpen}
     />
   );
 }
 
-/** `open`, then the time the panel takes to slide out: past it nothing of it is drawn, nor read. */
-function useDrawn(open: boolean): boolean {
-  const [drawn, setDrawn] = useState(open);
-  if (open && !drawn) setDrawn(true);
-  useEffect(() => {
-    if (open || !drawn) return;
-    const gone = setTimeout(() => setDrawn(false), 250);
-    return () => clearTimeout(gone);
-  }, [open, drawn]);
-  return open || drawn;
-}
-
 /**
  * The side panel of a run's page, the run read or on its way: its three tabs over what `renderTab`
- * draws of the shown one, and the `pages` over them. Closed, it draws nothing.
+ * draws of the shown one, and the `pages` over them.
  */
 export function RunPanelFrame({
   panel,
+  runId,
   subject,
   pages = NO_PAGES,
   renderPage,
   renderTab,
 }: {
   panel: RunPanel;
+  /** The run drawn: another one starts afresh. */
+  runId?: string;
   /** The page's title, for the enlarged panel that covers it. */
   subject: ReactNode;
   pages?: RunPanelState["pages"];
@@ -65,20 +56,21 @@ export function RunPanelFrame({
 }) {
   const { t } = useTranslation("agents");
   const { state, dispatch, tab } = panel;
-  const drawn = useDrawn(state.open);
   const label = t("run.panel.label");
   return (
     <SidePanel
       id={RUN_PANEL_ID}
       label={label}
       open={state.open}
-      onOpenChange={panel.setOpen}
+      onClose={panel.onClose}
+      onClosed={panel.onClosed}
       enlarged={state.enlarged}
-      onEnlargedChange={panel.setEnlarged}
+      onEnlargedChange={(enlarged) => dispatch({ type: "enlarge", enlarged })}
       subject={subject}
       width={PANEL_WIDTH}
     >
       <PanelContent
+        key={runId}
         label={label}
         tabs={[
           { id: "overview", label: t("run.tabOverview") },
@@ -86,15 +78,15 @@ export function RunPanelFrame({
           { id: "trace", label: t("run.tabTrace"), wide: true },
         ]}
         tab={tab}
-        onTabChange={(next) => panel.selectTab(next)}
-        pages={drawn ? pages : NO_PAGES}
+        onTabChange={panel.selectTab}
+        pages={pages}
         pageKey={(page) =>
           page.kind === "file" ? `file:${page.file.id}` : "id" in page ? page.id : page.kind
         }
         renderPage={(page, { nav }) => renderPage?.(page, nav)}
         onBack={() => dispatch({ type: "back" })}
       >
-        {drawn && renderTab(tab)}
+        {renderTab(tab)}
       </PanelContent>
     </SidePanel>
   );

@@ -348,7 +348,8 @@ export function runPage(container: () => HTMLElement) {
       settle,
       comeNear,
       address: () => address,
-      go: (to: string) => act(async () => void go(to)),
+      /** To an address, or `-1`: Back. */
+      go: (to: string | -1) => act(async () => void go(to as string)),
       /** Follows the first link that says `words`. */
       follow: (words: string) =>
         act(async () => {

@@ -22,8 +22,8 @@ export interface ToolCallLineProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
-   * The call opens elsewhere (the chat's context panel holds its detail): the line's name is a
-   * button calling it, and the line is no disclosure.
+   * The call opens elsewhere (its page's side panel holds its detail): the line's name is a button
+   * calling it, and the line is no disclosure.
    */
   onOpen?: (() => void) | undefined;
   /** With `onOpen`: what it opens is on screen. */

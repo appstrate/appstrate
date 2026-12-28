@@ -11,8 +11,7 @@ import { useAuiState } from "@assistant-ui/react";
 import { Button } from "@appstrate/ui/components/button";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { MemoryLine } from "@appstrate/ui/transcript/call-cards";
-import { memoryWriteOf, type MemoryWrite } from "@appstrate/ui/transcript/memory-write";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import type { MemoryWrite } from "@appstrate/ui/transcript/call-outcome";
 import { useChatHost } from "./runtime-context.ts";
 
 /** Deleted from a line, this page life: no line of the same memory offers it again. */
@@ -23,7 +22,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-function ChatMemoryLine({ memory }: { memory: MemoryWrite }) {
+export function ChatMemoryLine({ memory }: { memory: MemoryWrite }) {
   const { t, deleteMemory } = useChatHost();
   const lastReply = useAuiState((s) => s.message.isLast);
   const line = useRef<HTMLSpanElement>(null);
@@ -67,9 +66,4 @@ function ChatMemoryLine({ memory }: { memory: MemoryWrite }) {
       )}
     </MemoryLine>
   );
-}
-
-export function MemoryBreakout({ item }: { item: ToolCallItem }) {
-  const memory = item.state === "success" ? memoryWriteOf(item) : null;
-  return memory && <ChatMemoryLine memory={memory} />;
 }

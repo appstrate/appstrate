@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -32,9 +33,16 @@ const commands: ChatCommands = {
   ],
 };
 
+const inChat = (node: ReactNode, client = new QueryClient()) =>
+  renderToString(
+    <QueryClientProvider client={client}>
+      <ChatHostProvider value={testHost()}>{node}</ChatHostProvider>
+    </QueryClientProvider>,
+  );
+
 describe("the composer's chip", () => {
   const draw = (directiveType: string, directiveId: string, label: string) =>
-    renderToString(
+    inChat(
       <ComposerDirectiveChip
         directiveType={directiveType}
         directiveId={directiveId}
@@ -44,13 +52,13 @@ describe("the composer's chip", () => {
 
   it("draws a skill as a chip with no remove button", () => {
     const html = draw("skill", "@acme/tone", "tone");
-    expect(html).toContain('data-testid="directive-chip"');
+    expect(html).toContain('data-testid="reference-chip"');
     expect(html).not.toContain("<button");
   });
 
   it("draws an unknown directive type as the text it was, not as a skill's chip", () => {
     const html = draw("note", "x", "remember");
-    expect(html).not.toContain("directive-chip");
+    expect(html).not.toContain("reference-chip");
     expect(html).not.toContain("lucide-book-open");
     expect(html).toContain(":note[remember]{name=x}");
   });
@@ -68,15 +76,8 @@ describe("an agent's glyph", () => {
 
   it("is drawn by a sent chip from the cached commands, the bot icon when they are not loaded", () => {
     const text = ":agent[Weekly report]{name=run-report}";
-    const page = (client: QueryClient) =>
-      renderToString(
-        <QueryClientProvider client={client}>
-          <ChatHostProvider value={testHost()}>
-            <DirectiveText text={text} />
-          </ChatHostProvider>
-        </QueryClientProvider>,
-      );
-    expect(page(new QueryClient())).toContain("lucide-bot");
+    const page = (client?: QueryClient) => inChat(<DirectiveText text={text} />, client);
+    expect(page()).toContain("lucide-bot");
     const loaded = new QueryClient();
     loaded.setQueryData(["packages", "chat-commands", undefined, null], commands);
     expect(page(loaded)).not.toContain("lucide-bot");

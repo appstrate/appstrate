@@ -140,7 +140,7 @@ export function ChatRunBlock({
         title,
         unreadable: denied,
         lead: <AgentIcon agent={agent} label={title} />,
-        trailing: href ? <RunPageLink href={href} /> : null,
+        trailing: href ? <RunPageLink href={href} agent={title} /> : null,
         under: (
           <>
             <span role="status" className="sr-only">

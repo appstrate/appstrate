@@ -53,8 +53,8 @@ export function RunningSubRuns({
 
 function SubRunLines({ of, runs }: { of: LaunchingRun; runs: readonly TreeRun[] }) {
   const spanning = runs.some((run) => run.spaceId !== of.spaceId);
-  const agentName = useRunAgentName({ spanning });
-  const identityOf = useRunAgentIdentity(spanning);
+  const agentName = useRunAgentName({ spanning: true });
+  const identityOf = useRunAgentIdentity(true);
   const hrefOf = useRunPageLink();
   return runs.map((run) => (
     <AgentLine

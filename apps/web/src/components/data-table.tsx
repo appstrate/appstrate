@@ -14,7 +14,7 @@
  *   (`relative z-10`) or the row swallows the hover with the click.
  * - **Every column the reader keeps is drawn, at every width.** A table too wide
  *   for its container scrolls sideways; the width never hides a column on its
- *   own, unless the column says so (`narrowWidth: 0`). Which columns show is the
+ *   own, unless the column says so (`wideOnly`). Which columns show is the
  *   reader's call, made in the column menu.
  * - **Columns resize.** Drag the edge of a head, double-click to give the column back its
  *   declared width. The width is the reader's, kept per table (its `label`) and never goes
@@ -58,10 +58,11 @@ export interface DataColumn<T> {
   width: number;
   /**
    * Pixels, while the table is narrower than 32rem (`@lg`), for a cell that
-   * does with less there. A width the reader chose applies at every width. `0`: the column is
-   * there only once the table is wider, for what the other columns already say in figures.
+   * does with less there. A width the reader chose applies at every width.
    */
   narrowWidth?: number;
+  /** Absent from that narrower table: the other columns already say it in figures. */
+  wideOnly?: true;
   /** Takes its share of the room the fixed columns leave. */
   elastic?: boolean;
   /** Numbers, durations and dates read against the right edge. */
@@ -135,7 +136,8 @@ function isRowEnd<T>(column: DataColumn<T>): boolean {
 const SKELETON_ROWS = 3;
 
 /** A column's width while the table is narrower than 32rem. */
-const narrowOf = <T,>(column: DataColumn<T>) => column.narrowWidth ?? column.width;
+const narrowOf = <T,>(column: DataColumn<T>) =>
+  column.wideOnly ? 0 : (column.narrowWidth ?? column.width);
 
 const px = (value: number) => `${value}px`;
 const floorOf = <T,>(columns: DataColumn<T>[], width: (c: DataColumn<T>) => number) =>
@@ -188,7 +190,7 @@ function holdClass(hold: Hold): string | undefined {
 
 /** A column the narrow table goes without: no room and nothing seen, its cells still counted. */
 const absentClass = <T,>(column: DataColumn<T>) =>
-  column.narrowWidth === 0 && "@max-lg/table:invisible @max-lg/table:p-0";
+  column.wideOnly && "@max-lg/table:invisible @max-lg/table:p-0";
 
 /** A fixed column's width, switching at a 32rem table when it declares a narrower one. */
 function widthStyle<T>(column: DataColumn<T>): CSSProperties | undefined {
@@ -304,12 +306,7 @@ export function DataTable<T>({
   const columns = declared.map((column) => {
     const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
     return width
-      ? {
-          ...column,
-          width: Math.max(width, column.width),
-          narrowWidth: column.narrowWidth === 0 ? 0 : undefined,
-          elastic: false,
-        }
+      ? { ...column, width: Math.max(width, column.width), narrowWidth: undefined, elastic: false }
       : column;
   });
 
@@ -352,7 +349,7 @@ export function DataTable<T>({
   // click does the rest.
   const coverColumn = Math.max(
     0,
-    columns.findIndex((c) => !held.has(c.id) && c.narrowWidth !== 0),
+    columns.findIndex((c) => !held.has(c.id) && !c.wideOnly),
   );
   // The least room the table needs: under it, it scrolls sideways.
   const floor = {

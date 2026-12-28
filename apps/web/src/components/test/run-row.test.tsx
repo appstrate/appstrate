@@ -76,12 +76,6 @@ describe("RunRow — where it leads", () => {
     expect(alone).not.toContain("1 run<");
   });
 
-  it("opens the page of a run that waits for an answer, as any other's", () => {
-    const at = (over: Parameters<typeof makeRun>[0]) => hrefs(drawn(over));
-    const conversation = makeConversation({ total: 2 });
-    expect(at({ status: "input_required", conversation })).toEqual(at({ conversation }));
-  });
-
   it("is unread as long as one of the messages is", () => {
     const conversation = (unread: boolean) => makeConversation({ unread });
     expect(drawn({ unread: false, conversation: conversation(true) })).toContain(DOT);

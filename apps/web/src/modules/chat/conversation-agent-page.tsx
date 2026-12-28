@@ -99,14 +99,12 @@ function AgentResult({ output }: { output: Record<string, unknown> }) {
 function AgentFiles({
   runId,
   expected,
-  active,
   named,
   onSelectFile,
 }: {
   runId: string;
   /** How many its run counts, once read: they are waited for in their place. */
   expected: number | undefined;
-  active: boolean;
   named: boolean;
   onSelectFile: (file: StoredPanelFile) => void;
 }) {
@@ -116,7 +114,6 @@ function AgentFiles({
     runId,
     purpose: "agent_output",
     limit: 100,
-    enabled: active,
   });
   const read = readShown(query);
   if (read === "error") return <ErrorState error={query.error} compact />;
@@ -145,12 +142,12 @@ function AgentFiles({
 const FIRST_CALLS = 5;
 
 /** The agent's tool calls, off its transcript, live while it runs: each the Journal's own line. */
-function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
+function AgentToolCalls({ run }: { run: TreeRun }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const running = !isTerminalRunStatus(run.status);
   const handsOver = handsOverCalls(run);
-  const transcript = useRunTranscriptIn(active ? run : null);
+  const transcript = useRunTranscriptIn(run);
   const calls = useMemo(
     () =>
       transcriptItems(transcript.entries, [], { running, handsOver }).filter(
@@ -223,7 +220,6 @@ function AgentActions({ run }: { run: TreeRun }) {
         <ArtifactAction
           icon={ExternalLinkIcon}
           label={t("context.agents.openPage")}
-          type={undefined}
           render={<Link to={href} state={{ runNumber: run.runNumber }} />}
         />
       ) : null}
@@ -264,14 +260,12 @@ function AgentPageSkeleton() {
  */
 export function ConversationAgentPage({
   id,
-  active,
   nav,
   missing,
   onShowInThread,
   dispatch,
 }: {
   id: string;
-  active: boolean;
   nav: PanelNav;
   /** "See in the thread" found no line for it. */
   missing: boolean;
@@ -279,8 +273,8 @@ export function ConversationAgentPage({
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const { query, run, whole } = useConversationAgent(id, active);
-  const lines = useConversationAgentLines(active);
+  const { query, run, whole } = useConversationAgent(id);
+  const lines = useConversationAgentLines();
   const { names } = lines;
   if (!run) {
     return (
@@ -325,7 +319,6 @@ export function ConversationAgentPage({
         <AgentFiles
           runId={id}
           expected={whole?.file_counts.output}
-          active={active}
           named={names.spanning}
           onSelectFile={(file) => open({ kind: "file", file })}
         />
@@ -334,7 +327,7 @@ export function ConversationAgentPage({
             <SubAgents of={run} lines={{ ...lines, onOpen: openAgent }} />
           </PanelPageSection>
         ) : null}
-        <AgentToolCalls run={run} active={active} />
+        <AgentToolCalls run={run} />
         <p className="text-muted-foreground px-4 text-xs">
           {[whole?.model_label, run.started_at && formatDateField(run.started_at)]
             .filter(Boolean)

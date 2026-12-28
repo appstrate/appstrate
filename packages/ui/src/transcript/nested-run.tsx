@@ -43,7 +43,7 @@ import { useTranscriptText } from "./transcript-text.ts";
 /** What a host says of a run besides what its call says. */
 export interface NestedRunSlot {
   /** Its name (the agent's title). Default: its row's, else what the call's arguments name. */
-  title?: React.ReactNode;
+  title?: string;
   /** The reader may not read the run: nothing will report on it, and nothing opens. */
   unreadable?: boolean;
   /** Replaces the header's lead (the agent's glyph). */
@@ -77,15 +77,15 @@ export interface NestedRunBlockProps {
 
 const RUN_LINES: TranscriptSlots = { activityIcon: true };
 
-/** The link to a run's own page, as a run's header draws it. */
-export function RunPageLink({ href }: { href: string }) {
+/** The link to the page of a run of `agent`, as a run's header draws it. */
+export function RunPageLink({ href, agent }: { href: string; agent: string }) {
   const { t } = useTranscriptText();
   return (
     <a
       href={href}
       className="hover:text-foreground flex h-full shrink-0 items-center"
       title={t("run.openPage")}
-      aria-label={t("run.openPage")}
+      aria-label={`${t("run.openPage")} · ${agent}`}
     >
       <ExternalLinkIcon className="size-3.5" />
     </a>
@@ -196,7 +196,7 @@ export function NestedRunBlock({
     runId && spaceId && host?.runHref
       ? host.runHref({ runId, spaceId, ...(call.packageId ? { packageId: call.packageId } : {}) })
       : undefined;
-  const link = href ? <RunPageLink href={href} /> : null;
+  const link = href ? <RunPageLink href={href} agent={title} /> : null;
   const name = (
     <span
       className={cn(

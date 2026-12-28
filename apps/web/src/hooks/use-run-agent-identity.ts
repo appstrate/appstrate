@@ -45,10 +45,7 @@ export function useAgentIdentities(
 }
 
 /** Same `useAgents({ spanning })` query key as `useRunAgentName`: served from cache, not an extra request. */
-export function useRunAgentIdentity(
-  spanning = false,
-  enabled = true,
-): (run: AgentRun) => RunAgentIdentity {
-  const byPackageId = useAgentIdentities(spanning, enabled);
+export function useRunAgentIdentity(spanning = false): (run: AgentRun) => RunAgentIdentity {
+  const byPackageId = useAgentIdentities(spanning);
   return (run) => resolveRunAgentIdentity(run, byPackageId);
 }

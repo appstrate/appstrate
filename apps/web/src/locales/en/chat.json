@@ -388,7 +388,7 @@
   "skills.notLoadedCount_one": "{{count}} not loaded",
   "skills.notLoadedCount_other": "{{count}} not loaded",
   "skills.load.live.running": "Loading the skill {{name}}",
-  "skills.load.live.read": "Skill {{name}} read for this message",
+  "skills.load.live.success": "Skill {{name}} read",
   "skills.load.live.error": "Skill {{name}}: could not be read",
   "skills.load.error": "Could not be read",
   "skills.load.pin": "Pin",

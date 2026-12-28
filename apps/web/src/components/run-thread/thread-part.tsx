@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useRef } from "react";
+import { useContext, useRef, useState, type MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -44,12 +44,14 @@ import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
+import { isModifiedPress } from "../../lib/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { shownRunNumber } from "../../lib/run-title";
 import { transcriptOutput } from "../../lib/run-transcript-facts";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-scroll";
+import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
@@ -59,8 +61,8 @@ import { RunsReadError } from "../runs-read-error";
 import type { OpenFile } from "../side-panel/file-page";
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
-import { agentGlyph } from "./agent-glyph";
 import { CallCard } from "./call-cards";
+import { KnownAgentIcon } from "./known-agent-icon";
 import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
@@ -68,18 +70,23 @@ import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
 import { ThreadLine } from "./thread-line";
 import { ThreadRule } from "./thread-rule";
 
-/** The tint of the page's own run: drawn behind it and past the column, so that nothing moves. */
+/**
+ * The tint of the page's own run: drawn behind it and past the column, so that nothing moves. In the
+ * light theme its greys and its blue are darker, for 4.5:1 on it.
+ */
 const SELECTED_CLASS =
-  "before:bg-primary/8 before:absolute before:-inset-x-2.5 before:-inset-y-3 before:-z-10 before:rounded-[14px] sm:before:-inset-x-4";
+  "not-dark:*:[--muted-foreground:oklch(0.51_0.023_264.4)] not-dark:*:[--primary:oklch(0.49_0.202_262)] before:bg-primary/8 before:absolute before:-inset-x-2.5 before:-inset-y-3 before:-z-10 before:rounded-[14px] sm:before:-inset-x-4";
 
 /** Goes from the version run `from` opens to the one run `to` opens. */
 export type ChooseVersion = (from: string, to: string, step: VersionStep) => void;
 
 /** The page's side panel, for one part of the thread. */
 export interface PartPanel {
-  /** The run's page on the tab the panel shows, and on its Trace; none when it does not open. */
-  href: { page: string; trace: string } | undefined;
-  /** One of those links is pressed. */
+  /** The run's page on the tab the panel shows; none when it does not open. */
+  href: string | undefined;
+  /** The same, on its Trace. */
+  traceHref: string | undefined;
+  /** One of those links opens it here. */
   onPick: () => void;
   /** What the panel shows of this run: a tab, and a page over it. */
   tab: RunPanelTab | null;
@@ -111,7 +118,7 @@ export function ThreadPart({
   first: boolean;
   /** It is the page's own: marked, and read live. */
   current: boolean;
-  /** It is all of the exchange: there is no other run to tell it from. */
+  /** It is the only one drawn: there is no other run to tell it from. */
   alone: boolean;
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
@@ -139,6 +146,10 @@ export function ThreadPart({
     goes: !isTerminalRunStatus(run.status),
   });
   const { entries, status: reading } = work.reading;
+  // What stands under the work waits for it, and stays while it is read again.
+  const [told, setTold] = useState(false);
+  if (reading !== "loading" && !told) setTold(true);
+  const outcome = told ? read : undefined;
 
   // The failure said under the work is what the step closing its transcript records.
   const failure = read ? failureText(read, entries, t) : null;
@@ -197,7 +208,7 @@ export function ThreadPart({
   const asksInWork = blocks.some(
     (block) => block.kind === "tool" && block.question && block.state !== "error",
   );
-  const asks = run.status === "input_required" && !asksInWork && reading !== "loading";
+  const asks = run.status === "input_required" && !asksInWork && told;
   // Its failure under it, or its row, says what a run without a line is at.
   const saidElsewhere =
     blocks.length === 0 && (saidTwice || (work.inFlight && reading === "ready"));
@@ -269,7 +280,7 @@ export function ThreadPart({
               )}
               externalTool={externalTool}
               slots={slots}
-              agentGlyph={agentGlyph}
+              agentGlyph={KnownAgentIcon}
               around={(content) => (
                 <RunTranscriptScope run={run} entries={entries}>
                   {content}
@@ -283,21 +294,21 @@ export function ThreadPart({
           )}
           {asks && question()}
         </AgentTurnBody>
-        {read && (
+        {outcome && (
           <div className="mt-3 flex flex-col gap-3 empty:hidden">
-            <PartOutput run={read} entries={entries} />
-            {read.file_counts.output > 0 && (
+            <PartOutput run={outcome} entries={entries} />
+            {outcome.file_counts.output > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <MessageFiles
-                  runId={read.id}
+                  runId={outcome.id}
                   direction="output"
-                  count={read.file_counts.output}
+                  count={outcome.file_counts.output}
                   query={files}
                   onOpen={openFile}
                 />
               </div>
             )}
-            {failure !== null && <PartFailure status={read.status} text={failure} />}
+            {failure !== null && <PartFailure status={outcome.status} text={failure} />}
           </div>
         )}
         <TurnFooter>
@@ -307,7 +318,7 @@ export function ThreadPart({
               step={stepInHand(work.blocks, words.t)}
             />
           ) : (
-            read && <PartSignature run={read} items={work.items} />
+            outcome && <PartSignature run={outcome} items={work.items} />
           )}
         </TurnFooter>
       </AgentTurn>
@@ -323,7 +334,7 @@ function PartRunLine({
   run,
   current,
   marked,
-  panel: { href, onPick, tab, page },
+  panel: { href, traceHref, onPick, tab, page },
 }: {
   run: MessageRun;
   current: boolean;
@@ -335,22 +346,27 @@ function PartRunLine({
   const number = shownRunNumber(run);
   const name = number === null ? t("chat:run.openPage") : t("run.breadcrumb", { number });
   const inTrace = tab === "trace" && (!page || page.kind === "line");
-  const link = { state: { runNumber: number }, onClick: onPick };
+  const link = {
+    state: { runNumber: number },
+    onClick: (event: MouseEvent) => {
+      if (!isModifiedPress(event)) onPick();
+    },
+  };
   return (
     <ThreadLine
       id={threadLineId(run.id)}
       end={
-        href && (
+        traceHref && (
           <Button
             variant="outline"
             size="sm"
             className={cn(
               "desktop-pointer:h-7 h-11 shrink-0 gap-1.5 px-2.5 text-xs max-sm:w-11 max-sm:px-0",
-              inTrace && "border-primary/40 bg-primary/10 text-primary hover:text-primary",
+              inTrace && CONTROL_ACTIVE,
             )}
             aria-label={number === null ? undefined : `${t("run.tabTrace")} · ${name}`}
             aria-current={inTrace || undefined}
-            render={<Link {...link} to={href.trace} />}
+            render={<Link {...link} to={traceHref} />}
           >
             <ListTree />
             <span className="max-sm:sr-only">{t("run.tabTrace")}</span>
@@ -361,7 +377,7 @@ function PartRunLine({
       {!current && href ? (
         <Link
           {...link}
-          to={href.page}
+          to={href}
           className="text-foreground ring-offset-background focus-visible:ring-ring rounded-sm text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
           {name}

@@ -6,6 +6,11 @@ import type { MouseEvent } from "react";
 const OWN_CLICK =
   'a,button,input,select,textarea,label,summary,[role="button"],[role="menuitem"],[role="checkbox"],[role="switch"],[role="combobox"],[role="radio"],[role="tab"],[tabindex]:not([tabindex="-1"])';
 
+type Press = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+
+/** A press the browser keeps: it opens a link's address elsewhere, another tab or window. */
+export const isModifiedPress = (e: Press) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+
 /**
  * A raised element sits above the row's cover and takes the click meant for the row: a name
  * kept readable (its `title`), or a held cell. Whatever is not a control hands the click over.
@@ -15,13 +20,11 @@ const OWN_CLICK =
  * control of the row's.
  */
 export function handOver(
-  e: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "target"> & {
-    currentTarget: Pick<Element, "contains">;
-  },
+  e: Press & Pick<MouseEvent, "target"> & { currentTarget: Pick<Element, "contains"> },
   open: () => void,
 ) {
   const target = e.target as Element;
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (isModifiedPress(e)) return;
   if (!e.currentTarget.contains(target)) return;
   const control = target.closest(OWN_CLICK);
   if (control && e.currentTarget.contains(control)) return;
@@ -29,10 +32,8 @@ export function handOver(
 }
 
 /** A link's `onClick`: a plain press calls `open`; a modified one keeps the link's address. */
-export const plainPress =
-  (open: () => void) =>
-  (e: Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "preventDefault">) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    open();
-  };
+export const plainPress = (open: () => void) => (e: Press & Pick<MouseEvent, "preventDefault">) => {
+  if (isModifiedPress(e)) return;
+  e.preventDefault();
+  open();
+};

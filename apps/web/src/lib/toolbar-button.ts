@@ -25,3 +25,6 @@ export const TOOLBAR_PHONE_ICON = "max-sm:size-8 max-sm:p-0 @max-xl/bar:size-8 @
 export const TOOLBAR_PHONE_LABEL = "max-sm:sr-only @max-xl/bar:sr-only";
 /** What has no place beside its one icon (a trigger's chevron). */
 export const TOOLBAR_PHONE_HIDDEN = "max-sm:hidden @max-xl/bar:hidden";
+
+/** An outline control whose state or view is the one shown. */
+export const CONTROL_ACTIVE = "border-primary/40 bg-primary/10 text-primary hover:text-primary";

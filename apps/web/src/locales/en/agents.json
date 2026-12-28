@@ -620,7 +620,6 @@
   "run.thread.subRunsRunning_other": "{{count}} sub-runs running",
   "run.thread.subRunsSeeAll_one": "See the sub-run",
   "run.thread.subRunsSeeAll_other": "See all {{count}} sub-runs",
-  "run.thread.skillRead": "Skill {{name}} read",
   "run.breadcrumb": "Run #{{number}}",
   "run.draft": "draft",
   "run.versionModified": "+ modifications",

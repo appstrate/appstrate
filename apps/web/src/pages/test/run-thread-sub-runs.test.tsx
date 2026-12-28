@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { nameOf } from "../../test/mount-node.tsx";
@@ -19,6 +19,7 @@ installSpaStorage({
 });
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { handleSSEMessage } = await import("../../hooks/use-global-run-sync.ts");
 const { runTreeKeys } = await import("../../lib/query-keys.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
@@ -185,11 +186,19 @@ describe("the band of the sub-runs that go", () => {
       sameTab,
     ]);
     // Closed, the panel shows none: a tab named would open it.
-    await act(async () => page.propsOf(SidePanel)[0]!.onOpenChange(false));
+    await act(async () => page.propsOf(SidePanel)[0]!.onClose());
     expect(page.hrefs().filter((href) => href.startsWith(runAt("spc_a", "un")))).toEqual([
       runAt("spc_a", "un"),
       runAt("spc_a", "un"),
     ]);
+  });
+
+  it("names its runs as their tiles are drawn, off the agents of every space", async () => {
+    const agents = [{ id: "@acme/un", display_name: "Premier agent" }];
+    const page = await view([GOING], { permissions: ALL, tree: [sub("un")], agents });
+    await page.press("Détails");
+    await page.settle();
+    expect(band(page)!.textContent).toContain("Premier agent#90");
   });
 
   it("stands alone under a thread nobody may write in", async () => {
@@ -313,6 +322,19 @@ describe("the runs a run launched, in its Journal", () => {
     expect(page.reads.filter((read) => read.startsWith("files"))).toEqual(["files run_ecrit"]);
   });
 
+  it("have those the call's own result lists, without waiting for the tree", async () => {
+    const ended = { id: "run_ecrit", status: "success", files: [{ id: report.id }] };
+    const waited = call(
+      1,
+      "start_run",
+      { scope: "@acme", name: "ecrit" },
+      { response: ended, acted: ["spc_b"] },
+    );
+    const page = await view([parent], { ...withFiles, transcripts: { run_1: waited }, tree: [] });
+    expect(page.said()).toContain("rapport.csv");
+    expect(page.reads.filter((read) => read.startsWith("files"))).toEqual(["files run_ecrit"]);
+  });
+
   it("open one as a page of the panel, read where it is", async () => {
     const preview = { ...report, capabilities: { ...report.capabilities, preview: true } };
     const page = await view([parent], { ...withFiles, files: [preview] });
@@ -324,16 +346,68 @@ describe("the runs a run launched, in its Journal", () => {
     });
   });
 
-  it("show a file as its run publishes it, with nothing reloaded", async () => {
+  it("show a file as its run publishes it, and all of them once it is over, with nothing reloaded", async () => {
+    const files = [report];
     const tree = [sub("ecrit"), sub("muet")];
     const page = await view([{ ...GOING, sub_runs: makeSubRuns({ total: 2, active: 2 }) }], {
       ...withFiles,
+      files,
       tree,
     });
     expect(page.said()).not.toContain("rapport.csv");
     await readAgain(page, [sub("ecrit", { file_counts: { input: 0, output: 1 } }), sub("muet")]);
     await page.settle();
     expect(page.said()).toContain("rapport.csv");
+    files.push(fileFixture({ ...report, id: "file_2", name: "annexe.csv" }));
+    const ended = {
+      operation: "UPDATE",
+      id: "run_ecrit",
+      packageId: "@acme/ecrit",
+      status: "success",
+      userId: "usr_me",
+      endUserId: null,
+      orgId: "org_1",
+      spaceId: "spc_a",
+      scheduleId: null,
+      rootRunId: "run_1",
+      previousResponseId: null,
+      conversationId: null,
+      error: null,
+      modelError: null,
+      startedAt: null,
+      completedAt: null,
+      duration: null,
+    } satisfies RunUpdateEvent;
+    await act(async () =>
+      handleSSEMessage(
+        page.queryClient,
+        { schedule() {}, dispose() {} },
+        "org_1",
+        JSON.stringify(ended),
+      ),
+    );
+    await page.settle();
+    expect(page.said()).toContain("annexe.csv");
+  });
+
+  it("have news of their files while they go alone: unfolded once over, nothing else is read", async () => {
+    const step = { id: "1", turn_id: "t", kind: "step", type: "file_published", level: "info" };
+    const unfolded = async (status: "success" | "running") => {
+      const page = await view([parent], {
+        ...withFiles,
+        transcripts: {
+          ...withFiles.transcripts,
+          run_ecrit: [{ ...step, data: { file_id: report.id, name: report.name } }],
+        },
+        tree: [{ ...withFiles.tree[0]!, status }, withFiles.tree[1]!],
+      });
+      const before = page.reads.length;
+      await page.press("ecrit");
+      await page.settle();
+      return page.reads.slice(before);
+    };
+    expect(await unfolded("success")).toEqual(["transcript run_ecrit"]);
+    expect(await unfolded("running")).toContain("files run_ecrit");
   });
 
   it("say once that their files are not the reader's to see, and ask for none", async () => {

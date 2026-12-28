@@ -15,20 +15,17 @@ function ChipSlot({ className, children }: { className?: string; children: React
 
 /** A skill or an agent named inside a text or a thread, led by the skill's book or by its `icon`. */
 export function ReferenceChip({
-  type,
   icon,
   label,
   className,
 }: {
-  type: string;
   icon?: ReactNode;
   label: string;
   className?: string;
 }) {
   return (
     <span
-      data-testid="directive-chip"
-      data-directive-type={type}
+      data-testid="reference-chip"
       // Inline, not flex: it keeps the line's baseline and height, its border on each wrapped piece.
       className={cn(
         "bg-muted text-foreground mx-0.5 rounded-md border box-decoration-clone px-1.5",

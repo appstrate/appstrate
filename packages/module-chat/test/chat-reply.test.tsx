@@ -459,7 +459,7 @@ describe("an agent's answer shown to the person", () => {
     ]);
     // The line alone names the run, opens it and links to it.
     expect(count(html, ">@acme/digest<")).toBe(1);
-    expect(count(html, 'aria-label="run.openPage"')).toBe(1);
+    expect(count(html, 'aria-label="run.openPage · @acme/digest"')).toBe(1);
     expect(disclosures(html)).toBe(1);
     // The files stand in the frame alone.
     expect(count(html, ">bilan.pdf<")).toBe(1);

@@ -93,12 +93,13 @@ export function RunThread({
           const { message } = turn;
           const { id } = message;
           const current = id === run.id;
-          const [href, trace] = [runPage(message), runPage(message, "trace")];
+          const href = runPage(message);
           const pick = () => {
             if (!current) scroll.pick(id);
           };
           const part: PartPanel = {
-            href: href && trace ? { page: href, trace } : undefined,
+            href,
+            traceHref: runPage(message, "trace"),
             onPick: pick,
             tab: current ? panel.tab : null,
             page: current ? panel.page : null,
@@ -117,7 +118,7 @@ export function RunThread({
               answers={!turn.gap && turns[start + index - 1]?.message.status === "input_required"}
               first={index === 0}
               current={current}
-              alone={runs.length === 1}
+              alone={drawn.length === 1}
               panel={part}
               last={turn === turns[turns.length - 1]}
               following={

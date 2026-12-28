@@ -1,24 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * An agent's glyph beside its name: the identity tile it carries in the `/chat/commands` data (the
- * same one the rest of the app draws), the plain bot icon when the data has no such agent yet
- * (deleted agent, data not loaded). The `/` menu, the composer chip, the sent chip and a run's
- * header (in the line's glyph stack) share it.
- */
-
 import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
-import { useKnownAgent, type AgentRef } from "./use-chat-commands.ts";
+import { useKnownAgent } from "./use-chat-commands.ts";
 
-/** The glyph of an agent the commands query knows. */
+/** The tile of an agent a call of the reply acted on; the plain bot icon for one the commands data lacks. */
 export function KnownAgentGlyph({
-  agentRef,
+  packageId,
   label,
   className,
 }: {
-  agentRef: AgentRef;
+  packageId: string;
   label: string;
   className?: string;
 }) {
-  return <AgentIcon agent={useKnownAgent(agentRef)} label={label} className={className} />;
+  return <AgentIcon agent={useKnownAgent({ packageId })} label={label} className={className} />;
 }

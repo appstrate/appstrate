@@ -21,7 +21,7 @@
  * Schema 2020-12 is used via `customizeValidator({ AjvClass: Ajv2020 })`.
  */
 
-import { forwardRef, useMemo } from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
 import type { FormProps as RjsfFormProps } from "@rjsf/core";
 import RjsfForm from "@rjsf/core";
 import { mapAfpsToRjsf, type SchemaWrapper } from "@appstrate/core/form";
@@ -84,9 +84,16 @@ export interface SchemaFormProps extends Omit<
   upload?: UploadFn;
   /** Translated strings for the form's chrome and validation messages. Defaults are English. */
   labels?: SchemaFormLabels;
-  /** The first field takes the focus when the form arrives. */
+  /** The first control that takes a value has the focus when the form arrives. */
   autoFocus?: boolean;
 }
+
+/**
+ * A file's own input is hidden: the zone or the button that stands for it matches, not the one that
+ * takes a file away.
+ */
+const CONTROL =
+  'input:not([type="file"], [readonly]), textarea:not([readonly]), button:not([data-remove-file]), [role="button"][tabindex="0"]';
 
 /**
  * The submit button never renders: `ui:submitButtonOptions.norender` is set
@@ -94,7 +101,7 @@ export interface SchemaFormProps extends Omit<
  * forwarded ref, so RJSF's built-in button would only ever be a duplicate.
  */
 export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaForm(
-  { wrapper, uiSchema: extraUi, upload, labels, autoFocus = false, ...rest },
+  { wrapper, uiSchema: extraUi, upload, labels, autoFocus, ...rest },
   ref,
 ) {
   const mapped = mapAfpsToRjsf(wrapper);
@@ -103,9 +110,12 @@ export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaF
     ...(extraUi ?? {}),
     "ui:submitButtonOptions": { norender: true },
   };
-  const first = mapped.uiSchema["ui:order"]?.[0] ?? Object.keys(mapped.schema.properties)[0];
-  if (autoFocus && first)
-    uiSchema[first] = { ...(uiSchema[first] as object | undefined), "ui:autofocus": true };
+  const form = useRef<RjsfForm>(null);
+  useImperativeHandle(ref, () => form.current!);
+  // As it is laid out, like the attribute: a dialog that opens on it leaves the focus there.
+  useLayoutEffect(() => {
+    if (autoFocus) form.current?.formElement.current?.querySelector(CONTROL)?.focus();
+  }, [autoFocus]);
 
   // Stable identity so downstream `useMemo`s in FileWidget actually memoize.
   const ctx = useMemo(
@@ -127,7 +137,7 @@ export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaF
 
   return (
     <RjsfForm
-      ref={ref}
+      ref={form}
       schema={mapped.schema as unknown as Record<string, unknown>}
       uiSchema={uiSchema}
       validator={schemaFormValidator}

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { shownPage } from "../../components/side-panel/stacked-page.ts";
 import {
   initialRunPanel,
   namedTab,
   runPanelReducer,
-  shownPage,
   tabAddress,
   type RunPanelAction,
   type RunPanelPage,
@@ -62,13 +62,8 @@ describe("the panel of a run's page", () => {
     ...over,
   });
   const after = (from: RunPanelState, ...actions: RunPanelAction[]) => {
-    const { open, enlarged, runId, pagesOf, ...rest } = actions.reduce(runPanelReducer, from);
-    return {
-      open,
-      enlarged,
-      runId,
-      page: pagesOf === runId ? shownPage({ ...from, ...rest }) : null,
-    };
+    const { open, enlarged, runId, pages, pagesOf } = actions.reduce(runPanelReducer, from);
+    return { open, enlarged, runId, page: pagesOf === runId ? shownPage(pages) : null };
   };
   const arrive = (over: object = {}): RunPanelAction => ({
     type: "arrive",

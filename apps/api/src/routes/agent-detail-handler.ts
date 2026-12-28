@@ -13,11 +13,10 @@ import { CONFIG_BY_TYPE } from "../services/package-items/config.ts";
 import {
   getVersionCount,
   getLatestVersionCreatedAt,
-  getLatestVersionId,
   computeHasUnpublishedChanges,
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
-import { isPackageActiveHere, isPublished } from "../services/space-packages.ts";
+import { isPackageActiveHere } from "../services/space-packages.ts";
 import {
   emptySettingLevels,
   inputInForce,
@@ -159,15 +158,13 @@ export async function buildAgentDetailDto(
   // `agents:read` THERE, whatever the content read found elsewhere.
   const lockedValuesHidden = summaryOnly || agentReadIsSummary(c);
 
-  const [agent, rawItem, versionCount, latestVersionDate, latestVersionId, accessible] =
-    await Promise.all([
-      getPackage(itemId, orgId),
-      getOrgItem(orgId, itemId, CONFIG_BY_TYPE.agent),
-      getVersionCount(itemId),
-      getLatestVersionCreatedAt(itemId),
-      getLatestVersionId(itemId),
-      packageAccessSpaces(c),
-    ]);
+  const [agent, rawItem, versionCount, latestVersionDate, accessible] = await Promise.all([
+    getPackage(itemId, orgId),
+    getOrgItem(orgId, itemId, CONFIG_BY_TYPE.agent),
+    getVersionCount(itemId),
+    getLatestVersionCreatedAt(itemId),
+    packageAccessSpaces(c),
+  ]);
 
   if (!agent) {
     return null;
@@ -268,7 +265,6 @@ export async function buildAgentDetailDto(
     // "never published — you are seeing the author's work in progress" with
     // Launch disabled.
     definition,
-    published: isPublished({ source: agent.source, latestVersionId }),
     dependencies,
     // The agent's ONE parameter schema, plus the per-space layers the
     // launch form needs: `values` are the editor's stored defaults and

@@ -355,6 +355,7 @@ function useOpenNextRun() {
       ...launched,
       can_message: continued?.can_message,
     });
+    // Read live: the reader may have changed tab, or page, while the launch was on its way.
     const href = pageHref(launched, namedTab(window.location) ?? "overview");
     if (href && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen

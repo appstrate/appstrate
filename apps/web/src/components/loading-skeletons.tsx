@@ -28,7 +28,7 @@ import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { RunPanelFrame, RunPanelToggle } from "./run-detail/run-panel-frame";
-import { useLoadingRunPanel, type RunPanel } from "./run-detail/use-run-panel";
+import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
 import { ThreadLine } from "./run-thread/thread-line";
 import { PANEL_COLUMN } from "./side-panel/panel-page";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
@@ -44,6 +44,7 @@ import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
+import { SettingsHeading } from "./settings/settings-heading";
 import { RailLayout } from "./rail-layout";
 import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { catalogueTrail } from "../lib/catalogue-trail";
@@ -314,10 +315,10 @@ export function RunResultsSkeleton() {
         <Skeleton className="desktop-pointer:h-7 h-11 w-24 rounded-full" />
       </div>
       <div>
-        <header className="mb-6">
-          <SkeletonLine className="w-32 text-xl font-semibold" />
-          <SkeletonLine className="mt-1 w-3/4 text-sm leading-relaxed" />
-        </header>
+        <SettingsHeading
+          title={<SkeletonLine className="w-32" />}
+          description={<SkeletonLine className="w-3/4" />}
+        />
         <Lines lines={4} />
       </div>
     </Waiting>
@@ -542,7 +543,7 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
 /** {@link RunDetailSkeleton} while the page's code loads. */
 export function RunRouteSkeleton() {
   const { runId = "" } = useParams();
-  return <RunDetailSkeleton panel={useLoadingRunPanel(runId)} />;
+  return <RunDetailSkeleton panel={useRunPanel(runId)} />;
 }
 
 /** A notification's page: the bar, then the card holding its message. */

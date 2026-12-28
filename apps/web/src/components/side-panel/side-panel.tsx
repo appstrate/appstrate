@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
@@ -18,7 +18,9 @@ interface SidePanelProps {
   /** Names the panel for screen readers. */
   label: string;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
+  /** Its closing movement is over, and its content gone. */
+  onClosed?: () => void;
   enlarged: boolean;
   onEnlargedChange: (enlarged: boolean) => void;
   /** What the panel is about (a run and its status, a conversation), named once it is enlarged. */
@@ -37,27 +39,24 @@ const lost = (focused: Element | null) => !focused || focused === document.body;
 /**
  * A page's side panel. From `lg` up it is docked at the right of the window, beside the page and the
  * shell's header, resized from its left edge, and enlarged over the whole page; below, it is a sheet.
+ * Either draws its content until it has slid out, and nothing after: what is closed reads nothing.
  */
 export function SidePanel(props: SidePanelProps) {
   return useMediaQuery(LG_AND_UP) ? <DockedPanel {...props} /> : <PanelSheet {...props} />;
 }
 
-function DockedPanel({ onEnlargedChange, onOpenChange, subject, ...props }: SidePanelProps) {
+function DockedPanel({ onEnlargedChange, onClose, subject, ...props }: SidePanelProps) {
   const { open, enlarged } = props;
-  const frame = useMemo(
-    () => ({
-      open,
-      enlarged,
-      subject,
-      onEnlargedChange,
-      onClose: () => onOpenChange(false),
-      reachPage: (act: () => void) => {
-        if (enlarged) flushSync(() => onEnlargedChange(false));
-        act();
-      },
-    }),
-    [open, enlarged, subject, onEnlargedChange, onOpenChange],
-  );
+  const frame = {
+    enlarged,
+    subject,
+    onEnlargedChange,
+    onClose,
+    reachPage: (act: () => void) => {
+      if (enlarged) flushSync(() => onEnlargedChange(false));
+      act();
+    },
+  };
   return (
     <PanelFrameProvider value={frame}>
       <ShellPanel covering={open && enlarged}>
@@ -69,8 +68,8 @@ function DockedPanel({ onEnlargedChange, onOpenChange, subject, ...props }: Side
 
 /**
  * The panel over the room the page leaves it: enlarged, the panel alone grows, and the page under it
- * keeps its layout and its scroll. It stays mounted while closed, for its movement. The width lives
- * here, so that neither the page nor the content renders again as the edge is dragged.
+ * keeps its layout and its scroll. The width lives here, so that neither the page nor the content
+ * renders again as the edge is dragged.
  */
 function DockedFrame({
   id,
@@ -78,13 +77,30 @@ function DockedFrame({
   open,
   enlarged,
   width,
+  onClosed,
   children,
-}: Omit<SidePanelProps, "onOpenChange" | "onEnlargedChange" | "subject">) {
+}: Omit<SidePanelProps, "onClose" | "onEnlargedChange" | "subject">) {
   const { t } = useTranslation("common");
   const panel = useRef<HTMLElement>(null);
   const size = usePanelWidth(width, panel);
   const covered = usePageCovered();
   const wasOpen = useRef(open);
+  const [drawn, setDrawn] = useState(open);
+  if (open && !drawn) setDrawn(true);
+
+  useEffect(() => {
+    if (open || !drawn) return;
+    let ignore = false;
+    const movements = panel.current!.getAnimations().map(({ finished }) => finished);
+    void Promise.allSettled(movements).then(() => {
+      if (ignore) return;
+      setDrawn(false);
+      onClosed?.();
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [open, drawn, onClosed]);
 
   useEffect(() => {
     // Closed from its enlarged size, the page takes the focus once it is no longer `inert`.
@@ -114,7 +130,7 @@ function DockedFrame({
         ref={panel}
         id={id}
         aria-label={label}
-        // Where the chat's composer leaves the focus as it mounts.
+        // Where the chat's composer leaves the focus as it mounts; the sheet has it too.
         data-side-panel=""
         tabIndex={-1}
         inert={!open}
@@ -128,8 +144,8 @@ function DockedFrame({
         )}
         style={{ width: enlarged ? "100%" : size.width }}
       >
-        {children}
-        {enlarged ? null : (
+        {drawn && children}
+        {enlarged || size.width === undefined ? null : (
           // After the content, so the separator is not the panel's first tab stop.
           <PanelResizeHandle
             controls={id}
@@ -149,7 +165,7 @@ function DockedFrame({
   );
 }
 
-function PanelSheet({ id, label, open, onOpenChange, subject, children }: SidePanelProps) {
+function PanelSheet({ id, label, open, onClose, onClosed, subject, children }: SidePanelProps) {
   /** What `reachPage` waits to do, while the sheet closes over the page. */
   const pending = useRef<(() => void) | null>(null);
   const opener = useRef<Element | null>(null);
@@ -159,33 +175,32 @@ function PanelSheet({ id, label, open, onOpenChange, subject, children }: SidePa
   useLayoutEffect(() => {
     if (open) opener.current = document.activeElement;
   }, [open]);
-  const frame = useMemo(
-    () => ({
-      open,
-      enlarged: false,
-      subject,
-      onClose: () => onOpenChange(false),
-      reachPage: (act: () => void) => {
-        pending.current = act;
-        onOpenChange(false);
-      },
-    }),
-    [open, subject, onOpenChange],
-  );
+  const frame = {
+    enlarged: false,
+    subject,
+    onClose,
+    reachPage: (act: () => void) => {
+      pending.current = act;
+      onClose();
+    },
+  };
   return (
     <PanelFrameProvider value={frame}>
       <Sheet
         open={open}
-        onOpenChange={onOpenChange}
+        // Base UI only ever closes it: it has no trigger.
+        onOpenChange={onClose}
         onOpenChangeComplete={(nowOpen) => {
+          if (nowOpen) return;
+          onClosed?.();
           const act = pending.current;
-          if (nowOpen || !act) return;
           pending.current = null;
-          act();
+          act?.();
         }}
       >
         <SheetContent
           id={id}
+          data-side-panel=""
           side="right"
           still={still}
           // The panel's band carries the one close control.

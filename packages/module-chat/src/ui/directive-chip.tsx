@@ -5,12 +5,13 @@
 import { defaultDirectiveFormatter } from "@assistant-ui/core";
 import type { DirectiveChipProps } from "@assistant-ui/react-lexical";
 import { ReferenceChip } from "@appstrate/ui/components/reference-chip";
+import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import {
   AGENT_DIRECTIVE,
   SKILL_DIRECTIVE,
   directiveSegments,
 } from "@appstrate/shared-types/chat/directives";
-import { KnownAgentGlyph } from "./agent-glyph.tsx";
+import { useKnownAgent } from "./use-chat-commands.ts";
 
 interface ChipProps {
   directiveType: string;
@@ -19,19 +20,12 @@ interface ChipProps {
 }
 
 function DirectiveChip({ directiveType, directiveId, label }: ChipProps) {
+  const isAgent = directiveType === AGENT_DIRECTIVE;
+  const agent = useKnownAgent(isAgent ? { promptName: directiveId } : undefined);
   return (
     <ReferenceChip
-      type={directiveType}
       label={label}
-      icon={
-        directiveType === AGENT_DIRECTIVE ? (
-          <KnownAgentGlyph
-            agentRef={{ promptName: directiveId }}
-            label={label}
-            className="size-full"
-          />
-        ) : undefined
-      }
+      icon={isAgent ? <AgentIcon agent={agent} label={label} className="size-full" /> : undefined}
     />
   );
 }
@@ -44,11 +38,7 @@ function DirectiveChip({ directiveType, directiveId, label }: ChipProps) {
  */
 export function ComposerDirectiveChip({ directiveType, directiveId, label }: DirectiveChipProps) {
   if (directiveType !== SKILL_DIRECTIVE && directiveType !== AGENT_DIRECTIVE) {
-    return (
-      <span data-directive-type={directiveType}>
-        {defaultDirectiveFormatter.serialize({ type: directiveType, label, id: directiveId })}
-      </span>
-    );
+    return defaultDirectiveFormatter.serialize({ type: directiveType, label, id: directiveId });
   }
   return <DirectiveChip directiveType={directiveType} directiveId={directiveId} label={label} />;
 }

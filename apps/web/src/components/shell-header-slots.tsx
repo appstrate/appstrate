@@ -34,13 +34,13 @@ import { PageCoveredContext, SetPageCoveredContext } from "../hooks/use-page-cov
  * - `panel`: the page's side panel, docked beside the page and its header
  *   (`ShellPanel`); the Work shell alone draws it.
  */
-type HeaderSlotName = "actions" | "lead" | "tabs" | "panel";
-type HeaderSlots = Record<HeaderSlotName, HTMLElement | null>;
-type HeaderSlotSetters = Record<HeaderSlotName, (node: HTMLElement | null) => void>;
+type ShellSlotName = "actions" | "lead" | "tabs" | "panel";
+type ShellSlots = Record<ShellSlotName, HTMLElement | null>;
+type ShellSlotSetters = Record<ShellSlotName, (node: HTMLElement | null) => void>;
 
-const NO_SLOTS: HeaderSlots = { actions: null, lead: null, tabs: null, panel: null };
-const HeaderSlotsContext = createContext<HeaderSlots>(NO_SLOTS);
-const HeaderSlotSettersContext = createContext<HeaderSlotSetters | null>(null);
+const NO_SLOTS: ShellSlots = { actions: null, lead: null, tabs: null, panel: null };
+const ShellSlotsContext = createContext<ShellSlots>(NO_SLOTS);
+const ShellSlotSettersContext = createContext<ShellSlotSetters | null>(null);
 
 /** Raised once by the layout, around both the header and the page it frames. */
 export function ShellFrameProvider({ children }: { children: ReactNode }) {
@@ -57,27 +57,27 @@ export function ShellFrameProvider({ children }: { children: ReactNode }) {
   return (
     <SetPageCoveredContext.Provider value={setCovered}>
       <PageCoveredContext.Provider value={covered}>
-        <HeaderSlotSettersContext.Provider value={setters}>
-          <HeaderSlotsContext.Provider value={slots}>{children}</HeaderSlotsContext.Provider>
-        </HeaderSlotSettersContext.Provider>
+        <ShellSlotSettersContext.Provider value={setters}>
+          <ShellSlotsContext.Provider value={slots}>{children}</ShellSlotsContext.Provider>
+        </ShellSlotSettersContext.Provider>
       </PageCoveredContext.Provider>
     </SetPageCoveredContext.Provider>
   );
 }
 
-function HeaderPortal({ slot, children }: { slot: HeaderSlotName; children: ReactNode }) {
-  const node = useContext(HeaderSlotsContext)[slot];
+function ShellSlotPortal({ slot, children }: { slot: ShellSlotName; children: ReactNode }) {
+  const node = useContext(ShellSlotsContext)[slot];
   return node ? createPortal(children, node) : null;
 }
 
 /** A page's controls for the header's right end, left of the notification bell. */
 export function ShellHeaderActions({ children }: { children: ReactNode }) {
-  return <HeaderPortal slot="actions">{children}</HeaderPortal>;
+  return <ShellSlotPortal slot="actions">{children}</ShellSlotPortal>;
 }
 
 /** A page's title block, in the row under the trail. */
 export function ShellHeaderLead({ children }: { children: ReactNode }) {
-  return <HeaderPortal slot="lead">{children}</HeaderPortal>;
+  return <ShellSlotPortal slot="lead">{children}</ShellSlotPortal>;
 }
 
 /**
@@ -85,7 +85,7 @@ export function ShellHeaderLead({ children }: { children: ReactNode }) {
  * page's own context: tabs rendered here still answer the page's `<Tabs>`.
  */
 export function ShellHeaderTabs({ children }: { children: ReactNode }) {
-  return <HeaderPortal slot="tabs">{children}</HeaderPortal>;
+  return <ShellSlotPortal slot="tabs">{children}</ShellSlotPortal>;
 }
 
 /**
@@ -100,14 +100,14 @@ export function ShellPanel({ covering, children }: { covering: boolean; children
     setCovered(true);
     return () => setCovered(false);
   }, [covering, setCovered]);
-  return <HeaderPortal slot="panel">{children}</HeaderPortal>;
+  return <ShellSlotPortal slot="panel">{children}</ShellSlotPortal>;
 }
 
 /** The element a slot's content is portalled into, drawn by the shell itself. */
 export function HeaderSlotOutlet({
   slot,
   ...props
-}: { slot: HeaderSlotName } & ComponentPropsWithoutRef<"div">) {
-  const setters = useContext(HeaderSlotSettersContext);
+}: { slot: ShellSlotName } & ComponentPropsWithoutRef<"div">) {
+  const setters = useContext(ShellSlotSettersContext);
   return <div ref={setters?.[slot]} {...props} />;
 }

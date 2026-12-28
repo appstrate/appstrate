@@ -29,7 +29,7 @@ export function RunTranscriptScope({
 }) {
   const words = useTranscriptWords("runs");
   const launched = useLaunchedRuns(run, entries);
-  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(run.spaceId, launched));
+  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(launched));
   return (
     <TranscriptTextContext value={words}>
       <NestedRunHostContext value={host}>

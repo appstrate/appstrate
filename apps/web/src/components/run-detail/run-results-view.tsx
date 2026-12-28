@@ -24,6 +24,7 @@ import { EmptyState } from "../page-states";
 import { RunResultsSkeleton } from "../loading-skeletons";
 import { MemoryPanel } from "../persistence/memory-panel";
 import { featuredRunFile, producedRunFiles } from "../../lib/files";
+import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { FileArtifact } from "../file-artifact";
 import type { OpenFile } from "../side-panel/file-page";
 
@@ -221,7 +222,7 @@ export function RunResultsContent({
           {featured && <RunDeliverable fileId={featured.id} />}
           <DocumentListPanel
             documents={outputDocuments}
-            onOpen={({ id, name, spaceId }) => onOpenFile({ id, name, spaceId })}
+            onOpen={onOpenFile}
             isLoading={isLoading}
             error={error}
             empty={{
@@ -268,9 +269,7 @@ export function RunResultsContent({
               size="sm"
               className={cn(
                 "desktop-pointer:h-7 h-11 gap-1.5 rounded-full px-3 text-xs",
-                active
-                  ? "border-primary/40 bg-primary/10 text-primary hover:text-primary"
-                  : "text-muted-foreground bg-transparent",
+                active ? CONTROL_ACTIVE : "text-muted-foreground bg-transparent",
               )}
               aria-current={active || undefined}
               onClick={() => setRequestedSection(id)}

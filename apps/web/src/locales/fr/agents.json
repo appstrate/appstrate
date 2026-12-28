@@ -620,7 +620,6 @@
   "run.thread.subRunsRunning_other": "{{count}} sous-runs en cours",
   "run.thread.subRunsSeeAll_one": "Voir le sous-run",
   "run.thread.subRunsSeeAll_other": "Voir les {{count}} sous-runs",
-  "run.thread.skillRead": "Compétence {{name}} lue",
   "run.breadcrumb": "Run #{{number}}",
   "run.draft": "brouillon",
   "run.versionModified": "+ modifications",

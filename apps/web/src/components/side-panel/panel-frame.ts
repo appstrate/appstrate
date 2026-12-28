@@ -7,7 +7,6 @@ export const sidePanelToggleId = (panelId: string) => `${panelId}-toggle`;
 
 /** What the frame (`SidePanel`) tells the content it holds, for its bands. */
 export interface PanelFrame {
-  open: boolean;
   enlarged: boolean;
   /** What the panel is about, named by the band while it covers the page's title. */
   subject: ReactNode;
@@ -25,5 +24,9 @@ const PanelFrameContext = createContext<PanelFrame | null>(null);
 
 export const PanelFrameProvider = PanelFrameContext.Provider;
 
-/** The frame around the panel's content; null in content drawn alone. */
-export const usePanelFrame = () => useContext(PanelFrameContext);
+/** The frame around the panel's content. */
+export function usePanelFrame(): PanelFrame {
+  const frame = useContext(PanelFrameContext);
+  if (!frame) throw new Error("usePanelFrame must be used within a SidePanel.");
+  return frame;
+}

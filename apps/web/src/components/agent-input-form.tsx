@@ -30,7 +30,7 @@ interface AgentInputFormProps {
   /** Current caller-editable values (locked fields are never part of this). */
   value: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
-  /** The first field asked for takes the focus: the form loads after the dialog has placed its own. */
+  /** The first control asked for takes the focus: the form loads after the dialog has placed its own. */
   autoFocus?: boolean;
   ref?: Ref<AgentInputFormHandle>;
 }

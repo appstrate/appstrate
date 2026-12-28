@@ -302,7 +302,7 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
             id: "timeline",
             header: t("run.tree.timeline"),
             width: 120,
-            narrowWidth: 0,
+            wideOnly: true,
             cell: (row) => <TimelineBar run={row.run} />,
           },
           cells.duration,

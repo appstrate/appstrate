@@ -12,12 +12,10 @@ import { PinIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { SkillReadLine } from "@appstrate/ui/transcript/call-cards";
-import { skillLoadOf, skillLoadState } from "@appstrate/ui/transcript/skill-read";
+import type { ReadSkill } from "@appstrate/ui/transcript/call-outcome";
+import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 import { effectiveSkills, exceedsBudget, pinIds, skillBudget } from "./chat-skills.ts";
 import { useChatHost } from "./runtime-context.ts";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { callPhase } from "@appstrate/ui/transcript/call-outcome";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { useConversationSkillsContext } from "./use-conversation-skills.ts";
 
@@ -27,7 +25,7 @@ import { useConversationSkillsContext } from "./use-conversation-skills.ts";
  * skill's listed size would take the pins past their budget it stays focusable and says why it
  * cannot; an unlisted size pins.
  */
-function PinToggle({ skill }: { skill: { packageId: string; name: string } }) {
+function PinToggle({ skill }: { skill: ReadSkill }) {
   const { t } = useChatHost();
   const conversation = useConversationSkillsContext();
   const catalogue = useChatCommands(!!conversation?.held);
@@ -69,30 +67,11 @@ function PinToggle({ skill }: { skill: { packageId: string; name: string } }) {
   );
 }
 
-function SkillLoad({
-  skill,
-  item,
-}: {
-  skill: { packageId: string; name: string };
-  item: ToolCallItem;
-}) {
-  const { t } = useChatHost();
-  const phase = callPhase(item);
-  const state = skillLoadState(phase);
+/** The chip of the skill a read loaded, its outcome read out as it lands. */
+export function SkillLoad({ skill, phase }: { skill: ReadSkill; phase: ToolPhase }) {
   return (
-    <SkillReadLine
-      name={skill.name}
-      phase={phase}
-      said={t(`skills.load.live.${state}`, { name: skill.name })}
-      live
-    >
-      {state === "read" && <PinToggle skill={skill} />}
+    <SkillReadLine name={skill.name} phase={phase} live>
+      {phase === "success" && <PinToggle skill={skill} />}
     </SkillReadLine>
   );
-}
-
-/** The chip of the skill a read loaded, in view under its group's line; nothing for any other read. */
-export function SkillReadBreakout({ item }: { item: ToolCallItem }) {
-  const skill = skillLoadOf(asRecordOrNull(item.arguments) ?? undefined);
-  return skill ? <SkillLoad skill={skill} item={item} /> : null;
 }

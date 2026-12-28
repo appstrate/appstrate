@@ -35,17 +35,11 @@ const i18n = i18nModule.default;
  * Render one agent card on the agents' index of a space whose role holds `agents:run`: the Work
  * shell is where a card offers to run (the catalogue's cards do not, `showRun`).
  */
-function agentCard(messageField: string | null = null): string {
+function agentCard(): string {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "agents:run"])]);
   queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
   return renderInSpace(
-    <PackageCard
-      id="@acme/worker"
-      displayName="Worker"
-      type="agent"
-      source="local"
-      messageField={messageField}
-    />,
+    <PackageCard id="@acme/worker" displayName="Worker" type="agent" source="local" />,
     { queryClient, spanning: false, spaceId: "spc_a", rest: "agents" },
   );
 }
@@ -67,10 +61,6 @@ describe("an agent card on the index", () => {
     const button = launchButton(html);
     expect(button.disabled).toBe(false);
     expect(button.tag).toContain(i18n.t("detail.run", { ns: "agents" }));
-  });
-
-  it("offers the same launcher for an agent made to be talked to", () => {
-    expect(launchButton(agentCard("request"))).toEqual(launchButton(agentCard()));
   });
 
   it("CONTROL: states no activation of its own, in either direction", () => {

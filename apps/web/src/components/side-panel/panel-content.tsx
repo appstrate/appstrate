@@ -6,6 +6,7 @@ import { useSelectedTabInStrip } from "../../hooks/use-selected-tab-in-strip";
 import { PanelBand } from "./panel-band";
 import { usePanelFrame } from "./panel-frame";
 import { PANEL_COLUMN, type PanelNav } from "./panel-page";
+import type { StackedPage } from "./stacked-page";
 import { usePageFocus } from "./use-page-focus";
 
 export interface PanelTab<T extends string> {
@@ -17,12 +18,6 @@ export interface PanelTab<T extends string> {
   note?: ReactNode;
   /** Its content takes the enlarged panel's whole width, and its height: it scrolls itself. */
   wide?: boolean;
-}
-
-/** A page of the stack; `back` names what is under it (absent: the page's or the tab's name). */
-export interface StackedPage<P> {
-  page: P;
-  back?: string | undefined;
 }
 
 const LAYER_CLASS = "flex min-h-0 flex-1 flex-col";
@@ -91,7 +86,8 @@ export function PanelContent<T extends string, P>({
   const shownTab = tabs.find(({ id }) => id === tab);
   const content = shownTab?.wide ? children : <div className={PANEL_COLUMN}>{children}</div>;
   const layers = useRef<HTMLDivElement>(null);
-  const recordUse = usePageFocus(layers, pages, tab, usePanelFrame()?.open ?? true);
+  const { enlarged, onEnlargedChange } = usePanelFrame();
+  usePageFocus(layers, pages, tab, !!onEnlargedChange && !enlarged);
   const tabLabel = (shownTab ?? tabs[tabs.length - 1]!).label;
   const under = (index: number) => {
     const below = pages[index - 1];
@@ -102,12 +98,7 @@ export function PanelContent<T extends string, P>({
     // `isolate`: what sticks inside stays under the panel's edge.
     <div ref={layers} className={`isolate ${LAYER_CLASS}`}>
       <Activity mode={pages.length === 0 ? "visible" : "hidden"}>
-        <Tabs
-          value={tab}
-          onValueChange={(next) => onTabChange(next as T)}
-          className={LAYER_CLASS}
-          onClickCapture={recordUse(0)}
-        >
+        <Tabs value={tab} onValueChange={(next) => onTabChange(next as T)} className={LAYER_CLASS}>
           <PanelBand>
             <PanelTabs tabs={tabs} label={label} />
           </PanelBand>
@@ -124,11 +115,8 @@ export function PanelContent<T extends string, P>({
         const shown = index === pages.length - 1;
         return (
           <Activity key={`${index}:${pageKey(page)}`} mode={shown ? "visible" : "hidden"}>
-            <div className={LAYER_CLASS} onClickCapture={recordUse(index + 1)}>
-              {renderPage(page, {
-                nav: { back: { label: under(index), onClick: onBack } },
-                shown,
-              })}
+            <div className={LAYER_CLASS}>
+              {renderPage(page, { nav: { label: under(index), onClick: onBack }, shown })}
             </div>
           </Activity>
         );

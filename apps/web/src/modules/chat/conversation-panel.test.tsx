@@ -2,9 +2,8 @@
 
 /**
  * The context panel: its tabs, the pages over them, and what the Agents tab and an agent's page
- * say. Closed, its reads wait (`active` false), and nothing it draws in the meantime is an error or
- * an empty list made up from a read that never ran. What its reader opens and folds is in
- * `conversation-agents-tab.test.tsx`; the Conversation tab, in `conversation-overview.test.tsx`.
+ * say. What its reader opens and folds is in `conversation-agents-tab.test.tsx`; the Conversation
+ * tab, in `conversation-overview.test.tsx`.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -22,6 +21,7 @@ const { failRead, renderInSpace, memberSpaceClient, testSpace } =
 const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, makeSubRuns } =
   await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
+const { inPanel } = await import("../../test/panel-frame.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
@@ -48,9 +48,9 @@ await i18n.loadNamespaces(["chat", "common", "agents"]);
 const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read"])];
 const noop = () => {};
 
-const NAV = { back: { label: "Agents", onClick: noop } };
+const NAV = { label: "Agents", onClick: noop };
 /** An agent's page's props past its agent. */
-const PAGE_PROPS = { active: true, nav: NAV, missing: false, onShowInThread: noop, dispatch: noop };
+const PAGE_PROPS = { nav: NAV, missing: false, onShowInThread: noop, dispatch: noop };
 
 const orgPath = { orgId: "org_1" };
 const runsKey: QueryKey = [
@@ -117,24 +117,14 @@ const sentenceOf = (html: string) => textOf(html).replace(/\n/g, "");
 const headings = (html: string) =>
   [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, heading]) => heading);
 
-/** The member's query client, recording the options every read of the tree is built with. */
-function recordingClient() {
-  const client = memberSpaceClient(spaces);
-  const built: { key: string; enabled: unknown }[] = [];
-  const defaults = client.defaultQueryOptions.bind(client);
-  client.defaultQueryOptions = ((options: Parameters<typeof defaults>[0]) => {
-    const defaulted = defaults(options);
-    built.push({ key: JSON.stringify(defaulted.queryKey), enabled: defaulted.enabled });
-    return defaulted;
-  }) as typeof client.defaultQueryOptions;
-  return { client, built };
-}
-
 function render(node: React.ReactElement, queryClient: QueryClient = memberSpaceClient(spaces)) {
-  return renderInSpace(<ChatTransportProvider value={TRANSPORT}>{node}</ChatTransportProvider>, {
-    queryClient,
-    spanning: false,
-  });
+  return renderInSpace(
+    <ChatTransportProvider value={TRANSPORT}>{inPanel(node)}</ChatTransportProvider>,
+    {
+      queryClient,
+      spanning: false,
+    },
+  );
 }
 
 type Action = Parameters<typeof conversationSidebarReducer>[1];
@@ -254,43 +244,7 @@ describe("a page over the tabs", () => {
   });
 });
 
-describe("the context panel, closed", () => {
-  const panes: [string, (active: boolean) => React.ReactElement][] = [
-    [
-      "Agents",
-      (active) => <ConversationAgents conversationId="chs_1" active={active} dispatch={noop} />,
-    ],
-    [
-      "Fichiers",
-      (active) => <ConversationFiles conversationId="chs_1" active={active} dispatch={noop} />,
-    ],
-    [
-      "la page d’un agent",
-      (active) => <ConversationAgentPage id="chs_1_run" {...PAGE_PROPS} active={active} />,
-    ],
-  ];
-  const readsOf = (pane: React.ReactElement) => {
-    const { client, built } = recordingClient();
-    const html = render(pane, client);
-    // Those of the conversation: the spaces and the packages are the whole app's.
-    return { html, reads: built.filter(({ key }) => key.includes("chs_1")) };
-  };
-
-  for (const [name, pane] of panes) {
-    it(`holds ${name} in its loading shape, its reads waiting until it opens`, () => {
-      const { html, reads } = readsOf(pane(false));
-      expect(html).not.toContain(i18n.t("common:error.generic"));
-      expect(html).not.toContain(i18n.t("chat:context.agents.empty"));
-      expect(html).not.toContain(i18n.t("chat:context.files.empty"));
-      expect(html.split('role="status"').length - 1).toBe(1);
-      expect(reads.length).toBeGreaterThan(0);
-      expect(reads.filter(({ enabled }) => enabled !== false)).toEqual([]);
-      expect(readsOf(pane(true)).reads.some(({ enabled }) => enabled === true)).toBe(true);
-    });
-  }
-});
-
-describe("the Agents and Files tabs, open", () => {
+describe("the Agents and Files tabs", () => {
   it("keep the rows they hold when a refetch fails", () => {
     const queryClient = memberSpaceClient(spaces);
     failRead(queryClient, runsKey, paged([makeRun({ runNumber: 12 })]));
@@ -298,8 +252,8 @@ describe("the Agents and Files tabs, open", () => {
     failRead(queryClient, filesKey, paged([fileFixture({ name: "rapport.pdf" })]));
     const html = render(
       <>
-        <ConversationAgents conversationId="chs_1" active dispatch={noop} />
-        <ConversationFiles conversationId="chs_1" active dispatch={noop} />
+        <ConversationAgents conversationId="chs_1" dispatch={noop} />
+        <ConversationFiles conversationId="chs_1" dispatch={noop} />
       </>,
       queryClient,
     );
@@ -316,15 +270,12 @@ const linesOf = (html: string) =>
     facts: sentenceOf(html.slice(html.indexOf(`<div id="${id}"`)).split("</div>")[0]!).trim(),
   }));
 
-describe("the Agents tab, open", () => {
+describe("the Agents tab", () => {
   function agentsTab(runs: unknown[], { total = runs.length, sum = {} } = {}): string {
     const queryClient = memberSpaceClient(spaces);
     queryClient.setQueryData(runsKey, paged(runs, total));
     queryClient.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary(sum));
-    return render(
-      <ConversationAgents conversationId="chs_1" active dispatch={noop} />,
-      queryClient,
-    );
+    return render(<ConversationAgents conversationId="chs_1" dispatch={noop} />, queryClient);
   }
   const factsOf = (over: Partial<EnrichedRun>) => linesOf(agentsTab([agentRun(over)]))[0]!.facts;
 
@@ -400,7 +351,7 @@ describe("the Agents tab, open", () => {
   it("holds its lines until it knows whether the list is a large one", () => {
     const queryClient = memberSpaceClient(spaces);
     const tab = () =>
-      render(<ConversationAgents conversationId="chs_1" active dispatch={noop} />, queryClient);
+      render(<ConversationAgents conversationId="chs_1" dispatch={noop} />, queryClient);
     queryClient.setQueryData(runsKey, paged([agentRun()]));
     expect(linesOf(tab())).toEqual([]);
     expect(tab()).toContain('role="status"');
@@ -417,7 +368,7 @@ describe("the Agents tab, open", () => {
 
   it("draws one agent on the same line for a page that names it", () => {
     const queryClient = memberSpaceClient(spaces);
-    const line = () => render(<AgentLineOf runId="run_1" active onOpen={noop} />, queryClient);
+    const line = () => render(<AgentLineOf runId="run_1" onOpen={noop} />, queryClient);
     expect(line()).toContain('role="status"');
     queryClient.setQueryData(runKey("run_1"), agentRun({ sub_runs: makeSubRuns() }));
     expect(linesOf(line())[0]!.facts).toBe("terminé 4,2 s · 0,1000 $ · 1 sous-agent");

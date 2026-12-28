@@ -217,34 +217,6 @@ describe("« Voir le package » (the agent menu)", () => {
   });
 });
 
-describe("« Lancer » on the agent page", () => {
-  /** The entries of the menu's « Exécution » group, by id. */
-  function ExecutionProbe() {
-    const { sections } = useAgentActions(PACKAGE_ID);
-    const run = sections?.find((section) => section.group === "execution");
-    return <p>{run?.entries.map((e) => e.id).join(",")}</p>;
-  }
-
-  for (const message_field of ["request", null]) {
-    it(`is the page's button, not the menu's (message field: ${message_field})`, () => {
-      const html = renderIn(
-        false,
-        <>
-          <ExecutionProbe />
-          <AgentPageButton packageId={PACKAGE_ID} />
-        </>,
-        (qc) =>
-          qc.setQueryData(
-            detailKey("spc_a"),
-            reporter({ active: true, space_ids: ["spc_a"], message_field }),
-          ),
-      );
-      expect(html).toContain("<p>run-options</p>");
-      expect(html).toContain('data-testid="run-agent-button"');
-    });
-  }
-});
-
 describe("the agent's deeds across spaces", () => {
   it("are offered while one space takes them, never greyed for want of a chosen space", () => {
     expect(probe(true, "runWithOptions")).toContain("<p>true|</p>");

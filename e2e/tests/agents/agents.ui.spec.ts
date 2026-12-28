@@ -83,9 +83,9 @@ test.describe("Agent visibility in UI", () => {
     expect(created.status()).toBe(201);
     // No model answers here: the launch is taken, and the page of its run opened.
     const run = "run_launched";
-    await page.route(
-      (url) => url.pathname === `/api/agents/${id}/run`,
-      (route) => route.fulfill({ status: 201, json: { id: run, warnings: [] } }),
+    const isLaunch = (url: URL) => url.pathname === `/api/agents/${id}/run`;
+    await page.route(isLaunch, (route) =>
+      route.fulfill({ status: 201, json: { id: run, warnings: [] } }),
     );
 
     const marked = page.getByRole("row", { name: /Mail assistant/ });
@@ -107,8 +107,8 @@ test.describe("Agent visibility in UI", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.type("then archive it");
     await expect(message).toHaveValue("Sort my mail\nthen archive it");
-    const launched = page.waitForRequest((request) => request.method() === "POST");
-    await dialog.getByRole("button", { name: "Lancer", exact: true }).click();
+    const launched = page.waitForRequest((request) => isLaunch(new URL(request.url())));
+    await page.keyboard.press("ControlOrMeta+Enter");
     expect((await launched).postDataJSON()).toEqual({
       input: { request: "Sort my mail\nthen archive it" },
     });

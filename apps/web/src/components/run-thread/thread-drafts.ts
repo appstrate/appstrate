@@ -33,7 +33,7 @@ export const createThreadDrafts = () =>
 
 const writesMessage = ({ message }: ThreadDrafts) => message.trim() !== "";
 
-/** Held by the page: its Journal comes and goes with its tab. */
+/** Held by the page for one exchange, whichever of its runs is shown. */
 export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadDrafts> | null>(
   null,
 );

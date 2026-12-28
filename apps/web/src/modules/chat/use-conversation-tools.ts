@@ -21,9 +21,9 @@ import { useChatTranslate } from "./use-chat-runtime";
  * flight included, else as the server stores them. `messages` is `undefined` until either answers,
  * `null` when the server holds no such conversation; `error` only while nothing is held.
  */
-function useConversationMessages(conversationId: string | null, active: boolean) {
-  const live = useLiveConversation(conversationId, active);
-  const stored = useStoredConversation(conversationId, active && live === undefined);
+function useConversationMessages(conversationId: string | null) {
+  const live = useLiveConversation(conversationId);
+  const stored = useStoredConversation(conversationId, live === undefined);
   const messages = live ? live.messages : stored.messages;
   return {
     messages,
@@ -33,8 +33,8 @@ function useConversationMessages(conversationId: string | null, active: boolean)
 }
 
 /** The conversation's calls, beside the messages they are read from ({@link useConversationMessages}). */
-export function useConversationTools(conversationId: string | null, active: boolean) {
-  const { messages, running, error } = useConversationMessages(conversationId, active);
+export function useConversationTools(conversationId: string | null) {
+  const { messages, running, error } = useConversationMessages(conversationId);
   const tools = useMemo(
     () =>
       messages === undefined ? undefined : messages && conversationTools(messages, { running }),
@@ -47,9 +47,9 @@ export function useConversationTools(conversationId: string | null, active: bool
  * The call as its line in the thread shows it (`toolCallText`): label, target, what it acted on. A
  * launch of a saved agent names it as the Agents tab does, not by the id it was called with.
  */
-export function useToolLabel(active: boolean) {
+export function useToolLabel() {
   const t = useChatTranslate();
-  const agentName = useRunAgentName({ spanning: true, enabled: active });
+  const agentName = useRunAgentName({ spanning: true });
   return ({ item }: ConversationToolCall): ShownCall => {
     const shown = toolCallText(item, t);
     if (!shown.idText || !isRunLaunchCall(item.name, item.arguments)) return shown;

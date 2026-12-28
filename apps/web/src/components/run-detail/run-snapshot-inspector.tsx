@@ -19,6 +19,7 @@ import { connectionSourceKey, runConnectionRows } from "../../lib/run-connection
 import { runErrorText } from "../../lib/run-error";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
 import { TargetArrow, TargetLink } from "../action-target";
+import { OperationalStat } from "../operational-stat";
 import type { ClientResultItem, TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import type { OpenFile } from "../side-panel/file-page";
@@ -465,39 +466,19 @@ export function RunSnapshotInspector({
 /** A figure and where it leads; `loading` overrides the grid's own while its source is read. */
 type Stat = [label: string, count: number, onClick: () => void, loading?: boolean];
 
-const FIGURE_CLASS = "flex h-full flex-col items-start rounded-lg border px-3 py-2 text-left";
-
 /** The figures of a section, each a small tile leading to what it counts; a zero leads nowhere. */
 function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean }) {
   return (
     <dl className="grid grid-cols-2 gap-2">
-      {stats.map(([label, count, onClick, busy = loading]) => {
-        const figure = (
-          <>
-            <dt className="text-muted-foreground text-xs font-medium">{label}</dt>
-            <dd className="text-foreground mt-auto text-base font-semibold tabular-nums">
-              {busy ? <SkeletonLine className="w-10" /> : formatNumber(count)}
-            </dd>
-          </>
-        );
-        return (
-          <div key={label} className="min-w-0">
-            {count > 0 ? (
-              <TargetLink
-                target={{ onClick }}
-                className={cn(
-                  FIGURE_CLASS,
-                  "hover:bg-muted/50 focus-visible:ring-ring w-full transition-colors outline-none focus-visible:ring-2",
-                )}
-              >
-                {figure}
-              </TargetLink>
-            ) : (
-              <div className={FIGURE_CLASS}>{figure}</div>
-            )}
-          </div>
-        );
-      })}
+      {stats.map(([label, count, onClick, busy = loading]) => (
+        <OperationalStat
+          key={label}
+          size="tile"
+          label={label}
+          value={busy ? <SkeletonLine className="w-10" /> : formatNumber(count)}
+          target={count > 0 ? { onClick } : undefined}
+        />
+      ))}
     </dl>
   );
 }

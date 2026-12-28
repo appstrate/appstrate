@@ -105,10 +105,8 @@ describe("the band on the composer", () => {
 });
 
 describe("the context panel's button", () => {
-  const toggle = (expanded: boolean, activeRuns: number) =>
-    render(
-      <ConversationContextToggle expanded={expanded} activeRuns={activeRuns} dispatch={() => {}} />,
-    );
+  const toggle = (open: boolean, activeRuns: number) =>
+    render(<ConversationContextToggle open={open} activeRuns={activeRuns} dispatch={() => {}} />);
 
   it("counts the agents that go, and is not drawn while the panel is open", () => {
     expect(toggle(false, 3)).toContain('aria-label="Afficher le contexte · 3 agents en cours"');

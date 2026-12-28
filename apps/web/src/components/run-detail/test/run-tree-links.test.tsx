@@ -182,10 +182,7 @@ describe("a child's line in its parent's transcript", () => {
     const facts: unknown[] = [];
     function Probe() {
       const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
-      for (const [id, { name }] of useLaunchedRunFacts(
-        run.spaceId,
-        useLaunchedRuns(run, cancelled),
-      ))
+      for (const [id, { name }] of useLaunchedRunFacts(useLaunchedRuns(run, cancelled)))
         facts.push([id, name]);
       return null;
     }

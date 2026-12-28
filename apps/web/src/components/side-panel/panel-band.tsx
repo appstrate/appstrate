@@ -52,13 +52,13 @@ function EnlargeButton({
  */
 export function PanelBand({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   const { t } = useTranslation("common");
-  const frame = usePanelFrame();
+  const { enlarged, subject, onEnlargedChange, onClose } = usePanelFrame();
   return (
     <div className="h-header flex shrink-0 items-center gap-2 border-b px-2">
-      {frame?.enlarged ? (
+      {enlarged ? (
         <>
           <div className="flex max-w-1/2 min-w-0 items-center gap-2 pl-2 text-base font-semibold">
-            {frame.subject}
+            {subject}
           </div>
           <Separator orientation="vertical" className="mx-1 h-5" />
         </>
@@ -66,12 +66,10 @@ export function PanelBand({ children, actions }: { children: ReactNode; actions?
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
       <div className="flex shrink-0 items-center">
         {actions}
-        {frame?.onEnlargedChange ? (
-          <EnlargeButton enlarged={frame.enlarged} onEnlargedChange={frame.onEnlargedChange} />
+        {onEnlargedChange ? (
+          <EnlargeButton enlarged={enlarged} onEnlargedChange={onEnlargedChange} />
         ) : null}
-        {frame ? (
-          <ArtifactAction icon={XIcon} label={t("sidePanel.close")} onClick={frame.onClose} />
-        ) : null}
+        <ArtifactAction icon={XIcon} label={t("sidePanel.close")} onClick={onClose} />
       </div>
     </div>
   );

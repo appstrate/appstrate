@@ -51,17 +51,9 @@ function CallFacts({ call: { turn, item, status } }: { call: ConversationToolCal
 }
 
 /** The call's line in the Trace of run `runId`, which made it: none once its agent is deleted. */
-function ViewInTraceAction({
-  runId,
-  item,
-  active,
-}: {
-  runId: string;
-  item: ConversationToolCall["item"];
-  active: boolean;
-}) {
+function ViewInTraceAction({ runId, item }: { runId: string; item: ConversationToolCall["item"] }) {
   const { t } = useTranslation("agents");
-  const { run } = useConversationAgent(runId, active);
+  const { run } = useConversationAgent(runId);
   const lineOf = useTraceLink();
   const href = run && lineOf(run, item);
   if (!href) return null;
@@ -69,7 +61,6 @@ function ViewInTraceAction({
     <ArtifactAction
       icon={ExternalLinkIcon}
       label={t("run.viewInTrace")}
-      type={undefined}
       render={<Link to={href} />}
     />
   );
@@ -78,7 +69,6 @@ function ViewInTraceAction({
 /** One of the assistant's calls: what it launched, what it was given, what it answered. */
 export function AssistantCallPage({
   conversationId,
-  active,
   callId,
   nav,
   missing,
@@ -86,7 +76,6 @@ export function AssistantCallPage({
   dispatch,
 }: {
   conversationId: string | null;
-  active: boolean;
   callId: string;
   nav: PanelNav;
   /** "See in the thread" found no line for this call. */
@@ -96,8 +85,8 @@ export function AssistantCallPage({
 }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
-  const show = useToolLabel(active);
-  const { tools, error } = useConversationTools(conversationId, active);
+  const show = useToolLabel();
+  const { tools, error } = useConversationTools(conversationId);
   const call = tools?.calls.find(({ item }) => item.callId === callId);
 
   if (!call) {
@@ -106,7 +95,6 @@ export function AssistantCallPage({
         {error ? (
           <ErrorState error={error} compact />
         ) : tools === undefined && conversationId !== null ? (
-          // Not read yet, or held while the panel is closed.
           <div className="px-4 pt-4">
             <TextSkeleton lines={3} />
           </div>
@@ -126,7 +114,7 @@ export function AssistantCallPage({
       actions={
         <>
           <ShowInThreadAction onShowInThread={onShowInThread} />
-          {call.runId && <ViewInTraceAction runId={call.runId} item={call.item} active={active} />}
+          {call.runId && <ViewInTraceAction runId={call.runId} item={call.item} />}
         </>
       }
     >
@@ -139,7 +127,6 @@ export function AssistantCallPage({
           <PanelPageSection title={t("context.calls.agent")}>
             <AgentLineOf
               runId={runId}
-              active={active}
               onOpen={({ id }) =>
                 dispatch({ type: "open-page", page: { kind: "agent", id }, back: title })
               }

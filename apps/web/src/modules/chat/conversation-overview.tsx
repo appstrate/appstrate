@@ -101,9 +101,9 @@ function ModelsFact({ models }: Pick<ConversationStats, "models">) {
 }
 
 /** The integrations the conversation reached, its agents' included. */
-function IntegrationsFact({ conversationId, active }: { conversationId: string; active: boolean }) {
+function IntegrationsFact({ conversationId }: { conversationId: string }) {
   const { t } = useTranslation("chat");
-  const { query, integrations } = useConversationIntegrations(conversationId, active);
+  const { query, integrations } = useConversationIntegrations(conversationId);
   const read = readShown(query);
   return (
     <OverviewFact label={t("context.overview.integrations")}>
@@ -240,16 +240,14 @@ function OverviewSkeleton() {
  */
 export function ConversationOverview({
   conversationId,
-  active,
   dispatch,
 }: {
   conversationId: string | null;
-  active: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t, i18n } = useTranslation("chat");
-  const { data: session, error } = useSessionDetail(conversationId, { enabled: active });
-  const { tools, messages, error: unreadable } = useConversationTools(conversationId, active);
+  const { data: session, error } = useSessionDetail(conversationId);
+  const { tools, messages, error: unreadable } = useConversationTools(conversationId);
   const open = (kind: Extract<PanelPage["kind"], "calls" | "access">) => () =>
     dispatch({ type: "open-page", page: { kind } });
 
@@ -264,7 +262,6 @@ export function ConversationOverview({
   // A refetch that fails keeps what is already read.
   if (session === undefined && error) return <ErrorState error={error} compact />;
   if (unreadable) return <ErrorState error={unreadable} compact />;
-  // Not read yet, or held while the panel is closed: never an error.
   if (session === undefined || tools === undefined) return <OverviewSkeleton />;
   // The server holds no such conversation.
   if (session === null || tools === null) return <ErrorState compact />;
@@ -293,12 +290,11 @@ export function ConversationOverview({
         <ContextGauge stats={stats} />
         <FactGrid columns={1}>
           <ModelsFact models={stats.models} />
-          <IntegrationsFact conversationId={conversationId} active={active} />
+          <IntegrationsFact conversationId={conversationId} />
         </FactGrid>
       </PanelSection>
       <ConversationCost
         session={session}
-        active={active}
         className={PANEL_SECTION_CLASS}
         onShowAgents={() => dispatch({ type: "select-tab", tab: "agents" })}
       />

@@ -388,7 +388,7 @@
   "skills.notLoadedCount_one": "{{count}} non chargée",
   "skills.notLoadedCount_other": "{{count}} non chargées",
   "skills.load.live.running": "Chargement de la compétence {{name}}",
-  "skills.load.live.read": "Compétence {{name}} lue pour ce message",
+  "skills.load.live.success": "Compétence {{name}} lue",
   "skills.load.live.error": "Compétence {{name}} : lecture impossible",
   "skills.load.error": "Lecture impossible",
   "skills.load.pin": "Épingler",

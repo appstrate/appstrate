@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The skeleton of a run's page takes the place its page will: nothing moves as the run is read. */
+/** A run's page takes the place its skeleton held, box for box, its panel still all along. */
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
@@ -40,12 +40,13 @@ const boxes = (page: Page) =>
     };
   });
 
-/** {@link boxes} once the shell around the page has settled: the same twice in a row. */
+/** {@link boxes} once the shell around the page has settled: the same 100 ms apart. */
 async function steadyBoxes(page: Page) {
   let last = await boxes(page);
   await expect
     .poll(async () => {
       const before = JSON.stringify(last);
+      await page.waitForTimeout(100);
       last = await boxes(page);
       return JSON.stringify(last) === before;
     })
@@ -76,7 +77,7 @@ for (const { width, hash, closed = false } of [
   { width: 390, hash: "" },
   { width: 390, hash: "#trace" },
 ]) {
-  test(`nothing moves as the run is read: ${width} px, ${hash || (closed ? "closed" : "no tab named")}`, async ({
+  test(`the page lands on its skeleton, the panel still: ${width} px, ${hash || (closed ? "closed" : "no tab named")}`, async ({
     authedPage: page,
     apiClient,
     browserCtx,
