@@ -964,6 +964,35 @@ describe("connect/fields — templated authorized_uris render at connect time", 
     });
   }
 
+  // Not a local runner's rule alone: every `api_call` to such a host answers `blocked_target`, the
+  // operator's allowlist notwithstanding (`credential-proxy-injection.test.ts`).
+  for (const [entry, bad] of [
+    ["{$credential.site_url}/**", "http://192.168.1.10:8080"],
+    ["{$credential.site_url}", "https://127.0.0.1/hook?key=k"],
+  ] as const) {
+    it(`refuses a private host in ${entry} for an integration without a server`, async () => {
+      const id = "@myorg/api-only";
+      await seedIntegration(ctx.orgId, {
+        ...templatedManifest(id, [entry]),
+        source: { kind: "none" },
+        default_tools: undefined,
+      });
+      const res = await connect(id, bad);
+      expect(res.status).toBe(400);
+      const text = await res.text();
+      expect(text).not.toContain(new URL(bad).hostname);
+      expect((JSON.parse(text) as { errors: unknown }).errors).toEqual([
+        {
+          field: "credentials.site_url",
+          code: "egress_blocked",
+          title: "Invalid Connection Field",
+          message: expect.stringMatching(/^must name a public host/),
+        },
+      ]);
+      expect(await rowsOf(id)).toHaveLength(0);
+    });
+  }
+
   it("accepts a URL that renders", async () => {
     expect((await connect("@myorg/wp", "https://mysite.com/blog")).status).toBe(200);
     expect(await rowsOf("@myorg/wp")).toHaveLength(1);

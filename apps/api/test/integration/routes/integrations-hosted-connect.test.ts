@@ -1057,9 +1057,9 @@ describe("hosted connect portal — credential provisioning", () => {
   });
 
   /**
-   * A target the runner could never reach has to fail here, not be persisted
-   * as a connection whose every run fails. This is also what proves that
-   * `FieldsStrategy` judges the host: every other field is in shape.
+   * A target no run could ever reach has to fail here, not be persisted as a
+   * connection whose every run fails. Every other field is in shape, so the
+   * host alone is what is refused.
    */
   it("refuses at the form a host the runner's egress would refuse", async () => {
     const res = await submit({ ...SSH_FORM_FIELDS, host: "10.1.2.3" });
@@ -1068,8 +1068,8 @@ describe("hosted connect portal — credential provisioning", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({
       field: "credentials.host",
-      code: "unrenderable_authorized_uri",
-      message: expect.stringMatching(/^runs cannot reach this host/),
+      code: "egress_blocked",
+      message: expect.stringMatching(/^must name a public host/),
     });
 
     const rows = await db.select().from(integrationConnections);
