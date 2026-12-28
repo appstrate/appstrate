@@ -169,9 +169,9 @@ export interface RunPipelineParams {
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
   /**
    * The resolver's launch-override layer: the caller's per-integration
-   * connection sets for THIS run (`run_override`, persisted on
-   * `runs.connection_overrides` for the audit) or the firing schedule's frozen
-   * ones (`schedule_override`, already on the schedule row).
+   * connection sets for THIS run (`run_override`) or the firing schedule's
+   * frozen ones (`schedule_override`). The run keeps them
+   * (`runs.connection_overrides`): the schedule may change.
    */
   launchOverrides?: LaunchOverrides | null;
   /**
@@ -635,8 +635,7 @@ export async function prepareAndExecuteRun(
         messageField: agentDenorm.messageField,
         dependencyOverrides: params.dependencyOverrides ?? null,
         runOrigin: "platform",
-        connectionOverrides:
-          params.launchOverrides?.source === "run_override" ? params.launchOverrides.ids : null,
+        connectionOverrides: params.launchOverrides?.ids ?? null,
         resolvedConnections,
         integrationsUnbound,
         resolvedIntegrationVersions,
