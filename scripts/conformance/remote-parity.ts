@@ -14,8 +14,9 @@
  *   - an SSRF-blocked target (manifest points at internal infra)   → FAIL
  *   - can't test (no credential, or upstream unreachable/auth-gated) → WARN
  *
- * Credentials are opt-in via {@link resolveToken}; absent → the server is
- * probed pre-auth and, if that is rejected, reported as a skipped WARN.
+ * Credentials are opt-in via {@link resolveAccessToken}; absent → the server is
+ * probed with its {@link LISTING_KEYS} entry, else pre-auth, and, if that is
+ * rejected, reported as a skipped WARN.
  */
 
 import { maskQueryCredential } from "@appstrate/afps-shared/delivery-http";
@@ -24,6 +25,7 @@ import type { SystemPackageEntry } from "@appstrate/core/system-packages";
 import type { Finding } from "./types.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveAccessToken } from "./creds.ts";
+import { LISTING_KEYS } from "./probes.ts";
 import { ssrfGuardedFetch } from "./ssrf-fetch.ts";
 import { listAllTools, type LiveTool } from "./mcp-list.ts";
 import { writeSnapshot } from "./snapshot.ts";
@@ -123,7 +125,7 @@ export async function checkMcpRemoteParity(
   // refresh token is a "couldn't test" (WARN), not a parity failure.
   let token: string | undefined;
   try {
-    token = await resolveAccessToken(entry);
+    token = (await resolveAccessToken(entry)) ?? LISTING_KEYS[entry.packageId];
   } catch (err) {
     return [
       {
