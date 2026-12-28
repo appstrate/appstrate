@@ -2,7 +2,7 @@
 
 /** When a realtime SSE stream gives up (#1556), and how long it waits before it retries. */
 
-import { describe, it, expect } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
   followSseStream,
   retryAfterMs,
@@ -91,7 +91,38 @@ describe("streamBackoff", () => {
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
-    expect(delays).toEqual([3700, 2000, 4000]);
+    // The last wait is the server's 500 ms, then what the backoff adds to them.
+    expect(delays).toEqual([3700, 2000, 500, 3500]);
+  });
+
+  it("cuts a wait down to what the server asked for, then starts the doubling over", async () => {
+    const backoff = streamBackoff(new AbortController().signal, () => 1);
+    const timed = async (wait: Promise<void>) => {
+      const started = performance.now();
+      await wait;
+      return performance.now() - started;
+    };
+    const free = timed(backoff.wait());
+    backoff.hurry();
+    expect(await free).toBeLessThan(40);
+
+    backoff.atLeast(50);
+    const asked = timed(backoff.wait());
+    backoff.hurry();
+    const waited = await asked;
+    expect(waited).toBeGreaterThanOrEqual(45);
+    expect(waited).toBeLessThan(500);
+
+    // Hurried twice, never having waited in full: back to the first delay.
+    const delays: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = recordingSetTimeout(delays, realSetTimeout);
+    try {
+      await backoff.wait();
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    expect(delays).toEqual([1000]);
   });
 });
 
@@ -326,5 +357,134 @@ describe("followSseStream", () => {
       await following;
     });
     expect(fetches).toBe(1);
+  });
+
+  describe("when its reader returns", () => {
+    afterEach(() => {
+      setSystemTime();
+      Reflect.deleteProperty(globalThis, "document");
+    });
+
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+    const show = (visibilityState: "visible" | "hidden") => {
+      Object.assign(globalThis, { document: { visibilityState } });
+      globalThis.dispatchEvent(new Event("visibilitychange"));
+    };
+
+    /** Follows a stream that sends one ping per connection, then nothing, and never fails. */
+    function followSilentStream() {
+      const controller = new AbortController();
+      const connections: AbortSignal[] = [];
+      const opens: boolean[] = [];
+      let write = (_frame: string) => {};
+      const following = followSseStream(
+        "/stream",
+        controller.signal,
+        { onOpen: (reconnected) => opens.push(reconnected), onFrame: () => {} },
+        stubFetch(async (_url, init) => {
+          const signal = init!.signal!;
+          connections.push(signal);
+          const body = new ReadableStream({
+            start(c) {
+              write = (frame) => c.enqueue(new TextEncoder().encode(frame));
+              write("event: ping\ndata: \n\n");
+              signal.addEventListener("abort", () => c.error(signal.reason));
+            },
+          });
+          return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+        }),
+      );
+      return {
+        opens,
+        ping: () => write("event: ping\ndata: \n\n"),
+        dropped: () => connections.map((signal) => signal.aborted),
+        stop: () => (controller.abort(), following),
+      };
+    }
+
+    it("reopens a connection the server has not pinged for two periods, and keeps one it has", async () => {
+      const stream = followSilentStream();
+      await settled();
+      later(70_000);
+      stream.ping();
+      await settled();
+      later(70_000);
+      show("visible");
+      await settled();
+      expect(stream.dropped()).toEqual([false]);
+
+      later(10_000);
+      show("hidden");
+      await settled();
+      expect(stream.dropped()).toEqual([false]);
+      show("visible");
+      await settled();
+      expect(stream.dropped()).toEqual([true, false]);
+      // What it missed is read again.
+      expect(stream.opens).toEqual([false, true]);
+
+      // The tab was frozen: Chrome may tell of it by `resume` alone.
+      later(80_000);
+      globalThis.dispatchEvent(new Event("resume"));
+      await settled();
+      expect(stream.dropped()).toEqual([true, true, false]);
+      await stream.stop();
+    });
+
+    it("reopens whatever was open before the network went", async () => {
+      const stream = followSilentStream();
+      await settled();
+      globalThis.dispatchEvent(new Event("online"));
+      await settled();
+      expect(stream.dropped()).toEqual([true, false]);
+      expect(stream.opens).toEqual([false, true]);
+      await stream.stop();
+    });
+
+    it("leaves no listener behind once it stops", async () => {
+      const listening: string[] = [];
+      const { addEventListener, removeEventListener } = globalThis;
+      globalThis.addEventListener = ((type: string) => listening.push(type)) as never;
+      globalThis.removeEventListener = ((type: string) =>
+        listening.splice(listening.indexOf(type), 1)) as never;
+      try {
+        const stream = followSilentStream();
+        await settled();
+        expect(listening.sort()).toEqual([
+          "online",
+          "pagehide",
+          "pageshow",
+          "resume",
+          "visibilitychange",
+        ]);
+        await stream.stop();
+        expect(listening).toEqual([]);
+      } finally {
+        Object.assign(globalThis, { addEventListener, removeEventListener });
+      }
+    });
+
+    it("retries at once instead of finishing its wait", async () => {
+      const controller = new AbortController();
+      let fetches = 0;
+      const following = followSseStream(
+        "/stream",
+        controller.signal,
+        { onFrame: () => {} },
+        stubFetch(async () => {
+          fetches++;
+          throw new TypeError("network");
+        }),
+      );
+      await settled();
+      expect(fetches).toBe(1);
+      show("visible");
+      await settled();
+      // The wait it cut was of 500 ms at least.
+      expect(fetches).toBe(2);
+      controller.abort();
+      await following;
+    });
   });
 });
