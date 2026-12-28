@@ -58,6 +58,8 @@ export interface BlockRendering {
   onOpenChange: (id: string, open: boolean) => void;
   /** The transcript still grows: it is on one of its blocks ({@link blockInHand}). */
   running: boolean;
+  /** The activity it is on carries the loader: a turn's own transcript, never a run's inside it. */
+  loader?: boolean | undefined;
   /** The item a link names: its line is marked, and open. */
   focusItemId?: TranscriptItem["id"] | null | undefined;
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
@@ -77,7 +79,7 @@ export function blockRenderer(
   autoOpen: boolean,
 ): (block: TranscriptBlock) => React.ReactNode {
   const { open, onOpenChange, running, focusItemId, itemActions, externalTool } = state;
-  const { agentGlyph, slots } = state;
+  const { loader, agentGlyph, slots } = state;
   const opened = openBlocks(blocks, { open, running, autoOpen, focusItemId });
   const inHand = running ? blockInHand(blocks).block : undefined;
 
@@ -188,6 +190,7 @@ export function blockRenderer(
                 : renderItem(item)
             }
             running={block === inHand || activityRunning(block.items)}
+            loader={loader && block === inHand}
             icon={slots?.activityIcon}
             breakout={breakouts.length > 0 ? breakouts : null}
             agentGlyph={agentGlyph}

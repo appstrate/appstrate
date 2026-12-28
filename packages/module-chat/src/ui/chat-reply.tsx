@@ -198,6 +198,7 @@ export function ChatReply() {
         open={open}
         onOpenChange={onOpenChange}
         running={running}
+        loader
         agentGlyph={KnownAgentGlyph}
         slots={slots}
       />

@@ -38,7 +38,7 @@ import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
-import { stepInHand, transcriptBlocks } from "@appstrate/ui/transcript/rows";
+import { transcriptBlocks } from "@appstrate/ui/transcript/rows";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
   AgentTurn,
@@ -838,13 +838,12 @@ function ReplyModel() {
 }
 
 function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
-  const { t } = useChatHost();
   const startedAt = useAuiState((s) => turnStartOf(s.thread.messages, s.message.index));
-  const step = React.useMemo(() => stepInHand(transcriptBlocks(replyItems(reply)), t), [reply, t]);
-  return <WorkingStatus startedAt={startedAt} step={step} />;
+  const blocks = React.useMemo(() => transcriptBlocks(replyItems(reply)), [reply]);
+  return <WorkingStatus startedAt={startedAt} blocks={blocks} />;
 }
 
-/** That the turn works, then what signed it and its copy: one row, the same height all along. */
+/** Since when the turn runs, then what signed it and its copy: one row, the same height all along. */
 function ReplyFooter() {
   const source = useAuiState((s) => chatSourceOf(s.message));
   return (

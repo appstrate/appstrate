@@ -525,7 +525,8 @@ function blockItems(block: TranscriptBlock): readonly TranscriptItem[] {
 
 /**
  * What a transcript still growing is on: the last block holding a call without its answer, and that
- * call; without one, its last block. Another may follow the runs it waits on ({@link RunsBlock}).
+ * call; without one, its last block. Another may follow the runs it waits on ({@link RunsBlock}). A
+ * call of its own comes before those runs: it works, where they are only waited for.
  */
 export function blockInHand(blocks: readonly TranscriptBlock[]): {
   block: TranscriptBlock | undefined;
@@ -534,10 +535,26 @@ export function blockInHand(blocks: readonly TranscriptBlock[]): {
   let held: { block: TranscriptBlock; call: ToolCallItem } | undefined;
   for (const block of blocks) {
     for (const item of blockItems(block)) {
-      if (item.kind === "tool" && item.state === "running") held = { block, call: item };
+      if (item.kind !== "tool" || item.state !== "running") continue;
+      const waitedFor = block.kind !== "activity" && held?.block.kind === "activity";
+      if (!waitedFor) held = { block, call: item };
     }
   }
   return held ?? { block: blocks[blocks.length - 1], call: undefined };
+}
+
+/**
+ * Where a transcript still growing shows that its agent works. `line`: on the activity it is on.
+ * `text`: what it writes shows it, for as long as it grows. `none`: it waits, and what it waits for
+ * (a run, a question, an external tool) says so. `row`: nothing above says it, the row under it does.
+ */
+export type WorkPlace = "line" | "text" | "none" | "row";
+
+export function workPlace(blocks: readonly TranscriptBlock[]): WorkPlace {
+  const { block, call } = blockInHand(blocks);
+  if (block?.kind === "activity") return "line";
+  if (call || (block?.kind === "tool" && block.question && block.state !== "error")) return "none";
+  return block?.kind === "message" && block.role === "assistant" ? "text" : "row";
 }
 
 export const blockHoldsItem = (block: TranscriptBlock, itemId: string): boolean =>
@@ -822,7 +839,7 @@ function jsonOf(value: unknown): string {
   }
 }
 
-function userPartText(part: UserPart): string {
+export function userPartText(part: UserPart): string {
   switch (part.type) {
     case "text":
       return part.content;
@@ -1013,9 +1030,9 @@ export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string
 }
 
 /**
- * What a running activity is on, read off its last item: the reasoning it writes (its first line
- * once that line is whole: a label growing word by word would push what follows it), the calls it
- * writes or the call in progress; `undefined` while the model thinks and says nothing of it yet.
+ * What a running activity is on: the reasoning it ends on (its first line once that line is whole:
+ * a label growing word by word would push what follows it), the calls being written, or the last
+ * call in progress; `undefined` while the model thinks and says nothing of it yet.
  */
 export function activityStep(
   items: readonly ActivityItem[],
@@ -1028,11 +1045,12 @@ export function activityStep(
     return label ? { label } : undefined;
   }
   if (last?.kind === "preparing") return { label: preparingText(last, t) };
-  if (last?.kind === "tool" && last.state === "running") {
-    const { label, idText } = toolCallText(last, t);
-    return idText ? { label, idText } : { label };
-  }
-  return undefined;
+  // Calls made together end in any order.
+  const calls = items.filter((item) => item.kind === "tool" && item.state === "running");
+  const call = calls[calls.length - 1] as ToolCallItem | undefined;
+  if (!call) return undefined;
+  const { label, idText } = toolCallText(call, t);
+  return idText ? { label, idText } : { label };
 }
 
 /**

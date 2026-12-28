@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The row under the agent's side of a turn (`turn.tsx`): that it works, and for how long, while it
- * runs; its model and its actions once it ends. Its height is the same whatever it holds, so nothing
- * around it moves from one to the other.
+ * The row under the agent's side of a turn (`turn.tsx`): for how long it has run while it does, and
+ * that it works when nothing above says so; its model and its actions once it ends. Its height is
+ * the same whatever it holds, so nothing around it moves from one to the other.
  */
 
 import * as React from "react";
 import { useLiveElapsedMs } from "../use-live-elapsed-ms.ts";
 import { ActivityLabel, ActivityLead } from "./activity-line.tsx";
+import { Spark } from "./spark.tsx";
+import { stepInHand, userPartText, workPlace, type TranscriptBlock } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 import { turnClock } from "./turn-clock.ts";
 
@@ -23,22 +25,6 @@ export function TurnFooter({ children }: { children?: React.ReactNode }) {
   return <div className={ACTION_ROW_CLASS}>{children}</div>;
 }
 
-/** One full loop of the spark (each diagonal swaps twice), in ms (`.spark` in styles.css). */
-const SPARK_LOOP_MS = 2400;
-
-function Spark() {
-  // Every mount joins one clock, so a loader mounted anew mid-turn does not restart.
-  const [phase] = React.useState(() => `${-(performance.now() % SPARK_LOOP_MS)}ms`);
-  return (
-    <span aria-hidden className="spark" style={{ "--spark-phase": phase } as React.CSSProperties}>
-      <i />
-      <i />
-      <i />
-      <i />
-    </span>
-  );
-}
-
 /** Out of what is announced: it ticks every second. */
 function TurnClock({ startedAt }: { startedAt: string | undefined }) {
   const { locale } = useTranscriptText();
@@ -50,31 +36,67 @@ function TurnClock({ startedAt }: { startedAt: string | undefined }) {
   ) : null;
 }
 
-/** The one status region of a running turn: the spark, that the model thinks, since when. */
+/** A text that has not grown for this long hides work: the model writes what is not drawn yet. */
+const FROZEN_MS = 2000;
+
+/** Whether `written` has stayed the same for {@link FROZEN_MS}; never while it is `undefined`. */
+function useFrozen(written: string | undefined): boolean {
+  const [frozen, setFrozen] = React.useState<string>();
+  React.useEffect(() => {
+    if (written === undefined) return;
+    const timer = setTimeout(() => setFrozen(written), FROZEN_MS);
+    return () => clearTimeout(timer);
+  }, [written]);
+  return written !== undefined && frozen === written;
+}
+
+/** How much the text a transcript ends on holds. */
+function writtenSoFar(blocks: readonly TranscriptBlock[]): string | undefined {
+  const last = blocks[blocks.length - 1];
+  if (last?.kind !== "message") return undefined;
+  return `${blocks.length}:${last.parts.map(userPartText).join("").length}`;
+}
+
+/**
+ * The one status region of a running turn: since when it runs, after the spark and that the model
+ * thinks when nothing above says so ({@link workPlace}). It announces the step in progress.
+ */
 export function WorkingStatus({
   startedAt,
-  step,
+  blocks,
+  starting = false,
 }: {
   /** ISO; without it there is no clock. */
   startedAt: string | undefined;
-  /** The step in progress (`stepInHand`), announced in place of the visible text. */
-  step?: string | undefined;
+  /** What the turn wrote so far. */
+  blocks: readonly TranscriptBlock[];
+  /** What runs the agent is still being set up: the model has not been asked. */
+  starting?: boolean;
 }) {
   const { t } = useTranscriptText();
-  const thinking = t("reasoning.running");
+  const place = workPlace(blocks);
+  const frozen = useFrozen(place === "text" ? writtenSoFar(blocks) : undefined);
+  const thinking = t(starting ? "run.booting" : "reasoning.running");
+  const idle = place === "row" || frozen;
+  const unnamed = place === "text" ? t("turn.writing") : place === "none" ? undefined : thinking;
+  const said = idle ? thinking : (stepInHand(blocks, t) ?? unnamed);
   return (
     <div
       role="status"
       data-testid="turn-status"
       className="text-muted-foreground flex min-w-0 items-center gap-2 text-sm"
     >
-      <ActivityLead>
-        <Spark />
-      </ActivityLead>
-      <span aria-hidden className="flex min-w-0">
-        <ActivityLabel active>{thinking}</ActivityLabel>
-      </span>
-      <span className="sr-only">{step ?? thinking}</span>
+      {idle ? (
+        <>
+          <ActivityLead>
+            <Spark />
+          </ActivityLead>
+          <span aria-hidden className="flex min-w-0">
+            <ActivityLabel active>{thinking}</ActivityLabel>
+          </span>
+        </>
+      ) : null}
+      {said ? <span className="sr-only">{said}</span> : null}
       <TurnClock startedAt={startedAt} />
     </div>
   );

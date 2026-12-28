@@ -19,6 +19,7 @@ import {
   transcriptBlocks,
   transcriptCounts,
   transcriptItems,
+  workPlace,
   type ActivityBlock,
   type StepItem,
   type ToolCallItem,
@@ -284,6 +285,14 @@ describe("the calls a message in progress holds", () => {
     expect(activityStep(before.items, t)).toEqual({ label: "tool.preparing:2" });
   });
 
+  it("are named by the last one in progress, whichever ended", () => {
+    const calls = [call("1", "c1", "search"), call("2", "c2", "list_files")];
+    const [block] = transcriptBlocks(
+      transcriptItems([...calls, response("3", "c2")], [], { running: true }),
+    ) as [ActivityBlock];
+    expect(activityStep(block.items, t)).toMatchObject({ label: "tool.name.search" });
+  });
+
   it("count no call made, and leave the reasoning before them in reach", () => {
     const facts = (...parts: Parameters<typeof writing>) =>
       activityFacts(
@@ -304,6 +313,62 @@ describe("the calls a message in progress holds", () => {
     });
     expect(items).toEqual([{ kind: "preparing", id: "tool:c2", entryId: null, count: 1 }]);
     expect(transcriptBlocks(items).map((block) => block.kind)).toEqual(["activity"]);
+  });
+});
+
+describe("where a running transcript shows that its agent works", () => {
+  const live = (part: { type: "text" | "reasoning"; content: string }) => [
+    { turn_id: "trn_1", message: "m", seq: 1, parts: [{ index: 0, ...part }] },
+  ];
+  const at = (entries: PublicTranscriptEntry[], writes: Parameters<typeof live>[0][] = []) =>
+    workPlace(transcriptBlocks(transcriptItems(entries, writes.flatMap(live), { running: true })));
+  const said = assistant("9", [{ type: "text", content: "Here" }]);
+  const asks = assistant("9", [
+    { type: "tool_call", id: "q", name: "ask_user", arguments: {}, question: true },
+  ]);
+
+  it("is the line of the activity it is on: it thinks, calls, or thinks after a call", () => {
+    expect(at([], [{ type: "reasoning", content: "Look for" }])).toBe("line");
+    expect(at([call("1", "c", "search")])).toBe("line");
+    expect(at([call("1", "c", "search"), response("2", "c")])).toBe("line");
+  });
+
+  it("is that line too while a run launched with the call goes", () => {
+    const run = { type: "tool_call" as const, id: "r", name: "start_run", arguments: {} };
+    const search = { type: "tool_call" as const, id: "c", name: "search", arguments: {} };
+    for (const calls of [
+      [run, search],
+      [search, run],
+    ]) {
+      expect(at([assistant("1", calls)])).toBe("line");
+      expect(at([assistant("1", calls), response("2", "c")])).toBe("none");
+      expect(at([assistant("1", calls), response("2", "c"), response("3", "r")])).not.toBe("none");
+    }
+  });
+
+  it("is nowhere while it waits for a run, an answer or an external tool", () => {
+    expect(at([call("1", "r", "start_run")])).toBe("none");
+    expect(at([asks])).toBe("none");
+    expect(at([asks, response("10", "q")])).toBe("none");
+    const own = assistant("1", [
+      { type: "tool_call", id: "c", name: "own", arguments: {}, client: true },
+    ]);
+    expect(at([own])).toBe("none");
+  });
+
+  it("is the text it writes, stored or not", () => {
+    expect(at([], [{ type: "text", content: "He" }])).toBe("text");
+    expect(at([said])).toBe("text");
+  });
+
+  it("is the row under it when nothing drawn says so", () => {
+    expect(at([])).toBe("row");
+    expect(at([user("1", "go")])).toBe("row");
+    const ended = response("2", "r", false, { response: { id: "run_1", status: "success" } });
+    expect(at([call("1", "r", "start_run"), ended])).toBe("row");
+    expect(at([said, step("10", "error", "error")])).toBe("row");
+    expect(at([step("1", "log", "info", { message: "On it." })])).toBe("row");
+    expect(at([asks, response("10", "q", true)])).toBe("row");
   });
 });
 

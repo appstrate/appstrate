@@ -32,6 +32,7 @@ function RetryReadButton({ onRetry }: { onRetry: () => void }) {
 export function RunWork({
   work,
   loading,
+  loader,
   agentGlyph,
   externalTool,
   slots,
@@ -45,7 +46,7 @@ export function RunWork({
   failure?: ((held: boolean) => React.ReactNode) | undefined;
   /** Around the lines (what the host knows of the runs inside the run). */
   around?: ((content: React.ReactNode) => React.ReactNode) | undefined;
-} & Pick<BlockRendering, "agentGlyph" | "externalTool" | "slots">) {
+} & Pick<BlockRendering, "loader" | "agentGlyph" | "externalTool" | "slots">) {
   const { t } = useTranscriptText();
   const host = React.useContext(NestedRunHostContext);
   const { runId, spaceId, reading, blocks, setOpen } = work;
@@ -86,6 +87,7 @@ export function RunWork({
         open={work.open}
         onOpenChange={(id, next) => setOpen((prev) => ({ ...prev, [id]: next }))}
         running={work.inFlight}
+        loader={loader}
         agentGlyph={agentGlyph}
         externalTool={externalTool}
         slots={slots}

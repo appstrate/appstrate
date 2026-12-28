@@ -967,8 +967,9 @@ picks a model uses this component.
     or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
     wrote, one line each and nothing to act on.
-  - The row under the reply (`TurnFooter`) is always there, at one height: « Réflexion en cours… 12 s »
-    while the run goes, « Copier » and the model once it ended, as in the chat.
+  - The row under the reply (`TurnFooter`) is always there, at one height: the clock while the run
+    goes, « Copier » and the model once it ended, as in the chat. The loader follows the chat's rule
+    (§ « The thread »); until the run's loop opens, that row says « Démarrage… ».
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
     nor the chat (`transcriptBlocks`); a warning and an error are in both.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its
@@ -1572,18 +1573,31 @@ fold for good. The line has neither box nor lead: its label starts on the column
 first frame (the steps inside keep their icons).
 
 While it ends the running turn it names the step in progress, in shimmering text (`.shimmer-text`,
-plain under reduced motion). Settled, or while the model thinks after a call, it counts its calls,
+plain under reduced motion): of several calls, the last one that runs. Settled, it counts its calls,
 one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after them (« ·
-1 erreur »); reasoning alone reads its first line. The thread names, the context panel details: a reasoning reads in place, once
-clicked, a call never unfolds in the thread.
+1 erreur »); while the model thinks after a call, the count stays (« 1 consultation · réflexion… »).
+Reasoning alone reads its first line. The thread names, the context panel details: a reasoning reads
+in place, once clicked, a call never unfolds in the thread.
+
+A running turn has at most ONE loader, the spark (`Spark`, four coral balls swapping diagonals, pure
+CSS, `.spark` in `styles.css`, still under reduced motion). It says that the assistant itself works,
+where it works, and is absent when what is drawn already says so (`workPlace`, `transcript-rows.ts`):
+
+| The turn                                                                       | Loader                                                |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Thinks, writes calls, runs calls, thinks after them                            | At the end of the activity's line                     |
+| Has drawn nothing yet, goes on from an ended agent, a message or an error      | In the row under the reply, « Réflexion en cours… »   |
+| Writes its text                                                                | None; in that row once the text has not grown for 2 s |
+| Waits for agents, for an answer to its question, for an external tool's result | None: their line or their card says it                |
+
+A call running beside an agent keeps the loader on its own line. A run nested in the thread has none:
+its lines shimmer. The loader comes after everything on its line, so nothing moves as it leaves.
 
 Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
-from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`: the spark
-(four coral balls swapping diagonals, pure CSS, `.spark` in `styles.css`, still under reduced
-motion), « Réflexion en cours… » and the clock from 1 s, counted from the person's message. Whatever
-the turn is on, that is its only spark and its only status region; assistive tech hears the step in
-progress there. Settled, the row holds the model that answered and « Copier ». So nothing in the
-thread appears to go away: during a turn it only grows, and its end moves nothing. A reply keeps its
+from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`: the clock from
+1 s, counted from the person's message, after the loader when it stands there. It is the turn's only
+status region; assistive tech hears the step in progress there, wherever the loader is. Settled, the
+row holds the model that answered and « Copier ». So the end of a turn moves nothing. A reply keeps its
 row when a turn its ended agents start follows it. While the conversation waits for them, « L’assistant
 reprendra quand l’agent aura terminé. » stands where that turn's row will.
 
