@@ -74,3 +74,4 @@ playwright-report/
 
 # Conformance harness — live tool-surface snapshots (uploaded as CI artifacts)
 conformance-snapshot/
+published-servers/

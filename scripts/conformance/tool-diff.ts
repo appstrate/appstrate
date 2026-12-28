@@ -7,9 +7,9 @@
  * Two directions:
  *   - declared ⊄ provided → FAIL. The manifest names a tool the server does
  *     not expose (typo, or upstream removed it). Always a hard failure.
- *   - provided ⊄ declared → FAIL, unless `allowUndeclared` (the manifest's
- *     `allow_undeclared_tools: true`), in which case WARN. An undeclared tool
- *     the agent author hasn't reviewed/scoped is worth surfacing either way.
+ *   - provided ⊄ declared → FAIL, also under `allow_undeclared_tools: true`:
+ *     that flag lets an agent name a tool of a server whose version we do not
+ *     know, it does not excuse a catalog nobody updates.
  */
 
 import type { Finding } from "./types.ts";
@@ -17,8 +17,6 @@ import type { Finding } from "./types.ts";
 interface DiffOptions {
   /** Check name stamped on each finding. */
   check: string;
-  /** When true, server tools missing from the manifest are WARN, not FAIL. */
-  allowUndeclared?: boolean;
 }
 
 export function diffToolSets(
@@ -46,10 +44,8 @@ export function diffToolSets(
       findings.push({
         packageId,
         check: options.check,
-        severity: options.allowUndeclared ? "warn" : "fail",
-        message: `server exposes undeclared tool "${name}"${
-          options.allowUndeclared ? "" : " (add it to the manifest)"
-        }`,
+        severity: "fail",
+        message: `server exposes undeclared tool "${name}" (add it to the manifest)`,
       });
     }
   }

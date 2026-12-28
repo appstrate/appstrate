@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { classify } from "./load.ts";
+import { classify, loadClassified } from "./load.ts";
 import { declaredTools, serverEntryPoint, diffTools } from "./mcp-local-parity.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveToken, resolveAccessToken, credentialedCount, _resetCredsCache } from "./creds.ts";
-import { remoteUrl, toolsPolicyKeys, allowsUndeclared, authedEndpoint } from "./remote-parity.ts";
+import { remoteUrl, toolsPolicyKeys, authedEndpoint } from "./remote-parity.ts";
+import {
+  PUBLISHED_CATALOGS,
+  checkPublishedCatalog,
+  diffPublishedCatalog,
+  readToolNames,
+  withoutLeftOut,
+} from "./published-catalog.ts";
+import { SERVERS } from "./list-published-servers.ts";
 import { applyAuth, checkAuthLiveness, requiredCredentialFields } from "./auth-live.ts";
 import { checkAuthRejection } from "./auth-reject.ts";
 import { checkIdentityClaimKeys, checkIdentitySource } from "./identity-source.ts";
@@ -204,31 +212,165 @@ describe("report", () => {
   });
 });
 
-describe("diffToolSets — allowUndeclared", () => {
-  const id = "@appstrate/github-mcp";
+describe("diffToolSets", () => {
+  it("fails a tool only one side has, whichever side", () => {
+    expect(diffToolSets("@appstrate/x", ["a", "gone"], ["a", "extra"], { check: "c" })).toEqual([
+      expect.objectContaining({ severity: "fail", message: expect.stringContaining('"gone"') }),
+      expect.objectContaining({ severity: "fail", message: expect.stringContaining('"extra"') }),
+    ]);
+  });
+});
 
-  it("FAILs on undeclared server tools when strict", () => {
-    const f = diffToolSets(id, ["a"], ["a", "extra"], { check: "c", allowUndeclared: false });
-    expect(f).toHaveLength(1);
-    expect(f[0]!.severity).toBe("fail");
+describe("published catalogs", () => {
+  /** What the packages' sources look like, cut down to the parts the parsers must tell apart. */
+  const names = (packageId: string, ...pages: string[]) => {
+    const catalog = PUBLISHED_CATALOGS[packageId]!;
+    if (catalog.kind !== "pages") throw new Error(`${packageId} has no page`);
+    return catalog.names(...pages);
+  };
+
+  it("reads Coolify's class list as snake_case names", () => {
+    const php = `use App\\Mcp\\Tools\\Other;
+      public const TOOLS = [
+        CoolifyHelp::class,
+        ListS3Storages::class,
+      ];
+      protected array $resources = [Ignored::class];`;
+    expect(names("@appstrate/coolify-mcp", php)).toEqual(["coolify_help", "list_s3_storages"]);
   });
 
-  it("WARNs (not FAILs) on undeclared server tools when allowed", () => {
-    const f = diffToolSets(id, ["a"], ["a", "extra"], { check: "c", allowUndeclared: true });
-    expect(f).toHaveLength(1);
-    expect(f[0]!.severity).toBe("warn");
-    expect(f[0]!.message).toContain("extra");
+  it("reads the tools of GitLab's default toolsets, superseded ones aside", () => {
+    const server = [
+      "| `meta` | Always |",
+      "| `ci` | Yes, if available |",
+      "| `wikis` | No (opt-in) |",
+    ].join("\n");
+    const tools = [
+      "| [`meta`](meta.md) | Discovery | [`get_server`](meta.md#get_server) |",
+      "| [`ci`](ci.md) | CI | [`get_job`](ci.md#get_job), [`old_job`](ci.md#old_job) (unlisted, superseded), [`run_job`](ci.md#run_job) |",
+      "| [`wikis`](wikis.md) | Wikis | [`get_wiki`](wikis.md#get_wiki) |",
+    ].join("\n");
+    expect(names("@appstrate/gitlab-mcp", server, tools)).toEqual([
+      "get_server",
+      "get_job",
+      "run_job",
+    ]);
   });
 
-  it("still FAILs on a declared tool the server lacks, even when allowUndeclared", () => {
-    const f = diffToolSets(id, ["a", "gone"], ["a", "extra"], {
-      check: "c",
-      allowUndeclared: true,
+  it("reads Expo's server tools, not those of a local development server", () => {
+    const data = JSON.stringify({
+      tools: [
+        { name: "build_info", availability: "Server" },
+        { name: "collect_logs", availability: "Local" },
+      ],
     });
-    const missing = f.find((x) => x.message.includes("gone"));
-    const extra = f.find((x) => x.message.includes("extra"));
-    expect(missing!.severity).toBe("fail");
-    expect(extra!.severity).toBe("warn");
+    expect(names("@appstrate/expo-mcp", data)).toEqual(["build_info"]);
+  });
+
+  it("reads the tables of Notion, Canva and Composio, not the names in their text", () => {
+    expect(
+      names("@appstrate/notion-mcp", "Use `notion-old`.\n| [`notion-fetch`](x) | Read |"),
+    ).toEqual(["notion-fetch"]);
+    expect(
+      names(
+        "@appstrate/canva-mcp",
+        '<p><code>old-tool</code></p><tr class="a"><td class="b"><div class="c"><code class="d">get-design</code></div></td><td><code>no</code></td></tr>',
+      ),
+    ).toEqual(["get-design"]);
+    expect(
+      names("@appstrate/composio-mcp", "`COMPOSIO_A`", "COMPOSIO_API_KEY=x [`COMPOSIO_B`](/b)"),
+    ).toEqual(["COMPOSIO_A", "COMPOSIO_B"]);
+  });
+
+  it("refuses an empty list and anything that is not a tool name", () => {
+    expect(readToolNames(["a", "a", "b.c/d-e"])).toEqual(["a", "b.c/d-e"]);
+    for (const bad of [undefined, [], ["ok", "```\n@someone"], [1], Array(1_001).fill("a")]) {
+      expect(() => readToolNames(bad)).toThrow();
+    }
+  });
+
+  it("applies the exceptions, and fails one that stopped being true", () => {
+    const diff = (declared: string[], shown: string[]) =>
+      diffPublishedCatalog(
+        "@appstrate/x",
+        declared,
+        shown,
+        {
+          absent: { tools: ["paid"], why: "paid plan" },
+          leftOut: { tools: ["later"], why: "later version" },
+        },
+        "c",
+      ).map((finding) => finding.message);
+    expect(diff(["a", "paid"], ["a", "later"])).toEqual([]);
+    // The source shows one and no longer the other; then the manifest dropped one, took the other.
+    for (const messages of [
+      diff(["a", "paid"], ["a", "paid"]),
+      diff(["a", "later"], ["a", "later"]),
+    ]) {
+      expect(messages).toEqual([
+        expect.stringContaining('stale exception for "paid"'),
+        expect.stringContaining('stale exception for "later"'),
+      ]);
+    }
+    expect(withoutLeftOut("@appstrate/notion-mcp", ["notion-ai-search", "notion-fetch"])).toEqual([
+      "notion-fetch",
+    ]);
+  });
+
+  describe("checkPublishedCatalog", () => {
+    const pages = {
+      kind: "pages" as const,
+      urls: ["https://docs.example.com/tools.md"],
+      names: (page: string) => page.split(" ").filter(Boolean),
+    };
+    const check = async (respond: () => Response) =>
+      (
+        await checkPublishedCatalog(entry({}), pages, ["a", "b"], {
+          check: "c",
+          fetchImpl: (async () => respond()) as unknown as typeof fetch,
+        })
+      ).map((finding) => finding.severity);
+
+    it("fails a page that moved or no longer parses, warns on one that is down", async () => {
+      expect(await check(() => new Response("a b"))).toEqual(["info"]);
+      expect(await check(() => new Response("a"))).toEqual(["fail", "info"]);
+      expect(await check(() => new Response(""))).toEqual(["fail"]);
+      expect(await check(() => new Response("gone", { status: 404 }))).toEqual(["fail"]);
+      expect(await check(() => new Response("busy", { status: 503 }))).toEqual(["warn"]);
+      const unreachable = () => {
+        throw new Error("ECONNRESET");
+      };
+      expect(await check(unreachable)).toEqual(["warn"]);
+    });
+
+    it("reads a server's listing, warns when none was asked for, fails when it is missing", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "published-servers-"));
+      const listed = async (publishedServers?: string) =>
+        (
+          await checkPublishedCatalog(entry({}), { kind: "server" }, ["a"], {
+            check: "c",
+            publishedServers,
+          })
+        ).map((finding) => finding.severity);
+      try {
+        expect(await listed()).toEqual(["warn"]);
+        expect(await listed(dir)).toEqual(["fail"]);
+        await writeSnapshot(dir, "@appstrate/x", [{ name: "a" }]);
+        expect(await listed(dir)).toEqual(["info"]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it("names remote packages, each server one listed by the isolated script", async () => {
+    const { packages } = await loadClassified(join(import.meta.dir, "../../system-packages"));
+    const remote = packages.filter((p) => p.klass === "mcp-remote").map((p) => p.entry.packageId);
+    expect(remote).toEqual(expect.arrayContaining(Object.keys(PUBLISHED_CATALOGS)));
+    const servers = Object.keys(PUBLISHED_CATALOGS).filter(
+      (id) => PUBLISHED_CATALOGS[id]!.kind === "server",
+    );
+    expect(Object.keys(SERVERS).sort()).toEqual(servers.sort());
   });
 });
 
@@ -342,12 +484,6 @@ describe("remote manifest accessors", () => {
     ]);
     expect(toolsPolicyKeys({})).toEqual([]);
     expect(toolsPolicyKeys({ tools_policy: [] })).toEqual([]);
-  });
-
-  it("reads allow_undeclared_tools", () => {
-    expect(allowsUndeclared({ allow_undeclared_tools: true })).toBe(true);
-    expect(allowsUndeclared({ allow_undeclared_tools: false })).toBe(false);
-    expect(allowsUndeclared({})).toBe(false);
   });
 });
 
