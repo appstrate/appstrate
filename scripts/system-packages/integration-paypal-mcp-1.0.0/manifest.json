@@ -1,0 +1,170 @@
+{
+  "name": "@appstrate/paypal-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "PayPal",
+  "icon": "logos:paypal",
+  "description": "PayPal's hosted MCP server (mcp.paypal.com): invoices, recurring invoices, catalog products, subscriptions, orders, refunds, disputes, shipment tracking, transactions and merchant insights of the connected business account. OAuth, whose client the platform registers itself. The address is a connection variable, so a connection reaches either the live account or a sandbox account, where no real money moves. PayPal does not say which scope each tool needs, so every connection asks for all of them. The default selection only reads; the tools that create, change, send or cancel something, and those that move money (`pay_order`, `create_refund`, `accept_dispute_claim`), are selected per agent.",
+  "keywords": ["payments", "finance"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "{$variable.base_url}/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "variables": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://mcp(\\.sandbox)?\\.paypal\\.com/?$",
+          "title": "Adresse du serveur PayPal",
+          "description": "Gardez https://mcp.paypal.com pour votre compte réel. Pour un compte de test (sandbox), où aucun argent réel ne circule, saisissez https://mcp.sandbox.paypal.com.",
+          "default": "https://mcp.paypal.com"
+        }
+      },
+      "required": ["base_url"]
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "{$variable.base_url}",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": [
+        "openid",
+        "email",
+        "https://uri.paypal.com/services/invoicing",
+        "https://uri.paypal.com/services/reporting/search/read",
+        "https://uri.paypal.com/services/paypalattributes",
+        "https://uri.paypal.com/services/checkout/payment-resources/readwrite",
+        "https://uri.paypal.com/services/disputes/read"
+      ],
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "OpenID Connect"
+        },
+        {
+          "value": "email",
+          "label": "Read email address"
+        },
+        {
+          "value": "https://uri.paypal.com/services/invoicing",
+          "label": "Manage invoices"
+        },
+        {
+          "value": "https://uri.paypal.com/services/reporting/search/read",
+          "label": "Search transactions"
+        },
+        {
+          "value": "https://uri.paypal.com/services/paypalattributes",
+          "label": "Read account attributes"
+        },
+        {
+          "value": "https://uri.paypal.com/services/checkout/payment-resources/readwrite",
+          "label": "Read and write payments"
+        },
+        {
+          "value": "https://uri.paypal.com/services/disputes/read",
+          "label": "Read disputes"
+        }
+      ],
+      "authorized_uris": ["{$variable.base_url}/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "get_dispute",
+    "get_invoice",
+    "get_merchant_insights",
+    "get_order",
+    "get_recurring_series",
+    "get_refund",
+    "get_shipment_tracking",
+    "list_disputes",
+    "list_invoices",
+    "list_products",
+    "list_subscription_plans",
+    "list_transactions",
+    "search_invoicing",
+    "show_product_details",
+    "show_subscription_details",
+    "show_subscription_plan_details"
+  ],
+  "tools_policy": {
+    "accept_dispute_claim": {},
+    "activate_recurring_series": {},
+    "cancel_invoice_auto_reminder": {},
+    "cancel_recurring_series": {},
+    "cancel_sent_invoice": {},
+    "cancel_subscription": {},
+    "create_conditional_rules_for_invoice": {},
+    "create_invoice": {},
+    "create_order": {},
+    "create_product": {},
+    "create_recurring_series": {},
+    "create_refund": {},
+    "create_shipment_tracking": {},
+    "create_subscription": {},
+    "create_subscription_plan": {},
+    "delete_invoice": {},
+    "delete_recurring_series": {},
+    "generate_invoice_number": {},
+    "generate_invoice_qr_code": {},
+    "get_dispute": {},
+    "get_invoice": {},
+    "get_merchant_insights": {},
+    "get_order": {},
+    "get_recurring_series": {},
+    "get_refund": {},
+    "get_shipment_tracking": {},
+    "list_disputes": {},
+    "list_invoices": {},
+    "list_products": {},
+    "list_subscription_plans": {},
+    "list_transactions": {},
+    "pay_order": {},
+    "record_payment_for_invoice": {},
+    "record_refund_for_invoice": {},
+    "search_invoicing": {},
+    "send_invoice": {},
+    "send_invoice_reminder": {},
+    "setup_invoice_auto_reminders": {},
+    "show_product_details": {},
+    "show_subscription_details": {},
+    "show_subscription_plan_details": {},
+    "update_invoice_auto_reminder": {},
+    "update_invoicing": {},
+    "update_product": {},
+    "update_shipment_tracking": {},
+    "update_subscription": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

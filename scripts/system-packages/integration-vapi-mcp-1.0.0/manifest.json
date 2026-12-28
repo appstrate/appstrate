@@ -1,0 +1,104 @@
+{
+  "name": "@appstrate/vapi-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Vapi",
+  "icon": "logos:vapi-icon",
+  "description": "Vapi's hosted MCP server (mcp.vapi.ai): voice assistants, calls, phone numbers, tools and simulations of the Vapi organization the user picks when connecting. OAuth, whose client the platform registers itself; an account hosted outside the US cannot connect. The default selection reads the assistants, calls, phone numbers and tools. The others are selected per agent: documentation, skills, simulations, and the tools that create or change something. `create_call` places a real phone call, and `run_simulations` starts a run that Vapi bills.",
+  "keywords": ["voice", "phone-calls", "ai"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.vapi.ai/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://auth.mcp.vapi.ai",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": ["openid", "offline_access"],
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "OpenID Connect"
+        },
+        {
+          "value": "offline_access",
+          "label": "Stay connected",
+          "description": "Issues the refresh token that keeps the connection alive."
+        }
+      ],
+      "authorized_uris": ["https://mcp.vapi.ai/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "get_assistant",
+    "get_call",
+    "get_connection_info",
+    "get_phone_number",
+    "get_tool",
+    "list_assistants",
+    "list_calls",
+    "list_phone_numbers",
+    "list_tools"
+  ],
+  "tools_policy": {
+    "ask_vapi_docs": {},
+    "create_assistant": {},
+    "create_call": {},
+    "create_simulation": {},
+    "create_simulation_personality": {},
+    "create_simulation_scenario": {},
+    "create_simulation_suite": {},
+    "create_tool": {},
+    "get_api_schema": {},
+    "get_assistant": {},
+    "get_call": {},
+    "get_connection_info": {},
+    "get_phone_number": {},
+    "get_simulation_run": {},
+    "get_simulation_run_item": {},
+    "get_tool": {},
+    "list_assistants": {},
+    "list_calls": {},
+    "list_phone_numbers": {},
+    "list_simulation_personalities": {},
+    "list_simulation_runs": {},
+    "list_simulation_scenarios": {},
+    "list_simulation_suites": {},
+    "list_simulations": {},
+    "list_tools": {},
+    "load_skill": {},
+    "run_simulations": {},
+    "search_skills": {},
+    "update_assistant": {},
+    "update_tool": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

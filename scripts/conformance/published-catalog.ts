@@ -188,6 +188,18 @@ export const PUBLISHED_CATALOGS: Record<string, PublishedCatalog> = {
     urls: ["https://www.canva.dev/docs/mcp/tools/"],
     names: (page) => all(page, /<tr[^>]*><td[^>]*>(?:<[^>]+>)*<code[^>]*>([a-z-]+)<\/code>/g),
   },
+  // Rows of the tools table: the first of a group opens with the group's name. Read by shape alone:
+  // Stripe answers in the language it guesses for the caller.
+  "@appstrate/stripe-mcp": {
+    kind: "pages",
+    urls: ["https://docs.stripe.com/mcp.md"],
+    names: (page) => all(page, /^\|(?: \*\*.*?\|)? `([a-z_]+)` \|/gm),
+  },
+  "@appstrate/vapi-mcp": {
+    kind: "pages",
+    urls: ["https://docs.vapi.ai/sdk/mcp-server.md"],
+    names: (page) => all(page, /^\| `(\w+)`\s*\|/gm),
+  },
   // Neither page names every meta tool.
   "@appstrate/composio-mcp": {
     kind: "pages",
