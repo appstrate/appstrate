@@ -267,6 +267,12 @@ describe("published catalogs", () => {
     expect(names("@appstrate/expo-mcp", data)).toEqual(["build_info"]);
   });
 
+  it("reads Airtable's entries, not the tools their text refers to", () => {
+    const page =
+      "### Delete an automation\n\n`delete_automation`\n\nUse `list_automations` first.\n`old_tool` is gone.";
+    expect(names("@appstrate/airtable-mcp", page)).toEqual(["delete_automation"]);
+  });
+
   it("reads the tables of Notion, Canva and Composio, not the names in their text", () => {
     expect(
       names("@appstrate/notion-mcp", "Use `notion-old`.\n| [`notion-fetch`](x) | Read |"),

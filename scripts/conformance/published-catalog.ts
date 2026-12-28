@@ -151,6 +151,12 @@ export const PUBLISHED_CATALOGS: Record<string, PublishedCatalog> = {
       why: "the former search tool, which the server no longer lists",
     },
   },
+  // A name alone on its line is a tool's entry; one inside a sentence only refers to it.
+  "@appstrate/airtable-mcp": {
+    kind: "pages",
+    urls: ["https://airtable.com/developers/agents/mcp/tools.md"],
+    names: (page) => all(page, /^`([a-z_]+)`$/gm),
+  },
   "@appstrate/canva-mcp": {
     kind: "pages",
     urls: ["https://www.canva.dev/docs/mcp/tools/"],
