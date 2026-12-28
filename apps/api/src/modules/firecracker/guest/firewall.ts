@@ -120,15 +120,10 @@ export const MMDS_IPV4_ADDRESS = "169.254.169.254";
  * before the filter chain but the packet keeps the output interface it was
  * first routed to (eth0), so the redirected flow needs its own accept.
  *
- * NAT is decided on a flow's first packet and conntrack replays it on every
- * later one, whatever its uid. The runners and the sidecar share a source
- * address and resolvers, so a source port reused within conntrack's UDP
- * timeout would give one the other's flow: the sidecar's lookup redirected
- * and answered 127.0.0.1, a runner's left unredirected and dropped. The
- * `output_raw` chain, ahead of conntrack, therefore tracks the redirected
- * flows in a zone of their own (`RUNNER_DNS_ZONE`). The zone covers the
- * original direction only: the responder's reply is the sidecar's packet, so
- * it is looked up in the default zone.
+ * A source port reused within conntrack's UDP timeout would give the sidecar's
+ * lookup a runner's redirect, or a runner's lookup none: `output_raw` tracks the
+ * redirected flows in a conntrack zone of their own, on the original direction
+ * only (the reply is the sidecar's packet, looked up in the default zone).
  */
 /**
  * The conntrack mark bit of an admitted loopback TCP connection. The low
@@ -137,7 +132,6 @@ export const MMDS_IPV4_ADDRESS = "169.254.169.254";
  */
 export const LOOPBACK_ADMITTED = 0x10000;
 
-/** The conntrack zone of the runner pool's redirected DNS; every other flow is in the default zone, 0. */
 const RUNNER_DNS_ZONE = 1;
 
 export function buildGuestFirewallScript(network: GuestNetworkConfig): string {
