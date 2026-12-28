@@ -14,15 +14,13 @@ import {
 } from "lucide-react";
 import { asRecord } from "@appstrate/core/safe-json";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
+import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
-import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { DropdownMenuCheckboxItem, DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
-import { JsonView } from "@appstrate/ui/transcript/json-view";
 import { handsOverCalls, isRunCall } from "@appstrate/ui/transcript/run-call";
 import {
   filterTranscriptItems,
   foundInside,
-  toolCallText,
   transcriptAsText,
   transcriptItems,
   TRANSCRIPT_FILTERS,
@@ -40,7 +38,6 @@ import { triggerBlobDownload } from "../../lib/blob-download";
 import {
   ACTION_PARAM,
   ENTRY_PARAM,
-  entryLink,
   lineOf,
   parseTraceFilter,
   TRACE_FILTER_PARAM,
@@ -49,16 +46,15 @@ import {
 } from "../../lib/run-trace";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
-import { DetailSheet } from "../detail-sheet";
 import { HeaderActionButton } from "../header-action-button";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState } from "../page-states";
-import { ThreadCard } from "../run-thread/thread-card";
 import { ThreadScroller } from "../run-thread/thread-scroller";
+import { PANEL_COLUMN } from "../side-panel/panel-page";
 import { TranscriptReadError } from "../transcript-read-error";
-import { RunActionDetail } from "./run-action-detail";
+import type { OpenFile } from "../side-panel/file-page";
 import { RunInput } from "./run-input";
 import { RunTranscriptScope } from "./run-transcript-scope";
 import { useExternalToolFacts } from "./use-external-tool-facts";
@@ -70,9 +66,20 @@ const INPUT = "input";
  * The input run `run` was launched with, then all it recorded, each entry on its own line, under what
  * searches, filters, copies and exports them. Its address opens it on a filter (`?traceFilter=`) or on
  * a line (`?entry=`, with `?action=` for one of the entry's actions), marked and unfolded: mounted anew
- * for another address.
+ * for another address. A `wide` tab of the side panel: it fills it and scrolls inside.
  */
-export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: TranscriptReading }) {
+export function RunTrace({
+  run,
+  transcript,
+  onOpenLine,
+  onOpenFile,
+}: {
+  run: EnrichedRun;
+  transcript: TranscriptReading;
+  /** Opens a line as it is stored, by its id. */
+  onOpenLine: (id: string) => void;
+  onOpenFile: OpenFile;
+}) {
   const { t, i18n } = useTranslation(["agents", "common", "chat"]);
   const words = useTranscriptWords();
   const [params] = useSearchParams();
@@ -94,7 +101,6 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
   const [all, setAll] = useState<boolean | null>(null);
   /** What the reader opened or closed since: a line closed before a search is open once found. */
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
-  const [detailId, setDetailId] = useState<string | null>(null);
 
   const search = (next: string) => {
     setQuery(next);
@@ -141,10 +147,6 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
         : (all ?? opensItself(item));
   }
 
-  const detail = items.find(({ id }) => id === detailId);
-  const entry = detail && entries.find(({ id }) => id === detail.entryId);
-  const action = detail?.kind === "tool" ? detail : undefined;
-
   const filterSpecs: FilterSpec[] = [
     {
       id: "kind",
@@ -164,7 +166,7 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
         variant="ghost"
         size="icon-sm"
         aria-label={t("log.details")}
-        onClick={() => setDetailId(item.id)}
+        onClick={() => onOpenLine(item.id)}
       >
         <PanelRightOpen />
       </Button>
@@ -217,106 +219,76 @@ export function RunTrace({ run, transcript }: { run: EnrichedRun; transcript: Tr
   }
 
   return (
-    <div className="min-w-0">
-      <ListToolbar
-        search={{ value: query, onChange: search, placeholder: t("log.search") }}
-        filters={filterSpecs}
-        onReset={reset}
-        actions={
-          <div className="flex items-center gap-2">
-            <HeaderActionButton className={TOOLBAR_PHONE_ICON} onClick={toggleAll}>
-              <FoldIcon />
-              <span className={TOOLBAR_PHONE_LABEL}>
-                {t(all ? "log.collapseAll" : "log.expandAll")}
-              </span>
-            </HeaderActionButton>
-            <PageActionsMenu>
-              <DropdownMenuItem
-                disabled={!whole}
-                onClick={() => void copy(transcriptAsText(shown, words.t))}
-              >
-                {copied ? <Check /> : <Copy />}
-                {copied ? t("common:btn.copied") : t("log.copyTranscript")}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!whole} onClick={exportJson}>
-                <Download />
-                {t("log.exportJson")}
-              </DropdownMenuItem>
-              <DropdownMenuCheckboxItem
-                closeOnClick
-                checked={followed}
-                onCheckedChange={(checked) => scroll.follow(checked)}
-              >
-                {t("log.autoScroll")}
-              </DropdownMenuCheckboxItem>
-            </PageActionsMenu>
-          </div>
-        }
-      />
-
-      <ThreadCard>
-        <RunTranscriptScope run={run} entries={entries}>
-          <ThreadScroller
-            runId={run.id}
-            scroll={scroll}
-            itemId={focus?.id ?? null}
-            start={running ? "end" : "top"}
-            grows={running && shown.length > 0}
-          >
-            {status === "error" && (
-              <TranscriptReadError
-                error={transcript.error}
-                onRetry={transcript.retry}
-                retrying={transcript.retrying}
-                partial={entries.length > 0}
-              />
-            )}
-            <div>
-              {inputCount > 0 && (
-                <InputFold
-                  label={t("run.thread.input", { count: inputCount })}
-                  open={chosen[INPUT] ?? all ?? true}
-                  onOpenChange={(next) => setChosen((prev) => ({ ...prev, [INPUT]: next }))}
+    <div className="flex h-full min-w-0 flex-col">
+      <div className={cn(PANEL_COLUMN, "shrink-0 px-4 pt-4")}>
+        <ListToolbar
+          search={{ value: query, onChange: search, placeholder: t("log.search") }}
+          filters={filterSpecs}
+          onReset={reset}
+          actions={
+            <div className="flex items-center gap-2">
+              <HeaderActionButton className={TOOLBAR_PHONE_ICON} onClick={toggleAll}>
+                <FoldIcon />
+                <span className={TOOLBAR_PHONE_LABEL}>
+                  {t(all ? "log.collapseAll" : "log.expandAll")}
+                </span>
+              </HeaderActionButton>
+              <PageActionsMenu>
+                <DropdownMenuItem
+                  disabled={!whole}
+                  onClick={() => void copy(transcriptAsText(shown, words.t))}
                 >
-                  <RunInput run={run} files={files} />
-                </InputFold>
-              )}
-              {body}
+                  {copied ? <Check /> : <Copy />}
+                  {copied ? t("common:btn.copied") : t("log.copyTranscript")}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!whole} onClick={exportJson}>
+                  <Download />
+                  {t("log.exportJson")}
+                </DropdownMenuItem>
+                <DropdownMenuCheckboxItem
+                  closeOnClick
+                  checked={followed}
+                  onCheckedChange={(checked) => scroll.follow(checked)}
+                >
+                  {t("log.autoScroll")}
+                </DropdownMenuCheckboxItem>
+              </PageActionsMenu>
             </div>
-          </ThreadScroller>
-        </RunTranscriptScope>
-      </ThreadCard>
+          }
+        />
+      </div>
 
-      <DetailSheet
-        open={!!entry}
-        onClose={() => setDetailId(null)}
-        title={action ? toolCallText(action, words.t).label : t("log.inspectorTitle")}
-        actions={
-          entry && (
-            <>
-              <CopyButton
-                variant="text"
-                label={t("log.copyEntry")}
-                value={JSON.stringify(entry, null, 2)}
-              />
-              <CopyButton
-                variant="text"
-                label={t("log.copyLink")}
-                getValue={() =>
-                  window.location.origin +
-                  entryLink(window.location.pathname, entry.id, action?.callId)
-                }
-              />
-            </>
-          )
-        }
-      >
-        {action ? (
-          <RunActionDetail run={run} action={action} />
-        ) : (
-          entry && <JsonView value={entry} />
-        )}
-      </DetailSheet>
+      <RunTranscriptScope run={run} entries={entries}>
+        <ThreadScroller
+          runId={run.id}
+          scroll={scroll}
+          itemId={focus?.id ?? null}
+          wide
+          start={running ? "end" : "top"}
+          grows={running && shown.length > 0}
+        >
+          {status === "error" && (
+            <TranscriptReadError
+              error={transcript.error}
+              onRetry={transcript.retry}
+              retrying={transcript.retrying}
+              partial={entries.length > 0}
+            />
+          )}
+          <div>
+            {inputCount > 0 && (
+              <InputFold
+                label={t("run.thread.input", { count: inputCount })}
+                open={chosen[INPUT] ?? all ?? true}
+                onOpenChange={(next) => setChosen((prev) => ({ ...prev, [INPUT]: next }))}
+              >
+                <RunInput run={run} files={files} onOpenFile={onOpenFile} />
+              </InputFold>
+            )}
+            {body}
+          </div>
+        </ThreadScroller>
+      </RunTranscriptScope>
     </div>
   );
 }

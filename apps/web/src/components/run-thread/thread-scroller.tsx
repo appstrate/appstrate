@@ -9,18 +9,21 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown } from "lucide-react";
+import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import type { ThreadScroll, ThreadStart } from "../../lib/thread-scroll";
 import { ThreadColumn } from "../loading-skeletons";
+import { PANEL_COLUMN } from "../side-panel/panel-page";
 
-/** What scrolls in the card of a run's Journal or Trace, moved by `scroll` alone. */
+/** What scrolls in a run's Journal or Trace, moved by `scroll` alone. */
 export function ThreadScroller({
   runId,
   scroll,
   itemId,
   start,
   grows,
+  wide = false,
   children,
 }: {
   runId: string;
@@ -31,6 +34,8 @@ export function ThreadScroller({
   start: ThreadStart;
   /** Lines still come at its end, or it waits on its question: a reader who left is offered the way back. */
   grows: boolean;
+  /** In the column of a side panel, not of a thread. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation("agents");
@@ -42,6 +47,7 @@ export function ThreadScroller({
     if (element) open();
   }, [element, runId, itemId, start]);
 
+  const content = <TranscriptScrollContext value={{ element }}>{children}</TranscriptScrollContext>;
   return (
     <div className="relative min-h-0 flex-1">
       {/* What it draws comes and goes as it scrolls: a live region would announce it as new. */}
@@ -50,11 +56,16 @@ export function ThreadScroller({
         role="log"
         aria-live="off"
         aria-label={t("log.listLabel")}
-        className="absolute inset-0 [scrollbar-gutter:stable_both-edges] overflow-y-auto [overflow-anchor:none]"
+        className={cn(
+          "absolute inset-0 overflow-x-hidden overflow-y-auto [overflow-anchor:none]",
+          !wide && "[scrollbar-gutter:stable_both-edges]",
+        )}
       >
-        <ThreadColumn>
-          <TranscriptScrollContext value={{ element }}>{children}</TranscriptScrollContext>
-        </ThreadColumn>
+        {wide ? (
+          <div className={cn(PANEL_COLUMN, "px-4 pb-4")}>{content}</div>
+        ) : (
+          <ThreadColumn>{content}</ThreadColumn>
+        )}
       </div>
       {grows && away && (
         <Button

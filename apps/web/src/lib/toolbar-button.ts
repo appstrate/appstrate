@@ -15,10 +15,13 @@ export const TOOLBAR_ACTION = `${TOOLBAR_SIZE} bg-card`;
 export const TOOLBAR_PRIMARY = TOOLBAR_SIZE;
 
 /**
- * A header deed on a phone (below `sm`): a 32px square showing its icon alone, so a title, a
- * primary deed and the « Actions » trigger keep one row at 390px. The label stays in the
- * accessible name (`TOOLBAR_PHONE_LABEL`), so the deed reads the same on every format.
+ * A deed on a phone (below `sm`), or in a list's bar too narrow for words, as in a side panel: a 32px
+ * square showing its icon alone, so a title, a primary deed and the « Actions » trigger keep one
+ * row. The label stays in the accessible name (`TOOLBAR_PHONE_LABEL`), so the deed reads the same
+ * on every format.
  */
-export const TOOLBAR_PHONE_ICON = "max-sm:size-8 max-sm:p-0";
-/** A header deed's label: visually hidden below `sm`, still its accessible name. */
-export const TOOLBAR_PHONE_LABEL = "max-sm:sr-only";
+export const TOOLBAR_PHONE_ICON = "max-sm:size-8 max-sm:p-0 @max-xl/bar:size-8 @max-xl/bar:p-0";
+/** Its label: visually hidden there, still its accessible name. */
+export const TOOLBAR_PHONE_LABEL = "max-sm:sr-only @max-xl/bar:sr-only";
+/** What has no place beside its one icon (a trigger's chevron). */
+export const TOOLBAR_PHONE_HIDDEN = "max-sm:hidden @max-xl/bar:hidden";

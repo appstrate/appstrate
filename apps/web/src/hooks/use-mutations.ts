@@ -16,9 +16,9 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
-import { isSpaceId, RUN_THREAD_HASH, runRest, type SpaceId } from "../lib/addresses";
-import { isTalkedTo } from "../lib/exchange-message";
+import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
 import { conversationKey } from "../lib/run-conversation";
+import { namedTab, tabHash } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -46,7 +46,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useRunThreadLink, type RunPageState } from "./use-run-page-href";
+import { useRunPageLink, type RunPageState } from "./use-run-page-href";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
@@ -191,7 +191,7 @@ function useLauncher<L extends Pick<RunLaunch, "connectionOverrides">>(
   };
 }
 
-/** Launches a saved agent, and leaves for the run's page: its Journal, for an agent made to be talked to. */
+/** Launches a saved agent, and leaves for the run's page. */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
   const studio = useStudioPath();
@@ -199,8 +199,7 @@ export function useRunLauncher(packageId: string) {
   const navigate = useNavigate();
   return useLauncher<RunLaunch>((launch, spaceId) =>
     runAgent.mutateAsync({ launch, spaceId }).then((run) => {
-      const page = studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId));
-      navigate(isTalkedTo(run) ? page + RUN_THREAD_HASH : page);
+      navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
     }),
   );
 }
@@ -338,15 +337,16 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
- * Opens the Journal of the run just launched, in place of the one it continues, unless the reader left
- * the page they sent it from (`sentFrom`, its path). Its page starts from what the launch answered,
- * nothing on screen waits for it: whether a message may follow is said as of the run it continues.
+ * Opens the page of the run just launched, on the tab its panel shows, in place of the one it
+ * continues, unless the reader left the page they sent it from (`sentFrom`, its path). Its page
+ * starts from what the launch answered, nothing on screen waits for it: whether a message may
+ * follow is said as of the run it continues.
  */
 function useOpenNextRun() {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const navigate = useNavigate();
-  const threadHref = useRunThreadLink();
+  const pageHref = useRunPageLink();
   return (launched: EnrichedRun, sentFrom: string) => {
     const exchange = conversationKey(launched);
     const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
@@ -355,11 +355,14 @@ function useOpenNextRun() {
       ...launched,
       can_message: continued?.can_message,
     });
-    const href = threadHref(launched);
+    const href = pageHref(launched);
     if (href && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen
       // waits for it, told that it is of its exchange.
-      navigate(href, { replace: true, state: { exchange } satisfies RunPageState });
+      navigate(href + tabHash(namedTab(window.location) ?? "overview"), {
+        replace: true,
+        state: { exchange } satisfies RunPageState,
+      });
     }
     // The lists follow the run as it goes (`useGlobalRunSync`). The one it continues may have asked:
     // its detail says that it was answered.

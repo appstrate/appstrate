@@ -12,7 +12,9 @@
 
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { FileText } from "lucide-react";
+import { cn } from "@appstrate/ui/cn";
 import { useDeleteFile, useFileDownload, useKeepFile, type FileDto } from "../hooks/use-files";
 import { EmptyState, NoMatchState } from "./page-states";
 import { CardGrid } from "./card-grid";
@@ -26,6 +28,7 @@ import { ConfirmModal } from "./confirm-modal";
 import { useColumnVisibility } from "../stores/column-visibility-store";
 import { useStudioScope, useCurrentOrgId } from "../hooks/use-scope";
 import { fileContextHeader, fileReaderPath, ownFileContext } from "../lib/file-link";
+import { plainPress } from "../lib/row-click";
 
 export function DocumentListPanel({
   documents,
@@ -38,6 +41,7 @@ export function DocumentListPanel({
   toolbar,
   tableLabel,
   spanning = false,
+  onOpen,
 }: {
   documents: FileDto[];
   isLoading: boolean;
@@ -55,6 +59,11 @@ export function DocumentListPanel({
   tableLabel?: string;
   /** The list spans several spaces: each row names its own. */
   spanning?: boolean;
+  /**
+   * What a plain press on a row of the table or of the compact list does in place of going to the
+   * reader, whose address the row keeps.
+   */
+  onOpen?: ((doc: FileDto) => void) | undefined;
 }) {
   const { t } = useTranslation("files");
   const download = useFileDownload();
@@ -146,22 +155,44 @@ export function DocumentListPanel({
             isLoading={isLoading && documents.length === 0}
             failure={error}
             empty={emptyState}
-            renderItem={(doc) => (
-              <div className="flex min-w-0 items-center gap-2 rounded-md border px-3 py-1.5">
-                <span className="min-w-0 flex-1 truncate text-sm" title={doc.name}>
-                  {doc.name}
-                </span>
-                <DocumentRowActions
-                  doc={doc}
-                  isPending={pendingKeepId === doc.id}
-                  showRunLink={showRunLink?.(doc)}
-                  readerHref={readerHref(doc)}
-                  onDownload={onDownload}
-                  onKeep={onKeep}
-                  onDelete={onDelete}
-                />
-              </div>
-            )}
+            renderItem={(doc) => {
+              const href = readerHref(doc);
+              const name = "min-w-0 flex-1 truncate text-sm";
+              return (
+                <div
+                  className={cn(
+                    "desktop-pointer:min-h-0 relative flex min-h-11 min-w-0 items-center gap-2 rounded-md border px-3 py-1.5",
+                    href && "hover:bg-muted/50 transition-colors",
+                  )}
+                >
+                  {href ? (
+                    <Link
+                      to={href}
+                      onClick={onOpen && plainPress(() => onOpen(doc))}
+                      title={doc.name}
+                      className={cn(
+                        name,
+                        "after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-(--color-ring)",
+                      )}
+                    >
+                      {doc.name}
+                    </Link>
+                  ) : (
+                    <span className={name} title={doc.name}>
+                      {doc.name}
+                    </span>
+                  )}
+                  <DocumentRowActions
+                    doc={doc}
+                    isPending={pendingKeepId === doc.id}
+                    showRunLink={showRunLink?.(doc)}
+                    onDownload={onDownload}
+                    onKeep={onKeep}
+                    onDelete={onDelete}
+                  />
+                </div>
+              );
+            }}
           />
         ) : (
           <DataTable
@@ -171,6 +202,8 @@ export function DocumentListPanel({
             rows={documents}
             rowKey={(doc) => doc.id}
             rowHref={readerHref}
+            rowAction={onOpen}
+            rowActionable={(doc) => readerHref(doc) !== undefined}
             rowLabel={(doc) => doc.name}
             isLoading={isLoading && documents.length === 0}
             failure={error}

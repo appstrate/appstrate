@@ -35,6 +35,7 @@ import { runReference } from "../../lib/run-title";
 import { CallLineSkeleton } from "./call-line-skeleton";
 import { AgentFacts, AgentTile, SubAgents } from "./conversation-agents-tab";
 import { ConversationFileRow } from "./conversation-file-row";
+import type { StoredPanelFile } from "../../components/side-panel/file-page";
 import {
   PanelPage,
   PanelPageSection,
@@ -42,11 +43,7 @@ import {
   type PanelNav,
 } from "../../components/side-panel/panel-page";
 import { PanelListFooter } from "./panel-list-toolbar";
-import type {
-  ConversationSidebarAction,
-  PanelPage as Page,
-  StoredSidebarFile,
-} from "./conversation-sidebar-state";
+import type { ConversationSidebarAction, PanelPage as Page } from "./conversation-sidebar-state";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import {
   readShown,
@@ -110,7 +107,7 @@ function AgentFiles({
   expected: number | undefined;
   active: boolean;
   named: boolean;
-  onSelectFile: (file: StoredSidebarFile) => void;
+  onSelectFile: (file: StoredPanelFile) => void;
 }) {
   const { t } = useTranslation("chat");
   const query = useFilesPaged({

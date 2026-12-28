@@ -21,7 +21,7 @@ import { useGlobalRunSync } from "../hooks/use-global-run-sync";
 import { usePageCovered } from "../hooks/use-page-covered";
 import { useAddress } from "../hooks/use-scope";
 import { isChatAddress } from "../lib/addresses";
-import { PAGE_COLUMN } from "../lib/page-column";
+import { FILLED_PAGE, PAGE_COLUMN } from "../lib/page-column";
 import {
   sidebarWidthStyle,
   useChatSidebarStore,
@@ -97,7 +97,11 @@ export function WorkShell() {
           <WorkPage product={product}>
             <WorkHeader />
             <div
-              className={product === "chat" ? "flex min-h-0 min-w-0 flex-1 *:flex-1" : PAGE_COLUMN}
+              className={
+                product === "chat"
+                  ? "flex min-h-0 min-w-0 flex-1 *:flex-1"
+                  : cn(PAGE_COLUMN, FILLED_PAGE)
+              }
             >
               <ErrorBoundary resetKey={pathname}>
                 <OrgPagesOutlet />

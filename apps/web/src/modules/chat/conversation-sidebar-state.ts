@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
+import type { PanelFile } from "../../components/side-panel/file-page";
 import type { StackedPage } from "../../components/side-panel/panel-content";
 
 const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation"] as const;
@@ -28,26 +29,11 @@ export function readContextTab(state: unknown): ConversationSidebarTab | undefin
   return isConversationSidebarTab(tab) ? tab : undefined;
 }
 
-export interface StoredSidebarFile {
-  id: string;
-  name: string;
-  /** The file's space when it is not the working one (a conversation's file elsewhere). */
-  spaceId?: string;
-}
-
-/** A file picked in the composer, not yet sent: the browser's copy behind an object URL. */
-export interface LocalSidebarFile {
-  local: File;
-  url: string;
-}
-
-export type SidebarFile = StoredSidebarFile | LocalSidebarFile;
-
 /** A page over a tab. */
 export type PanelPage =
   /** A run, of any level. */
   | { kind: "agent"; id: string }
-  | { kind: "file"; file: SidebarFile }
+  | { kind: "file"; file: PanelFile }
   /** The assistant's calls. */
   | { kind: "calls" }
   | { kind: "call"; id: string }

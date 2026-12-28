@@ -78,7 +78,7 @@ describe("a run's transcript", () => {
     const loading = await view([message(1, null)], {
       transcripts: { run_1: () => new Promise(() => {}) },
     });
-    expect(loading.said()).toMatch(/^Run #1Ce run.*Question 1$/);
+    expect(loading.said()).toMatch(/^Run #1.*Question 1$/);
     expect(loading.skeletons()).toBeGreaterThan(0);
     expect(none.skeletons()).toBe(0);
   });

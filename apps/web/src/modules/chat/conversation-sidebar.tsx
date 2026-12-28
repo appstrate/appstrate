@@ -6,17 +6,13 @@ import { revealThreadItem } from "@appstrate/module-chat/reveal-tool-call";
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import { Spinner } from "@appstrate/ui/components/spinner";
-import { FileArtifact } from "../../components/file-artifact";
+import { FilePage } from "../../components/side-panel/file-page";
 import { PanelContent } from "../../components/side-panel/panel-content";
 import { usePanelFrame } from "../../components/side-panel/panel-frame";
-import { PanelPage, type PanelNav } from "../../components/side-panel/panel-page";
+import type { PanelNav } from "../../components/side-panel/panel-page";
 import { createPanelWidth } from "../../components/side-panel/panel-width";
 import { SidePanel } from "../../components/side-panel/side-panel";
 import { SidePanelToggle } from "../../components/side-panel/side-panel-toggle";
-import { useFile } from "../../hooks/use-files";
-import { useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
-import { otherSpaceFileContext } from "../../lib/file-link";
-import { localViewableFile } from "../../lib/files";
 import { AssistantCallPage } from "./assistant-call-page";
 import { AssistantCallsPage } from "./assistant-calls-page";
 import { ConversationAccessPage } from "./conversation-access-page";
@@ -27,10 +23,7 @@ import { ConversationOverview } from "./conversation-overview";
 import type {
   ConversationSidebarAction,
   ConversationSidebarState,
-  LocalSidebarFile,
   PanelPage as Page,
-  SidebarFile,
-  StoredSidebarFile,
 } from "./conversation-sidebar-state";
 import { useConversationTabs } from "./use-conversation-tabs";
 
@@ -67,56 +60,6 @@ export function ConversationContextToggle({
       }
       onOpen={() => dispatch({ type: "open" })}
     />
-  );
-}
-
-/** A page's file: its own header and body fill the page, without a frame of their own. */
-const FILE_CLASS = "h-full rounded-none border-0";
-
-function StoredFile({ file }: { file: StoredSidebarFile }) {
-  const { t } = useTranslation("chat");
-  const orgId = useCurrentOrgId();
-  const currentSpaceId = useCurrentSpaceId();
-  const { data, isLoading, error } = useFile(
-    file.id,
-    otherSpaceFileContext(file.spaceId, orgId, currentSpaceId),
-    { spanning: !file.spaceId },
-  );
-
-  return (
-    <FileArtifact
-      fileId={file.id}
-      file={data}
-      isLoading={isLoading}
-      error={error}
-      // The name it was opened under may be a link's text: its own replaces it once read.
-      fallbackName={data?.name || file.name || t("context.file.untitled")}
-      className={FILE_CLASS}
-    />
-  );
-}
-
-/** A file picked in the composer: the browser's own copy, nothing to fetch. */
-function LocalFile({ file }: { file: LocalSidebarFile }) {
-  const { t } = useTranslation("chat");
-  const viewable = localViewableFile(file.local, file.url);
-  return (
-    <FileArtifact
-      fileId={viewable.id}
-      file={viewable}
-      isLoading={false}
-      error={null}
-      fallbackName={file.local.name || t("context.file.untitled")}
-      className={FILE_CLASS}
-    />
-  );
-}
-
-export function FilePage({ file, nav }: { file: SidebarFile; nav: PanelNav }) {
-  return (
-    <PanelPage nav={nav} wide>
-      {"local" in file ? <LocalFile file={file} /> : <StoredFile file={file} />}
-    </PanelPage>
   );
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, type Dispatch, type ReactNode } from "react";
+import { type Dispatch, type ReactNode } from "react";
 import { ShieldIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSessionDetail } from "@appstrate/module-chat/unread";
@@ -17,6 +17,11 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { formatCompactTokens, formatTokenFigure } from "@appstrate/ui/context-window";
 import { ErrorState } from "../../components/page-states";
 import { Waiting } from "../../components/loading-skeletons";
+import {
+  PANEL_SECTION_CLASS,
+  PANEL_SECTIONS_CLASS,
+  PanelSection,
+} from "../../components/side-panel/panel-section";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { formatDateField } from "../../lib/format-date";
 import { errorMessage } from "../../lib/mutation-error";
@@ -26,8 +31,6 @@ import type { ConversationSidebarAction, PanelPage } from "./conversation-sideba
 import { useChatAccess, type ConversationScope } from "./use-chat-access";
 import { readShown, useConversationIntegrations } from "./use-conversation-lists";
 import { useConversationTools } from "./use-conversation-tools";
-
-const SECTION_CLASS = "flex flex-col gap-3 px-4 py-4";
 
 /** A fact on one row: its label at the start, its value beside it. */
 function OverviewFact({ label, children }: { label: string; children: ReactNode }) {
@@ -198,15 +201,15 @@ function AccessLine({
 function OverviewSkeleton() {
   return (
     <Waiting>
-      <div className="divide-y">
-        <div className={SECTION_CLASS}>
+      <div className={PANEL_SECTIONS_CLASS}>
+        <div className={PANEL_SECTION_CLASS}>
           <SkeletonLine className="w-24 text-sm" />
           <SkeletonLine className="h-1.5 w-full" />
           {["w-2/3", "w-1/2"].map((width) => (
             <SkeletonLine key={width} className={`text-sm ${width}`} />
           ))}
         </div>
-        <div className={SECTION_CLASS}>
+        <div className={PANEL_SECTION_CLASS}>
           <SkeletonLine className="w-28 text-sm" />
           <SkeletonLine className="w-1/2 text-xs" />
         </div>
@@ -221,7 +224,7 @@ function OverviewSkeleton() {
             </div>
           ))}
         </div>
-        <div className={SECTION_CLASS}>
+        <div className={PANEL_SECTION_CLASS}>
           {["w-2/3", "w-1/3", "w-3/4"].map((width) => (
             <SkeletonLine key={width} className={`text-sm ${width}`} />
           ))}
@@ -245,7 +248,6 @@ export function ConversationOverview({
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t, i18n } = useTranslation("chat");
-  const headingId = useId();
   const { data: session, error } = useSessionDetail(conversationId, { enabled: active });
   const { tools, messages, error: unreadable } = useConversationTools(conversationId, active);
   const open = (kind: Extract<PanelPage["kind"], "calls" | "access">) => () =>
@@ -270,13 +272,11 @@ export function ConversationOverview({
   const stats = conversationStats(messages ?? []);
   const { context } = stats;
   return (
-    <div className="divide-y">
-      <section className={SECTION_CLASS} aria-labelledby={headingId}>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-          <h3 id={headingId} className="font-semibold">
-            {t("context.overview.context")}
-          </h3>
-          {context ? (
+    <div className={PANEL_SECTIONS_CLASS}>
+      <PanelSection
+        title={t("context.overview.context")}
+        aside={
+          context ? (
             <p className="text-muted-foreground tabular-nums">
               {t("contextUsage.counts", {
                 used: formatCompactTokens(context.tokens, i18n.language),
@@ -287,25 +287,26 @@ export function ConversationOverview({
                 ),
               })}
             </p>
-          ) : null}
-        </div>
+          ) : null
+        }
+      >
         <ContextGauge stats={stats} />
         <FactGrid columns={1}>
           <ModelsFact models={stats.models} />
           <IntegrationsFact conversationId={conversationId} active={active} />
         </FactGrid>
-      </section>
+      </PanelSection>
       <ConversationCost
         session={session}
         active={active}
-        className={SECTION_CLASS}
+        className={PANEL_SECTION_CLASS}
         onShowAgents={() => dispatch({ type: "select-tab", tab: "agents" })}
       />
       <div className="py-2">
         <CallsLine calls={tools.calls} onOpen={open("calls")} />
         <AccessLine conversation={session} onOpen={open("access")} />
       </div>
-      <FactGrid columns={1} className={SECTION_CLASS}>
+      <FactGrid columns={1} className={PANEL_SECTION_CLASS}>
         <OverviewFact label={t("context.overview.created")}>
           {formatDateField(session.createdAt)}
         </OverviewFact>

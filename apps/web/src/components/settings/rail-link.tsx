@@ -68,28 +68,3 @@ export function RailLink({
     </Link>
   );
 }
-
-/** Button counterpart used by local rails that do not navigate to another route. */
-export function RailButton({
-  icon: Icon,
-  label,
-  active,
-  onClick,
-}: {
-  icon: LucideIcon;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? "page" : undefined}
-      className={railItemClass(active)}
-    >
-      <Icon className="size-4 shrink-0" />
-      <span className="leading-snug break-words">{label}</span>
-    </button>
-  );
-}

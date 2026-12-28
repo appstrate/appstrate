@@ -38,14 +38,18 @@ export function UserBubble({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** What a run was given in place of words, on one line; its values open elsewhere. */
-export function InputLine({ label, onOpen }: { label: string; onOpen: () => void }) {
+/** What a run was given in place of words, on one line; its values open elsewhere, with `onOpen`. */
+export function InputLine({ label, onOpen }: { label: string; onOpen?: (() => void) | undefined }) {
   return (
     <ActivityLine lead={<TextCursorInputIcon aria-hidden />}>
-      <ActivityTrigger onClick={onOpen}>
+      {onOpen ? (
+        <ActivityTrigger onClick={onOpen}>
+          <ActivityLabel>{label}</ActivityLabel>
+          <ActivityChevron />
+        </ActivityTrigger>
+      ) : (
         <ActivityLabel>{label}</ActivityLabel>
-        <ActivityChevron />
-      </ActivityTrigger>
+      )}
     </ActivityLine>
   );
 }

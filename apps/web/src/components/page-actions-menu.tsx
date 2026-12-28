@@ -11,7 +11,12 @@ import {
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
-import { TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../lib/toolbar-button";
+import {
+  TOOLBAR_ACTION,
+  TOOLBAR_PHONE_HIDDEN,
+  TOOLBAR_PHONE_ICON,
+  TOOLBAR_PHONE_LABEL,
+} from "../lib/toolbar-button";
 import { MenuActionItem } from "./menu-action";
 import { HeaderActionButton } from "./header-action-button";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
@@ -57,7 +62,7 @@ export function PageActionsMenu({
     >
       <MoreHorizontal />
       <span className={TOOLBAR_PHONE_LABEL}>{t("pageActions.label")}</span>
-      <ChevronDown className="max-sm:hidden" />
+      <ChevronDown className={TOOLBAR_PHONE_HIDDEN} />
     </Button>
   );
   const menuButton = disabled ? (

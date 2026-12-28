@@ -13,6 +13,7 @@ import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refu
 import { launchedOnResultsAlone, runInputWithheld } from "../../lib/run-external-tools";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
+import type { OpenFile } from "../side-panel/file-page";
 import { SkeletonLine } from "../skeleton-line";
 
 /**
@@ -30,6 +31,7 @@ export function RunInputFacts({
   canReadAgent,
   results,
   resultsLoading,
+  onOpenFile,
 }: {
   run: EnrichedRun;
   /** The run's whole file container; its inputs are read off it here. */
@@ -45,6 +47,8 @@ export function RunInputFacts({
   results: readonly ClientResultItem[];
   /** The transcript holding the results is still being read. */
   resultsLoading: boolean;
+  /** Opens one of the files beside the run. */
+  onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
   const { spaceId } = run;
@@ -120,6 +124,7 @@ export function RunInputFacts({
                     compact: true,
                   }}
                   display="compact"
+                  onOpen={({ id, name, spaceId }) => onOpenFile({ id, name, spaceId })}
                   footer={
                     inputsCut && (
                       <p className="text-muted-foreground text-xs">

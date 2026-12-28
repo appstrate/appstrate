@@ -237,6 +237,30 @@ describe("a column narrower in a narrow table", () => {
   });
 });
 
+describe("a column a narrow table goes without", () => {
+  const columns = COLUMNS.map((c) => (c.id === "when" ? { ...c, narrowWidth: 0 } : c));
+  const cellsOf = (html: string, id: string) =>
+    (html.match(/<t[hd][^>]*>/g) ?? []).filter((at) => at.includes(`data-column="${id}"`));
+
+  it("takes no room there and shows nothing, head and cells alike", () => {
+    const html = table({ columns });
+    const cells = cellsOf(html, "when");
+    expect(cells.length).toBeGreaterThan(1);
+    for (const cell of cells) {
+      expect(cell).toContain("@max-lg/table:invisible @max-lg/table:p-0");
+    }
+    expect(cells[0]).toContain("--dt-w:96px;--dt-w-narrow:0px");
+    expect(html).toContain("--dt-floor:272px;--dt-floor-narrow:176px");
+    for (const cell of cellsOf(html, "name")) expect(cell).not.toContain("invisible");
+  });
+
+  it("stays away there though its reader widened it", () => {
+    storage.setItem("appstrate:web:columnWidths:wider", JSON.stringify({ when: 140 }));
+    const html = table({ columns, tableId: "wider" });
+    expect(cellsOf(html, "when")[0]).toContain("--dt-w:140px;--dt-w-narrow:0px");
+  });
+});
+
 describe("resizing", () => {
   it("gives every head a named handle", () => {
     const html = table();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 import { FileChip, StoredFileThumbnail } from "@appstrate/ui/components/file-chip";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import {
@@ -12,11 +11,12 @@ import {
 } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { useCurrentOrgId, useCurrentSpaceId, useStudioScope } from "../../hooks/use-scope";
-import { fileReaderPath, ownFileContext } from "../../lib/file-link";
+import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
+import { ownFileContext } from "../../lib/file-link";
 import { hasListThumbnail, runFileDirection, type RunFileDirection } from "../../lib/files";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { RunsReadError } from "../runs-read-error";
+import type { OpenFile } from "../side-panel/file-page";
 
 const NOTE_CLASS = "text-muted-foreground text-sm";
 
@@ -27,6 +27,7 @@ export function MessageFiles({
   count,
   order,
   query,
+  onOpen,
 }: {
   runId: string;
   direction: RunFileDirection;
@@ -35,6 +36,7 @@ export function MessageFiles({
   order?: readonly string[];
   /** The run's whole file container. */
   query: ReturnType<typeof useFiles>;
+  onOpen: OpenFile | undefined;
 }) {
   const { t } = useTranslation("agents");
   const denied = !usePermissions().can("files:read");
@@ -65,7 +67,7 @@ export function MessageFiles({
   return (
     <>
       {files.map((file) => (
-        <MessageFile key={file.id} file={file} />
+        <MessageFile key={file.id} file={file} onOpen={onOpen} />
       ))}
       {query.data.hasMore && files.length < count && (
         <p className="text-muted-foreground w-full text-xs">
@@ -76,19 +78,17 @@ export function MessageFiles({
   );
 }
 
-/** Opens the file's page, or downloads a file that has no preview, as the file lists do. */
-function MessageFile({ file }: { file: FileDto }) {
+/** Opens the file, or downloads one that cannot open (no preview, or no `onOpen`). */
+function MessageFile({ file, onOpen }: { file: FileDto; onOpen: OpenFile | undefined }) {
   const { t } = useTranslation(["files", "common"]);
-  const navigate = useNavigate();
-  const scope = useStudioScope();
   const orgId = useCurrentOrgId();
   const download = useFileDownload(ownFileContext(file.spaceId, orgId));
   const { preview, download: downloads } = file.capabilities;
   const action =
-    preview && scope
+    preview && onOpen
       ? {
           label: `${t("row.open")}: ${file.name}`,
-          onActivate: () => void navigate(fileReaderPath(scope, file.id)),
+          onActivate: () => onOpen({ id: file.id, name: file.name, spaceId: file.spaceId }),
         }
       : downloads
         ? {

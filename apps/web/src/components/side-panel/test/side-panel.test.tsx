@@ -333,10 +333,13 @@ describe("on a phone", () => {
     const page = await phone();
     await page.press("Afficher");
     let done = 0;
-    await act(async () => page.frame().reachPage(() => (done += 1)));
+    await act(async () => {
+      page.frame().reachPage(() => (done += 1));
+      // Read at once: the sheet may be gone by the end of the act.
+      expect(page.content().finalFocus()).toBe(false);
+      expect(done).toBe(0);
+    });
     expect(page.sheet().open).toBe(false);
-    expect(page.content().finalFocus()).toBe(false);
-    expect(done).toBe(0);
     for (let turn = 0; turn < 2; turn += 1) page.sheet().onOpenChangeComplete(false);
     expect(done).toBe(1);
   });

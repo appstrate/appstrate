@@ -1207,8 +1207,7 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
 
 - **Cards**: a summary block on a detail page is `DetailSectionCard`; a titled pane is `SectionCard`
   (`components/section-card.tsx`, a real `<h3>`); a figure with a label is `OperationalStat` (a `dl`
-  row) with `OverviewCardAction` as its quiet footer action; a label and value fact grid is not a
-  collection. Entity cards in lists: `PackageCard` (every package type, the dashboard's agents
+  row); a label and value fact grid is not a collection. Entity cards in lists: `PackageCard` (every package type, the dashboard's agents
   included), one height whatever it carries: a one-line name, two lines of description held however
   short, and a footer of stacked tiles alone and its action — no version, no keywords, a run in
   progress and unread runs marked on its tile; a run as a dense list row is `RunRow` (the

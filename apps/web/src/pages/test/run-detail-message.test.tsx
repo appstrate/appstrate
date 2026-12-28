@@ -31,6 +31,8 @@ const KEY = [
     },
   },
 ];
+/** The page's content, under it. */
+const JOURNAL = 'role="log"';
 const MESSAGE = "12 factures attendent votre relecture.";
 
 /** The page of `run_1`; `answer`: the notification its address names, why it was not read, or none yet. */
@@ -62,16 +64,16 @@ function page(
     { spanning, readSpace: false, queryClient, rest: "agents/@acme/worker/runs/run_1", search },
   );
   // The run's own page is drawn in every case.
-  expect(html).toContain("data-run-detail-surface");
+  expect(html).toContain(JOURNAL);
   return html;
 }
 
 describe("the message of a run's agent", () => {
-  it("stands in full above the page's content", () => {
+  it("stands in full above the page's Journal", () => {
     const html = page(makeNotification("agent_message"));
     expect(html).toContain("Factures prêtes");
     expect(html.indexOf(MESSAGE)).toBeGreaterThan(-1);
-    expect(html.indexOf(MESSAGE)).toBeLessThan(html.indexOf("data-run-detail-surface"));
+    expect(html.indexOf(MESSAGE)).toBeLessThan(html.indexOf(JOURNAL));
   });
 
   it("is read in the run's own space under « Tous les espaces »", () => {
@@ -85,7 +87,7 @@ describe("the message of a run's agent", () => {
   it("has its place held above the content while it is read", () => {
     const html = page();
     expect(html.indexOf('aria-busy="true"')).toBeGreaterThan(-1);
-    expect(html.indexOf('aria-busy="true"')).toBeLessThan(html.indexOf("data-run-detail-surface"));
+    expect(html.indexOf('aria-busy="true"')).toBeLessThan(html.indexOf(JOURNAL));
   });
 
   it("is said not to have loaded when the read fails, with a way to ask again", () => {

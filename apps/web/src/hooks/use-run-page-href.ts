@@ -3,8 +3,7 @@
 import { useCallback } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { RUN_THREAD_HASH, runRest } from "../lib/addresses";
-import { isTalkedTo } from "../lib/exchange-message";
+import { runRest } from "../lib/addresses";
 import { entryLink } from "../lib/run-trace";
 import { useReachableSpaceLink } from "./use-can-reach";
 import { useChatPath, useStudioPath } from "./use-scope";
@@ -35,18 +34,6 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
   return useRunPageLink()(run);
 }
 
-/** {@link useRunPageLink}, on its Journal: the thread of its exchange. */
-export function useRunThreadLink(): (run: RunPageTarget) => string | undefined {
-  const runPage = useRunPageLink();
-  return useCallback(
-    (run) => {
-      const page = runPage(run);
-      return page && page + RUN_THREAD_HASH;
-    },
-    [runPage],
-  );
-}
-
 /** An action of a run, on its line of the run's Trace: none until it is stored. */
 export function useTraceLink(): (
   run: RunPageTarget,
@@ -62,24 +49,14 @@ export function useTraceLink(): (
   );
 }
 
-/**
- * Where the line of a listed run leads: the chat for a chat message, else its page, on its Journal
- * when that is what there is to read, an agent made to be talked to, or to do, a question to answer.
- */
+/** Where the line of a listed run leads: the chat for a chat message, else its page. */
 export function useRunLineLink(): (
-  run: RunPageTarget &
-    Pick<EnrichedRun, "message_session_id" | "status" | "answered"> &
-    Parameters<typeof isTalkedTo>[0],
+  run: RunPageTarget & Pick<EnrichedRun, "message_session_id">,
 ) => string | undefined {
   const runPage = useRunPageLink();
-  const thread = useRunThreadLink();
   const chat = useChatPath();
   return useCallback(
-    (run) => {
-      if (run.message_session_id) return chat(run.message_session_id, "all");
-      const waits = run.status === "input_required" && !run.answered;
-      return (waits || isTalkedTo(run) ? thread : runPage)(run);
-    },
-    [runPage, thread, chat],
+    (run) => (run.message_session_id ? chat(run.message_session_id, "all") : runPage(run)),
+    [runPage, chat],
   );
 }

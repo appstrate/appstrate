@@ -2,20 +2,30 @@
 
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { MessageBox } from "./message-box";
-import { RunThread } from "./run-thread";
-import { ThreadCard } from "./thread-card";
+import { RunThread, type JournalPanel } from "./run-thread";
 import { useThread } from "./use-thread";
 
 /**
- * The Journal of a run: the thread of its exchange, and the box to go on with it. All its runs are
- * drawn alike, and the box follows the last one: which of them the page is of moves nothing.
+ * The Journal of a run, the page itself: the thread of its exchange, which scrolls, over its foot, the
+ * box to go on with it. All its runs are drawn alike, and the box follows the last one: which of them
+ * the page is of moves nothing.
  */
-export function RunJournal({ run, agentName }: { run: EnrichedRun; agentName: string }) {
+export function RunJournal({
+  run,
+  agentName,
+  panel,
+}: {
+  run: EnrichedRun;
+  agentName: string;
+  panel: JournalPanel;
+}) {
   const thread = useThread(run);
   return (
-    <ThreadCard>
-      <RunThread run={run} thread={thread} />
-      <MessageBox run={run} thread={thread} agentName={agentName} />
-    </ThreadCard>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <RunThread run={run} thread={thread} panel={panel} />
+      <div className="shrink-0">
+        <MessageBox run={run} thread={thread} agentName={agentName} />
+      </div>
+    </div>
   );
 }

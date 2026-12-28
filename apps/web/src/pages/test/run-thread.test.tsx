@@ -5,22 +5,30 @@
  * and when, and what the page does while the exchange goes on.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { act, type ReactElement } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
+import type { RunPanelPage } from "../../lib/run-panel.ts";
 import {
   elementsOf,
   installPlainDocument,
   propsOf,
 } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
+import { nameOf } from "../../test/mount-node.tsx";
 
 const container = installPlainDocument();
+/** From `lg`, where the panel is docked; a phone by default, where it is closed. */
+let docked = false;
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost" },
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  matchMedia: () => ({ matches: docked, addEventListener() {}, removeEventListener() {} }),
+});
+afterEach(() => {
+  docked = false;
+  localStorage.clear();
 });
 
 const { ApiError } = await import("../../api/errors.ts");
@@ -37,9 +45,7 @@ const { ErrorState } = await import("../../components/page-states.tsx");
 const { TextSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
-const { DetailSheet } = await import("../../components/detail-sheet.tsx");
-const { RunActionDetail } = await import("../../components/run-detail/run-action-detail.tsx");
-const { RunInput } = await import("../../components/run-detail/run-input.tsx");
+const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
 const { ACTION_ROW_CLASS, TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
 
@@ -88,40 +94,45 @@ const ACTS = [
     parts: [{ type: "tool_call_response", id: "c1", response: "ok", is_error: false }],
   },
 ];
-/** The panel open beside the thread: a portal draws nothing on the plain document. */
+/** What the side panel shows of the page's run; its sheet, a portal, draws nothing on the plain document. */
 const panelOf = (page: Page) => {
-  const panel = page.propsOf(DetailSheet).find(({ open }) => open);
-  if (!panel) return null;
-  const shown = [panel.children].flat().find(Boolean) as ReactElement<Record<string, unknown>>;
-  const link = panel.actions as ReactElement<{ render: ReactElement<{ to: string }> }> | undefined;
+  const [panel] = page.propsOf(SidePanel);
+  if (!panel?.open) return null;
+  const { tab, pages } = (
+    panel.children as ReactElement<{ tab: string; pages: { page: RunPanelPage }[] }>
+  ).props;
   return {
-    title: panel.title,
-    of: shown.type,
-    props: shown.props,
-    trace: link?.props.render.props.to,
-    close: () => act(async () => panel.onClose()),
+    tab,
+    page: pages[pages.length - 1]?.page ?? null,
+    close: () => act(async () => panel.onOpenChange(false)),
   };
 };
 const FORBIDDEN = new ApiError("forbidden", "no", 403);
-const agentPage = (id: string) => `/o/acme/s/spc_a/agents/@acme/reporter/runs/${id}#journal`;
+const agentPage = (id: string) => `/o/acme/s/spc_a/agents/@acme/reporter/runs/${id}`;
+const traceOf = (id: string) => `${agentPage(id)}#trace`;
 
 describe("the parts of a thread", () => {
   it("are the page's run alone, then those of each side once they are asked for", async () => {
     const runs = [message(1, null), message(2, 1), message(3, 2), message(4, 3)];
     const page = await view(runs, { at: "run_3" });
     expect(page.said()).toBe(
-      "Afficher les 2 runs précédentsRun #3Ce runsuccès4,2 sQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
+      "Afficher les 2 runs précédentsRun #3succès4,2 sTraceQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
     );
     await page.press("Afficher les 2 runs précédents");
     await page.settle();
     expect(page.said()).toMatch(
-      /^Run #1.*Question 1.*Réponse 1.*Run #2.*Réponse 2.*Run #3Ce run.*Réponse 3Afficher le run suivant$/,
+      /^Run #1.*Question 1.*Réponse 1.*Run #2.*Réponse 2.*Run #3.*Réponse 3Afficher le run suivant$/,
     );
     await page.press("Afficher le run suivant");
     await page.settle();
-    expect(page.said()).toMatch(/Run #3Ce run.*Réponse 3Run #4.*Question 4.*Réponse 4$/);
-    // The page's own run links nowhere, and is the one marked.
-    expect(page.hrefs()).toEqual(["run_1", "run_2", "run_4"].map(agentPage));
+    expect(page.said()).toMatch(/Run #3.*Réponse 3Run #4.*Question 4.*Réponse 4$/);
+    // The page's own run links to its Trace alone, and is the one marked.
+    expect(page.hrefs()).toEqual([
+      ...["run_1", "run_2"].flatMap((id) => [agentPage(id), traceOf(id)]),
+      traceOf("run_3"),
+      agentPage("run_4"),
+      traceOf("run_4"),
+    ]);
     expect(page.parts().map((at) => at.attributes.get("aria-current"))).toEqual([
       undefined,
       undefined,
@@ -132,18 +143,17 @@ describe("the parts of a thread", () => {
 
   it("are a line for the input and the agent's side, when no field of it holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toBe("Run #1Ce runsuccès4,2 sEntrée · 1 champMessage de l’agentRéponse 1");
-    expect(page.hrefs()).toEqual([]);
+    expect(page.said()).toBe("Run #1succès4,2 sTraceEntrée · 1 champMessage de l’agentRéponse 1");
+    expect(page.hrefs()).toEqual([traceOf("run_1")]);
     expect(panelOf(page)).toBeNull();
     await page.press("Entrée · 1 champ");
     const panel = panelOf(page)!;
-    expect([panel.title, panel.of, panel.trace]).toEqual(["Entrées", RunInput, undefined]);
-    expect(panel.props.run).toMatchObject({ input: { sujet: "Les baleines" } });
+    expect(panel).toMatchObject({ tab: "overview", page: { kind: "input" } });
     await panel.close();
     expect(panelOf(page)).toBeNull();
     // Launched with nothing, it has no such line.
     const bare = await view([message(1, null, { ...TASK, input: {} })]);
-    expect(bare.said()).toBe("Run #1Ce runsuccès4,2 sMessage de l’agentRéponse 1");
+    expect(bare.said()).toBe("Run #1succès4,2 sTraceMessage de l’agentRéponse 1");
   });
 
   it("are read once near the screen only, and keep their run's line until then", async () => {
@@ -195,25 +205,52 @@ describe("the parts of a thread", () => {
         transcripts: { run_1: lines, run_2: lines },
       });
       expect(page.said()).not.toMatch(/Instructions système|Message reçu par l’agent/);
-      drawn.push(page.said().replace("Ce run", ""));
+      drawn.push(page.said());
     }
     expect(drawn[0]).toMatch(/Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.$/);
     expect(drawn[1]).toBe(drawn[0]);
   });
 
-  it("open an action beside the thread, another run's as the page's own", async () => {
+  it("open an action in the panel, another run's by selecting that run", async () => {
     const page = await view([message(1, null), message(2, 1)], {
       whole: true,
       transcripts: { run_1: [...ACTS, said("Fini.", "4")] },
     });
     await page.press("1 action");
+    const [first] = page.parts();
     await page.press("crm__find");
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_1");
+    expect(page.said()).toContain("Question 2");
+    expect(page.parts()[0]).toBe(first);
     const panel = panelOf(page)!;
-    expect([panel.title, panel.of]).toEqual(["crm__find", RunActionDetail]);
-    expect(panel.props).toMatchObject({ run: { id: "run_1" }, action: { callId: "c1" } });
-    expect(panel.trace).toBe(agentPage("run_1").replace("#journal", "?entry=2&action=c1#trace"));
+    expect(panel.page).toEqual({ kind: "action", id: expect.any(String) });
+    const line = () =>
+      page.elements().find((at) => at.tagName === "BUTTON" && nameOf(at).includes("crm__find"))!;
+    expect(line().attributes.get("aria-current")).toBe("true");
     await panel.close();
     expect(panelOf(page)).toBeNull();
+    expect(line().attributes.has("aria-current")).toBe(false);
+  });
+
+  it("offer nothing the panel cannot open, on a run whose page does not open", async () => {
+    const orphan = { ...TASK, packageId: null, file_counts: { input: 0, output: 2 } };
+    const file = (id: string, name: string, download: boolean) =>
+      fileFixture({
+        id,
+        name,
+        purpose: "agent_output",
+        runId: "run_1",
+        capabilities: { metadata: true, download, preview: true, keep: false, delete: false },
+      });
+    const page = await view([message(1, null, orphan), message(2, 1)], {
+      whole: true,
+      files: [file("file_a", "rapport.md", true), file("file_b", "secret.md", false)],
+    });
+    expect(page.said()).toMatch(/Entrée · 1 champ.*rapport\.md.*secret\.md.*Question 2/);
+    const buttons = page.names();
+    expect(buttons).toContain("Télécharger: rapport.md");
+    expect(buttons.filter((name) => /Entrée|Ouvrir|secret/.test(name))).toEqual([]);
   });
 
   it("end on one row each, there before the run is read: that it works, then who answered", async () => {
@@ -270,6 +307,113 @@ describe("the parts of a thread", () => {
   });
 });
 
+describe("the side panel of the page", () => {
+  const exchange = () => [message(1, null), message(2, 1)];
+  const remembered = () => localStorage.getItem("appstrate:web:runPanel");
+  const shows = (page: Page) => {
+    const panel = panelOf(page);
+    return panel && [panel.tab, panel.page?.kind ?? null];
+  };
+
+  it("opens on the Overview, or as its reader last left it", async () => {
+    docked = true;
+    const page = await view(exchange());
+    expect(shows(page)).toEqual(["overview", null]);
+    await panelOf(page)!.close();
+    expect(panelOf(page)).toBeNull();
+    expect(panelOf(await view(exchange()))).toBeNull();
+    const again = await view(exchange());
+    await again.press("Afficher les détails du run");
+    expect(shows(again)).toEqual(["overview", null]);
+    expect(shows(await view(exchange()))).toEqual(["overview", null]);
+  });
+
+  it("has one button, after the page's actions, or at the end of the title's row on a phone", async () => {
+    const inOrder = async () => {
+      const page = await view(exchange(), { permissions: WRITER });
+      await panelOf(page)?.close();
+      return page
+        .elements()
+        .filter(({ tagName }) => tagName === "H1" || tagName === "BUTTON")
+        .map(nameOf)
+        .filter((name) => /^Run #2$|Relancer|Afficher les détails/.test(name));
+    };
+    expect(await inOrder()).toEqual(["Run #2", "Afficher les détails du run", "Relancer"]);
+    docked = true;
+    expect(await inOrder()).toEqual(["Run #2", "Relancer", "Afficher les détails du run"]);
+  });
+
+  it("opens on the tab an address names without that being its reader's choice", async () => {
+    docked = true;
+    await panelOf(await view(exchange()))!.close();
+    const chosen = remembered();
+    expect(chosen).not.toBeNull();
+    const page = await view(exchange(), { rest: "?entry=1#trace" });
+    expect(shows(page)).toEqual(["trace", null]);
+    expect(remembered()).toBe(chosen);
+    // Closed, nothing of the address would open it again.
+    await panelOf(page)!.close();
+    expect(page.address()).toBe("REPLACE run_2");
+    expect(window.location.search).toBe("");
+  });
+
+  it("is closed as a phone opens the page, unless its address names a tab", async () => {
+    expect(panelOf(await view(exchange()))).toBeNull();
+    const page = await view(exchange(), { rest: "#results", whole: true });
+    expect(shows(page)).toEqual(["results", null]);
+    // Another run chosen in the Journal is what the reader looks at.
+    await page.go(agentPage("run_1"));
+    expect(panelOf(page)).toBeNull();
+    expect(remembered()).toBeNull();
+  });
+
+  it("keeps its tab on the run selected, whose name and marks follow", async () => {
+    docked = true;
+    const page = await view(exchange(), { whole: true, rest: "#results" });
+    await page.follow("Run #1");
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_1#results");
+    expect(shows(page)).toEqual(["results", null]);
+    expect(page.propsOf(SidePanel)[0]!.subject).toMatchObject({
+      props: { children: [{ props: { children: "Run #1" } }, expect.anything()] },
+    });
+    // The way to its Trace is the page's own run's too.
+    await page.follow("Trace");
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_1#trace");
+    expect(shows(page)).toEqual(["trace", null]);
+  });
+
+  it("stays over the page from run to run, until it is closed", async () => {
+    docked = true;
+    const page = await view(exchange(), { whole: true });
+    await act(async () => page.propsOf(SidePanel)[0]!.onEnlargedChange(true));
+    await page.go(agentPage("run_1"));
+    await page.settle();
+    expect(page.propsOf(SidePanel)[0]!.enlarged).toBe(true);
+    await panelOf(page)!.close();
+    await page.press("Afficher les détails du run");
+    expect(page.propsOf(SidePanel)[0]!.enlarged).toBe(false);
+  });
+
+  it("opens a file of the Journal over its tab", async () => {
+    const files = [
+      fileFixture({
+        id: "file_out",
+        name: "rapport.md",
+        purpose: "agent_output",
+        runId: "run_1",
+        capabilities: { metadata: true, download: true, preview: true, keep: true, delete: true },
+      }),
+    ];
+    const run = message(1, null, { file_counts: { input: 0, output: 1 } });
+    const page = await view([run], { files });
+    await page.press("Ouvrir: rapport.md");
+    expect(panelOf(page)!.page).toMatchObject({ kind: "file", file: { id: "file_out" } });
+    expect(page.address()).toBe("POP run_1");
+  });
+});
+
 describe("an exchange with branches", () => {
   const branches = () => [message(1, null), message(2, 1), message(3, 2), message(4, 1)];
 
@@ -280,13 +424,13 @@ describe("an exchange with branches", () => {
     const [first] = page.parts();
     await page.press("Version précédente");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.address()).toBe("REPLACE run_2");
     expect(page.said()).toMatch(/Question 1.*Question 2.*1 \/ 2.*Afficher le run suivant$/);
     expect(page.parts()[0]).toBe(first);
     expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
     await page.press("Version suivante");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_4#journal");
+    expect(page.address()).toBe("REPLACE run_4");
     expect(page.reads.filter((read) => read === "transcript run_4")).toHaveLength(1);
   });
 
@@ -365,7 +509,7 @@ describe("what a run came to", () => {
     // A task agent's are in its input.
     const task = await view([{ ...run, ...TASK }], { files });
     expect(task.said()).toMatch(
-      /succès4,2 sEntrée · 1 champMessage de l’agentRéponse 1.*rapport\.md/,
+      /succès4,2 sTraceEntrée · 1 champMessage de l’agentRéponse 1.*rapport\.md/,
     );
   });
 
@@ -502,7 +646,7 @@ describe("where a thread opens", () => {
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
     // Nothing is said of the one it continues.
-    expect(page.said()).toBe("Run #2Ce runsuccès4,2 sMessage de l’agentRéponse 2");
+    expect(page.said()).toBe("Run #2succès4,2 sTraceMessage de l’agentRéponse 2");
     expect(page.hrefs()).toContain("/o/acme/s/all/chat/chs_1");
   });
 });
@@ -630,7 +774,7 @@ describe("a question", () => {
     expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3$/);
     await page.press("Version précédente");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.address()).toBe("REPLACE run_2");
     expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2$/);
   });
 
@@ -694,7 +838,7 @@ describe("a question", () => {
     await page.type("factures.pdf", page.area());
     await page.press("Version suivante");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_3#journal");
+    expect(page.address()).toBe("REPLACE run_3");
     await page.press("Version précédente");
     await page.settle();
     expect(page.written()).toEqual(["factures.pdf"]);
@@ -737,14 +881,14 @@ describe("going to another run of the exchange by its link", () => {
       await page.follow("Run #1");
       expect(page.parts()[0] === first).toBe(true);
       await page.settle();
-      expect(page.address()).toBe("PUSH run_1#journal");
+      expect(page.address()).toBe("PUSH run_1");
       // The side of the answer being written.
       expect(page.questions()).toEqual(["Question 1", "Question 2"]);
 
       await page.press("Version suivante");
       expect(page.parts()[0] === first).toBe(true);
       await page.settle();
-      expect(page.address()).toBe("REPLACE run_3#journal");
+      expect(page.address()).toBe("REPLACE run_3");
       expect(page.said()).toMatch(/Réponse 1.*Réponse 3/);
       expect(page.parts()[0] === first).toBe(true);
 
@@ -765,7 +909,7 @@ describe("going to another run of the exchange by its link", () => {
     });
     await page.follow("Run #3");
     await page.settle();
-    expect(page.address()).toBe("PUSH run_3#journal");
+    expect(page.address()).toBe("PUSH run_3");
     expect(page.parts()).toEqual([]);
     expect(page.text()).toContain("Élément introuvable ou inaccessible.");
   });
@@ -793,7 +937,7 @@ describe("a run on screen", () => {
     await page.follow("Run #2");
     expect(page.said()).toBe(before);
     await page.settle();
-    expect(page.said()).toMatch(/Réponse 1.*Ce run.*Réponse 2/);
+    expect(page.said()).toMatch(/Réponse 1.*Run #2.*Réponse 2/);
   });
 
   it.each(["spc_a", "all"] as const)(
@@ -828,12 +972,13 @@ describe("what the page holds of the run shown", () => {
     expect(page.text()).toContain("Trop de requêtes");
     await page.press("Version précédente");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.address()).toBe("REPLACE run_2");
     expect(page.text()).not.toContain("Trop de requêtes");
     expect(page.written()).toEqual(["Et là ?"]);
   });
 
   it("leaves with it: the connections a re-run asked for, and how its results were shown", async () => {
+    docked = true;
     const output = { result: { output: { total_ttc: 42 } } };
     const task = { ...TASK, ...output };
     const page = await view([message(1, null, task), message(2, 1, task)], {
@@ -844,7 +989,7 @@ describe("what the page holds of the run shown", () => {
     });
     const refused = () =>
       page.propsOf(RunLaunchRecovery).some(({ launcher }) => launcher.refusal !== null);
-    const results = (id: string) => agentPage(id).replace("#journal", "#results");
+    const results = (id: string) => `${agentPage(id)}#results`;
     await page.go(results("run_2"));
     await page.settle();
     await page.press("Voir le JSON");
@@ -913,7 +1058,7 @@ describe("going on from the Journal", () => {
       await page.press("Passer");
       expect(page.skeletons()).toBe(0);
       expect(await page.settle()).toBe(0);
-      expect(page.address()).toBe("REPLACE run_2#journal");
+      expect(page.address()).toBe("REPLACE run_2");
       expect(page.parts()).toHaveLength(2);
       expect(page.parts()[0]).toBe(part);
       expect(page.waits()).toBe(opening);
@@ -934,7 +1079,7 @@ describe("going on from the Journal", () => {
     });
     await page.press("Passer");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_3#journal");
+    expect(page.address()).toBe("REPLACE run_3");
     expect(page.parts()).toHaveLength(3);
   });
 
@@ -967,7 +1112,7 @@ describe("going on from the Journal", () => {
         { input: { message: "Question 3" }, previous_response_id: "run_2" },
       ],
     ]);
-    expect(page.address()).toBe("REPLACE run_3#journal");
+    expect(page.address()).toBe("REPLACE run_3");
     // The run it was sent from stays above, the one before it still to be asked for.
     expect(page.said()).toMatch(/^Afficher le run précédentRun #2.*Question 2.*Run #3.*Question 3/);
     expect(page.parts()[0]).toBe(part);
@@ -1056,7 +1201,7 @@ describe("the message box", () => {
     await page.settle();
     expect(sent).toEqual(["run_2"]);
     // The page goes to the new run, all that was hidden before it drawn.
-    expect(page.address()).toBe("REPLACE run_3#journal");
+    expect(page.address()).toBe("REPLACE run_3");
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(boxOf(page)!.textContent).not.toContain(AFTER_2);
   });
@@ -1124,21 +1269,25 @@ describe("the message box", () => {
       expect(note(page)).toContain("Part à la suite du run #4");
     });
 
-    it.each(["read again", "forgotten"])("from another tab too, the runs %s there", async (how) => {
-      const page = await reading();
-      await page.type("Et là ?", field(page));
-      await page.go(agentPage("run_1").replace("#journal", "#trace"));
-      await page.settle();
-      page.runs.push(message(4, 2));
-      const of = { queryKey: runConversationKeys.all };
-      if (how === "forgotten") page.queryClient.removeQueries(of);
-      else await act(() => page.queryClient.refetchQueries({ ...of, type: "all" }));
-      await page.go(agentPage("run_1"));
-      await page.settle();
-      expect(note(page)).toContain("Part à la suite du run #3");
-      await page.submit();
-      expect(page.sent).toEqual(["run_3"]);
-    });
+    it.each(["read again", "forgotten"])(
+      "with the Trace shown meanwhile, the runs %s then",
+      async (how) => {
+        const page = await reading();
+        await page.type("Et là ?", field(page));
+        await page.go(traceOf("run_1"));
+        await page.settle();
+        page.runs.push(message(4, 2));
+        const of = { queryKey: runConversationKeys.all };
+        if (how === "forgotten") page.queryClient.removeQueries(of);
+        else await act(() => page.queryClient.refetchQueries({ ...of, type: "all" }));
+        await page.go(agentPage("run_1"));
+        await page.settle();
+        expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+        expect(note(page)).not.toContain("Part à la suite");
+        await page.submit();
+        expect(page.sent).toEqual(["run_3"]);
+      },
+    );
 
     it("unless its reader goes to a run that is not on it, whose side is then kept", async () => {
       const page = await reading();
@@ -1149,7 +1298,7 @@ describe("the message box", () => {
       expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
       await page.press("Version suivante");
       await page.settle();
-      expect(page.address()).toBe("REPLACE run_4#journal");
+      expect(page.address()).toBe("REPLACE run_4");
       expect(page.written()).toEqual(["Et là ?"]);
       await page.arrive([5, 3]);
       await page.follow("Run #1");
@@ -1170,7 +1319,7 @@ describe("the message box", () => {
           );
       });
     const toTrace = async (page: Reading) => {
-      await page.go(agentPage("run_1").replace("#journal", "#trace"));
+      await page.go(traceOf("run_1"));
       await page.settle();
     };
     const toJournal = async (page: Reading) => {
@@ -1403,7 +1552,7 @@ describe("the message box", () => {
       await page.settle();
       answer.resolve();
       await page.settle();
-      expect(page.address()).toBe("PUSH run_2#journal");
+      expect(page.address()).toBe("PUSH run_2");
       expect(page.written()).toEqual([""]);
       expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
       expect(note(page)).toContain("L’agent travaille");
@@ -1425,7 +1574,7 @@ describe("the message box", () => {
       await page.moves(() => void runs.push(message(4, 2)));
       await page.submit();
       await page.settle();
-      expect(page.address()).toBe("REPLACE run_5#journal");
+      expect(page.address()).toBe("REPLACE run_5");
       expect(page.written()).toEqual([""]);
       expect(page.reads).not.toContain("run run_4");
       // Nothing is written any more: that run deleted, the side it was on is held no longer.
@@ -1727,7 +1876,7 @@ describe("the message box", () => {
     expect(boxOf(page) === box).toBe(true);
     answer.resolve();
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.address()).toBe("REPLACE run_2");
     expect(boxOf(page) === box).toBe(true);
     expect(box!.textContent).toContain("L’agent travaille");
     // The run that asked is read again: its question stays drawn, out of use.
@@ -1758,7 +1907,7 @@ describe("the message box", () => {
     await page.type("Question 2", page.area());
     await page.submit();
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.address()).toBe("REPLACE run_2");
     // It is as the one it continues, until it is read.
     expect(page.queryClient.getQueryData(detailOf("run_2"))).toHaveProperty("can_message", true);
     expect(page.reads).not.toContain("run run_2");
@@ -1796,19 +1945,20 @@ describe("the message box", () => {
         await page.submit();
       }
       await page.settle();
-      expect(page.address()).toBe("REPLACE run_2#journal");
+      expect(page.address()).toBe("REPLACE run_2");
       const writes = () => elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA");
       if (may) await page.type("Et là ?", writes());
-      const elsewhere = [agentPage("run_2").replace("#journal", "#trace"), "/o/acme/s/spc_a/runs"];
+      const elsewhere = [`${agentPage("run_2")}#trace`, "/o/acme/s/spc_a/runs"];
       for (const [at, away] of elsewhere.entries()) {
         await page.go(away);
         await page.settle();
-        expect(boxOf(page)).toBeUndefined();
+        // Beside a tab of the panel the Journal stays; another page takes its place.
+        expect(!!boxOf(page)).toBe(at === 0 && may);
         await page.go(agentPage("run_2"));
         await page.settle();
         expect(!!boxOf(page)).toBe(may);
         if (!may) continue;
-        // What was being written is the page's: it outlives a tab, and leaves with the page.
+        // What was being written leaves with the page.
         expect(propsOf(writes()!)).toHaveProperty("value", at === 0 ? "Et là ?" : "");
         await page.type("Et là ?", writes());
         expect(sending(page)).toBe(false);
@@ -2077,7 +2227,7 @@ describe("a question settled from here", () => {
     });
     await page.press("Passer");
     await page.settle();
-    expect(page.address()).toBe("REPLACE run_2#journal");
+    expect(page.address()).toBe("REPLACE run_2");
     expect(page.byTestId("run-question")[0] === card).toBe(true);
     expect(page.parts()).toHaveLength(2);
   });

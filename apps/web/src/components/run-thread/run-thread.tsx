@@ -10,23 +10,46 @@ import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { useRunThreadLink } from "../../hooks/use-run-page-href";
+import type { MessageRun } from "../../hooks/use-run-conversation";
+import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
+import { RUN_TRACE_HASH } from "../../lib/addresses";
+import { tabHash, type RunPanelPage, type RunPanelTab } from "../../lib/run-panel";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { ThreadSkeleton } from "../loading-skeletons";
 import { RunsReadError } from "../runs-read-error";
-import { ThreadPart, type ChooseVersion } from "./thread-part";
+import { ThreadPart, type ChooseVersion, type PartPanel } from "./thread-part";
 import { ThreadScroller } from "./thread-scroller";
 import type { Thread } from "./use-thread";
+
+/** The page's side panel, as its Journal follows it and opens it. */
+export interface JournalPanel {
+  /** The tab it shows; `null` while it is closed. */
+  tab: RunPanelTab | null;
+  /** The page it shows over it, of the page's run. */
+  page: RunPanelPage | null;
+  /** Selects `run`, when it is another than the page's, and opens `page`, which is of it. */
+  onOpen: (run: MessageRun, page: RunPanelPage) => void;
+}
 
 /**
  * The runs of `thread` that are drawn, and the way to those on each side. Its transcripts are drawn as
  * far as they are near the screen, and its scroll alone moves it.
  */
-export function RunThread({ run, thread }: { run: EnrichedRun; thread: Thread }) {
+export function RunThread({
+  run,
+  thread,
+  panel,
+}: {
+  run: EnrichedRun;
+  thread: Thread;
+  panel: JournalPanel;
+}) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
-  const threadLink = useRunThreadLink();
+  const runPage = useRunPageLink();
+  // Another run opens on the tab the panel shows.
+  const hash = tabHash(panel.tab ?? "overview");
   const words = useTranscriptWords("runs");
   const host = useNestedRunHost(run.spaceId, undefined);
   const [scroll] = useState(createThreadScroll);
@@ -54,10 +77,10 @@ export function RunThread({ run, thread }: { run: EnrichedRun; thread: Thread })
   };
   const choose: ChooseVersion = (from, to, step) => {
     const version = runs.find(({ id }) => id === to);
-    const href = version && threadLink(version);
+    const href = version && runPage(version);
     if (!href) return;
     scroll.hold(from, to, step);
-    void navigate(href, { replace: true });
+    void navigate(href + hash, { replace: true });
   };
 
   let content: ReactNode;
@@ -68,14 +91,35 @@ export function RunThread({ run, thread }: { run: EnrichedRun; thread: Thread })
         {failure && <RunsReadError message={t("run.thread.exchangeError")} {...failure} />}
         {more("previous")}
         {drawn.map((turn, index) => {
-          const { id } = turn.message;
+          const { message } = turn;
+          const { id } = message;
+          const current = id === run.id;
+          const href = runPage(message);
+          const pick = () => {
+            if (!current) scroll.pick(id);
+          };
+          const part: PartPanel = {
+            href: href ? { page: href + hash, trace: href + RUN_TRACE_HASH } : undefined,
+            onPick: pick,
+            tab: current ? panel.tab : null,
+            page: current ? panel.page : null,
+            onOpen:
+              current || href
+                ? (page) => {
+                    pick();
+                    panel.onOpen(message, page);
+                  }
+                : undefined,
+          };
           return (
             <ThreadPart
               key={id}
               turn={turn}
               answers={!turn.gap && turns[start + index - 1]?.message.status === "input_required"}
               first={index === 0}
-              current={id === run.id}
+              current={current}
+              alone={runs.length === 1}
+              panel={part}
               last={turn === turns[turns.length - 1]}
               following={
                 known ? runs.filter((each) => each.previous_response_id === id) : undefined

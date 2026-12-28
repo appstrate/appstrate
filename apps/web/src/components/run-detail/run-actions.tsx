@@ -25,14 +25,11 @@ export function RunActions({
   run,
   packageId,
   agent,
-  onAnswer,
 }: {
   run: EnrichedRun;
   packageId: string;
   /** Its agent, once it is read; none for an inline run. */
   agent: AgentDetail | undefined;
-  /** Leads to its question, for who answers it there. */
-  onAnswer: (() => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
   const spaceId = useCurrentSpaceId();
@@ -66,11 +63,10 @@ export function RunActions({
     permissionsReady &&
     can("agents:run");
 
-  const onReply = onAnswer ?? (run.can_reply ? () => reply.mutate(run.id) : undefined);
   return (
     <>
       <RunHeaderActions
-        onReply={onReply}
+        onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}
         canRerun={canRerun}
         rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}

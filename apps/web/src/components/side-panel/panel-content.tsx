@@ -15,6 +15,8 @@ export interface PanelTab<T extends string> {
   count?: number | null | undefined;
   /** What else its name says (what goes there). */
   note?: ReactNode;
+  /** Its content takes the enlarged panel's whole width, and its height: it scrolls itself. */
+  wide?: boolean;
 }
 
 /** A page of the stack; `back` names what is under it (absent: the page's or the tab's name). */
@@ -86,10 +88,11 @@ export function PanelContent<T extends string, P>({
   renderPage: (page: P, at: { nav: PanelNav; shown: boolean }) => ReactNode;
   onBack: () => void;
 }) {
-  const content = <div className={PANEL_COLUMN}>{children}</div>;
+  const shownTab = tabs.find(({ id }) => id === tab);
+  const content = shownTab?.wide ? children : <div className={PANEL_COLUMN}>{children}</div>;
   const layers = useRef<HTMLDivElement>(null);
   const recordUse = usePageFocus(layers, pages, tab, usePanelFrame()?.open ?? true);
-  const tabLabel = (tabs.find(({ id }) => id === tab) ?? tabs[tabs.length - 1]!).label;
+  const tabLabel = (shownTab ?? tabs[tabs.length - 1]!).label;
   const under = (index: number) => {
     const below = pages[index - 1];
     return pages[index]?.back ?? (below && pageName?.(below.page)) ?? tabLabel;

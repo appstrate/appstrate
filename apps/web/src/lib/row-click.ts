@@ -27,3 +27,12 @@ export function handOver(
   if (control && e.currentTarget.contains(control)) return;
   open();
 }
+
+/** A link's `onClick`: a plain press calls `open`; a modified one keeps the link's address. */
+export const plainPress =
+  (open: () => void) =>
+  (e: Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "preventDefault">) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    open();
+  };

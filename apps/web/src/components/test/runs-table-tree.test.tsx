@@ -213,10 +213,10 @@ describe("a line that stands for a conversation", () => {
     sub_runs: makeSubRuns(),
     conversation: makeConversation({ total: 3, failed: 1, active: 1, cost: 2, unread: true }),
   });
-  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/m3#journal";
+  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/m3";
   const text = (html = "") => html.replace(/<[^>]*>/g, "");
 
-  it("opens the thread of its newest run, and unfolds nothing beside a run that does", () => {
+  it("opens the page of its newest run, and unfolds nothing beside a run that does", () => {
     const { labels, buttons, hrefs } = table({ runs: [TALK, ROOT], unfolded: [] });
     // Its runs are counted, not the sub-runs of the last one.
     expect(labels).toEqual([
@@ -253,7 +253,7 @@ describe("a line that stands for a conversation", () => {
       unfolded: [],
     });
     expect(labels).toEqual(["Run #53 (Assistant)"]);
-    expect(hrefs).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/m1#journal"]);
+    expect(hrefs).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/m1"]);
     expect(buttons).toEqual([]);
     // No line of the list unfolds: none keeps the room of a button.
     expect(html).not.toContain("size-6");

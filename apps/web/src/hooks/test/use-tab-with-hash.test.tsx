@@ -20,9 +20,9 @@ afterEach(() => unmount());
 
 describe("useTabWithHash", () => {
   it("keeps the notification a run's page shows, from tab to tab and back", async () => {
-    let show = (_tab: "overview" | "journal") => {};
+    let show = (_tab: "overview" | "results") => {};
     function Page() {
-      const [tab, setTab] = useTabWithHash(["overview", "journal"] as const, "overview");
+      const [tab, setTab] = useTabWithHash(["overview", "results"] as const, "overview");
       const { pathname, search, hash } = useLocation();
       useEffect(() => {
         show = setTab;
@@ -33,8 +33,8 @@ describe("useTabWithHash", () => {
     }
     const page = await mountNode(container(), <Page />, [], `${RUN}?notification=ntf_1`);
     unmount = page.unmount;
-    await act(async () => show("journal"));
-    expect(page.text()).toBe(`journal ${RUN}?notification=ntf_1#journal`);
+    await act(async () => show("results"));
+    expect(page.text()).toBe(`results ${RUN}?notification=ntf_1#results`);
     await act(async () => show("overview"));
     expect(page.text()).toBe(`overview ${RUN}?notification=ntf_1`);
   });

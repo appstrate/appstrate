@@ -20,7 +20,6 @@ import {
   orgPath,
   packageRest,
   runRest,
-  RUN_THREAD_HASH,
   sheetRest,
   studioPath,
   type StudioScope,
@@ -217,7 +216,7 @@ export function notificationRow(
       const kind = KINDS.run_input_required;
       const asked = notification.payload;
       const run = runPath(notification, scope);
-      const target = reachable(run && run + RUN_THREAD_HASH);
+      const target = reachable(run);
       return {
         kind,
         title: about ?? t("runs.deletedAgent", { ns: "agents" }),

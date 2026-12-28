@@ -14,7 +14,8 @@
  *   (`relative z-10`) or the row swallows the hover with the click.
  * - **Every column the reader keeps is drawn, at every width.** A table too wide
  *   for its container scrolls sideways; the width never hides a column on its
- *   own. Which columns show is the reader's call, made in the column menu.
+ *   own, unless the column says so (`narrowWidth: 0`). Which columns show is the
+ *   reader's call, made in the column menu.
  * - **Columns resize.** Drag the edge of a head, double-click to give the column back its
  *   declared width. The width is the reader's, kept per table (its `label`) and never goes
  *   below the column's declared width. Fixed-size controls and the row's end have no handle.
@@ -39,7 +40,7 @@ import { ErrorState } from "./page-states";
 import { CellPlaceholder } from "./table-cells";
 import { identityColumnIndex } from "../lib/column-visibility";
 import { useColumnWidths } from "../stores/column-widths-store";
-import { handOver } from "../lib/row-click";
+import { handOver, plainPress } from "../lib/row-click";
 
 export interface DataColumn<T> {
   /** Stable handle, independent of the label — a column set is a list of these. */
@@ -57,7 +58,8 @@ export interface DataColumn<T> {
   width: number;
   /**
    * Pixels, while the table is narrower than 32rem (`@lg`), for a cell that
-   * does with less there. A width the reader chose applies at every width.
+   * does with less there. A width the reader chose applies at every width. `0`: the column is
+   * there only once the table is wider, for what the other columns already say in figures.
    */
   narrowWidth?: number;
   /** Takes its share of the room the fixed columns leave. */
@@ -105,7 +107,10 @@ interface DataTableProps<T> extends CollectionState {
   rowKey: (row: T) => string;
   /** Where the row leads. A row without one is rendered static. */
   rowHref?: (row: T) => string | undefined;
-  /** Open an in-place detail. Navigation must keep using rowHref. */
+  /**
+   * Open an in-place detail. Navigation must keep using rowHref; with both, a plain press opens
+   * the detail and the address stays the links' own (a new tab, a copied link).
+   */
   rowAction?: (row: T) => void;
   /** A row for which `rowAction` does not apply stays static (a built-in, a locked space). */
   rowActionable?: (row: T) => boolean;
@@ -180,6 +185,10 @@ function holdClass(hold: Hold): string | undefined {
     ? "left-(--dt-left-narrow) @lg/table:left-(--dt-left)"
     : undefined;
 }
+
+/** A column the narrow table goes without: no room and nothing seen, its cells still counted. */
+const absentClass = <T,>(column: DataColumn<T>) =>
+  column.narrowWidth === 0 && "@max-lg/table:invisible @max-lg/table:p-0";
 
 /** A fixed column's width, switching at a 32rem table when it declares a narrower one. */
 function widthStyle<T>(column: DataColumn<T>): CSSProperties | undefined {
@@ -295,13 +304,14 @@ export function DataTable<T>({
   const columns = declared.map((column) => {
     const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
     return width
-      ? { ...column, width: Math.max(width, column.width), narrowWidth: undefined, elastic: false }
+      ? {
+          ...column,
+          width: Math.max(width, column.width),
+          narrowWidth: column.narrowWidth === 0 ? 0 : undefined,
+          elastic: false,
+        }
       : column;
   });
-  const open = (row: T, href: string | undefined) => {
-    if (href) navigate(href, { state: rowState?.(row) });
-    else if (rowAction && (rowActionable?.(row) ?? true)) rowAction(row);
-  };
 
   // One frame per table: its own card on a page, none inside a surface that is already framed
   // (`INTEGRATED_TABLE_SURFACE`: every modal, a framed detail tab), whose card it shares.
@@ -342,7 +352,7 @@ export function DataTable<T>({
   // click does the rest.
   const coverColumn = Math.max(
     0,
-    columns.findIndex((c) => !held.has(c.id)),
+    columns.findIndex((c) => !held.has(c.id) && c.narrowWidth !== 0),
   );
   // The least room the table needs: under it, it scrolls sideways.
   const floor = {
@@ -350,7 +360,8 @@ export function DataTable<T>({
     "--dt-floor-narrow": floorOf(columns, narrowOf),
   } as CSSProperties;
   // An end-aligned column keeps clear of the resize handle: its text sits a little in from the edge.
-  const cellClass = (column: DataColumn<T>) => cn("px-3", column.align === "end" && "pr-5");
+  const cellClass = (column: DataColumn<T>) =>
+    cn("px-3", column.align === "end" && "pr-5", absentClass(column));
   const heldClass = (hold: Hold | undefined, hover = false) =>
     hold && cn(HELD, holdClass(hold), hover && HELD_HOVER);
 
@@ -453,6 +464,9 @@ export function DataTable<T>({
                 const href = rowHref?.(row);
                 const action = rowAction && (rowActionable?.(row) ?? true) ? rowAction : undefined;
                 const interactive = Boolean(href || action);
+                const open = () =>
+                  action ? action(row) : href && navigate(href, { state: rowState?.(row) });
+                const onLinkClick = action && plainPress(open);
                 return (
                   <Fragment key={rowKey(row)}>
                     <TableRow
@@ -464,7 +478,7 @@ export function DataTable<T>({
                         interactive &&
                           "cursor-pointer hover:bg-(--dt-surface-hover) hover:[--tile-ring:var(--dt-surface-hover)]",
                       )}
-                      onClick={interactive ? (e) => handOver(e, () => open(row, href)) : undefined}
+                      onClick={interactive ? (e) => handOver(e, open) : undefined}
                     >
                       {columns.map((column, i) => {
                         const hold = held.get(column.id);
@@ -489,6 +503,7 @@ export function DataTable<T>({
                               <Link
                                 to={href}
                                 state={rowState?.(row)}
+                                onClick={onLinkClick}
                                 tabIndex={-1}
                                 aria-hidden
                                 className="absolute inset-0"
@@ -507,6 +522,7 @@ export function DataTable<T>({
                                 <Link
                                   to={href}
                                   state={rowState?.(row)}
+                                  onClick={onLinkClick}
                                   aria-label={rowLabel?.(row)}
                                   className="relative block min-w-0"
                                 >

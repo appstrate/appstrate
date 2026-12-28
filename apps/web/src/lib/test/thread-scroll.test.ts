@@ -297,6 +297,29 @@ describe("a thread opened on a run", () => {
     expect(scrollTop).toBe(1260);
   });
 
+  it("does not move for a run picked in the thread, wherever its line is, once", () => {
+    const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 1000 });
+    scroll.open("b", null, "end");
+    for (const start of ["top", "end"] as const) {
+      scrollTo(300);
+      scroll.pick("a");
+      scroll.open("a", null, start);
+      expect(scrollTop).toBe(300);
+      scroll.open("b", null, "end");
+      expect(scrollTop).toBe(1140);
+    }
+  });
+
+  it("does not move for being hidden, then shown again where it was", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "head");
+    scrollTo(300);
+    scroll.attach(card as unknown as HTMLElement)();
+    scroll.attach(card as unknown as HTMLElement);
+    scroll.open("b", null, "head");
+    expect(scrollTop).toBe(300);
+  });
+
   it("goes to the end for the next run, sent from where the reader stood", () => {
     const scroll = attached({ a: 1000, b: 1000 });
     scroll.open("b", null, "head");

@@ -35,6 +35,10 @@ export function createThreadScroll() {
   let opened: { runId: string; itemId: string | null; start: ThreadStart } | null = null;
   /** A version was asked for: the run it opens takes the place already held. */
   let asked: { step: VersionStep; in: () => Element | null } | null = null;
+  /** The run the reader picks in the thread, where they read it. */
+  let picked: string | null = null;
+  /** The element the thread was last scrolled in: hidden then shown again, it is the same. */
+  let attached: HTMLElement | null = null;
   /** A link names a line that is not drawn yet: it takes the focus from the link. */
   let named = false;
   /** The last scroll offset written or seen. */
@@ -159,7 +163,8 @@ export function createThreadScroll() {
 
   return {
     attach(element: HTMLElement) {
-      scroller = element;
+      if (element !== attached) opened = null;
+      scroller = attached = element;
       element.addEventListener("scroll", onScroll, { passive: true });
       element.addEventListener("click", onClick);
       for (const name of GESTURES) element.addEventListener(name, onGesture, { passive: true });
@@ -172,13 +177,12 @@ export function createThreadScroll() {
         element.removeEventListener("click", onClick);
         for (const name of GESTURES) element.removeEventListener(name, onGesture);
         scroller = null;
-        opened = null;
       };
     },
     /**
      * Stands on the line a link names (`itemId`), else at the `start` of the run opened, when it is
-     * another: its head only when it is out of view. A run followed to its end is followed to the
-     * question it stops on.
+     * another the reader did not pick in the thread: its head only when it is out of view. A run
+     * followed to its end is followed to the question it stops on.
      */
     open(runId: string, itemId: string | null, start: ThreadStart) {
       const before = opened;
@@ -186,7 +190,8 @@ export function createThreadScroll() {
       const another = before?.runId !== runId;
       const version = another && asked?.in() ? asked : null;
       const stops = start === "question" && before?.start !== "question" && stand === "end";
-      const seen = !!before && (start === "head" || start === "top") && inView(runId);
+      const seen =
+        !!before && (picked === runId || ((start === "head" || start === "top") && inView(runId)));
       if (itemId !== null) {
         if (another || before?.itemId !== itemId) {
           const line = `[data-item-id="${CSS.escape(itemId)}"]`;
@@ -200,7 +205,11 @@ export function createThreadScroll() {
         const question = start === "question" && byId(threadQuestionId(runId))();
         takeFocus(question || byId(threadPartId(runId))());
       }
-      if (another) asked = null;
+      if (another) asked = picked = null;
+    },
+    /** Run `runId`, picked in the thread, is about to open: nothing moves. */
+    pick(runId: string) {
+      picked = runId;
     },
     /** To the question run `runId` waits on, wherever the reader stands. */
     toQuestion(runId: string) {

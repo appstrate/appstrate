@@ -15,7 +15,7 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 const container = installPlainDocument();
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost" },
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
 });
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");

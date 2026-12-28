@@ -32,7 +32,7 @@ const crumbTitle = await import("./chat-crumb-title.ts");
 const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
 const { ApiError } = await import("../../api/errors.ts");
-const { FilePage } = await import("./conversation-sidebar.tsx");
+const { FilePage } = await import("../../components/side-panel/file-page.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
 const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");

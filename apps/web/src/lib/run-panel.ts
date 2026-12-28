@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** The side panel of a run's page: what an address, a press and another run do to it. Pure. */
+
+import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
+import type { StoredPanelFile } from "../components/side-panel/file-page";
+import type { StackedPage } from "../components/side-panel/panel-content";
+import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "./run-trace";
+import { searchOf } from "./url-search";
+
+const RUN_PANEL_TABS = ["overview", "results", "trace"] as const;
+export type RunPanelTab = (typeof RUN_PANEL_TABS)[number];
+
+/** The search parameter of the turns' detail, which the Overview opens. */
+export const TURNS_PARAM = "turns";
+
+interface PanelAddress {
+  search: string;
+  hash: string;
+}
+
+const isTab = (name: string): name is RunPanelTab =>
+  (RUN_PANEL_TABS as readonly string[]).includes(name);
+
+/** The tab an address names, by its hash or by what a tab alone shows; `null` when it names none. */
+export function namedTab({ search, hash }: PanelAddress): RunPanelTab | null {
+  const name = hash.slice(1);
+  if (isTab(name)) return name;
+  const params = new URLSearchParams(search);
+  if (params.has(ENTRY_PARAM)) return "trace";
+  return params.has(TURNS_PARAM) ? "overview" : null;
+}
+
+/** What names `tab` in an address: nothing for the Overview, the panel's first tab. */
+export const tabHash = (tab: RunPanelTab): string => (tab === "overview" ? "" : `#${tab}`);
+
+/** The same page on `tab`: the Trace on `filter`, on no line, and the rest of the query kept. */
+export function tabAddress(
+  { search }: PanelAddress,
+  tab: RunPanelTab,
+  filter?: TranscriptFilter,
+): PanelAddress {
+  const params = new URLSearchParams(search);
+  for (const param of [TRACE_FILTER_PARAM, ENTRY_PARAM, ACTION_PARAM]) params.delete(param);
+  if (filter) params.set(TRACE_FILTER_PARAM, filter);
+  return { search: searchOf(params), hash: tabHash(tab) };
+}
+
+/** A page over a tab, by the id of its line in the run's transcript or by its file. */
+export type RunPanelPage =
+  /** An action of the run, opened from its Journal. */
+  | { kind: "action"; id: string }
+  /** What the run was given. */
+  | { kind: "input" }
+  /** A line of its Trace, as it is stored. */
+  | { kind: "line"; id: string }
+  | { kind: "file"; file: StoredPanelFile };
+
+type Pages = readonly StackedPage<RunPanelPage>[];
+
+export const NO_PAGES: Pages = [];
+
+export interface RunPanelState {
+  open: boolean;
+  /** Over the whole page; the desktop's alone. */
+  enlarged: boolean;
+  /** The entry of the history it last followed, and the run that entry is of. */
+  entry: string;
+  runId: string;
+  /** The pages open over the tab, the shown one last, and the run they are of. */
+  pages: Pages;
+  pagesOf: string;
+}
+
+/** The page it shows, null while it shows a tab. */
+export const shownPage = ({ pages }: RunPanelState): RunPanelPage | null =>
+  pages[pages.length - 1]?.page ?? null;
+
+interface Arrival {
+  /** What tells this entry of the history from the others. */
+  entry: string;
+  runId: string;
+  /** Its address names a tab ({@link namedTab}). */
+  named: boolean;
+  /** The panel is docked beside the page, not a sheet over it. */
+  docked: boolean;
+}
+
+export type RunPanelAction =
+  /** On the tab the address says. */
+  | { type: "open" }
+  | { type: "close" }
+  | { type: "enlarge"; enlarged: boolean }
+  /** From the Journal: `page`, of run `runId`, over the tab. */
+  | { type: "show-page"; runId: string; page: RunPanelPage }
+  /** From inside the panel: over what it shows. */
+  | { type: "open-page"; page: RunPanelPage }
+  | { type: "back" }
+  | ({ type: "arrive" } & Arrival);
+
+/** As the page opens. `remembered`: the reader's last choice, which a sheet does not follow. */
+export function initialRunPanel({
+  entry,
+  runId,
+  named,
+  docked,
+  remembered,
+}: Arrival & { remembered: boolean }): RunPanelState {
+  return {
+    open: named || (docked && remembered),
+    enlarged: false,
+    entry,
+    runId,
+    pages: NO_PAGES,
+    pagesOf: runId,
+  };
+}
+
+/** Closing keeps the pages, drawn while the panel slides out: the next opening drops them. */
+export function runPanelReducer(state: RunPanelState, action: RunPanelAction): RunPanelState {
+  switch (action.type) {
+    case "open":
+      return { ...state, open: true, pages: NO_PAGES };
+    case "close":
+      return { ...state, open: false, enlarged: false };
+    case "enlarge":
+      return { ...state, enlarged: action.enlarged };
+    case "show-page":
+      return { ...state, open: true, pages: [{ page: action.page }], pagesOf: action.runId };
+    case "open-page":
+      return { ...state, pages: [...state.pages, { page: action.page }] };
+    case "back":
+      return { ...state, pages: state.pages.length > 1 ? state.pages.slice(0, -1) : NO_PAGES };
+    case "arrive": {
+      const { entry, runId, named, docked } = action;
+      const another = runId !== state.runId;
+      // Pressed in the Journal, the page of the run it leads to.
+      const awaited = another && state.open && state.pagesOf === runId;
+      const open = named || awaited || (state.open && (docked || !another));
+      return {
+        open,
+        enlarged: open && state.enlarged,
+        entry,
+        runId,
+        pages: awaited || !open ? state.pages : NO_PAGES,
+        pagesOf: awaited || !open ? state.pagesOf : runId,
+      };
+    }
+  }
+}

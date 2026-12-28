@@ -58,9 +58,17 @@ export function CallLine({
   lead,
   trailing,
   failure,
-}: CallLineFacts & { control: React.ReactNode }) {
+  current = false,
+}: CallLineFacts & {
+  control: React.ReactNode;
+  /** What it opens is on screen: the line is tinted, past its edges, and moves nothing. */
+  current?: boolean;
+}) {
   return (
-    <ActivityLine lead={lead}>
+    <ActivityLine
+      lead={lead}
+      className={current ? "bg-primary/15 text-primary -mx-1.5 w-fit rounded-md px-1.5" : undefined}
+    >
       {control}
       {trailing}
       {failure ? <FailedGlyph label={failure.label} /> : null}

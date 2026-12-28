@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import {
-  Activity,
-  ChartNoAxesCombined,
-  CirclePlay,
-  Code2,
-  FileInput,
-  Link2,
-  Tags,
-  Trophy,
-} from "lucide-react";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
 import { RunTurnsDetail } from "./run-turns-detail";
@@ -28,16 +18,18 @@ import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
-import { OverviewCardAction } from "../overview-card-action";
+import { TargetArrow, TargetLink } from "../action-target";
 import type { ClientResultItem, TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
-import { DetailSectionCard } from "../detail-section-card";
+import type { OpenFile } from "../side-panel/file-page";
+import { PANEL_SECTIONS_CLASS, PanelSection } from "../side-panel/panel-section";
 import { RunInput } from "./run-input";
 import { SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useUrlModal } from "../../hooks/use-url-modal";
+import { TURNS_PARAM } from "../../lib/run-panel";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
@@ -45,11 +37,27 @@ import { packageRest, scheduleRest } from "../../lib/addresses";
 import { readRunContext } from "../run-context";
 import { ContextGaugeReadout } from "./run-context-gauge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
-import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
 import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { useStudioPath } from "../../hooks/use-scope";
+
+/** The sections one under the other, then on two columns, as the panel that holds them is wide. */
+const COLUMNS_CLASS =
+  "divide-y @3xl/overview:grid @3xl/overview:grid-cols-2 @3xl/overview:divide-y-0";
+const COLUMN_CLASS = cn("min-w-0", PANEL_SECTIONS_CLASS);
+const SECOND_COLUMN_CLASS = cn(COLUMN_CLASS, "@3xl/overview:border-l");
+
+/** A section's facts, on two columns where it holds them: it is as narrow as the panel makes it. */
+function SectionFacts({ children }: { children: ReactNode }) {
+  return (
+    <div className="@container">
+      <FactGrid columns={1} className="gap-x-6 @2xs:grid-cols-2">
+        {children}
+      </FactGrid>
+    </div>
+  );
+}
 
 export function RunSnapshotInspector({
   run,
@@ -66,6 +74,7 @@ export function RunSnapshotInspector({
   errorReason,
   onOpenTrace,
   onOpenResults,
+  onOpenFile,
 }: {
   run: EnrichedRun;
   turns: RunTurnRow[];
@@ -89,9 +98,10 @@ export function RunSnapshotInspector({
   errorReason: ModelErrorReason | null;
   onOpenTrace: (filter?: TranscriptFilter) => void;
   onOpenResults: () => void;
+  onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
-  const turnsParam = useUrlModal("turns");
+  const turnsParam = useUrlModal(TURNS_PARAM);
   const studio = useStudioPath();
   const linkInSpace = useReachableSpaceLink();
   // The run's whole file container (the query the Results tab reads too): its
@@ -116,9 +126,9 @@ export function RunSnapshotInspector({
   const entryCount = counts.messages + counts.tools + counts.steps;
   const structuredFieldCount = Object.keys(structuredOutput ?? {}).length;
   // What ended the run, and what it lost on the way (`RunWarnings`), is part of
-  // its story, so it is told here, not in a banner over every tab: a failure or a timeout opens the overview as its
-  // problem card (the agent page's Diagnostic card); a cancellation is no
-  // problem, so it opens the overview as a neutral card of its own.
+  // its story, so it is told here, not in a banner over every tab: a failure or a
+  // timeout opens the overview as its problem card (the agent page's Diagnostic
+  // card); a cancellation is no problem, so it opens it as a neutral card.
   const problem = run.error && isFailedRunStatus(run.status);
   const cancelled = run.status === "cancelled";
   // A count the run never reported stays absent; a reported zero is shown.
@@ -150,9 +160,9 @@ export function RunSnapshotInspector({
 
   return (
     <>
-      <div data-run-snapshot>
-        {ending && (
-          <div className="mb-6">
+      <div data-run-snapshot className="@container/overview">
+        <div className="flex flex-col gap-4 px-4 pt-4 empty:hidden">
+          {ending && (
             <HealthCard title={ending.title} tone={ending.tone} badge={null}>
               <ul className="px-4">
                 <HealthCardItem
@@ -162,19 +172,13 @@ export function RunSnapshotInspector({
                 />
               </ul>
             </HealthCard>
-          </div>
-        )}
-        <RunWarnings run={run} modelFallback={modelFallback} />
-        {/* The runs it launched arrive after the page: last at every width, they move nothing. From `xl`
-            they close the left column, the right one spanning both rows. */}
-        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)] xl:grid-rows-[auto_1fr] xl:gap-y-0">
-          <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
-            <DetailSectionCard
-              title={t("run.infoExecution")}
-              icon={CirclePlay}
-              className="lg:col-span-2"
-            >
-              <FactGrid columns={4}>
+          )}
+          <RunWarnings run={run} modelFallback={modelFallback} />
+        </div>
+        <div className={COLUMNS_CLASS}>
+          <div className={COLUMN_CLASS}>
+            <PanelSection title={t("run.infoExecution")} quiet>
+              <SectionFacts>
                 <Fact label={t("run.sourceAgent")}>
                   {agentHref ? (
                     <Link className="text-primary hover:underline" to={agentHref}>
@@ -230,13 +234,12 @@ export function RunSnapshotInspector({
                 <Fact label={t("run.infoRunId")}>
                   <span className="font-mono break-all">{run.id}</span>
                 </Fact>
-              </FactGrid>
-            </DetailSectionCard>
+              </SectionFacts>
+            </PanelSection>
 
-            <DetailSectionCard
+            <PanelSection
               title={t("run.overview.activity")}
-              icon={Activity}
-              bodyClassName="p-0"
+              quiet
               headerAction={
                 entryCount > 0
                   ? {
@@ -255,12 +258,11 @@ export function RunSnapshotInspector({
                   [t("run.overview.errors"), counts.errors, () => onOpenTrace("errors")],
                 ]}
               />
-            </DetailSectionCard>
+            </PanelSection>
 
-            <DetailSectionCard
+            <PanelSection
               title={t("run.overview.results")}
-              icon={Trophy}
-              bodyClassName="p-0"
+              quiet
               headerAction={
                 run.final_message ||
                 run.file_counts.output + structuredFieldCount + memoryChangeCount > 0
@@ -288,83 +290,80 @@ export function RunSnapshotInspector({
                   ],
                 ]}
               />
-            </DetailSectionCard>
+            </PanelSection>
           </div>
 
-          <div className="grid min-w-0 content-start gap-6 xl:row-span-2">
-            <DetailSectionCard
-              title={t("run.infoUsage")}
-              icon={ChartNoAxesCombined}
-              bodyClassName="flex flex-col p-0"
-            >
-              <div className="flex-1 p-4">
-                {/* Live metrics patch the totals until the run settles. */}
-                {(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) && (
-                  <p className="bg-primary/15 text-primary mb-3 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
-                    <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
-                    {t("run.usageLive")}
-                  </p>
+          <div className={SECOND_COLUMN_CLASS}>
+            <PanelSection title={t("run.infoUsage")} quiet>
+              {/* Live metrics patch the totals until the run settles. */}
+              {(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) && (
+                <p className="bg-primary/15 text-primary inline-flex items-center gap-1.5 self-start rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
+                  <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
+                  {t("run.usageLive")}
+                </p>
+              )}
+              <SectionFacts>
+                {(run.cost != null || run.cost_pricing_status != null) && (
+                  <Fact label={t("run.usageOwnCost")}>
+                    <RunCostReadout cost={run.cost} pricingStatus={run.cost_pricing_status} />
+                  </Fact>
                 )}
-                <FactGrid columns={2}>
-                  {(run.cost != null || run.cost_pricing_status != null) && (
-                    <Fact label={t("run.usageOwnCost")}>
-                      <RunCostReadout cost={run.cost} pricingStatus={run.cost_pricing_status} />
-                    </Fact>
-                  )}
-                  {run.sub_runs && (
-                    <Fact label={t("run.usageTotalCost")}>
-                      <RunTotalCost run={run} />
-                    </Fact>
-                  )}
-                  {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}
-                  {run.model_connection_label && (
-                    <Fact label={t("run.usageConnection")}>{run.model_connection_label}</Fact>
-                  )}
-                  {tokenFacts.map(
-                    ({ label, count }) =>
-                      count != null && (
-                        <Fact key={label} label={label}>
-                          {formatNumber(count)}
-                        </Fact>
-                      ),
-                  )}
-                  {transcriptLoading ? (
-                    <Fact label={t("run.usageContext")}>
-                      <SkeletonLine className="w-24" />
-                    </Fact>
-                  ) : (
-                    readRunContext(turns) && (
-                      <Fact label={t("run.usageContext")}>
-                        <ContextGaugeReadout turns={turns} status={run.status} />
+                {run.sub_runs && (
+                  <Fact label={t("run.usageTotalCost")}>
+                    <RunTotalCost run={run} />
+                  </Fact>
+                )}
+                {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}
+                {run.model_connection_label && (
+                  <Fact label={t("run.usageConnection")}>{run.model_connection_label}</Fact>
+                )}
+                {tokenFacts.map(
+                  ({ label, count }) =>
+                    count != null && (
+                      <Fact key={label} label={label}>
+                        {formatNumber(count)}
                       </Fact>
-                    )
-                  )}
-                </FactGrid>
-              </div>
+                    ),
+                )}
+                {transcriptLoading ? (
+                  <Fact label={t("run.usageContext")}>
+                    <SkeletonLine className="w-24" />
+                  </Fact>
+                ) : (
+                  readRunContext(turns) && (
+                    <Fact label={t("run.usageContext")}>
+                      <ContextGaugeReadout turns={turns} status={run.status} />
+                    </Fact>
+                  )
+                )}
+              </SectionFacts>
               {transcriptLoading ? (
-                <div className="flex min-h-9 w-full items-center border-t px-4 py-2">
-                  <Skeleton className="h-4 w-32" />
-                </div>
+                <SkeletonLine className="w-32 text-xs" />
               ) : (
                 turns.length > 0 && (
-                  <OverviewCardAction target={{ onClick: () => turnsParam.open() }}>
+                  <TargetLink
+                    target={{ onClick: () => turnsParam.open() }}
+                    className="text-primary focus-visible:ring-ring group relative flex items-center gap-1 self-start rounded-sm text-xs outline-none after:absolute after:-inset-x-2 after:-inset-y-3 hover:underline focus-visible:ring-2"
+                  >
                     {t("run.viewTurnDetails")}
-                  </OverviewCardAction>
+                    <TargetArrow className="size-3.5" />
+                  </TargetLink>
                 )
               )}
-            </DetailSectionCard>
+            </PanelSection>
 
-            <DetailSectionCard title={t("run.infoInput")} icon={FileInput}>
+            <PanelSection title={t("run.infoInput")} quiet>
               <RunInput
                 run={run}
                 files={filesQuery}
                 results={externalResults}
                 resultsLoading={transcriptLoading}
+                onOpenFile={onOpenFile}
               />
-            </DetailSectionCard>
+            </PanelSection>
 
             {connections.length > 0 && (
-              <DetailSectionCard title={t("run.infoConnections")} icon={Link2}>
+              <PanelSection title={t("run.infoConnections")} quiet>
                 <FactGrid columns={1}>
                   {connections.map(
                     ({ integrationId, bound, unboundCause, servedWithoutConnection }) => (
@@ -404,23 +403,23 @@ export function RunSnapshotInspector({
                     ),
                   )}
                 </FactGrid>
-              </DetailSectionCard>
+              </PanelSection>
             )}
 
             {metadata && Object.keys(metadata).length > 0 && (
-              <DetailSectionCard title={t("run.infoMetadata")} icon={Tags}>
-                <FactGrid columns={3}>
+              <PanelSection title={t("run.infoMetadata")} quiet>
+                <SectionFacts>
                   {Object.entries(metadata).map(([key, value]) => (
                     <Fact key={key} label={key}>
                       <SnapshotValue value={value} />
                     </Fact>
                   ))}
-                </FactGrid>
-              </DetailSectionCard>
+                </SectionFacts>
+              </PanelSection>
             )}
 
             {run.package_ephemeral && (
-              <DetailSectionCard title={t("run.technicalDetails")} icon={Code2}>
+              <PanelSection title={t("run.technicalDetails")} quiet>
                 {/* Compaction clears an inline run's prompt and manifest. */}
                 {run.inline_prompt || run.inline_manifest ? (
                   <FactGrid columns={1}>
@@ -436,11 +435,17 @@ export function RunSnapshotInspector({
                 ) : (
                   <p className="text-muted-foreground text-sm">{t("runs.detailsExpired")}</p>
                 )}
-              </DetailSectionCard>
+              </PanelSection>
             )}
           </div>
 
-          <RunTreeCard run={run} below={below} mcpLaunches={mcpLaunches} className="xl:mt-6" />
+          {/* The runs it launched arrive after the page: last at every width, they move nothing. */}
+          <RunTreeCard
+            run={run}
+            below={below}
+            mcpLaunches={mcpLaunches}
+            className="@3xl/overview:col-span-2 @3xl/overview:border-t"
+          />
         </div>
       </div>
 
@@ -460,22 +465,39 @@ export function RunSnapshotInspector({
 /** A figure and where it leads; `loading` overrides the grid's own while its source is read. */
 type Stat = [label: string, count: number, onClick: () => void, loading?: boolean];
 
+const FIGURE_CLASS = "flex h-full flex-col items-start rounded-lg border px-3 py-2 text-left";
+
+/** The figures of a section, each a small tile leading to what it counts; a zero leads nowhere. */
 function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean }) {
   return (
-    <dl className="grid grid-cols-2">
-      {stats.map(([label, count, onClick, busy = loading], i) => (
-        <OperationalStat
-          key={label}
-          className={cn(
-            i % 2 === 0 && i + 1 < stats.length && "border-border border-r",
-            Math.floor(i / 2) < Math.floor((stats.length - 1) / 2) && "border-border border-b",
-            i % 2 === 0 && i === stats.length - 1 && "col-span-2",
-          )}
-          label={label}
-          value={busy ? <SkeletonLine className="w-10" /> : formatNumber(count)}
-          target={count > 0 ? { onClick } : undefined}
-        />
-      ))}
+    <dl className="grid grid-cols-2 gap-2">
+      {stats.map(([label, count, onClick, busy = loading]) => {
+        const figure = (
+          <>
+            <dt className="text-muted-foreground text-xs font-medium">{label}</dt>
+            <dd className="text-foreground mt-auto text-base font-semibold tabular-nums">
+              {busy ? <SkeletonLine className="w-10" /> : formatNumber(count)}
+            </dd>
+          </>
+        );
+        return (
+          <div key={label} className="min-w-0">
+            {count > 0 ? (
+              <TargetLink
+                target={{ onClick }}
+                className={cn(
+                  FIGURE_CLASS,
+                  "hover:bg-muted/50 focus-visible:ring-ring w-full transition-colors outline-none focus-visible:ring-2",
+                )}
+              >
+                {figure}
+              </TargetLink>
+            ) : (
+              <div className={FIGURE_CLASS}>{figure}</div>
+            )}
+          </div>
+        );
+      })}
     </dl>
   );
 }
@@ -509,9 +531,9 @@ function versionText(run: EnrichedRun, t: TFunction<"agents">): string {
 
 /**
  * The run's overview while it loads (`RunDetailSkeleton`), for the common case
- * — a finished run someone started: the cards of `RunSnapshotInspector` drawn by
+ * — a finished run someone started: the sections of `RunSnapshotInspector` drawn by
  * the same components, labels included. A run id (`run_` + a UUID) breaks over
- * three lines in a quarter of the card.
+ * two lines in half of the panel.
  */
 export function RunOverviewSkeleton() {
   const { t } = useTranslation("agents");
@@ -522,64 +544,55 @@ export function RunOverviewSkeleton() {
   );
   const noop = () => {};
   return (
-    <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
-      <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
-        <DetailSectionCard
-          title={t("run.infoExecution")}
-          icon={CirclePlay}
-          className="lg:col-span-2"
-        >
-          <FactGrid columns={4}>
-            {fact("run.sourceAgent", "w-24")}
-            {fact("run.infoVersion", "w-12")}
-            {fact("run.infoTriggerType", "w-16")}
-            {fact("run.infoTriggeredBy", "w-24")}
-            {fact("run.infoRunner", "w-20")}
-            {fact("run.infoStartedAt", "w-28")}
-            {fact("run.infoCompletedAt", "w-28")}
-            {fact("run.infoDuration", "w-12")}
-            <Fact label={t("run.infoRunId")}>
-              <SkeletonLine className="w-full" inline="font-mono" />
-              <SkeletonLine className="w-full" inline="font-mono" />
-              <SkeletonLine className="w-1/2" inline="font-mono" />
-            </Fact>
-          </FactGrid>
-        </DetailSectionCard>
-        <DetailSectionCard title={t("run.overview.activity")} icon={Activity} bodyClassName="p-0">
-          <StatGrid
-            loading
-            stats={[
-              [t("run.overview.events"), 0, noop],
-              [t("run.overview.toolCalls"), 0, noop],
-              [t("run.overview.warnings"), 0, noop],
-              [t("run.overview.errors"), 0, noop],
-            ]}
-          />
-        </DetailSectionCard>
-        <DetailSectionCard title={t("run.overview.results")} icon={Trophy} bodyClassName="p-0">
-          <StatGrid
-            loading
-            stats={[
-              [t("run.overview.outputFiles"), 0, noop],
-              [t("run.overview.structuredFields"), 0, noop],
-              [t("run.overview.memoryChanges"), 0, noop],
-            ]}
-          />
-        </DetailSectionCard>
-      </div>
-      <div className="grid min-w-0 content-start gap-6">
-        <DetailSectionCard
-          title={t("run.infoUsage")}
-          icon={ChartNoAxesCombined}
-          bodyClassName="flex flex-col p-0"
-        >
-          <div className="flex-1 p-4">
-            <FactGrid columns={2}>{fact("run.usageModel", "w-28")}</FactGrid>
-          </div>
-        </DetailSectionCard>
-        <DetailSectionCard title={t("run.infoInput")} icon={FileInput}>
-          <SkeletonLine className="w-48 text-sm" />
-        </DetailSectionCard>
+    <div className="@container/overview">
+      <div className={COLUMNS_CLASS}>
+        <div className={COLUMN_CLASS}>
+          <PanelSection title={t("run.infoExecution")} quiet>
+            <SectionFacts>
+              {fact("run.sourceAgent", "w-24")}
+              {fact("run.infoVersion", "w-12")}
+              {fact("run.infoTriggerType", "w-16")}
+              {fact("run.infoTriggeredBy", "w-24")}
+              {fact("run.infoRunner", "w-20")}
+              {fact("run.infoStartedAt", "w-28")}
+              {fact("run.infoCompletedAt", "w-28")}
+              {fact("run.infoDuration", "w-12")}
+              <Fact label={t("run.infoRunId")}>
+                <SkeletonLine className="w-full" inline="font-mono" />
+                <SkeletonLine className="w-1/2" inline="font-mono" />
+              </Fact>
+            </SectionFacts>
+          </PanelSection>
+          <PanelSection title={t("run.overview.activity")} quiet>
+            <StatGrid
+              loading
+              stats={[
+                [t("run.overview.events"), 0, noop],
+                [t("run.overview.toolCalls"), 0, noop],
+                [t("run.overview.warnings"), 0, noop],
+                [t("run.overview.errors"), 0, noop],
+              ]}
+            />
+          </PanelSection>
+          <PanelSection title={t("run.overview.results")} quiet>
+            <StatGrid
+              loading
+              stats={[
+                [t("run.overview.outputFiles"), 0, noop],
+                [t("run.overview.structuredFields"), 0, noop],
+                [t("run.overview.memoryChanges"), 0, noop],
+              ]}
+            />
+          </PanelSection>
+        </div>
+        <div className={SECOND_COLUMN_CLASS}>
+          <PanelSection title={t("run.infoUsage")} quiet>
+            <SectionFacts>{fact("run.usageModel", "w-28")}</SectionFacts>
+          </PanelSection>
+          <PanelSection title={t("run.infoInput")} quiet>
+            <SkeletonLine className="w-48 text-sm" />
+          </PanelSection>
+        </div>
       </div>
     </div>
   );

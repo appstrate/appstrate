@@ -70,7 +70,7 @@ interface Shown {
   /** The run whose page it is; the last one by default. */
   at?: string;
   space?: "spc_a" | "spc_b" | "all";
-  /** The tab, and what else the address says. */
+  /** What else the address says: the tab of the panel, a line. */
   rest?: string;
   /** By run; a function answers instead, whole (a failure, an answer that waits, one page of several). */
   transcripts?: Record<string, unknown[] | (() => unknown)>;
@@ -176,7 +176,7 @@ export function runPage(container: () => HTMLElement) {
     streams.length = 0;
     put.mockClear();
     ({ stream, onRead } = shown);
-    const { permissions = MEMBER, space = "spc_a", rest = "#journal", files = [] } = shown;
+    const { permissions = MEMBER, space = "spc_a", rest = "", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
     const get = spyOn(client, "GET").mockImplementation((async (
@@ -258,9 +258,9 @@ export function runPage(container: () => HTMLElement) {
     let address = "";
     let go: ReturnType<typeof useNavigate>;
     function Address() {
-      const { pathname, hash } = useLocation();
+      const { pathname, search, hash } = useLocation();
       go = useNavigate();
-      window.location.pathname = pathname;
+      Object.assign(window.location, { pathname, search, hash });
       address = `${useNavigationType()} ${pathname.split("/").pop()}${hash}`;
       return null;
     }
@@ -285,6 +285,7 @@ export function runPage(container: () => HTMLElement) {
               />
             </Routes>
           </Suspense>
+          <HeaderSlotOutlet slot="panel" />
         </ShellFrameProvider>
       </TooltipProvider>,
       [testSpace("spc_a", permissions), testSpace("spc_b", permissions)],

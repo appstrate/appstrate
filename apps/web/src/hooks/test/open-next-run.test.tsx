@@ -21,11 +21,8 @@ await i18nReady;
 describe("a run launched from its agent", () => {
   const { mount, spies } = inAcme(container);
 
-  it("is opened, on the Journal when the agent is made to be talked to", async () => {
-    for (const [message_field, hash] of [
-      ["request", "#journal"],
-      [null, ""],
-    ] as const) {
+  it("is opened, whether or not the agent is made to be talked to", async () => {
+    for (const message_field of ["request", null]) {
       spies.push(
         spyOn(client, "GET").mockResolvedValue({ data: { data: [] }, response: new Response() }),
         spyOn(client, "POST").mockResolvedValue({
@@ -43,7 +40,7 @@ describe("a run launched from its agent", () => {
       const page = await mount(<Probe />, [testSpace("spc_a", ["agents:run"])]);
       await page.press("Lancer");
       await page.settle();
-      expect(here).toBe(`/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2${hash}`);
+      expect(here).toBe(`/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2`);
     }
   });
 });

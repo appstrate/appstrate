@@ -140,11 +140,8 @@ test("a conversation held with runs is one line, which leads to its last run and
   await expect(line).toBeVisible();
   await expect(table.getByRole("link", { name: /^Run #5/ })).toHaveCount(1);
 
-  // It opens the Journal of its last run; only the other roots unfold.
-  await expect(line).toHaveAttribute(
-    "href",
-    /\/agents\/@acme\/assistant\/runs\/troisieme#journal$/,
-  );
+  // It opens the page of its last run; only the other roots unfold.
+  await expect(line).toHaveAttribute("href", /\/agents\/@acme\/assistant\/runs\/troisieme$/);
   await expect(table.getByRole("button", { name: /^Sous-runs de/ })).toHaveCount(1);
 
   // On a phone the name leaves its room to the figures, and nothing is drawn past the line.
@@ -237,11 +234,28 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+    // A phone's panel waits for its reader.
+    if (width < 1024) {
+      const toggle = page.getByRole("button", { name: "Afficher les détails du run" });
+      const [button, title] = await Promise.all([
+        toggle.boundingBox(),
+        page.getByRole("heading", { level: 1 }).boundingBox(),
+      ]);
+      // At the end of the title's row.
+      expect(button!.x + button!.width).toBeGreaterThan(width - 32);
+      expect(button!.y).toBeLessThan(title!.y + title!.height);
+      await toggle.click();
+    }
     const tree = page.getByRole("table", { name: "Arbre d’exécution" });
     for (const letter of ["A", "B"]) {
       const name = page.getByTitle(`Extraction page ${letter}`, { exact: true });
       await expectWhole(tree.locator(name), tree.getByRole("cell").filter({ has: name }));
     }
+    // Its figures are in view without scrolling sideways.
+    const hidden = await tree.evaluate(
+      ({ parentElement: box }) => box!.scrollWidth - box!.clientWidth,
+    );
+    expect(hidden).toBe(0);
   }
 });
 
@@ -283,7 +297,6 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
-  await page.getByRole("tab", { name: /Journal/ }).click();
 
   const together = page.getByRole("group", { name: "2 runs en parallèle" });
   await expectWhole(together.getByText("2 runs en parallèle", { exact: true }), together);
@@ -352,7 +365,6 @@ test("the launch record of a run is drawn in its Trace, neither in its Journal n
     }),
   ]);
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
-  await page.getByRole("tab", { name: /Journal/ }).click();
 
   const record = page.getByText("Environnement prêt", { exact: true });
   await page.getByRole("button", { name: /^Recherche web/ }).click();

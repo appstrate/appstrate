@@ -28,6 +28,7 @@ import {
 import { SHELL_TITLE_CLASS } from "@/components/shell-page-heading";
 import { HeaderTabBar, type DetailTab } from "@/components/detail-tabs";
 import { useIsAssistant } from "@/hooks/use-library";
+import { MD_AND_UP, useMediaQuery } from "@/hooks/use-media-query";
 import { useSheetOpens } from "@/hooks/use-sheet-opens";
 import { useSheetPath } from "@/hooks/use-scope";
 import { useSpansSpaces } from "@/hooks/use-spans-spaces";
@@ -125,6 +126,7 @@ export function DetailBar<T extends string = string>({
   spaces,
   meta,
   actions,
+  panelToggle,
   tabs,
 }: {
   /** The identity tile, left of the title. */
@@ -149,15 +151,19 @@ export function DetailBar<T extends string = string>({
    * Actions menu, each a `HeaderActionButton` or the menu's own trigger.
    */
   actions?: ReactNode;
+  /** The button of the page's side panel: after `actions`, and on a phone at the end of the title's row. */
+  panelToggle?: ReactNode;
   /** The tab bar, on the band's rule. Needs the page's `DetailTabs` above. */
   tabs?: readonly DetailTab<T>[];
 }) {
   useBreadcrumb([...(trail ?? []), { label: current ?? title }]);
+  // Drawn in one place only: its id is what gives the focus back once the panel closes.
+  const besideActions = useMediaQuery(MD_AND_UP);
 
   return (
     <>
       <ShellHeaderLead>
-        <div className="flex min-w-0 items-center gap-3 md:gap-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:gap-3.5">
           {icon}
           <div className="min-w-0 flex-1">
             {/* The pills wrap under the title on a narrow band, never squeeze it. */}
@@ -171,11 +177,17 @@ export function DetailBar<T extends string = string>({
               meta={meta}
             />
           </div>
+          {!besideActions && panelToggle && (
+            <div className="shrink-0 self-start empty:hidden">{panelToggle}</div>
+          )}
         </div>
       </ShellHeaderLead>
-      {actions && (
+      {(actions || (besideActions && panelToggle)) && (
         <ShellHeaderActions>
-          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          <div data-bar-actions className="flex flex-wrap items-center gap-2">
+            {actions}
+            {besideActions && panelToggle}
+          </div>
         </ShellHeaderActions>
       )}
       {tabs && <HeaderTabBar tabs={tabs} />}

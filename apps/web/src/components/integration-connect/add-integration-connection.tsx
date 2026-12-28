@@ -14,7 +14,12 @@ import type { IntegrationDetailWire, IntegrationAuthStatus } from "../../hooks/u
 import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { emptyStateTestId } from "../../lib/menu-action";
-import { TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
+import {
+  TOOLBAR_ACTION,
+  TOOLBAR_PHONE_HIDDEN,
+  TOOLBAR_PHONE_ICON,
+  TOOLBAR_PHONE_LABEL,
+} from "../../lib/toolbar-button";
 import { HeaderActionButton } from "../header-action-button";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { connectableAuthKeys } from "./connectable-auth-keys";
@@ -95,7 +100,7 @@ function AddConnectionButton({
     <HeaderActionButton className={TOOLBAR_PHONE_ICON} {...props}>
       {icon}
       <span className={TOOLBAR_PHONE_LABEL}>{label}</span>
-      {chevron && <ChevronDown className="max-sm:hidden" />}
+      {chevron && <ChevronDown className={TOOLBAR_PHONE_HIDDEN} />}
     </HeaderActionButton>
   );
 }
