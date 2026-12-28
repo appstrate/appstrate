@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/mcpemails",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "MCP Emails",
   "icon": "mdi:email-fast-outline",
-  "description": "Mailbox integration backed by the hosted MCP Emails server (mcpemails.com/api/mcp) — one MCP surface over Gmail, Fastmail, iCloud, Yahoo, Zoho, Yandex and any IMAP/SMTP account the user connects on mcpemails.com. The sidecar opens a Streamable HTTP MCP client (protocol 2025-06-18) and injects the actor's OAuth2 access token as `Authorization: Bearer …`. Authorization is fully standards-based, so no OAuth app is registered by hand: RFC 9728 protected-resource discovery on /api/mcp, RFC 8414 authorization-server metadata on the mcpemails.com issuer, RFC 7591 Dynamic Client Registration as a public client (`token_endpoint_auth_method: none`) and RFC 7636 PKCE (S256); the operator installs the connector and each member clicks Connect. Niveau-2 scope model applies: the nine upstream scopes are catalogued and per-tool `required_scopes` drive incremental consent, so an agent only asks for what its selected tools need. The authorization server issues a refresh token on every authorization-code exchange with no offline scope or authorize parameter to ask for one (`refresh_token_issuance: \"default\"`); access tokens live an hour, refresh tokens are one-time-use and rotate on each exchange under a sliding 180-day window, so the platform's token-refresh service must persist each rotated refresh token. Phase 4 (per-tool URL envelope) is N/A — every tool transits the same /api/mcp endpoint, and the upstream's per-key inbox allowlist plus workspace roles are the only gates. Mail is fetched live per call and never stored upstream; there are no webhooks or server-initiated events, so an agent that must react to new mail polls `email_read` with `action: \"list\"` on a schedule. Rate limits are per key (100 req/min, 1 000/h, 10 000/day) under a plan ceiling (Free 60/min through Team 1 000/min), and the Free plan meters 150 email actions a month.",
+  "description": "Mailbox integration backed by the hosted MCP Emails server (mcpemails.com/api/mcp) — one MCP surface over Gmail, Fastmail, iCloud, Yahoo, Zoho, Yandex and any IMAP/SMTP account the user connects on mcpemails.com. The sidecar opens a Streamable HTTP MCP client (protocol 2025-06-18) and injects the actor's OAuth2 access token as `Authorization: Bearer …`. Authorization is fully standards-based, so no OAuth app is registered by hand: RFC 9728 protected-resource discovery on /api/mcp, RFC 8414 authorization-server metadata on the mcpemails.com issuer, RFC 7591 Dynamic Client Registration as a public client (`token_endpoint_auth_method: none`) and RFC 7636 PKCE (S256); the operator installs the connector and each member clicks Connect. Niveau-2 scope model applies: the nine upstream scopes are catalogued and per-tool `required_scopes` drive incremental consent, so an agent only asks for what its selected tools need. The authorization server issues a refresh token on every authorization-code exchange with no offline scope or authorize parameter to ask for one (`refresh_token_issuance: \"default\"`); access tokens live an hour, refresh tokens are one-time-use and rotate on each exchange under a sliding 180-day window, so the platform's token-refresh service must persist each rotated refresh token. Phase 4 (per-tool URL envelope) is N/A — every tool transits the same /api/mcp endpoint, and the upstream's per-key inbox allowlist plus workspace roles are the only gates. Mail is fetched live per call and never stored upstream; there are no webhooks or server-initiated events, so an agent that must react to new mail polls `email_read` with `action: \"list\"` on a schedule. Rate limits are per key (100 req/min, 1 000/h, 10 000/day) under a plan ceiling (Free 60/min through Team 1 000/min), and the Free plan meters 150 email actions a month. The catalogue below holds the tools a full-scope token is listed, including those the server keeps for its own in-chat cards (`approval_*`, `bulk_*`, `draft_editor_save`, `card_automation`).",
   "keywords": ["email", "productivity"],
   "license": "Apache-2.0",
   "source": {
@@ -42,7 +42,7 @@
         {
           "value": "read:email",
           "label": "Read mail",
-          "description": "List inboxes and folders; list, read and search messages; read signatures."
+          "description": "List inboxes and folders; list, read and search messages; read signatures, reminders, review progress and saved shortcuts."
         },
         {
           "value": "search:email",
@@ -57,7 +57,7 @@
         {
           "value": "manage:folders",
           "label": "Organize mail",
-          "description": "Create, rename and delete folders/labels; move, copy, flag and archive messages, including search-and-move sweeps."
+          "description": "Create, rename and delete folders/labels; move, copy, flag and archive messages, including search-and-move sweeps; snooze a message; save an attachment or a message to the cloud drive linked on mcpemails.com."
         },
         {
           "value": "delete:email",
@@ -82,7 +82,7 @@
         {
           "value": "manage:automations",
           "label": "Manage automations",
-          "description": "Read and write standing, unattended inbox rules. Strictly more power than any interactive write scope — upstream refuses it to workspace viewers."
+          "description": "Read and write standing, unattended inbox rules; track follow-ups; write review progress and shortcuts. Strictly more power than any interactive write scope — upstream refuses it to workspace viewers."
         }
       ],
       "authorized_uris": ["https://mcpemails.com/**"],
@@ -105,7 +105,14 @@
       }
     }
   },
-  "default_tools": ["inbox_list", "email_read", "folder_list", "signature_get"],
+  "default_tools": [
+    "inbox_list",
+    "email_read",
+    "folder_list",
+    "signature_get",
+    "inbox_memory",
+    "reminder_list"
+  ],
   "tools_policy": {
     "inbox_list": {
       "required_scopes": {
@@ -235,6 +242,36 @@
     "bulk_cancel": {
       "required_scopes": {
         "oauth": ["manage:folders"]
+      }
+    },
+    "email_save_to_cloud": {
+      "required_scopes": {
+        "oauth": ["manage:folders"]
+      }
+    },
+    "inbox_memory": {
+      "required_scopes": {
+        "oauth": ["read:email"]
+      }
+    },
+    "inbox_memory_update": {
+      "required_scopes": {
+        "oauth": ["read:email", "manage:automations"]
+      }
+    },
+    "reminder_list": {
+      "required_scopes": {
+        "oauth": ["read:email"]
+      }
+    },
+    "reminder": {
+      "required_scopes": {
+        "oauth": ["manage:automations", "manage:folders"]
+      }
+    },
+    "card_automation": {
+      "required_scopes": {
+        "oauth": ["manage:automations"]
       }
     }
   },
