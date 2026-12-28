@@ -153,9 +153,9 @@ const continueRunParameters = (startRun: RunToolSchema) => ({
     connection_overrides: {
       ...(startRun.properties?.connection_overrides as object | undefined),
       description:
-        "The connections to use in place of the agent's last ones, which it otherwise keeps: when " +
-        "the user names another, or when the call is refused over the last one. As in " +
-        `${START_RUN}'s.`,
+        "The connections to use instead, when the user names another or the call is refused over " +
+        `one. As in ${START_RUN}'s. Write with it, in \`message\` or \`answer\`, what the agent is to ` +
+        "receive, in the user's words: their last message may only name the connection.",
     },
     answer_to: ANSWER_TO_PARAMETER,
   },
@@ -470,7 +470,10 @@ async function planContinue(
     };
   }
 
-  const message = written ?? sentText(ctx.userParts);
+  const named = saysSomething(call.connection_overrides) ? call.connection_overrides : undefined;
+  const picked = named ? { connection_overrides: named } : {};
+  // Beside a connection, the user's last message may say nothing else.
+  const message = written ?? (named ? undefined : sentText(ctx.userParts));
   const answer = saysSomething(call.answer) ? readQuestionReply(call.answer) : undefined;
   if (saysSomething(call.answer) && !answer) {
     return {
@@ -503,9 +506,6 @@ async function planContinue(
   const withStartRun = {
     start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
   };
-  // Over the connections the run keeps.
-  const named = saysSomething(call.connection_overrides) ? call.connection_overrides : undefined;
-  const picked = named ? { connection_overrides: named } : {};
   if (reply) {
     return {
       args: { kind: "answer", previous_response_id: run.id, answer: reply, ...picked },
@@ -524,7 +524,7 @@ async function planContinue(
     return {
       refusal: {
         code: "missing_argument",
-        error: "The user wrote no text in the message this turn answers: write `message`.",
+        error: `${named ? "The user's last message may only name the connection" : "The user wrote no text in the message this turn answers"}: write \`message\`.`,
         arguments: ["message"],
       },
     };

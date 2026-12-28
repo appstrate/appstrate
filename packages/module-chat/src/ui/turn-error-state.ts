@@ -132,7 +132,7 @@ const integrationRefusalSchema = z.object({
   ),
 });
 
-/** The account the agent used is gone, or no longer allowed: another may serve, once it is said which. */
+/** The account the agent used is gone, or no longer allowed. */
 const ACCOUNT_REPLACED: ReadonlySet<string | undefined> = new Set([
   "override_connection_unavailable",
   "override_outranked",

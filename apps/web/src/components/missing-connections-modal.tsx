@@ -201,8 +201,7 @@ export function MissingRow({
   // Resolved = the run-kickoff gate lets this resolution through, and the replay names it. No
   // verdict is not "ready".
   const resolved = !!verdict && !verdict.run_blocking;
-  // The verdict knows nothing of the connection that can serve no more, gone or no longer allowed:
-  // said, for its replacement not to go unseen.
+  // The verdict knows nothing of the connection that can serve no more: said, not to go unseen.
   const replaced =
     resolved &&
     (err.code === "override_connection_unavailable" || err.code === "override_outranked");

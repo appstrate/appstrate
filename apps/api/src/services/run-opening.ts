@@ -106,3 +106,23 @@ export async function openingResponses(
     .limit(count);
   return rows.map(({ entry }) => entry);
 }
+
+/** The position of the person's own entry; a message deleted since has none. */
+export async function openingPosition({
+  orgId,
+  runId,
+}: OrgScope & { runId: string }): Promise<number | undefined> {
+  const [opening] = await db
+    .select({ id: transcriptEntries.id })
+    .from(transcriptEntries)
+    .where(
+      and(
+        eq(transcriptEntries.orgId, orgId),
+        eq(transcriptEntries.runId, runId),
+        sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
+      ),
+    )
+    .orderBy(asc(transcriptEntries.id))
+    .limit(1);
+  return opening?.id;
+}

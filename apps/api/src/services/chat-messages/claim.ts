@@ -270,13 +270,14 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
  * the head this one had found (`headRunId`), and the question it answered is open again. One that
  * was stopped, and that the conversation has left since (for a message that continues it, or for
  * another version), stays the cancelled message it is: a later one may go back to it as its head.
- * One that launched a run stays too, as that run's origin: the agent has the reply it was given.
+ * One that launched a run stays too, as that run's origin: the agent has the reply it was given. It
+ * is the caller's to close, which `true` says.
  */
-export async function releaseMessage(
+export function releaseMessage(
   { runId, scope, chatSessionId }: Pick<MessageClaim, "runId" | "scope" | "chatSessionId">,
   headRunId: string | null,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
     await lockOrganizationRow(tx, scope.orgId);
     await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
     const [launched] = await tx
@@ -284,13 +285,13 @@ export async function releaseMessage(
       .from(runs)
       .where(and(eq(runs.orgId, scope.orgId), eq(runs.originRunId, runId)))
       .limit(1);
-    if (launched) return;
+    if (launched) return true;
     const taken = await tx
       .update(chatSessions)
       .set({ headRunId })
       .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId)))
       .returning({ id: chatSessions.id });
-    if (taken.length === 0) return;
-    await deleteMessageRuns(tx, scope.orgId, [runId]);
+    if (taken.length > 0) await deleteMessageRuns(tx, scope.orgId, [runId]);
+    return false;
   });
 }

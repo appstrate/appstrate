@@ -12,7 +12,7 @@ import { idleConversation } from "@appstrate/db/conversation-runs";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { sessionVisible, touchedSpaces } from "@appstrate/db/conversation-spaces";
 import { toPgSafe } from "@appstrate/db/pg-safe";
-import { chatSessions, files, runs, transcriptEntries } from "@appstrate/db/schema";
+import { chatSessions, files, runs } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import {
   QUESTION_ANSWERED_REASON,
@@ -24,6 +24,7 @@ import type { ProposalNotice, RunNotice } from "@appstrate/shared-types/chat/run
 import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
+import { openingPosition } from "../run-opening.ts";
 import {
   appendTranscriptEntries,
   listConversationEntries,
@@ -351,27 +352,13 @@ export async function storeOpening(
   const position = stored
     ? await openingPosition(message)
     : await storeMessageEntry(message, entry, []);
+  if (position === undefined) throw new RunClosedError(message.runId);
   if (openedByPerson(entry)) {
     const title = titleFromText(words);
     await touchSession(db, message.sessionId, "user", position, { title, model });
   }
   notifySessionUpdate(message.sessionId, message.orgId, message.userId);
   return position;
-}
-
-/** The position of what the message opens on; a message deleted since has none (`RunClosedError`). */
-async function openingPosition({
-  orgId,
-  runId,
-}: ConversationRef & { runId: string }): Promise<number> {
-  const [opening] = await db
-    .select({ id: transcriptEntries.id })
-    .from(transcriptEntries)
-    .where(and(eq(transcriptEntries.orgId, orgId), eq(transcriptEntries.runId, runId)))
-    .orderBy(asc(transcriptEntries.id))
-    .limit(1);
-  if (!opening) throw new RunClosedError(runId);
-  return opening.id;
 }
 
 /**
