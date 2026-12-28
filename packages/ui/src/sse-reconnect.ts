@@ -10,6 +10,11 @@
  *
  * A stream that ends (a run's transcript, once the run is over) says so with a last frame named
  * `end` ({@link SSE_END_EVENT}): the follow stops there, without reconnecting.
+ *
+ * A stream closes with the page it serves (`pagehide`) and reopens if the page comes back
+ * (`pageshow`). The browser may keep a left page whole for Back (the back/forward cache), open
+ * streams included: over HTTP/1.1 they use up the six connections it allows per host, and the pages
+ * loaded next wait for one.
  */
 
 import { parseSseFrames, type SseFrame } from "@appstrate/core/sse";
@@ -67,9 +72,23 @@ export function streamBackoff(signal: AbortSignal, random: () => number = Math.r
   };
 }
 
+/** Resolves when the left page is shown again, or when `signal` aborts. */
+function untilPageShown(signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      globalThis.removeEventListener("pageshow", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    globalThis.addEventListener("pageshow", done);
+    signal.addEventListener("abort", done);
+    if (signal.aborted) done();
+  });
+}
+
 /** What a caller of {@link followSseStream} does with the stream. */
 export interface SseStreamHandlers {
-  /** A response was accepted. `reconnected`: an earlier one was, and frames may have been missed since. */
+  /** A response was accepted. `reconnected`: an earlier one was, or the page was left meanwhile, and frames may have been missed since. */
   onOpen?(reconnected: boolean): void;
   onFrame(frame: SseFrame): void;
   /** An accepted response ended or failed. */
@@ -78,7 +97,7 @@ export interface SseStreamHandlers {
   onRejected?(res: Response): unknown;
   /** A refusal the server would repeat: no attempt follows. */
   onRefused?(res: Response): void;
-  /** Before each wait between two attempts. */
+  /** Before each wait between two attempts, and before the attempt that follows the page's return. */
   onRetry?(): void;
 }
 
@@ -94,13 +113,26 @@ export async function followSseStream(
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
   const backoff = streamBackoff(signal);
-  let everOpened = false;
+  let mayHaveMissed = false;
+  // What a connection lives under: aborted with `signal`, and when the page is left.
+  let visit = new AbortController();
+  const endVisit = () => visit.abort();
+  let left = false;
+  const onPageHide = () => {
+    left = true;
+    endVisit();
+  };
+  const onPageShow = () => {
+    left = false;
+  };
 
   const connectOnce = async () => {
     const res = await fetchImpl(typeof url === "string" ? url : url(), {
       credentials: "include",
       headers: { Accept: "text/event-stream" },
-      signal,
+      // Through its HTTP cache, Chrome sends a stream reopened on Back twice, and holds both for 5 s.
+      cache: "no-store",
+      signal: visit.signal,
     });
     const isEventStream = res.headers.get("Content-Type")?.startsWith("text/event-stream");
     if (!res.ok || !res.body || !isEventStream) {
@@ -115,8 +147,8 @@ export async function followSseStream(
       throw new Error(`stream unavailable (${res.status})`);
     }
 
-    handlers.onOpen?.(everOpened);
-    everOpened = true;
+    handlers.onOpen?.(mayHaveMissed);
+    mayHaveMissed = true;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -143,11 +175,28 @@ export async function followSseStream(
     return "ended" as const;
   };
 
-  // A throw is retried like an ended stream.
-  while (!signal.aborted) {
-    const outcome = await connectOnce().catch(() => "failed" as const);
-    if (signal.aborted || outcome === "refused" || outcome === "complete") return;
-    handlers.onRetry?.();
-    await backoff.wait();
+  signal.addEventListener("abort", endVisit);
+  globalThis.addEventListener("pagehide", onPageHide);
+  globalThis.addEventListener("pageshow", onPageShow);
+  try {
+    // A throw is retried like an ended stream.
+    while (!signal.aborted) {
+      const outcome = await connectOnce().catch(() => "failed" as const);
+      if (signal.aborted || outcome === "refused" || outcome === "complete") return;
+      if (!visit.signal.aborted) {
+        handlers.onRetry?.();
+        await backoff.wait();
+      }
+      if (left) await untilPageShown(signal);
+      if (visit.signal.aborted && !signal.aborted) {
+        visit = new AbortController();
+        mayHaveMissed = true;
+        handlers.onRetry?.();
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", endVisit);
+    globalThis.removeEventListener("pagehide", onPageHide);
+    globalThis.removeEventListener("pageshow", onPageShow);
   }
 }

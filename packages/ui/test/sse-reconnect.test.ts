@@ -24,7 +24,7 @@ function recordingSetTimeout(delays: number[], real: typeof setTimeout): typeof 
 }
 
 /** Bun's `typeof fetch` carries `preconnect`. */
-function stubFetch(answer: () => Promise<Response>): typeof fetch {
+function stubFetch(answer: (...args: Parameters<typeof fetch>) => Promise<Response>): typeof fetch {
   return Object.assign(answer, { preconnect: fetch.preconnect });
 }
 
@@ -218,5 +218,113 @@ describe("followSseStream", () => {
       ),
     );
     expect(fetches).toBe(3);
+  });
+
+  it("lets go of the connection while the browser keeps the left page, and reopens on its return", async () => {
+    const controller = new AbortController();
+    const connections: AbortSignal[] = [];
+    const seen: string[] = [];
+    // A stream that stays open until its request is aborted, as the realtime ones do.
+    const openUntilAborted = stubFetch(async (_url, init) => {
+      const signal = init!.signal!;
+      connections.push(signal);
+      expect(init!.cache).toBe("no-store");
+      return new Response(
+        new ReadableStream({
+          start: (c) => signal.addEventListener("abort", () => c.error(signal.reason)),
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    });
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const delays = await recordingWaits(async () => {
+      const following = followSseStream(
+        "/stream",
+        controller.signal,
+        {
+          onOpen: (reconnected) => seen.push(reconnected ? "reopened" : "opened"),
+          onFrame: () => {},
+          onClose: () => seen.push("closed"),
+          onRetry: () => seen.push("retry"),
+        },
+        openUntilAborted,
+      );
+      await settled();
+      globalThis.dispatchEvent(new Event("pagehide"));
+      expect(connections.map((signal) => signal.aborted)).toEqual([true]);
+      await settled();
+      // Nothing is asked for from a page nobody sees.
+      expect(connections).toHaveLength(1);
+      expect(seen).toEqual(["opened", "closed"]);
+
+      globalThis.dispatchEvent(new Event("pageshow"));
+      await settled();
+      expect(connections.map((signal) => signal.aborted)).toEqual([true, false]);
+      expect(seen).toEqual(["opened", "closed", "retry", "reopened"]);
+
+      // The browser froze the page before it told of the closed connection: it does on the return.
+      globalThis.dispatchEvent(new Event("pagehide"));
+      globalThis.dispatchEvent(new Event("pageshow"));
+      await settled();
+      expect(connections.map((signal) => signal.aborted)).toEqual([true, true, false]);
+
+      controller.abort();
+      await following;
+    });
+    expect(connections.map((signal) => signal.aborted)).toEqual([true, true, true]);
+    // The return is no failure: no backoff before it.
+    expect(delays).toEqual([]);
+  });
+
+  it("says it may have missed frames when the page was left before its first opening", async () => {
+    const controller = new AbortController();
+    let fetches = 0;
+    const opens: boolean[] = [];
+    const following = followSseStream(
+      "/stream",
+      controller.signal,
+      {
+        onOpen: (reconnected) => {
+          opens.push(reconnected);
+          controller.abort();
+        },
+        onFrame: () => {},
+      },
+      stubFetch(async (_url, init) => {
+        if (++fetches > 1) return eventStream("event: ping\ndata: {}\n\n");
+        // Waits for a connection until the page is left.
+        return new Promise<Response>((_, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+        });
+      }),
+    );
+    globalThis.dispatchEvent(new Event("pagehide"));
+    globalThis.dispatchEvent(new Event("pageshow"));
+    await following;
+    expect(opens).toEqual([true]);
+  });
+
+  it("opens nothing from a page left during a wait, and stops there when aborted", async () => {
+    const controller = new AbortController();
+    let fetches = 0;
+    await recordingWaits(async () => {
+      const following = followSseStream(
+        "/stream",
+        controller.signal,
+        {
+          onFrame: () => {},
+          onRetry: () => globalThis.dispatchEvent(new Event("pagehide")),
+        },
+        stubFetch(async () => {
+          // A second fetch is the failure: it ends the test instead of looping.
+          if (++fetches > 1) controller.abort();
+          return new Response(null, { status: 503 });
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      controller.abort();
+      await following;
+    });
+    expect(fetches).toBe(1);
   });
 });
