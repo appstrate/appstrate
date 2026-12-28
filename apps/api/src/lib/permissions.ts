@@ -523,10 +523,10 @@ export function toScopeCeiling(scopes: Iterable<string>): ReadonlySet<string> {
 }
 
 /**
- * The ceiling of an API key acting for an end-user (`Appstrate-User`): the key loses what no
- * end-user carries (`END_USER_WITHHELD_PERMISSIONS`) and keeps the rest of the scopes chosen for
- * it. Closed under the implications first, it loses `runs:read-all` and keeps the `runs:read` that
- * one implied.
+ * The ceiling of an API key acting for an end-user (`Appstrate-User`), on its requests and in the
+ * runs they launch: the key loses what no end-user carries (`END_USER_WITHHELD_PERMISSIONS`) and
+ * keeps the rest of the scopes chosen for it. Closed under the implications first, it loses
+ * `runs:read-all` and keeps the `runs:read` that one implied.
  */
 export function endUserKeyCeiling(scopes: Iterable<string>): ReadonlySet<string> {
   const withheld: ReadonlySet<string> = END_USER_WITHHELD_PERMISSIONS;

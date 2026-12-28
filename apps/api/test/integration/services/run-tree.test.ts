@@ -610,6 +610,30 @@ describe("run trees", () => {
       }
     });
 
+    it("gives a child the end-user's own files alone, whatever run read its parent's key holds", async () => {
+      const inSpace = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+      const by = { userId: null, endUserId: endUser.id };
+      const key = await seedApiKey({
+        ...inSpace,
+        createdBy: ctx.user.id,
+        scopes: ["agents:run", "files:read", "runs:read-all"],
+      });
+      const withFile = (id: string) => ({ ...inline(), contextFiles: [fileUri(id)] });
+      const parent = await hostedParent({ apiKeyId: key.id, ...by });
+      await launch(parent.id, withFile(await publishedIn(ctx.defaultSpaceId, by)));
+      const theirs = [
+        await publishedIn(ctx.defaultSpaceId, { userId: null, endUserId: other.id }),
+        await publishedIn(ctx.defaultSpaceId),
+      ];
+      for (const id of theirs) {
+        expect(await refusalCode(launch(parent.id, withFile(id)))).toBe("not_found");
+      }
+      // The control: the same key naming no end-user reads the files of every run of the space.
+      const unnamed = await hostedParent({ apiKeyId: key.id });
+      for (const id of theirs) await launch(unnamed.id, withFile(id));
+    });
+
     it("deletes the input files it stored for a child whose launch fails", async () => {
       const contextFiles = [fileUri(await publishedIn(ctx.defaultSpaceId))];
       const parent = await hostedParent();
@@ -827,6 +851,31 @@ describe("run trees", () => {
       for (const { id } of [theirs, await seedTurn(ctx, agentId)]) {
         expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("not_found");
       }
+    });
+
+    it("continues the end-user's own runs alone, whatever run read its parent's key holds", async () => {
+      const inSpace = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+      const by = { userId: null, endUserId: endUser.id };
+      const key = await seedApiKey({
+        ...inSpace,
+        createdBy: ctx.user.id,
+        scopes: ["agents:run", "agents:read", "runs:read-all"],
+      });
+      const parent = await hostedParent({ apiKeyId: key.id, ...by });
+      const own = await seedTurn(ctx, agentId, by);
+      const child = await seedTurn(ctx, agentId, { ...by, originRunId: parent.id });
+      for (const { id } of [own, child]) await launch(parent.id, continuing(id));
+      const theirs = [
+        await seedTurn(ctx, agentId, { userId: null, endUserId: other.id }),
+        await seedTurn(ctx, agentId),
+      ];
+      for (const { id } of theirs) {
+        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("not_found");
+      }
+      // The control: the same key naming no end-user continues any run of the space.
+      const unnamed = await hostedParent({ apiKeyId: key.id });
+      for (const { id } of theirs) await launch(unnamed.id, continuing(id));
     });
 
     it("is given back the files its parent may hand it, and no other", async () => {

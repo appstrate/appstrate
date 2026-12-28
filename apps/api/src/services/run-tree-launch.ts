@@ -32,6 +32,7 @@ import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import {
   effectivePermissions,
+  endUserKeyCeiling,
   orgPermissions,
   toScopeCeiling,
   type SpaceGrant,
@@ -175,7 +176,7 @@ async function actorPermissions(
     const member = await actorRunSpaces(actor, orgId, [spaceId]);
     if (!member.has(spaceId)) return none;
     // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
-    // its own runs and files there. One a key names holds what the key holds.
+    // its own runs and files there. One a key names holds what the key holds for it.
     if (!key) return new Set(["agents:run", "runs:read", FILE_CONTENT_GRANT]);
   }
   const userId = key?.userId ?? actor.id;
@@ -189,10 +190,11 @@ async function actorPermissions(
     key ? null : userId,
     snapshot.personalDefault,
   );
+  const ceilingOf = actor.type === "end_user" ? endUserKeyCeiling : toScopeCeiling;
   return effectivePermissions({
     orgPermissions: orgPermissions(snapshot.orgRole),
     spacePermissions: spacePermissions(role),
-    ...(key ? { scopeCeiling: toScopeCeiling(key.scopes) } : {}),
+    ...(key ? { scopeCeiling: ceilingOf(key.scopes) } : {}),
   });
 }
 

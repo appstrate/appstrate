@@ -788,8 +788,8 @@ The effective set in a space is `ceiling(orgPermissions ∪ spacePermissions(ref
   `principalPermissions(user, org)` (a `user` principal only, §7).
 - `ceiling(S)` = `implied(S) ∩ implied(scopeCeiling)` when there is a scope ceiling (API-key scopes or
   the OIDC scope claim), else `implied(S)`. A cookie session has none. An API key acting for an end-user
-  (`Appstrate-User`) has its scopes less `END_USER_WITHHELD_PERMISSIONS` (`runs:read-all`)
-  (`endUserKeyCeiling`). `implied` closes a set under the
+  (`Appstrate-User`) has its scopes less `END_USER_WITHHELD_PERMISSIONS` (`runs:read-all`), on its
+  requests and in the runs they launch (`endUserKeyCeiling`). `implied` closes a set under the
   core implications (`withImpliedPermissions`: `runs:read-all` implies `runs:read`,
   `credential-proxy:call` implies `credential-proxy:call-own`).
 
