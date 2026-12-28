@@ -778,6 +778,7 @@ function openRealtimeStream(
           Math.floor(Math.random() * (RECONNECT_RETRY_MS.max - RECONNECT_RETRY_MS.min)),
       });
 
+      // The client takes 75 s of silence for a dead connection (`SILENT_MS`, `@appstrate/ui/sse-reconnect`).
       const PING_INTERVAL = 30_000;
       let lastWrite = Date.now();
 

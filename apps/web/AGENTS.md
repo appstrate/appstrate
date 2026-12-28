@@ -158,6 +158,11 @@ The server ends a stream when the caller's grants or session may have moved, or 
 notifications. The client reconnects after the stream's `retry:` (or a `429`'s `Retry-After`,
 `streamBackoff().atLeast`) and reconciles the gap (`trackStreamGaps`).
 
+A background tab keeps its streams. `followSseStream` reopens one that heard nothing for 75 s (the
+server pings every 30 s). When the tab is shown again or the network comes back, it checks that at
+once, and cuts a wait in progress down to the delay the server asked for. That is what catches a tab
+up, not `refetchOnWindowFocus`, which stays off by default.
+
 **Every stream is followed by `followSseStream`** (`@appstrate/ui/sse-reconnect`), the per-run one and
 the chat module's included: `fetch()` + `ReadableStream`, not `EventSource`. **Do not convert it**:
 `EventSource` closes for good on a refusal at reconnection (a `429` past the stream cap) and

@@ -15,6 +15,11 @@
  * (`pageshow`). The browser may keep a left page whole for Back (the back/forward cache), open
  * streams included: over HTTP/1.1 they use up the six connections it allows per host, and the pages
  * loaded next wait for one.
+ *
+ * A connection can die without a word, and the read on it never fails: one silent for too long is
+ * given up and reopened. A timer watches for that, but it stands still while the tab is frozen, so
+ * the clock is read too when the reader returns or the network comes back. A stream waiting to
+ * retry does so then. A tab in the background keeps its streams.
  */
 
 import { parseSseFrames, type SseFrame } from "@appstrate/core/sse";
@@ -24,19 +29,21 @@ export const SSE_END_EVENT = "end";
 
 const BASE_DELAY_MS = 1000;
 const MAX_DELAY_MS = 30_000;
+/** Silence past which a connection is taken for dead: the server pings each one every 30 s. */
+const SILENT_MS = 75_000;
+/** What tells of a return. Chrome can fail to send `visibilitychange` after `resume` (crbug 547062449). */
+const RETURN_EVENTS = ["visibilitychange", "resume", "online"] as const;
 
-/** Waits `ms`, or less when `signal` aborts; leaves no listener behind either way. */
-export function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+/** Waits `ms`, or less when one of `signals` aborts; leaves no listener behind either way. */
+export function sleepUnlessAborted(ms: number, ...signals: AbortSignal[]): Promise<void> {
   return new Promise<void>((resolve) => {
-    const onAbort = () => {
+    const done = () => {
       clearTimeout(timer);
+      for (const signal of signals) signal.removeEventListener("abort", done);
       resolve();
     };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(done, ms);
+    for (const signal of signals) signal.addEventListener("abort", done);
   });
 }
 
@@ -51,17 +58,26 @@ export function retryAfterMs(res: Response): number | null {
  * a redeploy do not stampede; `reset()` once a frame arrives (a 200 closed at once must not retry
  * at 1 req/s forever). `atLeast(ms)` makes the next wait no shorter than what the server asked
  * for: the SSE `retry:` it sends on open (jittered by the server), or a refusal's `Retry-After`.
+ * `hurry()` cuts the wait in progress down to that floor, and starts the doubling over.
  */
 export function streamBackoff(signal: AbortSignal, random: () => number = Math.random) {
   let attempt = 0;
   let floorMs = 0;
+  let hurried = new AbortController();
   return {
-    wait(): Promise<void> {
+    async wait(): Promise<void> {
       const delay = Math.min(BASE_DELAY_MS * 2 ** attempt, MAX_DELAY_MS) * (0.5 + random() * 0.5);
       attempt++;
-      const wait = Math.max(delay, floorMs);
+      const floor = floorMs;
       floorMs = 0;
-      return sleepUnlessAborted(wait, signal);
+      hurried = new AbortController();
+      if (floor > 0) await sleepUnlessAborted(floor, signal);
+      if (delay <= floor || signal.aborted || hurried.signal.aborted) return;
+      await sleepUnlessAborted(delay - floor, signal, hurried.signal);
+    },
+    hurry(): void {
+      attempt = 0;
+      hurried.abort();
     },
     reset(): void {
       attempt = 0;
@@ -88,7 +104,7 @@ function untilPageShown(signal: AbortSignal): Promise<void> {
 
 /** What a caller of {@link followSseStream} does with the stream. */
 export interface SseStreamHandlers {
-  /** A response was accepted. `reconnected`: an earlier one was, or the page was left meanwhile, and frames may have been missed since. */
+  /** A response was accepted. `reconnected`: an earlier one was, or a connection was given up meanwhile, and frames may have been missed since. */
   onOpen?(reconnected: boolean): void;
   onFrame(frame: SseFrame): void;
   /** An accepted response ended or failed. */
@@ -97,7 +113,7 @@ export interface SseStreamHandlers {
   onRejected?(res: Response): unknown;
   /** A refusal the server would repeat: no attempt follows. */
   onRefused?(res: Response): void;
-  /** Before each wait between two attempts, and before the attempt that follows the page's return. */
+  /** Before each wait between two attempts, and before an attempt that follows no wait (the page came back, a dead connection was given up). */
   onRetry?(): void;
 }
 
@@ -114,7 +130,7 @@ export async function followSseStream(
 ): Promise<void> {
   const backoff = streamBackoff(signal);
   let mayHaveMissed = false;
-  // What a connection lives under: aborted with `signal`, and when the page is left.
+  // What a connection lives under: aborted with `signal`, when the page is left, when it is dead.
   let visit = new AbortController();
   const endVisit = () => visit.abort();
   let left = false;
@@ -125,8 +141,24 @@ export async function followSseStream(
   const onPageShow = () => {
     left = false;
   };
+  /** When the connection in progress last gave a sign of life; `null` between two. */
+  let heardAt: number | null = null;
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    heardAt = Date.now();
+    clearTimeout(silence);
+    silence = setTimeout(endVisit, SILENT_MS);
+  };
+  const onReturn = ({ type }: Event) => {
+    // Typed here: this file is also compiled without the DOM's types.
+    const { document } = globalThis as { document?: { visibilityState: string } };
+    if (type !== "online" && document?.visibilityState === "hidden") return;
+    if (heardAt !== null && Date.now() - heardAt > SILENT_MS) endVisit();
+    backoff.hurry();
+  };
 
   const connectOnce = async () => {
+    heard();
     const res = await fetchImpl(typeof url === "string" ? url : url(), {
       credentials: "include",
       headers: { Accept: "text/event-stream" },
@@ -156,6 +188,7 @@ export async function followSseStream(
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        heard();
         const { frames, buffer } = parseSseFrames(decoder.decode(value, { stream: true }), buf);
         buf = buffer;
         // Only once a frame arrives: a 200 closed at once must not retry at 1 req/s forever.
@@ -178,10 +211,14 @@ export async function followSseStream(
   signal.addEventListener("abort", endVisit);
   globalThis.addEventListener("pagehide", onPageHide);
   globalThis.addEventListener("pageshow", onPageShow);
+  // Capturing: `resume` is dispatched on `document` and does not bubble.
+  for (const type of RETURN_EVENTS) globalThis.addEventListener(type, onReturn, true);
   try {
     // A throw is retried like an ended stream.
     while (!signal.aborted) {
       const outcome = await connectOnce().catch(() => "failed" as const);
+      clearTimeout(silence);
+      heardAt = null;
       if (signal.aborted || outcome === "refused" || outcome === "complete") return;
       if (!visit.signal.aborted) {
         handlers.onRetry?.();
@@ -198,5 +235,6 @@ export async function followSseStream(
     signal.removeEventListener("abort", endVisit);
     globalThis.removeEventListener("pagehide", onPageHide);
     globalThis.removeEventListener("pageshow", onPageShow);
+    for (const type of RETURN_EVENTS) globalThis.removeEventListener(type, onReturn, true);
   }
 }

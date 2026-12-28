@@ -307,6 +307,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A call's detail (the chat and a run's Journal) shows every text block of the result. The HTTP status line of an `api_call` was hidden when the response body was JSON.
 - Stopping a chat turn works whichever replica receives the request. With several replicas, a stop that reached another one than the turn's did nothing.
 - The announcement of a run that finished after its turn is worded in the reader's language.
+- A tab whose live connection died without a word reconnects and catches up: within 75 seconds, or as soon as it is shown again after longer than that. It stayed on what it last showed. A tab waiting to reconnect no longer finishes its wait, up to 30 seconds, once it is shown again or the network comes back.
 - A package's version history no longer has a status column and filter: every version listed is published.
 - The skills tab of the agent editor says, for each skill, whether it is loaded at the start of a run or on demand, how much it weighs, and what the loaded ones weigh together (#2763).
 - In the chat, a file's name in an answer opens the file in the side panel (#2775): the exact name of one of the conversation's 100 most recent files, written as inline code, or a link to its `appfile://` address. When several files share the name, the most recent opens. An unknown name and a path stay plain text.
