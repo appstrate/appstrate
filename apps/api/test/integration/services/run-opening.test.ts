@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
+import type { SpaceScope } from "../../../src/lib/scope.ts";
 import { openingAnswer, readOpening, storedOpening } from "../../../src/services/run-opening.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -13,19 +14,27 @@ import { db, truncateAll } from "../../helpers/db.ts";
 import { said } from "../../helpers/message-fixtures.ts";
 import { rowsRead } from "../../helpers/query-plans.ts";
 import { OPENINGS } from "../../helpers/run-openings.ts";
-import { seedAgent } from "../../helpers/seed.ts";
+import { seedAgent, seedSpace } from "../../helpers/seed.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
 
 describe("the stored opening of a run", () => {
   let ctx: TestContext;
-  let other: TestContext;
+  let scope: SpaceScope;
+  /** Another organization, and another space of the same one. */
+  let elsewhere: SpaceScope[];
   let agentId: string;
 
   // Never written again: every case adds a run of its own, beside those of the others.
   beforeAll(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "openings" });
-    other = await createTestContext({ orgSlug: "elsewhere" });
+    scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const other = await createTestContext({ orgSlug: "elsewhere" });
+    const { id: spaceId } = await seedSpace({ orgId: ctx.orgId });
+    elsewhere = [
+      { orgId: other.orgId, spaceId: other.defaultSpaceId },
+      { orgId: ctx.orgId, spaceId },
+    ];
     agentId = `@${ctx.org.slug}/assistant`;
     await seedAgent({ id: agentId, orgId: ctx.orgId });
   });
@@ -41,8 +50,8 @@ describe("the stored opening of a run", () => {
         .from(runs)
         .where(eq(runs.id, id));
       expect(stored!.opening).toEqual({ answer, next });
-      expect(await openingAnswer(ctx, id)).toEqual(answer?.outcome);
-      expect(await openingAnswer(other, id)).toBeUndefined();
+      expect(await openingAnswer(scope, id)).toEqual(answer?.outcome);
+      for (const there of elsewhere) expect(await openingAnswer(there, id)).toBeUndefined();
     });
   }
 
@@ -57,7 +66,7 @@ describe("the stored opening of a run", () => {
       .from(runs)
       .where(eq(runs.id, id));
     expect(loaded!.entries).toEqual(opening.slice(-2));
-    const read = await rowsRead("transcript_entries", () => openingAnswer(ctx, id));
+    const read = await rowsRead("transcript_entries", () => openingAnswer(scope, id));
     expect(read).toBeLessThan(later.length);
   });
 });

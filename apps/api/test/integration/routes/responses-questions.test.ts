@@ -53,6 +53,7 @@ const says = (content: string): ResponseInputItem => ({ role: "user", content })
 
 describe("a question of an agent on the Responses API", () => {
   const api = responsesSuite();
+  const scope = () => ({ orgId: api.ctx.orgId, spaceId: api.ctx.defaultSpaceId });
   let agent: string;
   let bodies: string[];
   beforeEach(async () => {
@@ -154,7 +155,7 @@ describe("a question of an agent on the Responses API", () => {
       const asked = await create();
       const next = await goOn(asked, output("call_q", given));
       expect(next).toMatchObject({ output_text: "Noted.", previous_response_id: asked.id });
-      expect(await openingAnswer(api.ctx, next.id)).toEqual(reply as never);
+      expect(await openingAnswer(scope(), next.id)).toEqual(reply as never);
       expect(await runEnded(next.id)).toMatchObject({ input: null, clientTools: null });
       expect(results(bodies[1]!)).toEqual([["call_q", expect.stringContaining(told)]]);
     }
@@ -355,7 +356,7 @@ describe("a question of an agent on the Responses API", () => {
       postJson(api.ctx, `/api/agents/${agent}/run`, { rerun_from: id });
     const { id } = await created(await replay(alone));
     expect(await runEnded(id)).toMatchObject({ status: "success", input: { message: "Quickly." } });
-    expect(await openingAnswer(api.ctx, id)).toEqual({ answers: [{ text: "France" }] });
+    expect(await openingAnswer(scope(), id)).toEqual({ answers: [{ text: "France" }] });
     const refused = await replay(beside);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ code: "run_has_client_tools" });

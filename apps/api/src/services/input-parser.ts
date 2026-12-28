@@ -404,7 +404,8 @@ export async function resolveReplayedRun(
   if (rerunFrom.length === 0) {
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
-  const prior = await getRun({ orgId: c.get("orgId"), spaceId: c.get("spaceId") }, rerunFrom);
+  const scope = { orgId: c.get("orgId"), spaceId: c.get("spaceId") };
+  const prior = await getRun(scope, rerunFrom);
   if (!prior || !continuesRun(callerPermissions(c), getActor(c), prior)) {
     throw notFound("Run not found");
   }
@@ -426,10 +427,7 @@ export async function resolveReplayedRun(
     // is untyped jsonb — never replay a malformed snapshot.
     throw invalidRequest(`Run '${rerunFrom}' has no replayable input`, "rerun_from");
   }
-  const answer =
-    prior.previousRunId === null
-      ? undefined
-      : await openingAnswer({ orgId: c.get("orgId") }, rerunFrom);
+  const answer = prior.previousRunId === null ? undefined : await openingAnswer(scope, rerunFrom);
   const answeredAlone = answer !== undefined && !("in_message" in answer) && input === null;
   return {
     runId: rerunFrom,

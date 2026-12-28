@@ -337,7 +337,8 @@ describe("an agent that asks a question", () => {
         versionRef: asked!.versionRef,
         input: null,
       });
-      expect(await openingAnswer(ctx, next!.id)).toEqual({ answers: [{ text: "France" }] });
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      expect(await openingAnswer(scope, next!.id)).toEqual({ answers: [{ text: "France" }] });
       const [asking, answered] = turns["You are parent"]!.at(-1)!.results.map(
         (text) => JSON.parse(text) as Record<string, unknown>,
       );

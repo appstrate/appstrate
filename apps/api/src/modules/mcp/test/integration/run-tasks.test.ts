@@ -362,7 +362,8 @@ describe("start_run as an MCP task", () => {
         const { id: next } = answered.structuredContent as { id: string };
         const [row] = await db.select().from(runs).where(eq(runs.id, next));
         expect(row).toMatchObject({ previousRunId: id, modelId });
-        expect(await openingAnswer(owner, next)).toEqual({ answers: [{ choices: ["B"] }] });
+        const scope = { orgId: owner.orgId, spaceId: owner.defaultSpaceId };
+        expect(await openingAnswer(scope, next)).toEqual({ answers: [{ choices: ["B"] }] });
       }, 30_000);
     }
   });
