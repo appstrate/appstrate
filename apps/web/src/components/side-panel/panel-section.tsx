@@ -9,7 +9,10 @@ export const PANEL_SECTIONS_CLASS = "divide-y";
 
 export const PANEL_SECTION_CLASS = "flex flex-col gap-3 px-4 py-4";
 
-/** A titled section of a panel's tab: no box, no ground of its own. */
+/**
+ * A titled section of a panel's tab: no box, no ground of its own. What it holds is laid out by its
+ * width (`@container/section`).
+ */
 export function PanelSection({
   title,
   quiet = false,
@@ -48,7 +51,7 @@ export function PanelSection({
   return (
     <section
       aria-labelledby={headingId}
-      className={cn(PANEL_SECTION_CLASS, flush && "px-0 pb-0", className)}
+      className={cn("@container/section", PANEL_SECTION_CLASS, flush && "px-0 pb-0", className)}
     >
       {headerAction ? (
         <TargetLink

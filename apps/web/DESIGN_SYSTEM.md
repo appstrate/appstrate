@@ -1707,8 +1707,11 @@ and its state, never a frame of its own.
   actions; then Enlarge and Close. Past the panel's width the tabs scroll sideways.
 - **Enlarged**, it covers the whole page beside the sidebar, header included. The page keeps its
   layout and its scroll under it and is `inert`; the band first says what the panel is about, since
-  it covers the page's title; Enlarge becomes « Réduire ». Text and lines keep to a centred column
-  (`PANEL_COLUMN`), a file takes the whole width (`wide`). It is never remembered.
+  it covers the page's title; Enlarge becomes « Réduire ». It is never remembered.
+- **One left edge**, 16 px in, at every width: the tabs' text, the way back, titles, sections, lines,
+  a table's first cell. Rules, lines, tables and files run edge to edge; what is read as text stops
+  at a width of its own (`PANEL_TEXT_CLASS`), never centred. Room is spent on columns: a section lays
+  out its facts and its figures by its own width (`@container/section`).
 - **On a phone** the same content is a sheet, whose band ends on Close alone. It slides in when it
   is opened, never when the page arrives with it open.
 - **Its button** (`SidePanelToggle`) is in the header only while the panel is closed. The focus goes

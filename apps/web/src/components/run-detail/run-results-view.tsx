@@ -27,6 +27,7 @@ import { featuredRunFile, producedRunFiles } from "../../lib/files";
 import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { FileArtifact } from "../file-artifact";
 import type { OpenFile } from "../side-panel/file-page";
+import { PANEL_TEXT_CLASS } from "../side-panel/panel-page";
 
 type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
@@ -249,10 +250,18 @@ export function RunResultsContent({
       );
     }
     if (activeSection.id === "answer") {
-      return finalMessage ? <Markdown noRemoteImages>{finalMessage}</Markdown> : null;
+      return finalMessage ? (
+        <div className={PANEL_TEXT_CLASS}>
+          <Markdown noRemoteImages>{finalMessage}</Markdown>
+        </div>
+      ) : null;
     }
     if (activeSection.id === "structured") {
-      return output ? <StructuredOutputBody output={output} schema={outputSchema} /> : null;
+      return output ? (
+        <div className={PANEL_TEXT_CLASS}>
+          <StructuredOutputBody output={output} schema={outputSchema} />
+        </div>
+      ) : null;
     }
     return <MemoryPanel packageId={packageId} runId={run.id} />;
   })();

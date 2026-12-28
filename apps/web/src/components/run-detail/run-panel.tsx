@@ -5,6 +5,7 @@ import { ExternalLinkIcon, SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
+import { cn } from "@appstrate/ui/cn";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
@@ -21,7 +22,12 @@ import { shownRunStatus } from "../../lib/shown-run-status";
 import { TextSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
 import { FilePage, type OpenFile } from "../side-panel/file-page";
-import { PanelPage, PanelPageTitle, type PanelNav } from "../side-panel/panel-page";
+import {
+  PANEL_TEXT_CLASS,
+  PanelPage,
+  PanelPageTitle,
+  type PanelNav,
+} from "../side-panel/panel-page";
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunActionDetail } from "./run-action-detail";
@@ -109,7 +115,7 @@ function InputPage({ nav, run, title, onOpenFile }: PageProps & { onOpenFile: Op
   return (
     <PanelPage nav={nav}>
       <PanelPageTitle title={t("run.infoInput")}>{title}</PanelPageTitle>
-      <div className="p-4">
+      <div className={cn(PANEL_TEXT_CLASS, "p-4")}>
         <RunInput run={run} files={files} onOpenFile={onOpenFile} />
       </div>
     </PanelPage>
@@ -185,7 +191,7 @@ function LinePage({
           .filter(Boolean)
           .join(" · ")}
       </PanelPageTitle>
-      <div className="flex flex-col gap-4 p-4">
+      <div className={cn(PANEL_TEXT_CLASS, "flex flex-col gap-4 p-4")}>
         {stored && entry && (
           <div className="flex flex-wrap items-center gap-2">
             <CopyButton

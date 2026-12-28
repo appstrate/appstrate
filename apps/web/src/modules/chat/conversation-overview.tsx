@@ -309,7 +309,7 @@ export function ConversationOverview({
         <OverviewFact label={t("context.overview.messages")}>{messages?.length}</OverviewFact>
         <OverviewFact label={t("context.overview.id")}>
           <span className="flex items-center gap-1">
-            <code className="min-w-0 flex-1 truncate font-mono text-xs">{conversationId}</code>
+            <code className="truncate font-mono text-xs">{conversationId}</code>
             <CopyButton
               value={conversationId}
               className="desktop-pointer:size-6 -my-2 shrink-0"

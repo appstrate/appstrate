@@ -232,15 +232,10 @@ describe("a page over the tabs", () => {
     expect(panel([{ type: "show-page", page: agentPage }])).not.toContain('role="tab"');
   });
 
-  it("draws a file in its own header, over the whole height and width of the panel", () => {
+  it("draws a file in its own header", () => {
     const html = panel([{ type: "show-page", page: { kind: "file", file: FILE } }]);
     expect(wayBack(html)).toBe("Retour : Fichiers");
     expect(html).toContain("rapport.pdf");
-    // Any other page keeps to a column once the panel is enlarged.
-    const column = '<div class="mx-auto w-full max-w-4xl">';
-    expect(html.split(column).length).toBe(
-      panel([{ type: "show-page", page: agentPage }]).split(column).length - 1,
-    );
   });
 });
 

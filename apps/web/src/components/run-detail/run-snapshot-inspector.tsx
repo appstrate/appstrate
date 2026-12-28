@@ -49,14 +49,12 @@ const COLUMNS_CLASS =
 const COLUMN_CLASS = cn("min-w-0", PANEL_SECTIONS_CLASS);
 const SECOND_COLUMN_CLASS = cn(COLUMN_CLASS, "@3xl/overview:border-l");
 
-/** A section's facts, on two columns where it holds them: it is as narrow as the panel makes it. */
+/** A section's facts, on as many columns as it holds: it is as narrow as the panel makes it. */
 function SectionFacts({ children }: { children: ReactNode }) {
   return (
-    <div className="@container">
-      <FactGrid columns={1} className="gap-x-6 @2xs:grid-cols-2">
-        {children}
-      </FactGrid>
-    </div>
+    <FactGrid columns={1} className="gap-x-6 @2xs/section:grid-cols-2 @xl/section:grid-cols-3">
+      {children}
+    </FactGrid>
   );
 }
 
@@ -469,7 +467,7 @@ type Stat = [label: string, count: number, onClick: () => void, loading?: boolea
 /** The figures of a section, each a small tile leading to what it counts; a zero leads nowhere. */
 function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean }) {
   return (
-    <dl className="grid grid-cols-2 gap-2">
+    <dl className="grid grid-cols-2 gap-2 @xl/section:grid-cols-4">
       {stats.map(([label, count, onClick, busy = loading]) => (
         <OperationalStat
           key={label}

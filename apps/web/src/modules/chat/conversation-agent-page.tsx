@@ -38,6 +38,7 @@ import { SubAgents } from "./conversation-agents-tab";
 import { ConversationFileRow } from "./conversation-file-row";
 import type { StoredPanelFile } from "../../components/side-panel/file-page";
 import {
+  PANEL_TEXT_CLASS,
   PanelPage,
   PanelPageSection,
   PanelPageTitle,
@@ -83,7 +84,7 @@ function AgentResult({ output }: { output: Record<string, unknown> }) {
   }, [whole]);
   return (
     <PanelPageSection title={t("context.agents.result")}>
-      <div className={cn("px-4", !whole && "max-h-20 overflow-hidden")}>
+      <div className={cn(PANEL_TEXT_CLASS, "px-4", !whole && "max-h-20 overflow-hidden")}>
         <div ref={content}>
           <StructuredOutput value={output} schema={undefined} />
         </div>
@@ -165,7 +166,7 @@ function AgentToolCalls({ run }: { run: TreeRun }) {
       title={t("context.agents.calls")}
       count={calls.length > 0 ? calls.length : undefined}
     >
-      <div className="px-4">
+      <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
         {failed ? (
           <TranscriptReadError
             error={transcript.error}
@@ -237,7 +238,7 @@ function AgentActions({ run }: { run: TreeRun }) {
 
 function AgentPageSkeleton() {
   return (
-    <Waiting className="flex flex-col gap-5 px-4 pt-4 pb-4">
+    <Waiting className={cn(PANEL_TEXT_CLASS, "flex flex-col gap-5 px-4 pt-4 pb-4")}>
       <div className="flex items-start gap-3">
         <Skeleton className="size-10 shrink-0 rounded-lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -348,7 +349,7 @@ function AgentOutcome({ run }: { run: EnrichedRun }) {
     <>
       {isFailedRunStatus(run.status) && run.error ? (
         <PanelPageSection title={t("context.agents.error")}>
-          <p className="px-4 text-sm break-words">{run.error}</p>
+          <p className={cn(PANEL_TEXT_CLASS, "px-4 text-sm break-words")}>{run.error}</p>
         </PanelPageSection>
       ) : null}
       {output && Object.keys(output).length > 0 ? <AgentResult output={output} /> : null}

@@ -91,7 +91,11 @@ export function RunTreeCard({
       aside={below && !run.sub_runs ? undefined : <TreeTotal run={run} />}
       className={className}
     >
-      <div {...INTEGRATED_TABLE_SURFACE} className="max-h-[36rem] overflow-y-auto">
+      {/* The rows start and end where the title and the total do. */}
+      <div
+        {...INTEGRATED_TABLE_SURFACE}
+        className="max-h-[36rem] overflow-y-auto [&_tr>:first-child]:pl-4 [&_tr>:last-child]:pr-4"
+      >
         <TreeTable run={run} below={below} />
         {apart && <RunsApart run={run} {...mcpRuns} allMcp={allMcp} />}
       </div>
@@ -359,7 +363,7 @@ function RunsApart({
         isError={!!failure}
         error={
           failure && (
-            <div className="border-t px-3 py-2">
+            <div className="border-t px-4 py-2">
               <RunsReadError message={t("run.mcpRuns.error")} {...failure} />
             </div>
           )
@@ -370,7 +374,7 @@ function RunsApart({
         rowState={(row) => ({ runNumber: row.run.runNumber })}
       />
       {total > rows.length && rows.length > 0 && (
-        <p className="text-muted-foreground border-t px-3 py-2 text-xs">
+        <p className="text-muted-foreground border-t px-4 py-2 text-xs">
           {t("run.mcpRuns.truncated", {
             shown: formatNumber(rows.length),
             total: formatNumber(total),

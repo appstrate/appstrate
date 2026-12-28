@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/componen
 import { useSelectedTabInStrip } from "../../hooks/use-selected-tab-in-strip";
 import { PanelBand } from "./panel-band";
 import { usePanelFrame } from "./panel-frame";
-import { PANEL_COLUMN, type PanelNav } from "./panel-page";
+import type { PanelNav } from "./panel-page";
 import type { StackedPage } from "./stacked-page";
 import { usePageFocus } from "./use-page-focus";
 
@@ -16,8 +16,6 @@ export interface PanelTab<T extends string> {
   count?: number | null | undefined;
   /** What else its name says (what goes there). */
   note?: ReactNode;
-  /** Its content takes the enlarged panel's whole width, and its height: it scrolls itself. */
-  wide?: boolean;
 }
 
 const LAYER_CLASS = "flex min-h-0 flex-1 flex-col";
@@ -37,7 +35,7 @@ function PanelTabs<T extends string>({
           <TabsTrigger
             key={id}
             value={id}
-            className="desktop-pointer:h-8 h-11 gap-1.5 px-2.5 py-0 focus-visible:ring-offset-0 focus-visible:ring-inset"
+            className="desktop-pointer:h-8 h-11 gap-1.5 px-2 py-0 focus-visible:ring-offset-0 focus-visible:ring-inset"
           >
             {label}
             {typeof count === "number" ? (
@@ -84,7 +82,6 @@ export function PanelContent<T extends string, P>({
   onBack: () => void;
 }) {
   const shownTab = tabs.find(({ id }) => id === tab);
-  const content = shownTab?.wide ? children : <div className={PANEL_COLUMN}>{children}</div>;
   const layers = useRef<HTMLDivElement>(null);
   const { enlarged, onEnlargedChange } = usePanelFrame();
   usePageFocus(layers, pages, tab, !!onEnlargedChange && !enlarged);
@@ -103,10 +100,10 @@ export function PanelContent<T extends string, P>({
             <PanelTabs tabs={tabs} label={label} />
           </PanelBand>
           {tab === null ? (
-            <div className="min-h-0 flex-1 overflow-hidden">{content}</div>
+            <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
           ) : (
             <TabsContent value={tab} className="mt-0 min-h-0 flex-1 overflow-auto">
-              {content}
+              {children}
             </TabsContent>
           )}
         </Tabs>

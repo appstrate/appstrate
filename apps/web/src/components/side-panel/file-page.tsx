@@ -71,7 +71,7 @@ function LocalFile({ file }: { file: LocalPanelFile }) {
 /** A file on a page of a side panel. */
 export function FilePage({ file, nav }: { file: PanelFile; nav: PanelNav }) {
   return (
-    <PanelPage nav={nav} wide>
+    <PanelPage nav={nav}>
       {"local" in file ? <LocalFile file={file} /> : <StoredFile file={file} />}
     </PanelPage>
   );

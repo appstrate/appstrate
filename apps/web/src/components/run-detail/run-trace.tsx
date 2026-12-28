@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { asRecord } from "@appstrate/core/safe-json";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
-import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { DropdownMenuCheckboxItem, DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
 import { handsOverCalls, isRunCall } from "@appstrate/ui/transcript/run-call";
@@ -52,7 +51,6 @@ import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState } from "../page-states";
 import { ThreadScroller } from "../run-thread/thread-scroller";
-import { PANEL_COLUMN } from "../side-panel/panel-page";
 import { TranscriptReadError } from "../transcript-read-error";
 import type { OpenFile } from "../side-panel/file-page";
 import { RunInput } from "./run-input";
@@ -220,7 +218,7 @@ export function RunTrace({
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className={cn(PANEL_COLUMN, "shrink-0 px-4 pt-4")}>
+      <div className="shrink-0 px-4 pt-4">
         <ListToolbar
           search={{ value: query, onChange: search, placeholder: t("log.search") }}
           filters={filterSpecs}

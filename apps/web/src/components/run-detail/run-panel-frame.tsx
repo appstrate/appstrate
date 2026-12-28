@@ -75,7 +75,7 @@ export function RunPanelFrame({
         tabs={[
           { id: "overview", label: t("run.tabOverview") },
           { id: "results", label: t("run.tabResults") },
-          { id: "trace", label: t("run.tabTrace"), wide: true },
+          { id: "trace", label: t("run.tabTrace") },
         ]}
         tab={tab}
         onTabChange={panel.selectTab}

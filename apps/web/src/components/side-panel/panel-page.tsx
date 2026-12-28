@@ -6,8 +6,11 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { PanelBand } from "./panel-band";
 
-/** The column the panel's text and lines keep once it is enlarged; a narrower panel is all column. */
-export const PANEL_COLUMN = "mx-auto w-full max-w-4xl";
+/**
+ * The width the panel's reading text stops at, from the left edge it shares with the tabs. All else
+ * (rules, lines, tables, a file) runs edge to edge, however wide the panel is.
+ */
+export const PANEL_TEXT_CLASS = "max-w-4xl";
 
 /** A page's way back: where it leads, and how to go. */
 export interface PanelNav {
@@ -17,18 +20,15 @@ export interface PanelNav {
 
 /**
  * A page over a tab of the panel: the way back to what is under it and the page's own actions in the
- * band, then the page, which scrolls, edge to edge ({@link PanelPageTitle} first). `wide`: it takes
- * the enlarged panel's whole width, and its height (a file).
+ * band, then the page, which scrolls, edge to edge ({@link PanelPageTitle} first).
  */
 export function PanelPage({
   nav,
   actions,
-  wide = false,
   children,
 }: {
   nav: PanelNav;
   actions?: ReactNode;
-  wide?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation("common");
@@ -47,9 +47,7 @@ export function PanelPage({
           <span className="truncate">{nav.label}</span>
         </Button>
       </PanelBand>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {wide ? children : <div className={PANEL_COLUMN}>{children}</div>}
-      </div>
+      <div className="min-h-0 flex-1 overflow-auto">{children}</div>
     </>
   );
 }
@@ -75,7 +73,7 @@ export function PanelPageTitle({
   );
 }
 
-/** A section of a page. Its lines run edge to edge: text alone brings its own `px-4`. */
+/** A section of a page. Its lines run edge to edge: text alone brings its own `px-4` and width. */
 export function PanelPageSection({
   title,
   count,

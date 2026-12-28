@@ -14,7 +14,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import type { ThreadScroll, ThreadStart } from "../../lib/thread-scroll";
 import { ThreadColumn } from "../loading-skeletons";
-import { PANEL_COLUMN } from "../side-panel/panel-page";
+import { PANEL_TEXT_CLASS } from "../side-panel/panel-page";
 
 /** What scrolls in a run's Journal or Trace, moved by `scroll` alone. */
 export function ThreadScroller({
@@ -34,7 +34,7 @@ export function ThreadScroller({
   start: ThreadStart;
   /** Lines still come at its end, or it waits on its question: a reader who left is offered the way back. */
   grows: boolean;
-  /** In the column of a side panel, not of a thread. */
+  /** On the left edge of a side panel, not in the column of a thread. */
   inPanel?: boolean;
   children: ReactNode;
 }) {
@@ -62,7 +62,7 @@ export function ThreadScroller({
         )}
       >
         {inPanel ? (
-          <div className={cn(PANEL_COLUMN, "px-4 pb-4")}>{content}</div>
+          <div className={cn(PANEL_TEXT_CLASS, "px-4 pb-4")}>{content}</div>
         ) : (
           <ThreadColumn>{content}</ThreadColumn>
         )}

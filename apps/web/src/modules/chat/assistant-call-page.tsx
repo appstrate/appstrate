@@ -5,6 +5,7 @@ import { ExternalLinkIcon, WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
+import { cn } from "@appstrate/ui/cn";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
@@ -16,6 +17,7 @@ import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
 import { AgentLineOf } from "./conversation-agents-tab";
 import {
+  PANEL_TEXT_CLASS,
   PanelPage,
   PanelPageSection,
   PanelPageTitle,
@@ -95,7 +97,7 @@ export function AssistantCallPage({
         {error ? (
           <ErrorState error={error} compact />
         ) : tools === undefined && conversationId !== null ? (
-          <div className="px-4 pt-4">
+          <div className={cn(PANEL_TEXT_CLASS, "px-4 pt-4")}>
             <TextSkeleton lines={3} />
           </div>
         ) : (
@@ -133,7 +135,7 @@ export function AssistantCallPage({
             />
           </PanelPageSection>
         ) : null}
-        <div className="px-4">
+        <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
           <TranscriptTextContext value={words}>
             <ToolCallDetail item={call.item} />
           </TranscriptTextContext>

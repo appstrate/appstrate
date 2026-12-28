@@ -259,6 +259,54 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
   }
 });
 
+test("a run's panel keeps its text on one left edge and its sections edge to edge, docked, widened or enlarged", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  await mockRunTranscript(page, "veille", []);
+  await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+  const panel = page.getByRole("complementary", { name: "Détails du run" });
+  const tab = (name: string) => panel.getByRole("tab", { name, exact: true });
+  const tree = panel.getByRole("region", { name: "Arbre d’exécution" });
+  /** How far from the panel's left edge the text of `of` starts, or its box when it has none. */
+  const indent = async (of: Locator) => {
+    const left = await of.evaluate((el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return (el.textContent ? text : el).getBoundingClientRect().left;
+    });
+    return Math.round(left - (await panel.boundingBox())!.x);
+  };
+  const expectAligned = async (label: Locator) => {
+    await tab("Vue d’ensemble").click();
+    const edge = await indent(label);
+    await expect
+      .poll(() => indent(panel.getByRole("heading", { name: "Exécution", exact: true })))
+      .toBe(edge);
+    expect(await indent(tree.getByRole("heading", { name: "Arbre d’exécution" }))).toBe(edge);
+    expect(await indent(tree.getByRole("columnheader").first())).toBe(edge);
+    // Under the panel's own edge, one pixel wide.
+    const [outer, inner] = [(await panel.boundingBox())!, (await tree.boundingBox())!];
+    expect(Math.round(outer.width - inner.width)).toBeLessThanOrEqual(1);
+    await tab("Trace").click();
+    expect(await indent(panel.getByRole("textbox", { name: "Rechercher dans la Trace" }))).toBe(
+      edge,
+    );
+  };
+
+  await expectAligned(tab("Vue d’ensemble"));
+  const handle = page.getByRole("separator", { name: "Redimensionner le panneau" });
+  await handle.focus();
+  await page.keyboard.press("End");
+  // Past the width its text stops at.
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(960);
+  await expectAligned(tab("Vue d’ensemble"));
+  await panel.getByRole("button", { name: "Agrandir le panneau" }).click();
+  await expectAligned(panel.getByText("Run #42", { exact: true }));
+});
+
 test("a launched run's line keeps its name and what it did in view, on a phone and in a wide column", async ({
   authedPage: page,
   browserCtx,
