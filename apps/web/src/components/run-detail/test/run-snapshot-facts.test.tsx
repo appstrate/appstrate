@@ -42,6 +42,7 @@ const inspector = (
     memoryLoading={false}
     modelFallback={null}
     errorReason={errorReason}
+    turnsDetail={{ open: false, onOpen: () => {}, onClose: () => {} }}
     onOpenTrace={() => {}}
     onOpenResults={() => {}}
     onOpenFile={() => {}}

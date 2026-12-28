@@ -57,12 +57,12 @@ export function usePackageSheet(): boolean {
   return isSheetAddress(useAddress());
 }
 
-/** The Work address's space; under « Tous les espaces » and on a sheet, the `ReadSpaceProvider`'s. */
+/** The `ReadSpaceProvider`'s, on a Work address and on a sheet; else the space a Work address names. */
 export function useCurrentSpaceId(): string | null {
   const address = useAddress();
   const readSpace = useReadSpace();
-  if (address.level === "work") return address.space !== ALL_SPACES ? address.space : readSpace;
-  return isSheetAddress(address) ? readSpace : null;
+  if (address.level !== "work") return isSheetAddress(address) ? readSpace : null;
+  return readSpace ?? (address.space === ALL_SPACES ? null : address.space);
 }
 
 /** Outside the Work shell: the last scope while the gate still opens it, else « Tous les espaces ». */

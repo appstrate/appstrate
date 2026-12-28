@@ -7,17 +7,24 @@ import {
   addressedCall,
   entryLink,
   lineOf,
-  parseTraceFilter,
+  traceOpening,
   transcriptExport,
   transcriptIsWhole,
 } from "../run-trace";
 
-describe("parseTraceFilter", () => {
+describe("traceOpening", () => {
   it("reads a filter the Trace offers, nothing else", () => {
-    expect(parseTraceFilter("errors")).toBe("errors");
-    expect(parseTraceFilter("messages")).toBe("messages");
-    expect(parseTraceFilter("loud")).toBeUndefined();
-    expect(parseTraceFilter(null)).toBeUndefined();
+    expect(traceOpening("?traceFilter=errors").filter).toBe("errors");
+    expect(traceOpening("?traceFilter=messages").filter).toBe("messages");
+    expect(traceOpening("?traceFilter=loud").filter).toBeUndefined();
+    expect(traceOpening("").filter).toBeUndefined();
+  });
+
+  it("reads a line, which no filter hides", () => {
+    expect(traceOpening("?entry=3&action=call_1&traceFilter=errors")).toEqual({
+      entryId: "3",
+      callId: "call_1",
+    });
   });
 });
 

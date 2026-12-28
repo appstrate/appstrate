@@ -21,17 +21,37 @@ export const ACTION_PARAM = "action";
 /** The search parameter a run's overview opens the Trace on (`?traceFilter=errors`). */
 export const TRACE_FILTER_PARAM = "traceFilter";
 
-export function parseTraceFilter(value: string | null): TranscriptFilter | undefined {
-  return (TRANSCRIPT_FILTERS as readonly string[]).includes(value ?? "")
-    ? (value as TranscriptFilter)
-    : undefined;
+/** What a run's Trace opens on: a filter, or the line of an entry, of one of its actions. */
+export interface TraceOpening {
+  filter?: TranscriptFilter | undefined;
+  entryId?: string | null;
+  callId?: string | null;
+}
+
+/** What an address opens the Trace on. A line it names is never hidden by a filter it also carries. */
+export function traceOpening(search: string): TraceOpening {
+  const params = new URLSearchParams(search);
+  const entryId = params.get(ENTRY_PARAM);
+  if (entryId !== null) return { entryId, callId: params.get(ACTION_PARAM) };
+  const filter = params.get(TRACE_FILTER_PARAM);
+  return {
+    filter: (TRANSCRIPT_FILTERS as readonly string[]).includes(filter ?? "")
+      ? (filter as TranscriptFilter)
+      : undefined,
+  };
+}
+
+/** What a Trace is exported as. */
+export interface TraceExport {
+  filename: string;
+  json: string;
 }
 
 /** The transcript export: its entries as the API returns them, and the file it downloads as. */
 export function transcriptExport(
   runId: string,
   entries: readonly PublicTranscriptEntry[],
-): { filename: string; json: string } {
+): TraceExport {
   return {
     filename: `run-${runId}-transcript.json`,
     json: `${JSON.stringify({ runId, entries }, null, 2)}\n`,

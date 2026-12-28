@@ -149,6 +149,7 @@ describe("the cost on a run's page", () => {
           memoryLoading={false}
           modelFallback={null}
           errorReason={null}
+          turnsDetail={{ open: false, onOpen: () => {}, onClose: () => {} }}
           onOpenTrace={() => {}}
           onOpenResults={() => {}}
           onOpenFile={() => {}}

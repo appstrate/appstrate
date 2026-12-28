@@ -35,7 +35,8 @@ type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
 interface RunResultsProps {
   run: EnrichedRun;
-  packageId: string;
+  /** `null` once its agent is deleted. */
+  packageId: string | null;
   output: Record<string, unknown> | null;
   /** The call that recorded it, when the transcript holds one. */
   outputCall: ToolCallItem | undefined;
@@ -49,6 +50,8 @@ interface RunResultsProps {
   memoryLoading: boolean;
   /** Opens one of the files beside the run. */
   onOpenFile: OpenFile;
+  /** Opens the page of the call that recorded the output. Default: a link to it, in the run's Trace. */
+  onOpenLine?: ((id: string) => void) | undefined;
 }
 
 function RunDeliverable({ fileId }: { fileId: string }) {
@@ -101,6 +104,7 @@ export function RunResultsContent({
   outputLoading,
   memoryLoading,
   onOpenFile,
+  onOpenLine,
   files,
   hasMore,
   loadingMore = false,
@@ -125,8 +129,11 @@ export function RunResultsContent({
   // The labels of the structured output: an inline run carries its manifest,
   // an agent run reads its package (the same query the page already made, so
   // this is a cache hit, and skipped for inline shadows, which would 404).
-  const isInline = packageId.startsWith("@inline/");
-  const { data: agent } = usePackageDetail("agent", isInline ? undefined : packageId);
+  const isInline = !!packageId?.startsWith("@inline/");
+  const { data: agent } = usePackageDetail(
+    "agent",
+    isInline ? undefined : (packageId ?? undefined),
+  );
   const outputSchema = isInline
     ? (run.inline_manifest?.output as { schema?: unknown } | undefined)?.schema
     : agent?.output?.schema;
@@ -264,11 +271,17 @@ export function RunResultsContent({
     if (activeSection.id === "structured") {
       return output ? (
         <div className={PANEL_TEXT_CLASS}>
-          <StructuredOutputBody run={run} output={output} schema={outputSchema} call={outputCall} />
+          <StructuredOutputBody
+            run={run}
+            output={output}
+            schema={outputSchema}
+            call={outputCall}
+            onOpenLine={onOpenLine}
+          />
         </div>
       ) : null;
     }
-    return <MemoryPanel packageId={packageId} runId={run.id} />;
+    return packageId ? <MemoryPanel packageId={packageId} runId={run.id} /> : null;
   })();
 
   return (
@@ -316,20 +329,26 @@ function StructuredOutputBody({
   output,
   schema,
   call,
+  onOpenLine,
 }: {
   run: EnrichedRun;
   output: Record<string, unknown>;
   schema: unknown;
   call: ToolCallItem | undefined;
+  onOpenLine: ((id: string) => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
   const trace = useTraceLink();
   const href = call && trace(run, call);
+  const target =
+    call && onOpenLine
+      ? { onClick: () => onOpenLine(call.id) }
+      : href && { render: <Link to={href} /> };
   return (
     <div className="flex flex-col gap-4">
       <StructuredOutput value={output} schema={schema} />
-      {href && (
-        <Button variant="outline" size="sm" className="self-start" render={<Link to={href} />}>
+      {target && (
+        <Button variant="outline" size="sm" className="self-start" {...target}>
           <Braces />
           {t("run.outputShowJson")}
         </Button>

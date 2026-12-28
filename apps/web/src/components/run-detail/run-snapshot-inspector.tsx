@@ -29,8 +29,6 @@ import { SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
-import { useUrlModal } from "../../hooks/use-url-modal";
-import { TURNS_PARAM } from "../../lib/run-panel";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
@@ -58,6 +56,13 @@ function SectionFacts({ children }: { children: ReactNode }) {
   );
 }
 
+/** Whether the turns one by one are open, which their caller holds: a run's page, in its address. */
+export interface TurnsDetail {
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}
+
 export function RunSnapshotInspector({
   run,
   turns,
@@ -71,6 +76,7 @@ export function RunSnapshotInspector({
   memoryLoading,
   modelFallback,
   errorReason,
+  turnsDetail,
   onOpenTrace,
   onOpenResults,
   onOpenFile,
@@ -95,12 +101,13 @@ export function RunSnapshotInspector({
   modelFallback: RunModelFallback | null;
   /** The structured reason of the run's model refusal, read off its error step, when it names one. */
   errorReason: ModelErrorReason | null;
+  /** The dialog of its turns one by one. */
+  turnsDetail: TurnsDetail;
   onOpenTrace: (filter?: TranscriptFilter) => void;
   onOpenResults: () => void;
   onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
-  const turnsParam = useUrlModal(TURNS_PARAM);
   const studio = useStudioPath();
   const linkInSpace = useReachableSpaceLink();
   // The run's whole file container (the query the Results tab reads too): its
@@ -341,7 +348,7 @@ export function RunSnapshotInspector({
               ) : (
                 turns.length > 0 && (
                   <TargetLink
-                    target={{ onClick: () => turnsParam.open() }}
+                    target={{ onClick: turnsDetail.onOpen }}
                     className="text-primary focus-visible:ring-ring group relative flex items-center gap-1 self-start rounded-sm text-xs outline-none after:absolute after:-inset-x-2 after:-inset-y-3 hover:underline focus-visible:ring-2"
                   >
                     {t("run.viewTurnDetails")}
@@ -448,9 +455,9 @@ export function RunSnapshotInspector({
         </div>
       </div>
 
-      {turnsParam.value !== null && (
+      {turnsDetail.open && (
         <Modal
-          onClose={turnsParam.close}
+          onClose={turnsDetail.onClose}
           title={t("run.turnsTitle")}
           className="max-h-[85dvh] max-w-4xl overflow-y-auto"
         >
