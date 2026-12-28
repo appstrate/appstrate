@@ -121,8 +121,6 @@ afterEach(() => {
   get.mockRestore();
 });
 
-const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
-
 async function open(search: string) {
   let address = "";
   let answer = () => {};
@@ -146,7 +144,7 @@ async function open(search: string) {
   expect(moves).toEqual([]);
   expect(page.text()).not.toContain(GONE);
   answer();
-  await settle();
+  await page.settle();
   const row = (label: string) =>
     page.elements().find(({ attributes }) => attributes.get("aria-label") === label);
   type Handlers = Record<"onClick" | "onBlur", ((event?: object) => void) | undefined>;
@@ -212,7 +210,7 @@ describe("« Mes connexions » on one connection", () => {
   it("leaves folded an integration the reader folds, and asks nothing when it is unfolded again", async () => {
     const page = await open("?connection=conn_2");
     await page.toggle("Notes");
-    await settle();
+    await page.settle();
     expect(page.row("pro")).toBeUndefined();
     await page.toggle("Notes");
     expect(page.row("pro")).toBeDefined();
@@ -237,7 +235,7 @@ describe("« Mes connexions » on one connection", () => {
     expect(page.marked("sam@mail")).toBe(true);
     groups = GROUPS.slice(0, 1);
     await act(async () => page.queryClient.invalidateQueries());
-    await settle();
+    await page.settle();
     expect(page.row("sam@mail")).toBeUndefined();
     expect(page.text()).not.toContain(GONE);
     unmount();
@@ -261,7 +259,7 @@ describe("« Mes connexions » on one connection", () => {
     const address = "/account/connections?connection=conn_new";
     const page = await mountNode(container(), <Later />, [], address);
     unmount = page.unmount;
-    await settle();
+    await page.settle();
 
     // The list held is older than the connection its notice names.
     groups = [group("@acme/notes", "Notes", [connection("conn_new", "new@notes")])];
@@ -271,11 +269,11 @@ describe("« Mes connexions » on one connection", () => {
       await page.queryClient.invalidateQueries({ refetchType: "none" });
       show();
     });
-    await settle();
+    await page.settle();
     expect(page.text()).toContain("Mail");
     expect(page.text()).not.toContain(GONE);
     answer();
-    await settle();
+    await page.settle();
     expect(moves).toEqual(["scroll new@notes", "focus new@notes"]);
     expect(page.text()).not.toContain(GONE);
   });
