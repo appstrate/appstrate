@@ -150,13 +150,20 @@ export function useActiveSessionRead(
  * `unread` is server-computed per session; this shares the sessions query (same
  * key → one request) with the in-chat list, so the badge and the sidebar dots
  * stay consistent (loaded pages only: an unread reply bumps its session to the head).
- * The viewed conversation is kept read by ChatPage, so it is not counted. Pass
- * `enabled: false` when the chat feature is off.
+ * `activeId`, the open conversation, is never counted, as the list never dots it.
+ * Pass `enabled: false` when the chat feature is off.
  */
-export function useChatUnreadCount(transport?: ChatTransport, enabled = true): number {
+export function useChatUnreadCount(
+  transport: ChatTransport | undefined,
+  enabled: boolean,
+  activeId: string | null,
+): number {
   // The badge is mounted on every page, including before a space is picked.
   const { data } = useInfiniteQuery(sessionsQuery(transport, enabled));
-  return useMemo(() => (data ?? []).filter((s) => s.unread).length, [data]);
+  return useMemo(
+    () => (data ?? []).filter((s) => s.unread && s.id !== activeId).length,
+    [data, activeId],
+  );
 }
 
 /**

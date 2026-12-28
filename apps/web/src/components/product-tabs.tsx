@@ -23,7 +23,7 @@ import { isChatTabShown } from "@/lib/chat-tab";
 import { KEEP_DRAWER_OPEN } from "@/lib/drawer-navigation";
 import { useViewAsHeader } from "@/stores/view-as-store";
 import { useAddress, useChatPath, useStudioPath } from "@/hooks/use-scope";
-import { isChatAddress } from "@/lib/addresses";
+import { chatConversationOf, isChatAddress } from "@/lib/addresses";
 
 interface Product {
   id: string;
@@ -50,9 +50,9 @@ export function ProductTabs() {
   const { ready } = usePermissions();
   const previewing = useViewAsHeader() !== null;
   // The chat has no entry in the Studio's navigation: its unread count rides on this tab, the
-  // scope's conversations.
+  // scope's conversations. It stays in the chat, where a folded or scrolled list hides its dots.
   const chatTransport = useShellChatTransport();
-  const chatUnread = useChatUnreadCount(chatTransport, chatReachable);
+  const chatUnread = useChatUnreadCount(chatTransport, chatReachable, chatConversationOf(address));
   const hasChatSessions = useHasChatSessions(chatTransport, chatReachable);
   const chatShown = isChatTabShown({
     reachable: chatReachable,
@@ -132,13 +132,11 @@ export function ProductTabs() {
           >
             <span className="flex shrink-0 items-center justify-center">{p.icon}</span>
             <span className="truncate">{p.label}</span>
-            {!p.active && (
-              <CountBadge
-                count={p.unread ?? 0}
-                label={t("products.unread", { count: p.unread })}
-                tone="primary"
-              />
-            )}
+            <CountBadge
+              count={p.unread ?? 0}
+              label={t("products.unread", { count: p.unread })}
+              tone="primary"
+            />
           </Link>
         ))}
         {studioDeciding && <Skeleton className="desktop-pointer:h-7 h-10 flex-1 rounded-md" />}
