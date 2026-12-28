@@ -387,10 +387,10 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   current version), the line under the title, the page's ancestors in `trail`, the `tabs`, and in
   `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`), so a caller
   passes siblings and never wraps them.
-  - They come in one order: the page's deed (Lancer or Discuter, Relancer, Annuler, Activer, Ajouter une
+  - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
   - Every one is `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
-    `HeaderActionButton` (`components/header-action-button.tsx`), `AgentMainButton` given that class,
+    `HeaderActionButton` (`components/header-action-button.tsx`), `AgentPageButton` given that class,
     or the menu's own trigger. Never a bare `<Button size="sm">`, which is 36 px. The bar's one
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
     its own `className` (`text-primary`, `text-destructive`). A link that loses its label under `lg`

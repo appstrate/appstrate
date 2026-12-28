@@ -883,8 +883,6 @@ export interface AgentDetail {
    * the organization's, which a field the space leaves unset takes at launch.
    */
   input: SchemaWrapper & {
-    /** The field that holds what a person says, in the definition the fields come from; absent when it names none. */
-    message_field?: string;
     values: Record<string, unknown>;
     locked_fields: string[];
     organization: { values: Record<string, unknown> };

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { z } from "zod";
 import { asRecord } from "@appstrate/core/safe-json";
-import type { ComposerHandoff } from "@appstrate/module-chat/ui";
 import type { Translate } from "@appstrate/ui/components/ui-labels";
 
 /** Companion of `?create=agent`: the integration the new agent starts with. */
@@ -26,25 +24,14 @@ export function agentCreationWithIntegrationPath(
 export type CreationResource = "agent" | "skill" | "integration";
 export type CreationPromptTranslate = Translate<Record<string, string>>;
 
-/** The navigation state that carries `handoff` to the chat; {@link readChatHandoff} reads it. */
-export function chatHandoffState({ draft, agent }: ComposerHandoff): object {
-  return {
-    ...(draft && { composerDraft: draft }),
-    ...(agent && { composerAgent: agent }),
-  };
+/** The navigation state that carries `draft` to a new conversation's message box; {@link readChatDraft} reads it. */
+export function chatDraftState(draft: string): object {
+  return { composerDraft: draft };
 }
 
-const chatHandoffAgentSchema = z.object({
-  packageId: z.string().min(1),
-  spaceId: z.string().min(1),
-});
-
-export function readChatHandoff(state: unknown): ComposerHandoff {
-  const { composerDraft, composerAgent } = asRecord(state);
-  return {
-    draft: typeof composerDraft === "string" && composerDraft.trim() ? composerDraft : undefined,
-    agent: chatHandoffAgentSchema.safeParse(composerAgent).data,
-  };
+export function readChatDraft(state: unknown): string | undefined {
+  const { composerDraft } = asRecord(state);
+  return typeof composerDraft === "string" && composerDraft.trim() ? composerDraft : undefined;
 }
 
 export function buildChatCreationDraft(

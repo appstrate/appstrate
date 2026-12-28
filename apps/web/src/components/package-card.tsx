@@ -9,7 +9,7 @@ import { cn } from "@appstrate/ui/cn";
 import { SkeletonLine } from "./skeleton-line";
 import { CountBadge } from "./count-badge";
 import { PackageIcon } from "./package-icon";
-import { AgentMainButton } from "./agent-main-button";
+import { RunAgentButton } from "./run-agent-button";
 import { ConversationBadge } from "./conversation-badge";
 import type { CardItem } from "../lib/package-card-item";
 import { useSpaceLink } from "../hooks/use-current-space";
@@ -26,7 +26,7 @@ import { usePackagePagePath } from "../hooks/use-sheet-opens";
  * fixed height, none of them optional. The tile, left of the name (one line) and the description
  * (two lines, both reserved however short it is); then the footer: what the package works with
  * as stacked tiles alone, the names in their tooltips (an agent's integrations, a list spanning
- * spaces its spaces), or a line of text (`meta`), and at its end what acts (discuss or run,
+ * spaces its spaces), or a line of text (`meta`), and at its end what acts (run,
  * `actions`). What a package is beyond that (version, keywords, origin) is its page's. A run in
  * progress and unread runs mark the tile, never a row. The card is ONE link, its title's,
  * stretched over the surface (`after:absolute after:inset-0`); the footer is raised above it.
@@ -46,7 +46,6 @@ export function PackageCard({
   icon,
   identity,
   messageField,
-  published,
   logo,
   integrations,
   inactiveIntegrations,
@@ -91,13 +90,10 @@ export function PackageCard({
     (type === "agent" && showRun && (
       // Listed here IS runnable here: the index and the launch routes read the same rule (placed in
       // this space and switched on), so the card never has to explain an activation it could not carry.
-      <AgentMainButton
+      <RunAgentButton
         packageId={id}
         spaceIds={spaceIds}
         displayName={displayName}
-        messageField={messageField}
-        published={published}
-        homeSpaceId={homeSpaceId}
         variant="ghost"
         size="icon-sm"
         className="text-muted-foreground hover:text-primary"

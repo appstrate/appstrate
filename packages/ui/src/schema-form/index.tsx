@@ -84,6 +84,8 @@ export interface SchemaFormProps extends Omit<
   upload?: UploadFn;
   /** Translated strings for the form's chrome and validation messages. Defaults are English. */
   labels?: SchemaFormLabels;
+  /** The first field takes the focus when the form arrives. */
+  autoFocus?: boolean;
 }
 
 /**
@@ -92,15 +94,18 @@ export interface SchemaFormProps extends Omit<
  * forwarded ref, so RJSF's built-in button would only ever be a duplicate.
  */
 export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaForm(
-  { wrapper, uiSchema: extraUi, upload, labels, ...rest },
+  { wrapper, uiSchema: extraUi, upload, labels, autoFocus = false, ...rest },
   ref,
 ) {
   const mapped = mapAfpsToRjsf(wrapper);
-  const uiSchema = {
+  const uiSchema: Record<string, unknown> = {
     ...mapped.uiSchema,
     ...(extraUi ?? {}),
     "ui:submitButtonOptions": { norender: true },
   };
+  const first = mapped.uiSchema["ui:order"]?.[0] ?? Object.keys(mapped.schema.properties)[0];
+  if (autoFocus && first)
+    uiSchema[first] = { ...(uiSchema[first] as object | undefined), "ui:autofocus": true };
 
   // Stable identity so downstream `useMemo`s in FileWidget actually memoize.
   const ctx = useMemo(

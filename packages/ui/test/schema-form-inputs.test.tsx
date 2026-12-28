@@ -87,6 +87,39 @@ describe("SchemaForm inputs", () => {
   });
 });
 
+it("draws the message field on several lines, with its error's border", () => {
+  const draw = (extraErrors?: object) =>
+    renderToStaticMarkup(
+      <SchemaForm
+        wrapper={{
+          schema: { type: "object", properties: { field: { type: "string" } } },
+          message_field: "field",
+        }}
+        formData={{ field: "one\ntwo" }}
+        extraErrors={extraErrors}
+      />,
+    );
+  expect(draw()).toMatch(/<textarea[^>]*id="root_field"[^>]*>one\ntwo<\/textarea>/);
+  expect(draw()).not.toContain("border-destructive");
+  expect(draw({ field: { __errors: ["refused"] } })).toMatch(/<textarea[^>]*border-destructive/);
+});
+
+it("gives the focus to its first field alone, in the order drawn, when asked", () => {
+  const wrapper = {
+    schema: {
+      type: "object" as const,
+      properties: { subject: { type: "string" as const }, request: { type: "string" as const } },
+    },
+    property_order: ["request", "subject"],
+    message_field: "request",
+  };
+  const draw = (autoFocus: boolean) =>
+    renderToStaticMarkup(<SchemaForm wrapper={wrapper} autoFocus={autoFocus} />);
+  expect(draw(true)).toMatch(/<textarea[^>]*autofocus/i);
+  expect(draw(true)).not.toMatch(/<input[^>]*autofocus/i);
+  expect(draw(false)).not.toMatch(/autofocus/i);
+});
+
 describe("SelectWidget option matching", () => {
   const enumOptions = [
     { label: "Alpha", value: { a: 2, b: 1 } },

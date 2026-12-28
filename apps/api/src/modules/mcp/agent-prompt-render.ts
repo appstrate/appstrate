@@ -89,7 +89,7 @@ export interface AgentLaunchView {
   /** The human name of the agent. */
   title: string;
   description: string;
-  input: Partial<SchemaWrapper> & AgentInputSettings & { message_field?: string };
+  input: Partial<SchemaWrapper> & AgentInputSettings;
 }
 
 const EMPTY_SCHEMA: JSONSchemaObject = { type: "object", properties: {} };

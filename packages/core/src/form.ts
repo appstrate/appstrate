@@ -65,6 +65,8 @@ export interface SchemaWrapper {
   ui_hints?: Record<string, UIHint>;
   /** Ordered list of property names controlling form field display order. */
   property_order?: string[];
+  /** The property that holds what a person says to the agent, as the platform's API returns it beside the schema. */
+  message_field?: string;
 }
 
 // ─── File Field Detection ────────────────────────────────────────────────────
@@ -198,11 +200,20 @@ export interface RjsfUiSchemaField {
   [key: string]: unknown;
 }
 
+/** A string whose schema asks for no input of its own (a date, an email, a list of choices). */
+function isPlainString(prop: JSONSchema7): boolean {
+  return (
+    prop.type === "string" &&
+    !["format", "enum", "const", "oneOf", "anyOf"].some((keyword) => keyword in prop)
+  );
+}
+
 /**
  * Map an AFPS `SchemaWrapper` to the two inputs RJSF needs:
  *   - `schema`: pure JSON Schema 2020-12 (passed through as-is).
  *   - `uiSchema`: derived from `file_constraints`, `ui_hints`, `property_order`,
- *     and file-field detection.
+ *     `message_field` (a plain string is written on several lines) and
+ *     file-field detection.
  *
  * File fields are marked `ui:widget = "file"`. The widget implementation on
  * the frontend is responsible for uploading the binary via `POST /api/uploads`
@@ -266,7 +277,10 @@ export function mapAfpsToRjsf(rawWrapper: SchemaWrapper): {
         properties[key] = { ...prop, uniqueItems: true };
       }
       field["ui:widget"] = "multiselect";
-    } else if (typeof prop.maxLength === "number" && prop.maxLength > 500) {
+    } else if (
+      (typeof prop.maxLength === "number" && prop.maxLength > 500) ||
+      (key === wrapper.message_field && isPlainString(prop))
+    ) {
       field["ui:widget"] = "textarea";
     }
 

@@ -33,7 +33,7 @@ import { useChatCan } from "../modules/chat/use-chat-runtime";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpaces } from "../hooks/use-spaces";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
-import { chatHandoffState } from "../lib/creation-handoff";
+import { chatDraftState } from "../lib/creation-handoff";
 import { ScheduledAt } from "../components/scheduled-at";
 import { dashboardSections } from "../lib/dashboard-sections";
 import { scheduleRest } from "../lib/addresses";
@@ -108,7 +108,7 @@ export function DashboardHeader({
 
   const openChat = () => {
     setAssistOpen(false);
-    navigate(chat(), { state: chatHandoffState({ draft: t("dashboard.askAi.draft") }) });
+    navigate(chat(), { state: chatDraftState(t("dashboard.askAi.draft")) });
   };
 
   const copyCodingAgentSetup = async () => {

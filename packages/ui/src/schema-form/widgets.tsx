@@ -18,7 +18,8 @@ interface EnumOption {
 }
 
 export function TextareaWidget(props: WidgetProps) {
-  const { id, value, onChange, required, readonly, disabled, placeholder, rawErrors } = props;
+  const { id, value, onChange, required, readonly, disabled, autofocus, placeholder, rawErrors } =
+    props;
   return (
     <Textarea
       id={id}
@@ -26,6 +27,7 @@ export function TextareaWidget(props: WidgetProps) {
       required={required}
       readOnly={readonly}
       disabled={disabled}
+      autoFocus={autofocus && !readonly}
       placeholder={placeholder}
       rows={5}
       className={cn(rawErrors && rawErrors.length > 0 && "border-destructive")}

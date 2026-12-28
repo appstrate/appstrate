@@ -217,40 +217,32 @@ describe("« Voir le package » (the agent menu)", () => {
   });
 });
 
-describe("« Lancer » in the agent menu", () => {
+describe("« Lancer » on the agent page", () => {
   /** The entries of the menu's « Exécution » group, by id. */
   function ExecutionProbe() {
     const { sections } = useAgentActions(PACKAGE_ID);
     const run = sections?.find((section) => section.group === "execution");
-    return <p>{run?.entries.map((e) => `${e.id}${e.reason ? "!" : ""}`).join(",")}</p>;
+    return <p>{run?.entries.map((e) => e.id).join(",")}</p>;
   }
-  const chatSpaces = [testSpace("spc_a", [...DEEDS, "chat:read", "chat:write", "mcp:read"])];
-  const execution = (over: Parameters<typeof reporter>[0]) => {
-    const features = window.__APP_CONFIG__.features as { chat?: boolean };
-    features.chat = true;
-    try {
-      const qc = memberSpaceClient(chatSpaces);
-      qc.setQueryData(
-        detailKey("spc_a"),
-        reporter({ active: true, space_ids: ["spc_a"], ...over }),
+
+  for (const message_field of ["request", null]) {
+    it(`is the page's button, not the menu's (message field: ${message_field})`, () => {
+      const html = renderIn(
+        false,
+        <>
+          <ExecutionProbe />
+          <AgentPageButton packageId={PACKAGE_ID} />
+        </>,
+        (qc) =>
+          qc.setQueryData(
+            detailKey("spc_a"),
+            reporter({ active: true, space_ids: ["spc_a"], message_field }),
+          ),
       );
-      return renderInSpace(<ExecutionProbe />, { spanning: false, queryClient: qc });
-    } finally {
-      delete features.chat;
-    }
-  };
-
-  it("stands above « Lancer avec options » where the main button is « Discuter »", () => {
-    expect(execution({ message_field: "request" })).toContain("<p>run,run-options");
-  });
-
-  it("keeps the reason that holds the run back, which does not hold the chat back", () => {
-    expect(execution({ message_field: "request", prompt: "" })).toContain("<p>run!,");
-  });
-
-  it("is absent where the main button is « Lancer »", () => {
-    expect(execution({ message_field: null })).toContain("<p>run-options");
-  });
+      expect(html).toContain("<p>run-options</p>");
+      expect(html).toContain('data-testid="run-agent-button"');
+    });
+  }
 });
 
 describe("the agent's deeds across spaces", () => {
