@@ -72,7 +72,7 @@ export function continuedManifest({
 export const askedVersion = ({ system, versionRef }: AskedRun): string | undefined =>
   system ? undefined : versionRef;
 
-/** The connections a run was bound to, whoever chose them. An integration bound to none has no say. */
+/** The connections a run was bound to; an integration bound to none is chosen anew. */
 const boundConnections = (resolved: ResolvedConnectionMap | null | undefined) =>
   Object.fromEntries(
     Object.entries(resolved ?? {})
@@ -85,10 +85,8 @@ const boundConnections = (resolved: ResolvedConnectionMap | null | undefined) =>
  * by a reply or by a message, what that run was launched with wherever it states nothing. Run again,
  * an answer keeps what `again` had, the run that gave it. One rule for every door that continues a
  * run, for an answer never to go on under a connection, a model or a version its question was not
- * asked under. Its connections are those it was bound to, picked for it or not. One that can serve no
- * more stays named: the launch refuses it and leaves the question open, for another to be chosen. An
- * integration that had none is chosen anew: connecting it may be what was asked. A model that is gone
- * falls back at the launch.
+ * asked under. Its connections are those it was bound to, whoever chose them; one that can serve no
+ * more stays named, for the launch to refuse it. A model that is gone falls back at the launch.
  */
 export async function optionsInForce(
   scope: OrgScope,

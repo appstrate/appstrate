@@ -53,6 +53,7 @@ import { readAssistantState, type AssistantState } from "../assistant/settings.t
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
 import { exchangeWords, openingResponse, recordedOutcome, type Question } from "../run-question.ts";
+import { finalizeCutRun } from "../run-loop/platform-stop.ts";
 import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { recordRunUnavailableTools, runAgentIdentity } from "../state/runs.ts";
@@ -102,6 +103,9 @@ import { giveReply } from "./run-tools.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./seats.ts";
 import { readSurroundings } from "./surroundings.ts";
 import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
+
+/** The error of a message that failed once the agent had the reply it holds. */
+const CUT_MESSAGE_ERROR = "The platform failed after the agent was given this reply.";
 
 /** The entry a message opens on, without what the platform says before it. */
 type OpeningEntry = UserEntryBody | Extract<TranscriptEntryBody, { kind: "step" }>;
@@ -538,16 +542,16 @@ async function prepareAndStart(
     };
   } catch (err) {
     rights?.close();
-    await releaseMessage({ runId, scope, chatSessionId }, conversation.headRunId).catch(
-      (error: unknown) => {
+    await releaseMessage({ runId, scope, chatSessionId }, conversation.headRunId)
+      .then((kept) => (kept ? finalizeCutRun(runId, CUT_MESSAGE_ERROR) : undefined))
+      .catch((error: unknown) => {
         // The watchdog closes it: nothing beats for it any more.
         logger.error("a refused message could not be taken back", {
           runId,
           chatSessionId,
           error: getErrorMessage(error),
         });
-      },
-    );
+      });
     release();
     notifySessionUpdate(chatSessionId, orgId, user.id);
     // Its run was deleted with the conversation, or closed, before its first entry.

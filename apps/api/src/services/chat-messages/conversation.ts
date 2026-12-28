@@ -359,7 +359,7 @@ export async function storeOpening(
   return position;
 }
 
-/** The position of what the message opens on; a message deleted since has none (`RunClosedError`). */
+/** The position of the person's own entry; a message deleted since has none (`RunClosedError`). */
 async function openingPosition({
   orgId,
   runId,
@@ -367,7 +367,14 @@ async function openingPosition({
   const [opening] = await db
     .select({ id: transcriptEntries.id })
     .from(transcriptEntries)
-    .where(and(eq(transcriptEntries.orgId, orgId), eq(transcriptEntries.runId, runId)))
+    .where(
+      and(
+        eq(transcriptEntries.orgId, orgId),
+        eq(transcriptEntries.runId, runId),
+        // What the assistant had asked is settled before it.
+        sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
+      ),
+    )
     .orderBy(asc(transcriptEntries.id))
     .limit(1);
   if (!opening) throw new RunClosedError(runId);

@@ -280,6 +280,20 @@ describe("a question of an agent the assistant launched", () => {
       expect(assistant).toHaveLength(1);
     });
 
+    it("is the person's entry, though the assistant had a question of its own open", async () => {
+      const { run } = await asked([PERIOD], {
+        name: "ask_user",
+        arguments: { questions: [FORMAT] },
+      });
+      expect(await chat.say(id, "et alors ?")).toMatchObject({ status: "input_required" });
+      const accepted = await chat.post(id, { answer: replyTo(run.id) });
+      const { turn_id, user_entry_id } = (await accepted.json()) as Record<string, string>;
+      expect(await runEnded(turn_id!)).toMatchObject({ status: "success" });
+      const [settled, said] = await entriesOf(turn_id!);
+      expect(settled).toMatchObject({ role: "tool" });
+      expect(said).toMatchObject({ id: user_entry_id, parts: [{ type: "agent_answer" }] });
+    });
+
     it("asks the assistant's model only for what the agent leaves to say", async () => {
       const { run } = await asked([PERIOD]);
       const assistant: ModelRequest[] = [];
@@ -377,7 +391,7 @@ describe("a question of an agent the assistant launched", () => {
         expect((await chat.row(id))!.headRunId).toBe(turn.id);
       });
 
-      it("for an account that is gone: a message then names another", async () => {
+      it("for an account that is gone: messages then answer and name others", async () => {
         const INTEGRATION = "@acme/service";
         await seedProxyIntegration(
           ctx,
@@ -414,15 +428,35 @@ describe("a question of an agent the assistant launched", () => {
         const read = assistant.at(-1)!.messages.map(textOf).join();
         expect(read).toContain("override_connection_unavailable");
 
-        const connection_overrides = { [INTEGRATION]: [other] };
-        const named = { ...reply, arguments: { ...reply.arguments, connection_overrides } };
-        converse([PERIOD], named);
-        await chat.say(id, "Avec l'autre compte");
-        const [, answering] = await launched();
-        expect(answering).toMatchObject({ previousRunId: run.id, status: "success" });
-        expect(answering!.resolvedConnections![INTEGRATION]).toMatchObject([
-          { connectionId: other },
-        ]);
+        const third = await seedProxyConnection(ctx, INTEGRATION, "primary", { token: "t" }, "b");
+        /** What the call to go on with `account` was refused for, or the run it launched. */
+        const goOnWith = async (account: string, over: Record<string, unknown> = {}) => {
+          const before = (await launched()).length;
+          const connection_overrides = { [INTEGRATION]: [account] };
+          const sent = converse(
+            [PERIOD],
+            goOn({ agent: "comptes", connection_overrides, ...over }),
+          );
+          await chat.say(id, "Prends l'autre compte");
+          const after = await launched();
+          return after.length > before
+            ? after.at(-1)!
+            : textOf(sent.assistant.at(-1)!.messages.at(-1));
+        };
+        // The words of the last message are not what the agent asked for.
+        expect(await goOnWith(other)).toContain('"arguments":["answer"]');
+        const answering = await goOnWith(other, { answer });
+        expect(answering).toMatchObject({
+          previousRunId: run.id,
+          status: "success",
+          resolvedConnections: { [INTEGRATION]: [{ connectionId: other }] },
+        });
+        expect(await goOnWith(third)).toContain("may only name the connection: write `message`");
+        expect(await goOnWith(third, { message: "Et en mars ?" })).toMatchObject({
+          previousRunId: (answering as { id: string }).id,
+          input: { message: "Et en mars ?" },
+          resolvedConnections: { [INTEGRATION]: [{ connectionId: third }] },
+        });
       });
 
       it("for an assistant that may launch no agent", async () => {
@@ -520,7 +554,9 @@ describe("a question of an agent the assistant launched", () => {
         failing.mockRestore();
       }
       const answering = (await launched()).at(-1)!;
-      const kept = await closeLast();
+      const kept = (await chat.row(id))!.headRunId!;
+      // At once: a message still open would hold the conversation.
+      expect(await runEnded(kept)).toMatchObject({ status: "failed" });
       expect(answering).toMatchObject({ previousRunId: run.id, originRunId: kept });
       expect((await entriesOf(kept)).slice(0, 2)).toMatchObject([
         { role: "user", parts: [{ type: "agent_answer", reply: REPLY }] },
