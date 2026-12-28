@@ -1,30 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useId, type ReactNode } from "react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { Button } from "@appstrate/ui/components/button";
-import { AgentDetailPaneHeader } from "../../components/agent-detail/agent-detail-split";
+import { PanelBand } from "./panel-band";
 
-/** What a page of the panel needs to know of the stack: where its way back leads, and how to go. */
+/**
+ * The width the panel's reading text stops at, from the left edge it shares with the tabs. All else
+ * (rules, lines, tables, a file) runs edge to edge, however wide the panel is.
+ */
+export const PANEL_TEXT_CLASS = "max-w-4xl";
+
+/** A page's way back: where it leads, and how to go. */
 export interface PanelNav {
-  back: { label: string; onClick: () => void };
-  /** The phone's sheet alone. */
-  onClose?: (() => void) | undefined;
-}
-
-/** The phone's sheet has no toggle beside it: the panel's band carries its close button. */
-export function PanelCloseButton({ onClose }: { onClose: () => void }) {
-  const { t } = useTranslation("chat");
-  return (
-    <ArtifactAction
-      icon={XIcon}
-      label={t("context.collapse")}
-      className="shrink-0"
-      onClick={onClose}
-    />
-  );
+  label: string;
+  onClick: () => void;
 }
 
 /**
@@ -40,26 +31,22 @@ export function PanelPage({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const { t } = useTranslation("chat");
+  const { t } = useTranslation("common");
   return (
     <>
-      <AgentDetailPaneHeader className="gap-1">
+      <PanelBand actions={actions}>
         <Button
           variant="ghost"
           size="sm"
           data-panel-back=""
           className="text-muted-foreground hover:text-foreground desktop-pointer:h-8 h-11 min-w-0 px-2"
-          aria-label={t("context.back", { to: nav.back.label })}
-          onClick={nav.back.onClick}
+          aria-label={t("sidePanel.back", { to: nav.label })}
+          onClick={nav.onClick}
         >
           <ArrowLeftIcon />
-          <span className="truncate">{nav.back.label}</span>
+          <span className="truncate">{nav.label}</span>
         </Button>
-        <div className="ml-auto flex shrink-0 items-center">
-          {actions}
-          {nav.onClose ? <PanelCloseButton onClose={nav.onClose} /> : null}
-        </div>
-      </AgentDetailPaneHeader>
+      </PanelBand>
       <div className="min-h-0 flex-1 overflow-auto">{children}</div>
     </>
   );
@@ -86,7 +73,7 @@ export function PanelPageTitle({
   );
 }
 
-/** A section of a page. Its lines run edge to edge: text alone brings its own `px-4`. */
+/** A section of a page. Its lines run edge to edge: text alone brings its own `px-4` and width. */
 export function PanelPageSection({
   title,
   count,

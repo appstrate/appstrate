@@ -15,6 +15,7 @@ import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { RunModal } from "../run-modal";
+import { DeedSkeleton } from "../skeleton-line";
 import { RunHeaderActions } from "./run-header-actions";
 
 /**
@@ -25,14 +26,14 @@ export function RunActions({
   run,
   packageId,
   agent,
-  onAnswer,
+  agentLoading,
 }: {
   run: EnrichedRun;
   packageId: string;
   /** Its agent, once it is read; none for an inline run. */
   agent: AgentDetail | undefined;
-  /** Leads to its question, for who answers it there. */
-  onAnswer: (() => void) | undefined;
+  /** It is on its way: the re-run it may allow has its place meanwhile. */
+  agentLoading: boolean;
 }) {
   const { t } = useTranslation("agents");
   const spaceId = useCurrentSpaceId();
@@ -57,20 +58,19 @@ export function RunActions({
       clientToolsRefusal ??
       (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
     : null;
-  const canRerun =
+  const mayRerun =
     !isRunning &&
     !run.package_ephemeral &&
     // A message is sent again from its conversation.
     !run.message_session_id &&
-    !!agent &&
     permissionsReady &&
     can("agents:run");
+  const canRerun = mayRerun && !!agent;
 
-  const onReply = onAnswer ?? (run.can_reply ? () => reply.mutate(run.id) : undefined);
   return (
     <>
       <RunHeaderActions
-        onReply={onReply}
+        onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}
         canRerun={canRerun}
         rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
@@ -87,6 +87,7 @@ export function RunActions({
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />
+      {mayRerun && agentLoading && <DeedSkeleton className="w-28" />}
       {agent && reviewsInput && (
         <RunModal
           open={rerunRequested && canRerun && !rerunRefusal}

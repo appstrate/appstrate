@@ -8,6 +8,11 @@ export function shouldAutofocusComposer(): boolean {
   );
 }
 
+/** The person is in the side panel of the page (`SidePanel`): a composer that mounts leaves them there. */
+export function isFocusInSidePanel(): boolean {
+  return typeof document !== "undefined" && !!document.activeElement?.closest("[data-side-panel]");
+}
+
 /**
  * Where the composer auto-focuses, it takes the focus: the one of the thread `from` is in, not the
  * first one in the document.

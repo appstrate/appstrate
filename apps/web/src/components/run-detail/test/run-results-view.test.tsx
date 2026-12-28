@@ -58,6 +58,7 @@ function results(
       handedOver={extra.handedOver ?? false}
       outputLoading={false}
       memoryLoading={false}
+      onOpenFile={() => {}}
       files={files}
       hasMore={extra.hasMore ?? false}
       isLoading={false}

@@ -13,7 +13,7 @@ import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
-import { callPhase, callSpaceOf } from "./chat-call.ts";
+import { callPhase, callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import type {
   AssistantThreadMessage,
   ChatThreadMessage,

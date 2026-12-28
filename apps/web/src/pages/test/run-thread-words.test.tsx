@@ -27,8 +27,8 @@ const { view } = runPage(container);
 it("draws a question that arrives without taking the page back to its skeleton", async () => {
   const questions = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
   const run = message(1, null, { status: "running", message_field: null, input: null });
-  // Opened on another tab: the Journal and its words are drawn for the first time with the question.
-  const page = await view([run], { transcripts: { run_1: [] }, rest: "" });
+  // The words of a question are drawn for the first time with it.
+  const page = await view([run], { transcripts: { run_1: [] } });
   const opening = page.waits();
   await page.moves(() =>
     Object.assign(run, {
@@ -42,10 +42,7 @@ it("draws a question that arrives without taking the page back to its skeleton",
       },
     }),
   );
-  await page.press("Répondre");
-  await page.settle();
   expect(page.waits()).toBe(opening);
-  expect(page.address()).toBe("PUSH run_1#journal");
   expect(page.said()).toContain("Quel format ?");
   expect(page.names()).toContain("Passer");
 });

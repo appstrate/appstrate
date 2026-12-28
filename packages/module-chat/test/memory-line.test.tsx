@@ -10,7 +10,6 @@ import { platformToolName } from "@appstrate/core/integration";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { elementsOf, installPlainDocument, propsOf } from "../../ui/test/plain-document.ts";
 import { CallBreakout } from "../src/ui/call-breakouts.tsx";
-import { memoryWriteOf } from "../src/ui/memory-write.ts";
 import { ChatHostProvider, type ChatHost } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
 import { assistantEntry, threadOf, ThreadRuntime, userEntry } from "./thread-fixture.tsx";
@@ -37,35 +36,6 @@ const written = (id: number, extra: object = {}) => ({
   key: null,
   action: "written",
   ...extra,
-});
-
-describe("memoryWriteOf", () => {
-  it("reads the write from the response and its text from the call", () => {
-    expect(memoryWriteOf(call("note", { content: "Aime le thé" }, written(1)))).toEqual({
-      id: 1,
-      key: null,
-      action: "written",
-      text: "Aime le thé",
-    });
-    expect(
-      memoryWriteOf(
-        call("pin", { key: "ville", content: { nom: "Lyon" } }, written(2, { key: "ville" })),
-      ),
-    ).toMatchObject({ key: "ville", text: '{"nom":"Lyon"}' });
-  });
-
-  it("gives a deletion no text, and a response that names no memory nothing", () => {
-    const deleted = written(3, { action: "deleted" });
-    expect(memoryWriteOf(call("edit_note", { id: 3, delete: true }, deleted))?.text).toBeNull();
-    for (const memory of [
-      undefined,
-      {},
-      { id: "3", action: "written" },
-      written(3, { action: "?" }),
-    ]) {
-      expect(memoryWriteOf(call("note", { content: "x" }, memory))).toBeNull();
-    }
-  });
 });
 
 /** Mounts `item` in the first of two replies when `last` is false, in the only one otherwise. */
@@ -113,6 +83,15 @@ describe("a memory in the thread", () => {
     expect(pin("preferences")).toBe("memory.written · memory.preferences · Courtmemory.delete");
     unmount();
     expect(pin("ville")).toBe("memory.written · ville · Courtmemory.delete");
+  });
+
+  it("names a structured value by its key alone, never as it is stored", () => {
+    const pin = call(
+      "pin",
+      { key: "ville", content: { nom: "Lyon" } },
+      written(21, { key: "ville" }),
+    );
+    expect(mount(pin).text()).toBe("memory.written · villememory.delete");
   });
 
   it("offers no deletion of an older reply's memory, nor of a deleted one", () => {

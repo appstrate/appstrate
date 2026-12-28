@@ -39,6 +39,8 @@
     "./transcript/question-drafts": "./src/transcript/question-drafts.ts",
     "./transcript/transcript-scroll": "./src/transcript/transcript-scroll.ts",
     "./transcript/version-step": "./src/transcript/version-step.ts",
+    "./transcript/call-outcome": "./src/transcript/call-outcome.ts",
+    "./transcript/memory-title": "./src/transcript/memory-title.ts",
     "./transcript/*": "./src/transcript/*.tsx",
     "./local-storage": "./src/local-storage.ts",
     "./lucide-names": "./src/lucide-names.ts",

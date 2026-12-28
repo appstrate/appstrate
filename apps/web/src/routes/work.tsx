@@ -25,7 +25,7 @@ import {
   ListPageSkeleton,
   NotificationDetailSkeleton,
   PackageDetailSkeleton,
-  RunDetailSkeleton,
+  RunRouteSkeleton,
   ScheduleDetailSkeleton,
   SettingsPageSkeleton,
   SettingsSkeleton,
@@ -134,7 +134,7 @@ const STUDIO: Record<StudioPagePath, PageEntry> = {
   },
   "/o/:org/s/:space/agents/:scope/:name/runs/:runId": {
     page: <RunDetailPage />,
-    skeleton: <RunDetailSkeleton />,
+    skeleton: <RunRouteSkeleton />,
   },
   "/o/:org/s/:space/runs": { page: <RunsPage />, skeleton: list.runs },
   "/o/:org/s/:space/files": { page: <FilesPage />, skeleton: list.files },

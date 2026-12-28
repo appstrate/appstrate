@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from "react";
 import { isSpaceId } from "../lib/addresses";
 import { sheetOpens } from "../lib/sheet-reach";
-import { useCanReach } from "./use-can-reach";
+import { useCanReach, useReachableSpaceLink } from "./use-can-reach";
 import { useCatalogueLibrary } from "./use-library";
 import { usePackageAddress, useSheetPath } from "./use-scope";
 
@@ -44,5 +44,22 @@ export function usePackagePagePath(): (
       return canReach(page) ? page : null;
     },
     [address, canReach],
+  );
+}
+
+/** The package's page as space `spaceId` shows it; `undefined` where it does not open for the reader. */
+export function useReachablePackageLink(): (
+  type: string,
+  packageId: string,
+  spaceId: string | undefined,
+) => string | undefined {
+  const packagePage = usePackagePagePath();
+  const linkInSpace = useReachableSpaceLink();
+  return useCallback(
+    (type, packageId, spaceId) => {
+      const page = packagePage(type, packageId);
+      return page ? linkInSpace(page, spaceId) : undefined;
+    },
+    [packagePage, linkInSpace],
   );
 }

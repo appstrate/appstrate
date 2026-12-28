@@ -87,6 +87,23 @@ describe("SchemaForm inputs", () => {
   });
 });
 
+it("draws the message field on several lines, with its error's border", () => {
+  const draw = (extraErrors?: object) =>
+    renderToStaticMarkup(
+      <SchemaForm
+        wrapper={{
+          schema: { type: "object", properties: { field: { type: "string" } } },
+          message_field: "field",
+        }}
+        formData={{ field: "one\ntwo" }}
+        extraErrors={extraErrors}
+      />,
+    );
+  expect(draw()).toMatch(/<textarea[^>]*id="root_field"[^>]*>one\ntwo<\/textarea>/);
+  expect(draw()).not.toContain("border-destructive");
+  expect(draw({ field: { __errors: ["refused"] } })).toMatch(/<textarea[^>]*border-destructive/);
+});
+
 describe("SelectWidget option matching", () => {
   const enumOptions = [
     { label: "Alpha", value: { a: 2, b: 1 } },

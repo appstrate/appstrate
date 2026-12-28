@@ -67,7 +67,7 @@ async function open({ active = true, spaces = [READER] as (typeof READER)[] } = 
     const [panel, setPanel] = useState(false);
     openPanel = () => setPanel(true);
     seen.push(useReplyFiles("chs_1", active));
-    useConversationFiles("chs_1", panel);
+    useConversationFiles("chs_1", { enabled: panel });
     return null;
   }
   const router = createMemoryRouter([{ path: "*", element: <Probe /> }], {

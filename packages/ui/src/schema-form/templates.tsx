@@ -65,7 +65,6 @@ export function BaseInputTemplate<T = unknown>(props: BaseInputTemplateProps<T>)
     onBlur,
     onFocus,
     options,
-    autofocus,
     placeholder,
     rawErrors,
     registry,
@@ -118,7 +117,6 @@ export function BaseInputTemplate<T = unknown>(props: BaseInputTemplateProps<T>)
       required={required}
       readOnly={isReadOnly}
       disabled={disabled}
-      autoFocus={autofocus && !isReadOnly}
       placeholder={(placeholder ?? (options?.["ui:placeholder"] as string | undefined)) as string}
       className={cn(
         // Form fields stay h-9 (the shadcn Input defaults to h-10).

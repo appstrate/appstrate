@@ -41,6 +41,9 @@ export const LOCAL_STORAGE_KEYS = {
   /** Per table name (sub-key). */
   columnVisibility: { zone: "web", key: "columns" },
   columnWidths: { zone: "web", key: "columnWidths" },
+  /** Whether a run's page opens beside its side panel. */
+  runPanelOpen: { zone: "web", key: "runPanel" },
+  runPanelWidth: { zone: "web", key: "runPanelWidth" },
   chatPanelWidth: { zone: "chat", key: "contextWidth" },
   chatCollapsedGroups: { zone: "chat", key: "collapsedGroups" },
   chatContextAllSpaces: { zone: "chat", key: "contextAllSpaces", scope: "user" },

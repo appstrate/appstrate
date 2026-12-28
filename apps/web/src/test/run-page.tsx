@@ -70,11 +70,18 @@ interface Shown {
   /** The run whose page it is; the last one by default. */
   at?: string;
   space?: "spc_a" | "spc_b" | "all";
-  /** The tab, and what else the address says. */
+  /** What else the address says: the tab of the panel, a line. */
   rest?: string;
   /** By run; a function answers instead, whole (a failure, an answer that waits, one page of several). */
   transcripts?: Record<string, unknown[] | (() => unknown)>;
-  files?: unknown[];
+  /** Those of a run (`runId`) answer its reads alone. */
+  files?: { runId?: string | null }[];
+  /** The runs below those of the exchange, in one tree. */
+  tree?: EnrichedRun[];
+  /** The agents of every space the reader reaches. */
+  agents?: { id: string; icon?: string; color?: string }[];
+  /** What the reader may do in the other space, when it is not `permissions`. */
+  elsewhere?: string[];
   /** The runs of the exchange cannot be read. */
   exchange?: "failed";
   /** The runs that cannot be read by themselves, and why; read at each read. */
@@ -176,7 +183,7 @@ export function runPage(container: () => HTMLElement) {
     streams.length = 0;
     put.mockClear();
     ({ stream, onRead } = shown);
-    const { permissions = MEMBER, space = "spc_a", rest = "#journal", files = [] } = shown;
+    const { permissions = MEMBER, space = "spc_a", rest = "", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
     const get = spyOn(client, "GET").mockImplementation((async (
@@ -194,6 +201,14 @@ export function runPage(container: () => HTMLElement) {
             Object.fromEntries(Object.entries(run).filter(([name]) => fields.includes(name)));
           return list([...messages].reverse().map(row));
         }
+        if (path === "/api/orgs/{orgId}/runs" && params.query?.root_run_id) {
+          reads.push(`tree ${params.query.root_run_id}`);
+          return list(shown.tree ?? []);
+        }
+        if (path === "/api/orgs/{orgId}/agents") {
+          reads.push("agents");
+          return list(shown.agents ?? []);
+        }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
           await shown.held?.[id];
@@ -210,9 +225,10 @@ export function runPage(container: () => HTMLElement) {
           const held = shown.transcripts?.[id] ?? [said(`Réponse ${id.slice(4)}`)];
           return typeof held === "function" ? held() : list(held);
         }
+        if (path.endsWith("/persistence")) reads.push(`persistence ${params.query?.kind}`);
         if (path === "/api/files") {
           reads.push(`files ${params.query?.runId}`);
-          return list(files);
+          return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));
         }
         if (path === "/api/packages/agents/{scope}/{name}") {
           return {
@@ -258,9 +274,9 @@ export function runPage(container: () => HTMLElement) {
     let address = "";
     let go: ReturnType<typeof useNavigate>;
     function Address() {
-      const { pathname, hash } = useLocation();
+      const { pathname, search, hash } = useLocation();
       go = useNavigate();
-      window.location.pathname = pathname;
+      Object.assign(window.location, { pathname, search, hash });
       address = `${useNavigationType()} ${pathname.split("/").pop()}${hash}`;
       return null;
     }
@@ -285,9 +301,10 @@ export function runPage(container: () => HTMLElement) {
               />
             </Routes>
           </Suspense>
+          <HeaderSlotOutlet slot="panel" />
         </ShellFrameProvider>
       </TooltipProvider>,
-      [testSpace("spc_a", permissions), testSpace("spc_b", permissions)],
+      [testSpace("spc_a", permissions), testSpace("spc_b", shown.elsewhere ?? permissions)],
       studioPath({ org: "acme", space }, runRest("@acme/reporter", at)) + rest,
     );
     leave = () => {
@@ -331,7 +348,8 @@ export function runPage(container: () => HTMLElement) {
       settle,
       comeNear,
       address: () => address,
-      go: (to: string) => act(async () => void go(to)),
+      /** To an address, or `-1`: Back. */
+      go: (to: string | -1) => act(async () => void go(to as string)),
       /** Follows the first link that says `words`. */
       follow: (words: string) =>
         act(async () => {

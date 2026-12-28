@@ -6,7 +6,7 @@ import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "../cn.ts";
 import type { WithClassName } from "./primitive-props.ts";
 
-type TabsListVariant = "default" | "line";
+type TabsListVariant = "default" | "line" | "pill";
 
 /** Base UI also takes a `(state) => string` class; these wrappers merge theirs, so a string only. */
 function Tabs(props: React.ComponentProps<typeof TabsPrimitive.Root>) {
@@ -15,9 +15,9 @@ function Tabs(props: React.ComponentProps<typeof TabsPrimitive.Root>) {
 
 /**
  * The active tab is marked by ONE indicator that slides between tabs (Base UI measures the active
- * tab into `--active-tab-*`): a raised pill on the muted track (`default`), or a rule under the
- * tab (`line`). The list is its own stacking context, so the indicator paints over the track and
- * under the labels.
+ * tab into `--active-tab-*`): a raised pill on the muted track (`default`), a muted pill without a
+ * track (`pill`), or a rule under the tab (`line`). The list is its own stacking context, so the
+ * indicator paints over the track and under the labels.
  *
  * Arrow keys select as they move, like a native tab list: a tab whose selection navigates relies
  * on it (`CollectionTabs`).
@@ -48,6 +48,8 @@ function TabsList({
           "absolute left-0 -z-10 w-(--active-tab-width) translate-x-(--active-tab-left) transition-[translate,width,height] duration-200 ease-out motion-reduce:transition-none",
           variant === "default" &&
             "bg-background top-0 h-(--active-tab-height) translate-y-(--active-tab-top) rounded-sm shadow-sm",
+          variant === "pill" &&
+            "bg-muted top-0 h-(--active-tab-height) translate-y-(--active-tab-top) rounded-md",
           variant === "line" && "bg-primary bottom-0 h-0.5",
         )}
       />

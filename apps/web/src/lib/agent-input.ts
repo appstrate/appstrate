@@ -43,11 +43,13 @@ export function subsetWrapper(
   const fileConstraints = pickKeys(wrapper.file_constraints, kept);
   const uiHints = pickKeys(wrapper.ui_hints, kept);
   const order = (wrapper.property_order ?? []).filter((key) => key in properties);
+  const messageField = wrapper.message_field;
   return {
     schema,
     ...(fileConstraints ? { file_constraints: fileConstraints } : {}),
     ...(uiHints ? { ui_hints: uiHints } : {}),
     ...(order.length > 0 ? { property_order: order } : {}),
+    ...(messageField && messageField in properties ? { message_field: messageField } : {}),
   };
 }
 

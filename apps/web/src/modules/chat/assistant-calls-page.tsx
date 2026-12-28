@@ -20,7 +20,7 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { RowSpaceName } from "../../components/run-row";
 import { formatDuration } from "../../lib/format-duration";
 import { CallLineSkeleton } from "./call-line-skeleton";
-import { PanelPage, PanelPageTitle, type PanelNav } from "./conversation-panel-page";
+import { PanelPage, PanelPageTitle, type PanelNav } from "../../components/side-panel/panel-page";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { PanelGroupHeading, PanelListToolbar } from "./panel-list-toolbar";
 import { useConversationRunsSummary } from "./use-conversation-lists";
@@ -121,18 +121,16 @@ function CallsSkeleton() {
 
 function CallsList({
   tools: { calls, turns },
-  active,
   onOpen,
 }: {
   tools: ConversationTools;
-  active: boolean;
   onOpen: (callId: string) => void;
 }) {
   const { t } = useTranslation("chat");
   const listId = useId();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<CallsFilter>("actions");
-  const show = useToolLabel(active);
+  const show = useToolLabel();
   const shown = filterCalls(turns, { filter, search }, show);
   const spanning = actsInSeveralSpaces(calls);
 
@@ -181,15 +179,13 @@ function CallsList({
 /** What the agents called themselves, as one line leading to them; none without an agent. */
 function AgentsCallsLine({
   conversationId,
-  active,
   onShowAgents,
 }: {
   conversationId: string;
-  active: boolean;
   onShowAgents: () => void;
 }) {
   const { t } = useTranslation("chat");
-  const { data: sum } = useConversationRunsSummary(conversationId, active);
+  const { data: sum } = useConversationRunsSummary(conversationId);
   if (!sum || sum.total === 0) return null;
   const agents = t("context.agents.count", { count: sum.total });
   return (
@@ -219,17 +215,15 @@ function AgentsCallsLine({
  */
 export function AssistantCallsPage({
   conversationId,
-  active,
   nav,
   dispatch,
 }: {
   conversationId: string | null;
-  active: boolean;
   nav: PanelNav;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const { tools, error } = useConversationTools(conversationId, active);
+  const { tools, error } = useConversationTools(conversationId);
   const title = t("context.calls.title");
   return (
     <PanelPage nav={nav}>
@@ -244,21 +238,18 @@ export function AssistantCallsPage({
       ) : error || tools === null ? (
         <ErrorState error={error ?? undefined} compact />
       ) : tools === undefined ? (
-        // Not read yet, or held while the panel is closed.
         <CallsSkeleton />
       ) : tools.calls.length === 0 ? (
         <EmptyState message={t("context.calls.empty")} icon={WrenchIcon} compact />
       ) : (
         <CallsList
           tools={tools}
-          active={active}
           onOpen={(id) => dispatch({ type: "open-page", page: { kind: "call", id }, back: title })}
         />
       )}
       {conversationId !== null && tools ? (
         <AgentsCallsLine
           conversationId={conversationId}
-          active={active}
           onShowAgents={() => dispatch({ type: "select-tab", tab: "agents" })}
         />
       ) : null}

@@ -40,9 +40,9 @@ describe("agentCardItem", () => {
     expect(item.integrations?.map((i) => i.id)).toEqual(["@appstrate/gmail"]);
   });
 
-  it("carries the message field and whether it is published, which decide its badge and main button", () => {
+  it("carries the message field, which decides its badge", () => {
     const item = agentCardItem({ ...agent([]), message_field: "request" });
-    expect(item).toMatchObject({ messageField: "request", published: true });
+    expect(item).toMatchObject({ messageField: "request" });
   });
 
   it("carries the required integrations not active in the space, which refuse the launch", () => {

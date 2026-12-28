@@ -15,7 +15,7 @@ const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { RunTrace } = await import("../run-trace.tsx");
 const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
-const { useLaunchedRunFacts } = await import("../../../hooks/use-run-in-tree.ts");
+const { useLaunchedRunFacts, useLaunchedRuns } = await import("../../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../../hooks/use-run-tree.ts");
 const { ACROSS_SPACES, agentsKeys, runKeys } = await import("../../../lib/query-keys.ts");
 const { makeRun, makeSubRuns } = await import("../../../test/run-fixture.ts");
@@ -113,6 +113,8 @@ describe("a child's line in its parent's transcript", () => {
   ) => {
     return inAtelier(
       <RunTrace
+        onOpenLine={() => {}}
+        onOpenFile={() => {}}
         run={published({ id: "run_p", status: "success", ...over })}
         transcript={
           {
@@ -180,7 +182,8 @@ describe("a child's line in its parent's transcript", () => {
     const facts: unknown[] = [];
     function Probe() {
       const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
-      for (const [id, { name }] of useLaunchedRunFacts(run, cancelled)) facts.push([id, name]);
+      for (const [id, { name }] of useLaunchedRunFacts(useLaunchedRuns(run, cancelled)))
+        facts.push([id, name]);
       return null;
     }
     inAtelier(<Probe />, queryClient);

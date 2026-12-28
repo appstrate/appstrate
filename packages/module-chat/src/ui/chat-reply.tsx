@@ -46,13 +46,13 @@ import {
   useRevealedToolCalls,
 } from "./reveal-tool-call.ts";
 import { CallBreakout } from "./call-breakouts.tsx";
-import { callSpaceOf } from "./chat-call.ts";
+import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
 import { OwnQuestionCard } from "./question-card.tsx";
 import { useRunFacts } from "./use-run-status.ts";
 import { ProposalNoticeBlock, RunNoticeBlock } from "./run-notice.tsx";
-import { knownAgentGlyph } from "./known-agent-glyph.ts";
+import { KnownAgentGlyph } from "./agent-glyph.tsx";
 
 /** A page of a run's transcript through the chat's transport, asked in the run's space. */
 function transportPageReader(transport: ChatTransport): RunTranscriptPageReader {
@@ -98,13 +98,13 @@ function ChatToolLine(props: ToolCallLineProps) {
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
       <ToolCallLine
         {...props}
-        agentGlyph={knownAgentGlyph}
+        agentGlyph={KnownAgentGlyph}
         onOpen={() => openThreadItem({ kind: "call", id: item.callId })}
         trailing={
           <>
             {presentation?.call === "search" ? (
               <span className="flex shrink-0 items-center gap-1.5 text-xs">
-                <SharedSubjectStack subjects={presentation.items} agentGlyph={knownAgentGlyph} />
+                <SharedSubjectStack subjects={presentation.items} agentGlyph={KnownAgentGlyph} />
                 {t("tool.search.count", { count: presentation.count })}
               </span>
             ) : null}
@@ -198,7 +198,7 @@ export function ChatReply() {
         open={open}
         onOpenChange={onOpenChange}
         running={running}
-        agentGlyph={knownAgentGlyph}
+        agentGlyph={KnownAgentGlyph}
         slots={slots}
       />
       {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}

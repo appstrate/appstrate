@@ -22,6 +22,7 @@ installFakeStorage({
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
+const { inPanel } = await import("../../test/panel-frame.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ChatModulePage } = await import("./chat-page.tsx");
 const { SpaceTilesOf } = await import("../../components/space-name.tsx");
@@ -32,7 +33,7 @@ const crumbTitle = await import("./chat-crumb-title.ts");
 const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
 const { ApiError } = await import("../../api/errors.ts");
-const { FilePage } = await import("./conversation-sidebar.tsx");
+const { FilePage } = await import("../../components/side-panel/file-page.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
 const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
@@ -52,7 +53,7 @@ const space = (id: string, permissions: string[]) => testSpace(id, permissions, 
 const THREAD_LOADING = "Chargement…";
 
 const noop = () => {};
-const NAV = { back: { label: "Fichiers", onClick: noop } };
+const NAV = { label: "Fichiers", onClick: noop };
 
 /** `node` with « Tous les espaces » chosen and, when `spaces` is given, the space listing answered. */
 function renderOverview(
@@ -266,7 +267,7 @@ describe("the conversation panel", () => {
 
   it("reads the runs of every space without polling: the organization stream refreshes them", () => {
     const { queryClient } = renderOverview(
-      <ConversationAgents conversationId="chs_1" active dispatch={noop} />,
+      <ConversationAgents conversationId="chs_1" dispatch={noop} />,
       spaces,
     );
     const query = queryClient
@@ -307,8 +308,8 @@ describe("the conversation panel", () => {
       testSpace("spc_a", ["chat:read", permission]),
       testSpace("spc_b", ["chat:read"]),
     ];
-    const runList = <ConversationAgents conversationId="chs_1" active dispatch={noop} />;
-    const fileList = <ConversationFiles conversationId="chs_1" active dispatch={noop} />;
+    const runList = <ConversationAgents conversationId="chs_1" dispatch={noop} />;
+    const fileList = <ConversationFiles conversationId="chs_1" dispatch={noop} />;
     // The row is drawn either way; only its space's name depends on how many spaces admit the list.
     const cases: [React.ReactElement, string, string, unknown[], string][] = [
       [runList, "runs:read", "/api/orgs/{orgId}/runs", runs, "#42"],
@@ -329,7 +330,7 @@ describe("the conversation panel", () => {
   function Tabs() {
     return (
       <p>
-        {useConversationTabs(null, "chs_1", true)
+        {useConversationTabs(null, "chs_1")
           .tabs.map(({ id }) => id)
           .join(",")}
       </p>
@@ -356,14 +357,15 @@ describe("the conversation panel", () => {
     const run = makeRun({ id: "run_a", spaceId: "spc_a", packageId: "@acme/reporter" });
     const html = (studio: boolean) =>
       answered(
-        <ConversationAgentPage
-          id="run_a"
-          active
-          nav={NAV}
-          missing={false}
-          onShowInThread={noop}
-          dispatch={noop}
-        />,
+        inPanel(
+          <ConversationAgentPage
+            id="run_a"
+            nav={NAV}
+            missing={false}
+            onShowInThread={noop}
+            dispatch={noop}
+          />,
+        ),
         [testSpace("spc_a", ["chat:read", "runs:read"], "spc_a", { studio })],
         "/api/orgs/{orgId}/runs/{id}",
         run,
@@ -463,7 +465,7 @@ describe("a file of another space in the context panel", () => {
 
   it("is read in its own space, not the working one", () => {
     const { queryClient } = renderOverview(
-      <FilePage file={{ id: "file_1", name: "a.md", spaceId: "spc_b" }} nav={NAV} />,
+      inPanel(<FilePage file={{ id: "file_1", name: "a.md", spaceId: "spc_b" }} nav={NAV} />),
       spaces,
     );
     const [query] = queryClient.getQueryCache().findAll({ queryKey: ["get", "/api/files/{id}"] });
@@ -473,7 +475,7 @@ describe("a file of another space in the context panel", () => {
 
   it("is read in the working space when it is that space's", () => {
     const { queryClient } = renderOverview(
-      <FilePage file={{ id: "file_1", name: "a.md", spaceId: "spc_a" }} nav={NAV} />,
+      inPanel(<FilePage file={{ id: "file_1", name: "a.md", spaceId: "spc_a" }} nav={NAV} />),
       spaces,
     );
     const [query] = queryClient.getQueryCache().findAll({ queryKey: ["get", "/api/files/{id}"] });
@@ -488,7 +490,7 @@ describe("a file of another space in the context panel", () => {
       { params: { path: { orgId: "org_1", id: "file_1" } } },
     ];
     const shown = () =>
-      renderInSpace(<FilePage file={{ id: "file_1", name: "le rapport" }} nav={NAV} />, {
+      renderInSpace(inPanel(<FilePage file={{ id: "file_1", name: "le rapport" }} nav={NAV} />), {
         queryClient,
         spanning: false,
       });

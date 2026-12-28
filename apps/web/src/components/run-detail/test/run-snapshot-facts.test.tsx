@@ -44,6 +44,7 @@ const inspector = (
     errorReason={errorReason}
     onOpenTrace={() => {}}
     onOpenResults={() => {}}
+    onOpenFile={() => {}}
   />
 );
 

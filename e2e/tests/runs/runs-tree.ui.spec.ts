@@ -140,11 +140,8 @@ test("a conversation held with runs is one line, which leads to its last run and
   await expect(line).toBeVisible();
   await expect(table.getByRole("link", { name: /^Run #5/ })).toHaveCount(1);
 
-  // It opens the Journal of its last run; only the other roots unfold.
-  await expect(line).toHaveAttribute(
-    "href",
-    /\/agents\/@acme\/assistant\/runs\/troisieme#journal$/,
-  );
+  // It opens the page of its last run; only the other roots unfold.
+  await expect(line).toHaveAttribute("href", /\/agents\/@acme\/assistant\/runs\/troisieme$/);
   await expect(table.getByRole("button", { name: /^Sous-runs de/ })).toHaveCount(1);
 
   // On a phone the name leaves its room to the figures, and nothing is drawn past the line.
@@ -237,12 +234,77 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+    // A phone's panel waits for its reader.
+    if (width < 1024) {
+      const toggle = page.getByRole("button", { name: "Afficher les détails du run" });
+      const [button, title] = await Promise.all([
+        toggle.boundingBox(),
+        page.getByRole("heading", { level: 1 }).boundingBox(),
+      ]);
+      // At the end of the title's row.
+      expect(button!.x + button!.width).toBeGreaterThan(width - 32);
+      expect(button!.y).toBeLessThan(title!.y + title!.height);
+      await toggle.click();
+    }
     const tree = page.getByRole("table", { name: "Arbre d’exécution" });
     for (const letter of ["A", "B"]) {
       const name = page.getByTitle(`Extraction page ${letter}`, { exact: true });
       await expectWhole(tree.locator(name), tree.getByRole("cell").filter({ has: name }));
     }
+    // Its figures are in view without scrolling sideways.
+    const hidden = await tree.evaluate(
+      ({ parentElement: box }) => box!.scrollWidth - box!.clientWidth,
+    );
+    expect(hidden).toBe(0);
   }
+});
+
+test("a run's panel keeps its text on one left edge and its sections edge to edge, docked, widened or enlarged", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  await mockRunTranscript(page, "veille", []);
+  await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+  const panel = page.getByRole("complementary", { name: "Détails du run" });
+  const tab = (name: string) => panel.getByRole("tab", { name, exact: true });
+  const tree = panel.getByRole("region", { name: "Arbre d’exécution" });
+  /** How far from the panel's left edge the text of `of` starts, or its box when it has none. */
+  const indent = async (of: Locator) => {
+    const left = await of.evaluate((el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return (el.textContent ? text : el).getBoundingClientRect().left;
+    });
+    return Math.round(left - (await panel.boundingBox())!.x);
+  };
+  const expectAligned = async (label: Locator) => {
+    await tab("Vue d’ensemble").click();
+    const edge = await indent(label);
+    await expect
+      .poll(() => indent(panel.getByRole("heading", { name: "Exécution", exact: true })))
+      .toBe(edge);
+    expect(await indent(tree.getByRole("heading", { name: "Arbre d’exécution" }))).toBe(edge);
+    expect(await indent(tree.getByRole("columnheader").first())).toBe(edge);
+    // Under the panel's own edge, one pixel wide.
+    const [outer, inner] = [(await panel.boundingBox())!, (await tree.boundingBox())!];
+    expect(Math.round(outer.width - inner.width)).toBeLessThanOrEqual(1);
+    await tab("Trace").click();
+    expect(await indent(panel.getByRole("textbox", { name: "Rechercher dans la Trace" }))).toBe(
+      edge,
+    );
+  };
+
+  await expectAligned(tab("Vue d’ensemble"));
+  const handle = page.getByRole("separator", { name: "Redimensionner le panneau" });
+  await handle.focus();
+  await page.keyboard.press("End");
+  // Past the width its text stops at.
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(960);
+  await expectAligned(tab("Vue d’ensemble"));
+  await panel.getByRole("button", { name: "Agrandir le panneau" }).click();
+  await expectAligned(panel.getByText("Run #42", { exact: true }));
 });
 
 test("a launched run's line keeps its name and what it did in view, on a phone and in a wide column", async ({
@@ -283,7 +345,6 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
-  await page.getByRole("tab", { name: /Journal/ }).click();
 
   const together = page.getByRole("group", { name: "2 runs en parallèle" });
   await expectWhole(together.getByText("2 runs en parallèle", { exact: true }), together);
@@ -352,7 +413,6 @@ test("the launch record of a run is drawn in its Trace, neither in its Journal n
     }),
   ]);
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
-  await page.getByRole("tab", { name: /Journal/ }).click();
 
   const record = page.getByText("Environnement prêt", { exact: true });
   await page.getByRole("button", { name: /^Recherche web/ }).click();

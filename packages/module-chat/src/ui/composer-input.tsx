@@ -20,6 +20,7 @@ import {
   KEY_ENTER_COMMAND,
 } from "lexical";
 import { useComposerAttach } from "./composer-attach.ts";
+import { isFocusInSidePanel } from "./composer-focus.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { markdownDirectiveFormatter } from "@appstrate/shared-types/chat/directives";
 import { ComposerDirectiveChip } from "./directive-chip.tsx";
@@ -64,6 +65,7 @@ function KeysPlugin({
   useEffect(() => {
     if (!autofocus) return;
     const frame = requestAnimationFrame(() => {
+      if (isFocusInSidePanel()) return;
       const root = editor.getRootElement();
       if (root && root.ownerDocument.activeElement !== root) editor.focus();
     });
@@ -129,6 +131,8 @@ export function ComposerEditor({
   // `/` rarely waits; while it does, the popover itself holds Enter and Tab.
   const [armed, setArmed] = useState(false);
   useChatCommands(armed);
+  // Kept from the mount: the library focuses the field each time its `autoFocus` turns true.
+  const [spared] = useState(isFocusInSidePanel);
   const { add } = useComposerAttach();
   const addPastedFiles = (event: ClipboardEvent) => {
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -142,7 +146,7 @@ export function ComposerEditor({
       // Sets the field's `aria-placeholder`; the library's own drawing of it is hidden, the
       // composer draws one that fits the width (`ComposerPlaceholder`).
       placeholder={placeholder}
-      autoFocus={autofocus}
+      autoFocus={autofocus && !spared}
       // Enter is the plugin's: it queues while a turn runs and honours the conversation's limit.
       submitMode="none"
       cancelOnEscape={cancelOnEscape}

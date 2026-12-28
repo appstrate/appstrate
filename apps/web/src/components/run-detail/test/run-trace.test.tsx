@@ -3,7 +3,7 @@
 /** The Trace of a run's page: its lines, what opens them, what searches and filters them, their detail. */
 
 import { describe, expect, it } from "bun:test";
-import { act, type ComponentProps, type ReactElement } from "react";
+import { act, type ComponentProps } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import {
   elementsOf,
@@ -15,18 +15,19 @@ import { installSpaStorage } from "../../../test/fake-storage.ts";
 const container = installPlainDocument();
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost" },
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
 });
 
 const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { continuing } = await import("../../../test/run-fixture.ts");
 const { message, runPage, said } = await import("../../../test/run-page.tsx");
 const { nameOf } = await import("../../../test/mount-node.tsx");
 const { findElement } = await import("../../../test/testid-walker.tsx");
-const { DetailSheet } = await import("../../detail-sheet.tsx");
 const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
 const { RunActionDetail } = await import("../run-action-detail.tsx");
+const { JsonView } = await import("@appstrate/ui/transcript/json-view");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -61,12 +62,43 @@ const TRANSCRIPT = [
   said("Fini.", "10"),
 ];
 
+/** What is drawn in the side panel, pressed and read there: the Journal beside it draws the same run. */
+const inPanel = (page: Awaited<ReturnType<typeof view>>) => {
+  const elements = () =>
+    elementsOf(page.elements().find(({ attributes }) => attributes.get("id") === "run-panel")!);
+  const buttons = () => elements().filter(({ tagName }) => tagName === "BUTTON");
+  return {
+    ...page,
+    elements,
+    buttons,
+    names: () => buttons().map(nameOf),
+    said: () => elements().find(({ attributes }) => attributes.get("role") === "log")!.textContent,
+    text: () => elements()[0]!.textContent,
+    press: (label: string) =>
+      act(async () => {
+        const button = buttons().find((each) => nameOf(each).startsWith(label))!;
+        const nativeEvent = { preventDefault() {}, stopPropagation() {} };
+        propsOf(button).onClick({ ...nativeEvent, nativeEvent, currentTarget: button });
+      }),
+    type: (value: string) =>
+      page.type(
+        value,
+        elements().find(({ tagName }) => tagName === "INPUT"),
+      ),
+  };
+};
 /** The Trace of `run_1`, at `search`. */
-const trace = (search = "", over: Partial<EnrichedRun> = {}, transcript: unknown[] = TRANSCRIPT) =>
-  view([message(1, null, { input: null, ...over })], {
-    rest: `${search}#trace`,
-    transcripts: { run_1: transcript, run_c: [said("Fiche faite.")] },
-  });
+const trace = async (
+  search = "",
+  over: Partial<EnrichedRun> = {},
+  transcript: unknown[] = TRANSCRIPT,
+) =>
+  inPanel(
+    await view([message(1, null, { input: null, ...over })], {
+      rest: `${search}#trace`,
+      transcripts: { run_1: transcript, run_c: [said("Fiche faite.")] },
+    }),
+  );
 type Page = Awaited<ReturnType<typeof trace>>;
 
 const lines = (page: Page) =>
@@ -82,7 +114,8 @@ const unfolded = (page: Page) =>
     .buttons()
     .filter(({ attributes }) => attributes.get("aria-expanded") === "true")
     .map(nameOf);
-const sheet = (page: Page) => page.propsOf(DetailSheet).find(({ open }) => open);
+/** Whether a line is open over the Trace. */
+const detailed = (page: Page) => page.names().includes("Retour : Trace");
 /** Presses « Détails » of the line `at`. */
 const detailOf = (page: Page, at: string) => {
   const line = page.elements().find(({ attributes }) => attributes.get("data-item-id") === at)!;
@@ -140,13 +173,14 @@ describe("a run's Trace", () => {
     const input = { message: "Le bilan", period: "octobre" };
     for (const message_field of [null, "message"]) {
       const page = await trace("", { input, message_field });
-      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
-      expect(unfolded(page)).toEqual([INPUT, RECEIVED]);
+      expect(page.said()).toStartWith(`${INPUT}Instructions système`);
+      expect(unfolded(page)).toEqual([RECEIVED]);
       await page.press("Tout déplier");
       await page.press("Tout replier");
       expect(unfolded(page)).toEqual([]);
       await page.press(INPUT);
       expect(unfolded(page)).toEqual([INPUT]);
+      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
       // Its message received is what a search finds.
       await page.type("quarante");
       expect(page.names()).not.toContain(INPUT);
@@ -154,8 +188,36 @@ describe("a run's Trace", () => {
       expect(page.names()).toContain(INPUT);
     }
     // With no transcript kept, it is still known.
-    expect((await trace("", { input }, [])).said()).toMatch(/octobre.*Aucun transcript/);
+    expect((await trace("", { input }, [])).said()).toMatch(/^Entrée · 2 champsAucun transcript/);
     expect((await trace()).said()).not.toContain("Entrée ·");
+  });
+
+  it("starts with the run it continues, and leads to that run's Trace", async () => {
+    const CONTINUES = "Poursuit le run #41";
+    const links = (page: Page) =>
+      page
+        .elements()
+        .flatMap(({ tagName, attributes }) =>
+          tagName === "A" ? (attributes.get("href") ?? []) : [],
+        );
+    const page = await trace("", { ...continuing(), input: { message: "Le bilan" } });
+    expect(page.said()).toMatch(/^Poursuit le run #41run_0Entrée · 1 champ/);
+    expect(links(page)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_0#trace"]);
+    // As the input, it is no entry a search or a filter could find.
+    await page.type("quarante");
+    expect(page.said()).not.toContain(CONTINUES);
+    await page.type("");
+    expect(page.said()).toContain(CONTINUES);
+
+    for (const [over, words] of [
+      [{ previous_run: null }, "Poursuit un autre runrun_0"],
+      [{ previous_run: null, previous_response_id: null }, "Poursuit un run supprimé"],
+    ] as const) {
+      const lost = await trace("", { ...continuing(), ...over });
+      expect(lost.said()).toStartWith(`${words}Instructions système`);
+      expect(links(lost)).toEqual([]);
+    }
+    expect((await trace()).said()).not.toContain("Poursuit");
   });
 
   it("says that a run kept no transcript, or has written nothing yet", async () => {
@@ -207,11 +269,13 @@ describe("a search of the Trace", () => {
   });
 
   it("and its filter are one run's: the next starts whole", async () => {
-    const page = await view([message(1, null), message(2, 1)], {
-      at: "run_1",
-      rest: "?traceFilter=errors#trace",
-      transcripts: { run_1: TRANSCRIPT, run_2: TRANSCRIPT },
-    });
+    const page = inPanel(
+      await view([message(1, null), message(2, 1)], {
+        at: "run_1",
+        rest: "?traceFilter=errors#trace",
+        transcripts: { run_1: TRANSCRIPT, run_2: TRANSCRIPT },
+      }),
+    );
     await page.type("quota");
     expect(lines(page)).toHaveLength(1);
     await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2#trace");
@@ -225,7 +289,7 @@ describe("the line an address names", () => {
     const page = await trace("?entry=5&action=c1");
     expect(marked(page)).toEqual(["tool:c1"]);
     expect(page.said()).toContain(ANSWERED);
-    expect(sheet(page)).toBeUndefined();
+    expect(detailed(page)).toBe(false);
     await page.press("Tout déplier");
     await page.press("Tout replier");
     expect(unfolded(page)).toEqual([]);
@@ -257,28 +321,23 @@ describe("the line an address names", () => {
 describe("the detail of a line", () => {
   it("is an action with its calls, or the entry as it is stored, each with its link", async () => {
     const page = await trace();
-    const shown = () => {
-      const { title, actions, children } = sheet(page)!;
-      const link = findElement<ComponentProps<typeof CopyButton>>(
-        actions,
-        (el) => el.type === CopyButton && "getValue" in el.props,
-      )!;
-      const body = children as ReactElement<{ action?: { callId: string }; value?: unknown }>;
-      return { title, body, link: link.props.getValue!() };
-    };
-    expect(sheet(page)).toBeUndefined();
+    const link = () =>
+      page.propsOf(CopyButton).find((props) => "getValue" in props && props.getValue)!.getValue!();
     await detailOf(page, "tool:c1");
-    const action = shown();
-    expect([action.title, action.body.type]).toEqual(["crm__find", RunActionDetail]);
-    expect(action.body.props.action!.callId).toBe("c1");
-    expect(action.link).toMatch(/\/runs\/run_1\?entry=5&action=c1#trace$/);
-    await act(async () => sheet(page)!.onClose());
-    expect(sheet(page)).toBeUndefined();
+    expect(detailed(page)).toBe(true);
+    expect(page.text()).toContain("crm__findRun #1");
+    expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
+    expect(link()).toMatch(/\/runs\/run_1\?entry=5&action=c1#trace$/);
+    await page.press("Retour : Trace");
+    expect(detailed(page)).toBe(false);
+    // The Trace is as it was left.
     const last = lines(page)[7]!;
     await detailOf(page, last);
-    expect(shown().title).toBe("Détail de l’événement");
-    expect(shown().body.props.value).toMatchObject({ id: "10", role: "assistant" });
-    expect(shown().link).toMatch(/\/runs\/run_1\?entry=10#trace$/);
+    expect(page.text()).toContain("Détail de l’événement");
+    expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
+      expect.objectContaining({ id: "10", role: "assistant" }),
+    );
+    expect(link()).toMatch(/\/runs\/run_1\?entry=10#trace$/);
   });
 });
 

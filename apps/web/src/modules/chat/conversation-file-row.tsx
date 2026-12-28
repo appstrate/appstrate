@@ -10,7 +10,7 @@ import type { FileDto } from "../../hooks/use-files";
 import type { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { formatBytes } from "../../lib/format-bytes";
 import { formatDateField } from "../../lib/format-date";
-import type { StoredSidebarFile } from "./conversation-sidebar-state";
+import type { StoredPanelFile } from "../../components/side-panel/file-page";
 
 const ROW_CLASS = "flex min-h-16 w-full items-center gap-3 px-4 py-3";
 
@@ -47,7 +47,7 @@ export function ConversationFileRow({
   named: boolean;
   grouped?: boolean;
   agentName?: ReturnType<typeof useRunAgentName>;
-  onSelect: (file: StoredSidebarFile) => void;
+  onSelect: (file: StoredPanelFile) => void;
 }) {
   const origin = useOrigin(file, agentName);
   const facts = [

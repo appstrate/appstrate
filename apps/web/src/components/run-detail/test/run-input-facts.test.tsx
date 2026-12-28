@@ -72,6 +72,7 @@ function facts(
       error={null}
       filesDenied={extra.filesDenied ?? false}
       canReadAgent={!extra.inputDenied}
+      onOpenFile={() => {}}
       results={extra.results ?? []}
       resultsLoading={extra.resultsLoading ?? false}
     />,

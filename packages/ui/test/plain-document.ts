@@ -82,6 +82,7 @@ class PlainNode {
   removeEventListener = noop;
   scrollIntoView = noop;
   focus = noop;
+  getAnimations = () => [];
   closest = () => null;
   querySelector = () => null;
   querySelectorAll = () => [];
@@ -115,7 +116,7 @@ export function elementsOf(at: HTMLElement): Drawn[] {
 /** What React runs: the plain document dispatches nothing. */
 export const propsOf = (node: Drawn) =>
   node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
-    "onClick" | "onChange",
+    "onClick" | "onChange" | "onKeyDown",
     (event?: object) => void
   >;
 
@@ -150,13 +151,17 @@ export function installPlainDocument(): () => HTMLElement {
       ...browser,
       window: { ...window, ...browser },
       IS_REACT_ACT_ENVIRONMENT: true,
+      // `getAnimations` answers the application's own reads: Base UI's wait for more of a browser.
+      BASE_UI_ANIMATIONS_DISABLED: true,
     };
     for (const [name, value] of Object.entries(installed)) {
       saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
       Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     }
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // What React had posted as the last test ended still reads `window`.
+    await new Promise(setImmediate);
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);

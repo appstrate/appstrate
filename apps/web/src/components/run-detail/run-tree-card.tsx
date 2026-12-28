@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The runs a run launched: its tree on one timeline, and apart, the roots among them. */
+/** The runs a run launched: its tree on one timeline, and apart, the roots among them. A section of the Overview. */
 
 import { createContext, useContext, useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { GitBranch } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -22,7 +21,6 @@ import { runReference, shownRunNumber } from "../../lib/run-title";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import { DataTable, type DataColumn, type RowBelow } from "../data-table";
-import { DetailSectionCard } from "../detail-section-card";
 import { PackageIcon } from "../package-icon";
 import { isCostKnown, totalRunCost, type CostedRun } from "../run-cost";
 import { RunChatLink } from "../run-chat-link";
@@ -31,6 +29,7 @@ import { RunDuration } from "../run-duration";
 import { RunProvenanceBadges } from "../run-provenance-badges";
 import { RunTotalCost } from "../run-total-cost";
 import { RunsReadError } from "../runs-read-error";
+import { PanelSection } from "../side-panel/panel-section";
 import { SkeletonLine } from "../skeleton-line";
 import { SpaceNameOf } from "../space-name";
 import { RunStatusBadge } from "../status-badge";
@@ -84,19 +83,23 @@ export function RunTreeCard({
   if (!below && !apart) return null;
 
   return (
-    <DetailSectionCard
+    <PanelSection
       title={t("run.tree.title")}
-      icon={GitBranch}
+      quiet
+      flush
       // Runs known to be below and not counted yet: a total would leave them out.
       aside={below && !run.sub_runs ? undefined : <TreeTotal run={run} />}
       className={className}
-      bodyClassName="p-0"
     >
-      <div {...INTEGRATED_TABLE_SURFACE} className="-mt-px max-h-[36rem] overflow-y-auto">
+      {/* The rows start and end where the title and the total do. */}
+      <div
+        {...INTEGRATED_TABLE_SURFACE}
+        className="max-h-[36rem] overflow-y-auto [&_tr>:first-child]:pl-4 [&_tr>:last-child]:pr-4"
+      >
         <TreeTable run={run} below={below} />
         {apart && <RunsApart run={run} {...mcpRuns} allMcp={allMcp} />}
       </div>
-    </DetailSectionCard>
+    </PanelSection>
   );
 }
 
@@ -106,7 +109,7 @@ function TreeTotal({ run }: { run: EnrichedRun }) {
   const spent = totalRunCost(run);
   const count = 1 + (run.sub_runs?.total ?? 0);
   return (
-    <span className="tabular-nums">
+    <span className="text-muted-foreground text-xs tabular-nums">
       {t("run.tree.runs", { count })}
       {isCostKnown(spent) && (
         <>
@@ -176,13 +179,13 @@ function RunCell({
         name={agentName}
         icon={identity.icon}
         color={identity.color}
-        className="size-6 rounded-md"
+        className="size-6 rounded-md @max-xs/table:hidden"
       />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           aria-current={current ? "page" : undefined}
           className={cn(
-            "line-clamp-2 max-w-full text-sm wrap-break-word",
+            "line-clamp-2 max-w-full text-sm wrap-break-word @max-xs/table:line-clamp-3 @max-xs/table:text-xs",
             current ? "font-semibold" : "font-medium",
           )}
           title={agentName}
@@ -208,7 +211,8 @@ function RunCell({
 
 /**
  * The columns both tables share: which run, how long, how much (`cost`, a run's own by default).
- * The figures are as narrow as their longest values, so that the agent has the rest.
+ * The figures are as narrow as their longest values, so that the agent has the rest: the three
+ * together hold in the narrowest panel (300 px), and with the timeline in a 32rem table.
  */
 function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
   const { t } = useTranslation("agents");
@@ -219,9 +223,15 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
     id: "duration",
     header: t("run.infoDuration"),
     width: 100,
+    narrowWidth: 96,
     align: "end",
     cell: ({ run: { status, started_at, duration } }) => (
-      <RunDuration status={status} startedAt={started_at} duration={duration} />
+      <RunDuration
+        status={status}
+        startedAt={started_at}
+        duration={duration}
+        className="text-right"
+      />
     ),
   };
   return {
@@ -229,8 +239,8 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
       id: "agent",
       header: t("run.tree.agent"),
       identity: true,
-      width: 250,
-      narrowWidth: 210,
+      width: 204,
+      narrowWidth: 118,
       elastic: true,
       lead: ({ level }) => (level > 0 ? <LevelIndent level={level} /> : null),
       cell: (row) => (
@@ -248,7 +258,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
       under: ({ run: shown }) =>
         shown.id === run.id ? null : (
           // Under the name, past the tile.
-          <div className="flex pl-8.5">
+          <div className="flex pl-8.5 @max-xs/table:pl-0">
             <RunChatLink run={shown} name={runReference(agentName(shown), shown)} />
           </div>
         ),
@@ -296,6 +306,7 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
             id: "timeline",
             header: t("run.tree.timeline"),
             width: 120,
+            wideOnly: true,
             cell: (row) => <TimelineBar run={row.run} />,
           },
           cells.duration,
@@ -329,7 +340,7 @@ function RunsApart({
 
   return (
     <section aria-labelledby={titleId} className="border-t">
-      <h3 id={titleId} className="px-3 pt-4 pb-3 text-sm font-semibold">
+      <h3 id={titleId} className="text-muted-foreground px-4 pt-4 pb-3 text-sm font-semibold">
         {title}
       </h3>
       <DataTable
@@ -352,7 +363,7 @@ function RunsApart({
         isError={!!failure}
         error={
           failure && (
-            <div className="border-t px-3 py-2">
+            <div className="border-t px-4 py-2">
               <RunsReadError message={t("run.mcpRuns.error")} {...failure} />
             </div>
           )
@@ -363,7 +374,7 @@ function RunsApart({
         rowState={(row) => ({ runNumber: row.run.runNumber })}
       />
       {total > rows.length && rows.length > 0 && (
-        <p className="text-muted-foreground border-t px-3 py-2 text-xs">
+        <p className="text-muted-foreground border-t px-4 py-2 text-xs">
           {t("run.mcpRuns.truncated", {
             shown: formatNumber(rows.length),
             total: formatNumber(total),

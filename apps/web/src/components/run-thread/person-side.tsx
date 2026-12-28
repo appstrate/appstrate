@@ -17,6 +17,7 @@ import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
 import { runInputWithheld } from "../../lib/run-external-tools";
 import { runSaid } from "../../lib/run-said";
+import type { OpenFile } from "../side-panel/file-page";
 import { MessageFiles } from "./message-files";
 
 /**
@@ -29,6 +30,7 @@ export function PersonSide({
   files,
   saysRefusal,
   onOpenInput,
+  onOpenFile,
 }: {
   run: EnrichedRun;
   /** The answer it opens on. */
@@ -36,7 +38,9 @@ export function PersonSide({
   files: ReturnType<typeof useFiles>;
   /** Whether what the reader's role does not show is said to be; else nothing stands for it. */
   saysRefusal: boolean;
-  onOpenInput: () => void;
+  /** Both left out where the run's page does not open. */
+  onOpenInput: (() => void) | undefined;
+  onOpenFile: OpenFile | undefined;
 }) {
   const { t } = useTranslation("agents");
   const canReadAgent = usePermissions().can("agents:read");
@@ -62,6 +66,7 @@ export function PersonSide({
             count={run.file_counts.input}
             order={extractFileIds(run.input)}
             query={files}
+            onOpen={onOpenFile}
           />
           {inlineFileNames.map((name, index) => (
             <FileChip key={index} name={name} title={name} />

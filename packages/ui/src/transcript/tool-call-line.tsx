@@ -22,10 +22,12 @@ export interface ToolCallLineProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
-   * The call opens elsewhere (the chat's context panel holds its detail): the line's name is a
-   * button calling it, and the line is no disclosure.
+   * The call opens elsewhere (its page's side panel holds its detail): the line's name is a button
+   * calling it, and the line is no disclosure.
    */
   onOpen?: (() => void) | undefined;
+  /** With `onOpen`: what it opens is on screen. */
+  current?: boolean | undefined;
   /** Before the duration: what a host adds (a search's count, the space the call acted in). */
   trailing?: React.ReactNode;
   agentGlyph?: AgentGlyph | undefined;
@@ -42,6 +44,7 @@ export function ToolCallLine({
   open,
   onOpenChange,
   onOpen,
+  current,
   trailing,
   agentGlyph,
 }: ToolCallLineProps) {
@@ -86,8 +89,9 @@ export function ToolCallLine({
     return (
       <CallLine
         lead={lead}
+        current={current}
         control={
-          <ActivityTrigger onClick={onOpen}>
+          <ActivityTrigger aria-current={current || undefined} onClick={onOpen}>
             <CallName
               label={shown.label}
               idText={shown.idText}

@@ -307,7 +307,7 @@ export function ListToolbar({
             onChange={(event) => search.onChange(event.target.value)}
             placeholder={search.placeholder}
             maxLength={SEARCH_MAX_LENGTH}
-            className="[[data-slot=dialog-content]_&]:bg-background h-8 min-w-40 flex-1 sm:max-w-[280px]"
+            className="[[data-slot=dialog-content]_&]:bg-background h-8 min-w-40 flex-1 @xl/bar:max-w-[280px]"
           />
         )}
         {lead}

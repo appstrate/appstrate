@@ -4,36 +4,20 @@
  * A skill the assistant read (its `SKILL.md`), drawn with the chip a user message draws for a
  * cited skill, in view under its activity group's line. The read serves the turn that made it and
  * pins nothing; an « Épingler » toggle pins the skill to the conversation and stays, pressed, once
- * it is pinned. A failed read is a muted chip whose error is written for the model, never shown.
+ * it is pinned.
  */
 
 import { useId } from "react";
 import { PinIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
-import { SKILL_DIRECTIVE } from "@appstrate/shared-types/chat/directives";
-import {
-  effectiveSkills,
-  exceedsBudget,
-  pinIds,
-  skillBudget,
-  skillLoadOf,
-  skillLoadState,
-  type SkillLoadState,
-} from "./chat-skills.ts";
-import { DirectiveChip } from "./directive-chip.tsx";
+import { SkillReadLine } from "@appstrate/ui/transcript/call-cards";
+import type { ReadSkill } from "@appstrate/ui/transcript/call-outcome";
+import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
+import { effectiveSkills, exceedsBudget, pinIds, skillBudget } from "./chat-skills.ts";
 import { useChatHost } from "./runtime-context.ts";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { callPhase } from "./chat-call.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { useConversationSkillsContext } from "./use-conversation-skills.ts";
-
-const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
-  running: "motion-safe:animate-pulse",
-  read: undefined,
-  error: "text-muted-foreground border-dashed bg-transparent",
-};
 
 /**
  * Pins the skill read to the conversation, or unpins it: a toggle offered once the server holds the
@@ -41,7 +25,7 @@ const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
  * skill's listed size would take the pins past their budget it stays focusable and says why it
  * cannot; an unlisted size pins.
  */
-function PinToggle({ skill }: { skill: { packageId: string; name: string } }) {
+function PinToggle({ skill }: { skill: ReadSkill }) {
   const { t } = useChatHost();
   const conversation = useConversationSkillsContext();
   const catalogue = useChatCommands(!!conversation?.held);
@@ -83,46 +67,11 @@ function PinToggle({ skill }: { skill: { packageId: string; name: string } }) {
   );
 }
 
-function SkillLoad({
-  skill,
-  item,
-}: {
-  skill: { packageId: string; name: string };
-  item: ToolCallItem;
-}) {
-  const { t } = useChatHost();
-  const phase = callPhase(item);
-  const state = skillLoadState(phase);
+/** The chip of the skill a read loaded, its outcome read out as it lands. */
+export function SkillLoad({ skill, phase }: { skill: ReadSkill; phase: ToolPhase }) {
   return (
-    <div data-testid="skill-load" data-phase={phase} data-state={state} className="my-1 text-sm">
-      <span className="flex flex-wrap items-center gap-1.5">
-        <DirectiveChip
-          directiveType={SKILL_DIRECTIVE}
-          directiveId={skill.packageId}
-          label={skill.name}
-          className={CHIP_CLASS[state]}
-        />
-        {state === "error" && (
-          <span
-            aria-hidden="true"
-            data-testid="skill-load-state"
-            className="text-muted-foreground text-xs"
-          >
-            {t("skills.load.error")}
-          </span>
-        )}
-        {state === "read" && <PinToggle skill={skill} />}
-      </span>
-      {/* Present from the start, so the outcome is read out when it lands. */}
-      <span aria-live="polite" data-testid="skill-load-live" className="sr-only">
-        {t(`skills.load.live.${state}`, { name: skill.name })}
-      </span>
-    </div>
+    <SkillReadLine name={skill.name} phase={phase} live>
+      {phase === "success" && <PinToggle skill={skill} />}
+    </SkillReadLine>
   );
-}
-
-/** The chip of the skill a read loaded, in view under its group's line; nothing for any other read. */
-export function SkillReadBreakout({ item }: { item: ToolCallItem }) {
-  const skill = skillLoadOf(asRecordOrNull(item.arguments) ?? undefined);
-  return skill ? <SkillLoad skill={skill} item={item} /> : null;
 }

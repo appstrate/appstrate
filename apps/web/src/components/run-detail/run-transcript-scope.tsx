@@ -5,7 +5,12 @@ import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { OpenRunScope } from "@appstrate/ui/transcript/run-work";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { useLaunchedRunFacts, type LaunchingRun } from "../../hooks/use-run-in-tree";
+import {
+  LaunchedRunsContext,
+  useLaunchedRunFacts,
+  useLaunchedRuns,
+  type LaunchingRun,
+} from "../../hooks/use-run-in-tree";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 
 /**
@@ -23,11 +28,14 @@ export function RunTranscriptScope({
   children: ReactNode;
 }) {
   const words = useTranscriptWords("runs");
-  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(run, entries));
+  const launched = useLaunchedRuns(run, entries);
+  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(launched));
   return (
     <TranscriptTextContext value={words}>
       <NestedRunHostContext value={host}>
-        <OpenRunScope runId={run.id}>{children}</OpenRunScope>
+        <LaunchedRunsContext value={launched}>
+          <OpenRunScope runId={run.id}>{children}</OpenRunScope>
+        </LaunchedRunsContext>
       </NestedRunHostContext>
     </TranscriptTextContext>
   );

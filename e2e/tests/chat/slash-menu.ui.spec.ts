@@ -96,7 +96,7 @@ test("filters, selects with the keyboard or the mouse, and never sends while ope
   // Enter selects: the skill stays in the text as a chip, the typed token is gone, nothing is sent.
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
-  await expect(input.getByTestId("directive-chip")).toHaveText("tone");
+  await expect(input.getByTestId("reference-chip")).toHaveText("tone");
   await expect(input).not.toContainText("/ton");
   expect(sent).toEqual([]);
 
@@ -117,13 +117,13 @@ test("filters, selects with the keyboard or the mouse, and never sends while ope
   await page.keyboard.press("Backspace");
   await page.keyboard.type("/pd");
   await menu.getByRole("option", { name: /pdf/ }).click();
-  await expect(input.getByTestId("directive-chip")).toHaveText(["tone", "pdf"]);
+  await expect(input.getByTestId("reference-chip")).toHaveText(["tone", "pdf"]);
 
   // The chip is atomic: the space the menu leaves after it goes first, then one Backspace removes
   // the chip whole.
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");
-  await expect(input.getByTestId("directive-chip")).toHaveText(["tone"]);
+  await expect(input.getByTestId("reference-chip")).toHaveText(["tone"]);
 });
 
 test("a path-like /name with no match is sent as ordinary text", async ({
@@ -151,7 +151,7 @@ test("an agent chip is a message of its own: its text part and its prompt part, 
   // The menu fills once the commands are read: a key sent before then is the field's own.
   await expect(page.getByRole("option", { name: /Weekly report/ })).toBeVisible();
   await page.keyboard.press("Tab");
-  const chip = input.getByTestId("directive-chip");
+  const chip = input.getByTestId("reference-chip");
   await expect(chip).toHaveText("Weekly report for `package.json`");
 
   // The space the menu leaves after the chip goes.
@@ -171,9 +171,9 @@ test("an agent chip is a message of its own: its text part and its prompt part, 
   ]);
   // The thread shows the chip in the bubble, where it was typed; the composer is empty.
   await expect(
-    page.locator("[data-testid=directive-chip]", { hasText: "Weekly report for `package.json`" }),
+    page.locator("[data-testid=reference-chip]", { hasText: "Weekly report for `package.json`" }),
   ).toBeVisible();
-  await expect(input.getByTestId("directive-chip")).toHaveCount(0);
+  await expect(input.getByTestId("reference-chip")).toHaveCount(0);
 });
 
 test("a skill chip pins nothing: the skill rides in the message text, in a new conversation and an existing one", async ({
@@ -248,6 +248,6 @@ test("Enter and Tab inside a /token wait for the commands instead of sending it"
   release();
   await expect(page.getByRole("option", { name: /tone/ })).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(input.getByTestId("directive-chip")).toHaveText("tone");
+  await expect(input.getByTestId("reference-chip")).toHaveText("tone");
   expect(sent).toEqual([]);
 });

@@ -17,7 +17,6 @@ import {
 import { expectOutOfUse, heightOf } from "../../helpers/question-form.ts";
 import { joinSpace, registerUser } from "../../helpers/seed.ts";
 
-const journal = (agent: string, run: string) => `${runRest(agent, run)}#journal`;
 const form = (page: Page) => page.getByTestId("run-question");
 const parts = (page: Page) => page.getByRole("main").getByRole("article");
 const following = (page: Page) =>
@@ -40,18 +39,15 @@ test("from the notification to the answer, then to the next run and the next mes
     await expect(bell).toHaveAccessibleName(/1/);
     await bell.click();
     await page.getByRole("link", { name: new RegExp(FOLDER.question.replace("?", "\\?")) }).click();
-    await expect(page).toHaveURL(new RegExp(`${at.studio(journal(agent, asking))}$`));
+    await expect(page).toHaveURL(new RegExp(`${at.studio(runRest(agent, asking))}$`));
     await expect(form(page)).toHaveAccessibleName("L’agent pose une question");
     await expect(form(page)).toContainText("N’y répondez jamais par un mot de passe");
     // It asks until it is answered.
     await expect(bell).toHaveAccessibleName(/1/);
 
-    // On another tab, the head leads to the card.
-    await page.getByRole("tab", { name: "Vue d’ensemble" }).click();
-    await expect(form(page)).toHaveCount(0);
-    await answer(page).click();
+    // Beside any tab of the panel the card stands, with the one way to answer.
+    await page.getByRole("tab", { name: "Résultats" }).click();
     await expect(form(page)).toBeInViewport();
-    // The form's own.
     await expect(answer(page)).toHaveCount(1);
 
     // What is on screen as the answer leaves is still the same once it stands on the next run.
@@ -60,8 +56,9 @@ test("from the notification to the answer, then to the next run and the next mes
     const message = page.getByTestId("exchange-message");
     const stood = await message.boundingBox();
     await form(page).getByText("Clients", { exact: true }).click();
+    // The next run opens on the tab shown.
     await expect(page).not.toHaveURL(new RegExp(`${asking}#`));
-    await expect(page).toHaveURL(/#journal$/);
+    await expect(page).toHaveURL(/#results$/);
     await expect(parts(page)).toHaveCount(2);
     expect(await card!.evaluate((el) => el.isConnected)).toBe(true);
     expect(await message.boundingBox()).toEqual(stood);
@@ -96,13 +93,13 @@ test("from the notification to the answer, then to the next run and the next mes
     await page.unroute(launch);
     await page.keyboard.press("Enter");
     await expect(parts(page)).toHaveCount(3);
-    await expect(page.getByText("Je continue.", { exact: true })).toBeInViewport();
+    await expect(parts(page).last().getByText("Je continue.", { exact: true })).toBeInViewport();
     await expect(box).toHaveValue("");
     // The next message is typed at once, where this one was.
     await expect(box).toBeFocused();
 
     // The page of the run that asked keeps the card, filled in, and shows its answer under it.
-    await page.goto(at.studio(journal(agent, asking)));
+    await page.goto(at.studio(runRest(agent, asking)));
     await expect(parts(page)).toHaveCount(1);
     await expectOutOfUse(form(page), height);
     await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
@@ -143,7 +140,7 @@ test("who comes to answer sees the start of a card taller than the view", async 
 
     // It fits: whole on screen, whatever is above it.
     await page.setViewportSize({ width: 1280, height: 1000 });
-    await page.goto(at.studio(journal(agent, asking)));
+    await page.goto(at.studio(runRest(agent, asking)));
     await expect(form(page)).toBeInViewport({ ratio: 1 });
 
     await page.setViewportSize({ width: 375, height: 600 });
@@ -172,7 +169,7 @@ test("answered elsewhere while it is being filled in, its page shows that answer
   await withAskingModel(apiClient, [NAME], async () => {
     const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
     const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
-    await page.goto(at.studio(journal(agent, asking)));
+    await page.goto(at.studio(runRest(agent, asking)));
     await form(page).getByRole("textbox").fill("factures-2026.pdf");
     const height = await heightOf(form(page));
 
@@ -195,7 +192,7 @@ test("answered elsewhere as this page answers, the click says so and that answer
   await withAskingModel(apiClient, [NAME], async () => {
     const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
     const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
-    await page.goto(at.studio(journal(agent, asking)));
+    await page.goto(at.studio(runRest(agent, asking)));
     await form(page).getByRole("textbox").fill("factures-2026.pdf");
     let refused = 0;
     await page.route(`**/api/runs/${asking}/answer`, async (route) => {
@@ -228,7 +225,7 @@ test("an answer the server took is shown, though nothing came back of it", async
   await withAskingModel(apiClient, [NAME], async () => {
     const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
     const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
-    await page.goto(at.studio(journal(agent, asking)));
+    await page.goto(at.studio(runRest(agent, asking)));
     await form(page).getByRole("textbox").fill("factures-2026.pdf");
     await page.route(`**/api/runs/${asking}/answer`, async (route) => {
       await route.fetch();
@@ -253,7 +250,7 @@ test("a question is abandoned after a confirmation, and its reader keeps the exc
   await withAskingModel(apiClient, [FOLDER], async () => {
     const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
     const asking = await launchUntilAsked(apiClient, agent, "Range mes factures");
-    await page.goto(at.studio(journal(agent, asking)));
+    await page.goto(at.studio(runRest(agent, asking)));
     await form(page).getByRole("button", { name: "Abandonner" }).click();
     const confirm = page.getByRole("alertdialog", { name: "Abandonner cette question ?" });
     await confirm.getByRole("button", { name: "Annuler" }).click();
@@ -312,7 +309,7 @@ test("a message refused for want of a chosen connection leaves again at its read
     page.on("request", (request) => {
       if (request.method() === "POST" && /\/run$/.test(new URL(request.url()).pathname)) launches++;
     });
-    await page.goto(addressesOf(org).studio(journal(agent, run)));
+    await page.goto(addressesOf(org).studio(runRest(agent, run)));
     await page.getByRole("textbox", { name: "Message à Rangement" }).fill("Et maintenant ?");
     await page.keyboard.press("Enter");
     await page.getByTestId(`member-pick-edit-${integration}`).click();
@@ -344,7 +341,7 @@ test("an answer never moves to another account by itself: its reader sees which 
     const removed = await apiClient.delete(`/me/connections/${gone}`);
     expect(removed.ok(), await removed.text()).toBe(true);
 
-    await page.goto(addressesOf(org).studio(journal(agent, asking)));
+    await page.goto(addressesOf(org).studio(runRest(agent, asking)));
     await form(page).getByText("Clients", { exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Connexions d'intégration requises" });
     await expect(dialog.getByTestId(`member-picker-${integration}`)).toBeVisible();
@@ -378,7 +375,7 @@ test("a reader who is not expected reads the question, and whom it waits for", a
     const context = await createAuthedContext(browser, colleague);
     const page = await context.newPage();
     try {
-      await page.goto(addressesOf(org).studio(journal(agent, asking)));
+      await page.goto(addressesOf(org).studio(runRest(agent, asking)));
       await expect(form(page)).toContainText(FOLDER.question);
       await expect(form(page)).toContainText(`C’est à ${auth.name} d’y répondre.`);
       await expectOutOfUse(form(page));

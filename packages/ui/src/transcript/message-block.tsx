@@ -15,16 +15,9 @@ import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import { stepText, type MessageItem, type StepItem, type UserPart } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
-/** One part of a message the agent was given, its text drawn as the model's is. */
-export function PartView({ part }: { part: UserPart }) {
-  const markdown = useContext(TranscriptMarkdownContext);
+/** One part of a message the agent was given, beside its texts. */
+export function PartView({ part }: { part: Exclude<UserPart, { type: "text" }> }) {
   switch (part.type) {
-    case "text":
-      return markdown ? (
-        markdown(part.content)
-      ) : (
-        <p className="break-words whitespace-pre-wrap">{part.content}</p>
-      );
     case "file":
       return (
         <span className="text-muted-foreground inline-flex max-w-full items-center gap-1.5 text-xs">

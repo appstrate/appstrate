@@ -107,7 +107,8 @@ test("a call opens in a panel, then as its line in the run's Trace", async ({
   await expect(panel).toHaveCount(0);
 
   await line.getByRole("button", { name: "Détails", exact: true }).click();
-  await expect(panel).toContainText("Compte ventes");
-  await panel.getByRole("button", { name: "Copier le lien" }).click();
+  const details = page.getByRole("complementary", { name: "Détails du run" });
+  await expect(details).toContainText("Compte ventes");
+  await details.getByRole("button", { name: "Copier le lien" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(action);
 });

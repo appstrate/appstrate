@@ -115,20 +115,16 @@ const WHOLE = { context_chat_session_id: "chs_1", limit: 100 };
 
 /** The tab beside what else reads the list: the replies and the tabs' counts. */
 function Panel({ onMount }: { onMount: (setView: Dispatch<SetStateAction<View>>) => void }) {
-  const [view, setView] = useState<View>({ conversationId: "chs_1", active: true, covered: false });
+  const [view, setView] = useState<View>({ conversationId: "chs_1", covered: false });
   useEffect(() => onMount(setView), [onMount]);
-  const files = useReplyFiles(view.conversationId, view.active);
-  const { tabs } = useConversationTabs("files", view.conversationId, view.active);
+  const files = useReplyFiles(view.conversationId, true);
+  const { tabs } = useConversationTabs("files", view.conversationId);
   return (
     <>
       <output>{`replies:${files?.length} count:${tabs.find(({ id }) => id === "files")?.count}`}</output>
       <Activity mode={view.covered ? "hidden" : "visible"}>
         <main>
-          <ConversationFiles
-            conversationId={view.conversationId}
-            active={view.active}
-            dispatch={() => {}}
-          />
+          <ConversationFiles conversationId={view.conversationId} dispatch={() => {}} />
         </main>
       </Activity>
     </>
@@ -136,7 +132,6 @@ function Panel({ onMount }: { onMount: (setView: Dispatch<SetStateAction<View>>)
 }
 interface View {
   conversationId: string;
-  active: boolean;
   /** A file's page is open over the tab. */
   covered: boolean;
 }
@@ -231,16 +226,6 @@ describe("the files of a conversation", () => {
     expect(tab.text()).toContain("note-139.md");
     // One more page for all three: a reply names a file of any page loaded.
     expect(tab.readers()).toBe("replies:140 count:140");
-  });
-
-  it("wait while the panel is closed, without an empty list", async () => {
-    api = { chs_1: [] };
-    const tab = await open();
-    expect(tab.text()).toBe(i18n.t("chat:context.files.empty"));
-    await tab.show({ conversationId: "chs_2", active: false });
-    expect(asked()).toEqual([WHOLE]);
-    expect(tab.waits()).toBe(true);
-    expect(tab.text()).not.toContain(i18n.t("chat:context.files.empty"));
   });
 });
 

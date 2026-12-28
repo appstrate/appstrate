@@ -267,7 +267,7 @@ describe("t() keys", () => {
 const DYNAMIC_KEY_PREFIXES = [
   "agentEditor.integrations.apiAccess.", // components/agent-editor/api-access-field.tsx — one per mode and per problem
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
-  "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
+  "chat:skills.load.live.", // packages/ui/src/transcript/call-cards.tsx — one per phase of a skill's read
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
   "chat:tool.name.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per MCP tool
   "chat:tool.tag.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per OpenAPI tag (tied to the catalog by apps/api mcp presentation.test.ts)

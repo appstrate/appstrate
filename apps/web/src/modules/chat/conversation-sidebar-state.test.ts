@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { shownPage } from "../../components/side-panel/stacked-page";
 import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
   contextTabState,
@@ -8,7 +9,6 @@ import {
   firstTab,
   heldLocalUrl,
   readContextTab,
-  shownPage,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type PanelPage,
@@ -34,7 +34,11 @@ const pagesOf = ({ pages }: ConversationSidebarState) => pages.map(({ page }) =>
 describe("the context panel's state", () => {
   it("opens on a chosen tab, every page closed", () => {
     const state = after([show(agent("a")), { type: "select-tab", tab: "files" }]);
-    expect(state).toEqual({ expanded: true, activeTab: "files", pages: [], revealMissed: false });
+    expect(state).toEqual({
+      ...INITIAL_CONVERSATION_SIDEBAR_STATE,
+      open: true,
+      activeTab: "files",
+    });
   });
 
   it("stacks the pages opened from inside, each naming what is under it, and goes back one by one", () => {
@@ -50,7 +54,7 @@ describe("the context panel's state", () => {
       { page: file("f"), back: "B" },
     ]);
     const once = after([{ type: "back" }], stacked);
-    expect(shownPage(once)).toEqual(agent("b"));
+    expect(shownPage(once.pages)).toEqual(agent("b"));
     // The page under is the same one: it stays mounted as it was.
     expect(once.pages[1]).toBe(stacked.pages[1]);
     expect(after([{ type: "back" }, { type: "back" }], once)).toEqual(start);
@@ -63,7 +67,7 @@ describe("the context panel's state", () => {
       [{ kind: "access" }, "conversation"],
     ] as const) {
       const state = after([show(agent("z")), open(agent("y")), show(page)]);
-      expect(state).toMatchObject({ expanded: true, activeTab: tab });
+      expect(state).toMatchObject({ open: true, activeTab: tab });
       expect(pagesOf(state)).toEqual([page]);
     }
   });
@@ -72,29 +76,57 @@ describe("the context panel's state", () => {
     const state = after([show(call("c"))]);
     expect(state.activeTab).toBe("conversation");
     expect(pagesOf(state)).toEqual([CALLS, call("c")]);
-    expect(shownPage(after([{ type: "back" }], state))).toEqual(CALLS);
+    expect(shownPage(after([{ type: "back" }], state).pages)).toEqual(CALLS);
   });
 
   it("keeps its pages while it slides out, and opens again on the tab", () => {
-    const collapsed = after([show(agent("a")), { type: "toggle" }]);
-    expect(collapsed.expanded).toBe(false);
-    expect(shownPage(collapsed)).toEqual(agent("a"));
-    expect(after([{ type: "toggle" }], collapsed)).toEqual({
-      expanded: true,
+    const collapsed = after([show(agent("a")), { type: "close" }]);
+    expect(collapsed.open).toBe(false);
+    expect(shownPage(collapsed.pages)).toEqual(agent("a"));
+    expect(after([{ type: "open" }], collapsed)).toEqual({
+      ...INITIAL_CONVERSATION_SIDEBAR_STATE,
+      open: true,
       activeTab: "agents",
-      pages: [],
-      revealMissed: false,
     });
+  });
+
+  it("stays as it is when asked to open again, or to close again", () => {
+    const state = after([show(agent("a"))]);
+    expect(after([{ type: "open" }], state)).toEqual(state);
+    const closed = after([{ type: "close" }], state);
+    expect(after([{ type: "close" }], closed)).toEqual(closed);
+  });
+
+  it("stays enlarged from tab to page, and no longer once closed or on another conversation", () => {
+    const enlarged = after([{ type: "open" }, { type: "enlarge", enlarged: true }]);
+    expect(enlarged).toMatchObject({ open: true, enlarged: true });
+    const kept: ConversationSidebarAction[] = [
+      { type: "select-tab", tab: "files" },
+      show(call("c")),
+      open(agent("a")),
+      { type: "back" },
+    ];
+    for (const action of kept) expect(after([action], enlarged).enlarged).toBe(true);
+    const ended: ConversationSidebarAction[] = [
+      { type: "enlarge", enlarged: false },
+      { type: "close" },
+      { type: "conversation-change" },
+    ];
+    for (const action of ended) expect(after([action], enlarged).enlarged).toBe(false);
   });
 
   it("closes the pages of the conversation left, the panel as it was", () => {
     const state = after([show(agent("a")), { type: "conversation-change" }]);
-    expect(state).toEqual({ expanded: true, activeTab: "agents", pages: [], revealMissed: false });
-    expect(after([{ type: "conversation-change" }]).expanded).toBe(false);
+    expect(state).toEqual({
+      ...INITIAL_CONVERSATION_SIDEBAR_STATE,
+      open: true,
+      activeTab: "agents",
+    });
+    expect(after([{ type: "conversation-change" }]).open).toBe(false);
   });
 
   it("leaves the panel as it is when the thread holds the line looked for", () => {
-    const state = after([show(call("c")), { type: "toggle" }]);
+    const state = after([show(call("c")), { type: "close" }]);
     const item = { kind: "call", id: "c" } as const;
     expect(after([{ type: "revealed", item, found: true }], state)).toEqual(state);
   });
@@ -104,13 +136,13 @@ describe("the context panel's state", () => {
       { type: "select-tab", tab: "agents" },
       open(agent("a")),
       open(agent("b"), "Agent A"),
-      { type: "toggle" },
+      { type: "close" },
     ]);
     const missed = after(
       [{ type: "revealed", item: { kind: "run", id: "b" }, found: false }],
       state,
     );
-    expect(missed).toEqual({ ...state, expanded: true, revealMissed: true });
+    expect(missed).toEqual({ ...state, open: true, revealMissed: true });
   });
 
   it("opens the item's own page when another one shows by then", () => {
@@ -119,7 +151,7 @@ describe("the context panel's state", () => {
       { type: "revealed", item: { kind: "call", id: "c" }, found: false },
     ]);
     expect(pagesOf(missed)).toEqual([CALLS, call("c")]);
-    expect(missed).toMatchObject({ expanded: true, revealMissed: true });
+    expect(missed).toMatchObject({ open: true, revealMissed: true });
   });
 
   it("drops the note of a missed line with whatever is done next", () => {
@@ -136,14 +168,14 @@ describe("the context panel's state", () => {
       { type: "revealed", item: { kind: "run", id: "a" }, found: true },
     ];
     for (const action of next) expect(after([action], missed).revealMissed).toBe(false);
-    expect(after([{ type: "toggle" }, { type: "toggle" }], missed).revealMissed).toBe(false);
+    expect(after([{ type: "close" }, { type: "open" }], missed).revealMissed).toBe(false);
   });
 
   it("holds a picked file's object URL while a page draws it, collapsed or covered, and lets go after", () => {
     const local = new File(["x"], "x.txt");
     const shown = after([show({ kind: "file", file: { local, url: "blob:x" } })]);
     expect(heldLocalUrl(shown)).toBe("blob:x");
-    expect(heldLocalUrl(after([{ type: "toggle" }], shown))).toBe("blob:x");
+    expect(heldLocalUrl(after([{ type: "close" }], shown))).toBe("blob:x");
     expect(heldLocalUrl(after([open(agent("a"))], shown))).toBe("blob:x");
     expect(heldLocalUrl(after([{ type: "back" }], shown))).toBeNull();
     expect(heldLocalUrl(after([show(file("f"))], shown))).toBeNull();

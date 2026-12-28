@@ -27,8 +27,10 @@ import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
-import { ThreadCard } from "./run-thread/thread-card";
-import { ThreadRule } from "./run-thread/thread-rule";
+import { RunPanelFrame, RunPanelToggle } from "./run-detail/run-panel-frame";
+import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
+import { ThreadLine } from "./run-thread/thread-line";
+import { PANEL_TEXT_CLASS } from "./side-panel/panel-page";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,6 +44,7 @@ import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
+import { SettingsHeading } from "./settings/settings-heading";
 import { RailLayout } from "./rail-layout";
 import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { catalogueTrail } from "../lib/catalogue-trail";
@@ -53,7 +56,6 @@ import {
   CONFIGURATION_TAB,
   INTEGRATION_CONFIGURATION_SECTIONS,
 } from "../lib/settings-section-href";
-import { AgentDetailSplit } from "./agent-detail/agent-detail-split";
 import { agentConfigurationSections } from "../lib/agent-configuration-sections";
 import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
@@ -86,7 +88,8 @@ import {
   useCurrentOrgId,
   useOrgPath,
 } from "../hooks/use-scope";
-import { chatConversationOf, isChatAddress, packageRest } from "../lib/addresses";
+import { chatConversationOf, isChatAddress } from "../lib/addresses";
+import type { RunPanelTab } from "../lib/run-panel";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -301,25 +304,24 @@ export function RailPanelBlocks({ rows, children }: { rows: number; children?: R
 }
 
 /**
- * A run's Résultats tab before its sections are known (`RunResultsView`'s own frame): the rail's
- * rows, then the open section's text. The page's skeleton and the view draw this one.
+ * A run's Results before its sections are known: their row, then the open one's heading and text. The
+ * page's skeleton and `RunResultsView` draw this one.
  */
 export function RunResultsSkeleton() {
   return (
-    <AgentDetailSplit
-      data-run-results-split
-      railClassName="p-3"
-      rail={
-        <div className="flex flex-col gap-0.5">
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-8 w-full" />
-        </div>
-      }
-    >
-      <section className="min-w-0 p-6">
-        <TextSkeleton lines={4} />
-      </section>
-    </AgentDetailSplit>
+    <Waiting className="flex min-w-0 flex-col gap-4 p-4">
+      <div className="flex flex-wrap gap-1.5">
+        <Skeleton className="desktop-pointer:h-7 h-11 w-28 rounded-full" />
+        <Skeleton className="desktop-pointer:h-7 h-11 w-24 rounded-full" />
+      </div>
+      <div>
+        <SettingsHeading
+          title={<SkeletonLine className="w-32" />}
+          description={<SkeletonLine className="w-3/4" />}
+        />
+        <Lines lines={4} />
+      </div>
+    </Waiting>
   );
 }
 
@@ -334,10 +336,13 @@ function MemoryTabBlocks() {
   );
 }
 
-/** The column a run's thread is read in, its parts one under the other. */
+/**
+ * The column a run's thread is read in, its parts one under the other. Its end keeps the room of the
+ * band that may come over it (`run-thread/running-sub-runs.tsx`), whether it is there or not.
+ */
 export function ThreadColumn({ children }: { children: ReactNode }) {
   return (
-    <div className={cn("mx-auto flex flex-col gap-8 px-4 py-4", THREAD_WIDTH_CLASS)}>
+    <div className={cn("mx-auto flex flex-col gap-8 px-4 pt-4 pb-14", THREAD_WIDTH_CLASS)}>
       {children}
     </div>
   );
@@ -348,14 +353,11 @@ export function ThreadAnswerSkeleton() {
   return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
 }
 
-/** A run in its thread, on its way: its line, the person's side, the agent's and the row under it. */
-function ThreadPartSkeleton() {
+/** A run in its thread, on its way: the person's side, the agent's and the row under it. */
+function ThreadPartSkeleton({ line }: { line?: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <ThreadRule className="mb-2">
-        <SkeletonLine className="w-12 text-xs" />
-        <SkeletonBadge className="w-14 px-1.5 py-0" />
-      </ThreadRule>
+      {line}
       <UserTurn>
         <UserTurnSkeleton width="w-2/5" />
       </UserTurn>
@@ -372,41 +374,55 @@ export function ThreadSkeleton() {
   return (
     <Waiting className="flex flex-col gap-8">
       <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
-      <ThreadPartSkeleton />
+      <ThreadPartSkeleton
+        line={
+          <ThreadLine
+            end={<Skeleton className="desktop-pointer:h-7 h-11 w-[4.75rem] shrink-0 max-sm:w-11" />}
+          >
+            <SkeletonLine className="w-14 text-sm" />
+            <SkeletonBadge className="w-16" />
+            <SkeletonLine className="w-10" />
+          </ThreadLine>
+        }
+      />
     </Waiting>
   );
 }
 
-/** A run's Journal: its card, on the run alone. */
-function JournalTabBlocks() {
+/** A run's Trace: its toolbar (unfold, then the actions menu), then its lines. */
+function RunTraceSkeleton() {
   return (
-    <ThreadCard>
-      <ThreadColumn>
-        <ThreadPartSkeleton />
-      </ThreadColumn>
-    </ThreadCard>
+    <Waiting>
+      <div className="px-4 pt-4">
+        <ToolbarBlocks
+          action={
+            <div className="ml-auto flex items-center gap-2">
+              <Skeleton className="h-8 w-28 @max-xl/bar:w-8" />
+              <Skeleton className="h-8 w-24 @max-xl/bar:w-8" />
+            </div>
+          }
+        />
+      </div>
+      <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
+        <ThreadAnswerSkeleton />
+      </div>
+    </Waiting>
   );
 }
 
-/** A run's Trace: its toolbar (unfold, then the actions menu), then its lines in their card. */
-function TraceTabBlocks() {
-  return (
-    <>
-      <ToolbarBlocks
-        action={
-          <div className="ml-auto flex items-center gap-2">
-            <Skeleton className="h-8 w-28 max-sm:w-8" />
-            <Skeleton className="h-8 w-24 max-sm:w-8" />
-          </div>
-        }
-      />
-      <ThreadCard>
-        <ThreadColumn>
-          <ThreadAnswerSkeleton />
-        </ThreadColumn>
-      </ThreadCard>
-    </>
-  );
+function RunTabSkeleton({ tab }: { tab: RunPanelTab }) {
+  switch (tab) {
+    case "overview":
+      return (
+        <Waiting>
+          <RunOverviewSkeleton />
+        </Waiting>
+      );
+    case "results":
+      return <RunResultsSkeleton />;
+    case "trace":
+      return <RunTraceSkeleton />;
+  }
 }
 
 /** The name the family's list (the space's, or the one across spaces it was opened from) already holds for this package, when it was read. */
@@ -495,45 +511,47 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   );
 }
 
-/** A run's page, under its agent; an inline run (no agent page) under the runs list, as the page. */
-export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
+/**
+ * A run's page, under its agent (an inline run, which has no agent page, under the runs list): its
+ * Journal, on a run of no exchange, beside the page's own `panel`, open or closed as the page will have it.
+ */
+export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
   const { t } = useTranslation("agents");
   const { scope, name } = useParams();
   const listCrumb = usePackageListCrumb("agent", `${scope}/${name}`);
   const studio = useStudioPath();
-  const tab = useOpenTab();
+  const inline = scope === "@inline";
+  const mayRerun = usePermissions().can("agents:run") && !inline;
   return (
-    <DetailPageSkeleton
-      trail={
-        scope === "@inline"
-          ? [{ label: t("runs.title"), href: studio("runs") }]
-          : agentName
-            ? [
-                listCrumb,
-                {
-                  label: agentName,
-                  href: `${studio(packageRest("agent", `${scope}/${name}`))}#runs`,
-                },
-              ]
-            : [listCrumb]
-      }
-      tabCount={4}
-      meta={false}
-      panel={
-        tab === "journal" ? (
-          <JournalTabBlocks />
-        ) : tab === "trace" ? (
-          <TraceTabBlocks />
-        ) : tab === "results" ? (
-          <div className="bg-card overflow-hidden rounded-lg border">
-            <RunResultsSkeleton />
-          </div>
-        ) : (
-          <RunOverviewSkeleton />
-        )
-      }
-    />
+    <div data-page-fill className="flex min-h-80 flex-1 flex-col">
+      <DetailBarSkeleton
+        trail={inline ? [{ label: t("runs.title"), href: studio("runs") }] : [listCrumb]}
+        tabCount={0}
+        titleWidth="w-20"
+        meta={false}
+        actions={Number(mayRerun)}
+        badges={1}
+        panelToggle={<RunPanelToggle panel={panel} />}
+      />
+      {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
+      <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
+        <ThreadColumn>
+          <ThreadPartSkeleton />
+        </ThreadColumn>
+      </Waiting>
+      <RunPanelFrame
+        panel={panel}
+        subject={<SkeletonLine className="w-20" />}
+        renderTab={(tab) => <RunTabSkeleton tab={tab} />}
+      />
+    </div>
   );
+}
+
+/** {@link RunDetailSkeleton} while the page's code loads. */
+export function RunRouteSkeleton() {
+  const { runId = "" } = useParams();
+  return <RunDetailSkeleton panel={useRunPanel(runId)} />;
 }
 
 /** A notification's page: the bar, then the card holding its message. */
@@ -718,13 +736,16 @@ function ToolbarBlocks({
   action?: ReactNode;
 }) {
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
-      {lead}
-      {filters && <Skeleton className="h-8 w-[5.5rem]" />}
-      {columns && <Skeleton className="h-8 w-[6.5rem]" />}
-      {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
-      {action === true ? <Skeleton className="ml-auto h-8 w-24" /> : action}
+    <div className="@container/bar mb-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {search && <Skeleton className="h-8 min-w-40 flex-1 @xl/bar:max-w-[280px]" />}
+        {lead}
+        {/* Their icon alone in a narrow bar. */}
+        {filters && <Skeleton className="h-8 w-[2.375rem] @xl/bar:w-[5.5rem]" />}
+        {columns && <Skeleton className="h-8 w-[2.375rem] @xl/bar:w-[6.5rem]" />}
+        {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
+        {action === true ? <Skeleton className="ml-auto h-8 w-24" /> : action}
+      </div>
     </div>
   );
 }
@@ -1506,13 +1527,19 @@ export function AccountShellSkeleton() {
 
 /**
  * The chat's header actions (`ChatModulePage`), icon buttons 44 px on touch and 32 px under a
- * mouse: for a stored conversation its « … » (a reader's too), then the context toggle.
+ * mouse: for a stored conversation its « … » (a reader's too), then the button of the closed panel.
  */
-function ChatHeaderActionsBlocks({ conversation }: { conversation: boolean }) {
+function ChatHeaderActionsBlocks({
+  conversation,
+  panelOpen = false,
+}: {
+  conversation: boolean;
+  panelOpen?: boolean;
+}) {
   return (
     <ShellHeaderActions>
       {conversation && <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />}
-      <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />
+      {!panelOpen && <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />}
     </ShellHeaderActions>
   );
 }
@@ -1554,13 +1581,13 @@ export function ChatPanelSkeleton() {
  * `/o/:org/s/:space/chat/:conversationId` while its code loads: the stored conversation's wait, as the module
  * draws it (`ConversationSkeleton`) — turns at the top, the composer and its line at the bottom.
  */
-export function ChatConversationSkeleton() {
+export function ChatConversationSkeleton({ panelOpen }: { panelOpen?: boolean }) {
   // The chat namespace loads with the module: its disclaimer text once loaded, a line until then.
   const { t, i18n } = useTranslation("common");
   const canWrite = usePermissions().can("chat:write");
   return (
     <>
-      <ChatHeaderActionsBlocks conversation />
+      <ChatHeaderActionsBlocks conversation panelOpen={panelOpen} />
       <ConversationSkeleton
         label={t("loading")}
         placeholder={canWrite ? <Skeleton className="h-4 w-48" /> : null}

@@ -4,6 +4,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ClientResultItem } from "@appstrate/ui/transcript/rows";
 import type { useFiles } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
+import type { OpenFile } from "../side-panel/file-page";
 import { RunInputFacts } from "./run-input-facts";
 
 const NO_RESULTS: readonly ClientResultItem[] = [];
@@ -14,12 +15,14 @@ export function RunInput({
   files,
   results = NO_RESULTS,
   resultsLoading = false,
+  onOpenFile,
 }: {
   run: EnrichedRun;
   files: ReturnType<typeof useFiles>;
   /** Left out where the transcript beside it draws them. */
   results?: readonly ClientResultItem[];
   resultsLoading?: boolean;
+  onOpenFile: OpenFile;
 }) {
   const { can } = usePermissions();
   return (
@@ -33,6 +36,7 @@ export function RunInput({
       canReadAgent={can("agents:read")}
       results={results}
       resultsLoading={resultsLoading}
+      onOpenFile={onOpenFile}
     />
   );
 }

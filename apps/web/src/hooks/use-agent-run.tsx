@@ -43,8 +43,8 @@ export interface AgentLaunch {
 }
 
 /**
- * « Lancer »: what a button or a menu entry needs to launch an agent, its input form, its space
- * step and the recovery of a refused launch included (`dialogs`, drawn beside the trigger).
+ * « Lancer »: what a button needs to launch an agent, its input form, its space
+ * step and the recovery of a refused launch included (`dialogs`, drawn beside it).
  */
 export function useAgentRun({
   packageId,

@@ -9,18 +9,21 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown } from "lucide-react";
+import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import type { ThreadScroll, ThreadStart } from "../../lib/thread-scroll";
 import { ThreadColumn } from "../loading-skeletons";
+import { PANEL_TEXT_CLASS } from "../side-panel/panel-page";
 
-/** What scrolls in the card of a run's Journal or Trace, moved by `scroll` alone. */
+/** What scrolls in a run's Journal or Trace, moved by `scroll` alone. */
 export function ThreadScroller({
   runId,
   scroll,
   itemId,
   start,
   grows,
+  inPanel = false,
   children,
 }: {
   runId: string;
@@ -31,6 +34,8 @@ export function ThreadScroller({
   start: ThreadStart;
   /** Lines still come at its end, or it waits on its question: a reader who left is offered the way back. */
   grows: boolean;
+  /** On the left edge of a side panel, not in the column of a thread. */
+  inPanel?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation("agents");
@@ -42,6 +47,7 @@ export function ThreadScroller({
     if (element) open();
   }, [element, runId, itemId, start]);
 
+  const content = <TranscriptScrollContext value={{ element }}>{children}</TranscriptScrollContext>;
   return (
     <div className="relative min-h-0 flex-1">
       {/* What it draws comes and goes as it scrolls: a live region would announce it as new. */}
@@ -50,17 +56,22 @@ export function ThreadScroller({
         role="log"
         aria-live="off"
         aria-label={t("log.listLabel")}
-        className="absolute inset-0 [scrollbar-gutter:stable_both-edges] overflow-y-auto [overflow-anchor:none]"
+        className={cn(
+          "absolute inset-0 overflow-x-hidden overflow-y-auto [overflow-anchor:none]",
+          !inPanel && "scroll-pb-14 [scrollbar-gutter:stable_both-edges]",
+        )}
       >
-        <ThreadColumn>
-          <TranscriptScrollContext value={{ element }}>{children}</TranscriptScrollContext>
-        </ThreadColumn>
+        {inPanel ? (
+          <div className={cn(PANEL_TEXT_CLASS, "px-4 pb-4")}>{content}</div>
+        ) : (
+          <ThreadColumn>{content}</ThreadColumn>
+        )}
       </div>
       {grows && away && (
         <Button
           variant="secondary"
           size="sm"
-          className="absolute right-3 bottom-3 shadow-md"
+          className={cn("absolute right-3 shadow-md", inPanel ? "bottom-3" : "bottom-14")}
           onClick={() => (start === "question" ? scroll.toQuestion(runId) : scroll.follow(true))}
         >
           <ArrowDown />

@@ -18,6 +18,7 @@ import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
+import { AgentFacts, AgentTile } from "../../components/agent-line";
 import { ErrorState } from "../../components/page-states";
 import { TextSkeleton, Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -33,20 +34,18 @@ import { producedRunFiles } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
 import { runReference } from "../../lib/run-title";
 import { CallLineSkeleton } from "./call-line-skeleton";
-import { AgentFacts, AgentTile, SubAgents } from "./conversation-agents-tab";
+import { SubAgents } from "./conversation-agents-tab";
 import { ConversationFileRow } from "./conversation-file-row";
+import type { StoredPanelFile } from "../../components/side-panel/file-page";
 import {
+  PANEL_TEXT_CLASS,
   PanelPage,
   PanelPageSection,
   PanelPageTitle,
   type PanelNav,
-} from "./conversation-panel-page";
+} from "../../components/side-panel/panel-page";
 import { PanelListFooter } from "./panel-list-toolbar";
-import type {
-  ConversationSidebarAction,
-  PanelPage as Page,
-  StoredSidebarFile,
-} from "./conversation-sidebar-state";
+import type { ConversationSidebarAction, PanelPage as Page } from "./conversation-sidebar-state";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import {
   readShown,
@@ -85,7 +84,7 @@ function AgentResult({ output }: { output: Record<string, unknown> }) {
   }, [whole]);
   return (
     <PanelPageSection title={t("context.agents.result")}>
-      <div className={cn("px-4", !whole && "max-h-20 overflow-hidden")}>
+      <div className={cn(PANEL_TEXT_CLASS, "px-4", !whole && "max-h-20 overflow-hidden")}>
         <div ref={content}>
           <StructuredOutput value={output} schema={undefined} />
         </div>
@@ -101,16 +100,14 @@ function AgentResult({ output }: { output: Record<string, unknown> }) {
 function AgentFiles({
   runId,
   expected,
-  active,
   named,
   onSelectFile,
 }: {
   runId: string;
   /** How many its run counts, once read: they are waited for in their place. */
   expected: number | undefined;
-  active: boolean;
   named: boolean;
-  onSelectFile: (file: StoredSidebarFile) => void;
+  onSelectFile: (file: StoredPanelFile) => void;
 }) {
   const { t } = useTranslation("chat");
   const query = useFilesPaged({
@@ -118,7 +115,6 @@ function AgentFiles({
     runId,
     purpose: "agent_output",
     limit: 100,
-    enabled: active,
   });
   const read = readShown(query);
   if (read === "error") return <ErrorState error={query.error} compact />;
@@ -147,12 +143,12 @@ function AgentFiles({
 const FIRST_CALLS = 5;
 
 /** The agent's tool calls, off its transcript, live while it runs: each the Journal's own line. */
-function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
+function AgentToolCalls({ run }: { run: TreeRun }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const running = !isTerminalRunStatus(run.status);
   const handsOver = handsOverCalls(run);
-  const transcript = useRunTranscriptIn(active ? run : null);
+  const transcript = useRunTranscriptIn(run);
   const calls = useMemo(
     () =>
       transcriptItems(transcript.entries, [], { running, handsOver }).filter(
@@ -170,7 +166,7 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
       title={t("context.agents.calls")}
       count={calls.length > 0 ? calls.length : undefined}
     >
-      <div className="px-4">
+      <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
         {failed ? (
           <TranscriptReadError
             error={transcript.error}
@@ -225,7 +221,6 @@ function AgentActions({ run }: { run: TreeRun }) {
         <ArtifactAction
           icon={ExternalLinkIcon}
           label={t("context.agents.openPage")}
-          type={undefined}
           render={<Link to={href} state={{ runNumber: run.runNumber }} />}
         />
       ) : null}
@@ -243,7 +238,7 @@ function AgentActions({ run }: { run: TreeRun }) {
 
 function AgentPageSkeleton() {
   return (
-    <Waiting className="flex flex-col gap-5 px-4 pt-4 pb-4">
+    <Waiting className={cn(PANEL_TEXT_CLASS, "flex flex-col gap-5 px-4 pt-4 pb-4")}>
       <div className="flex items-start gap-3">
         <Skeleton className="size-10 shrink-0 rounded-lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -266,14 +261,12 @@ function AgentPageSkeleton() {
  */
 export function ConversationAgentPage({
   id,
-  active,
   nav,
   missing,
   onShowInThread,
   dispatch,
 }: {
   id: string;
-  active: boolean;
   nav: PanelNav;
   /** "See in the thread" found no line for it. */
   missing: boolean;
@@ -281,8 +274,8 @@ export function ConversationAgentPage({
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const { query, run, whole } = useConversationAgent(id, active);
-  const lines = useConversationAgentLines(active);
+  const { query, run, whole } = useConversationAgent(id);
+  const lines = useConversationAgentLines();
   const { names } = lines;
   if (!run) {
     return (
@@ -314,14 +307,19 @@ export function ConversationAgentPage({
             lead={<AgentTile run={run} names={names} className="size-10" />}
             title={title}
           >
-            <AgentFacts run={run} name={title} onOpen={openAgent} onPage spaced={names.spanning} />
+            <AgentFacts
+              run={run}
+              name={title}
+              opening={{ onOpen: openAgent }}
+              onPage
+              spaced={names.spanning}
+            />
           </PanelPageTitle>
         </div>
         {whole ? <AgentOutcome run={whole} /> : null}
         <AgentFiles
           runId={id}
           expected={whole?.file_counts.output}
-          active={active}
           named={names.spanning}
           onSelectFile={(file) => open({ kind: "file", file })}
         />
@@ -330,7 +328,7 @@ export function ConversationAgentPage({
             <SubAgents of={run} lines={{ ...lines, onOpen: openAgent }} />
           </PanelPageSection>
         ) : null}
-        <AgentToolCalls run={run} active={active} />
+        <AgentToolCalls run={run} />
         <p className="text-muted-foreground px-4 text-xs">
           {[whole?.model_label, run.started_at && formatDateField(run.started_at)]
             .filter(Boolean)
@@ -351,7 +349,7 @@ function AgentOutcome({ run }: { run: EnrichedRun }) {
     <>
       {isFailedRunStatus(run.status) && run.error ? (
         <PanelPageSection title={t("context.agents.error")}>
-          <p className="px-4 text-sm break-words">{run.error}</p>
+          <p className={cn(PANEL_TEXT_CLASS, "px-4 text-sm break-words")}>{run.error}</p>
         </PanelPageSection>
       ) : null}
       {output && Object.keys(output).length > 0 ? <AgentResult output={output} /> : null}

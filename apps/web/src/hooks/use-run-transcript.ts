@@ -16,14 +16,13 @@ import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/row
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
-import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
+import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
-import { runRest } from "../lib/addresses";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
-import { useReachableSpaceLink } from "./use-can-reach";
+import { useRunPageLink } from "./use-run-page-href";
 import { useSpaceReadScope } from "./use-org-scope";
-import { useCurrentOrgId, useStudioPath } from "./use-scope";
+import { useCurrentOrgId } from "./use-scope";
 
 /** The words a transcript is drawn with: the `chat` namespace its keys name, in the reader's language. */
 export function useTranscriptWords(runsAs?: TranscriptText["runsAs"]): TranscriptText {
@@ -123,8 +122,7 @@ export function useNestedRunHost(
 ): NestedRunHost | null {
   const orgId = useCurrentOrgId();
   const viewAs = useViewAsHeader();
-  const linkInSpace = useReachableSpaceLink();
-  const studio = useStudioPath();
+  const runPage = useRunPageLink();
   return useMemo(
     () =>
       orgId && spaceId
@@ -135,11 +133,11 @@ export function useNestedRunHost(
             readPage: readRunTranscriptPage,
             onStreamRejected: endPreviewIfRefused,
             runs,
-            runHref: ({ runId, spaceId: runSpace, packageId }) =>
-              (packageId && linkInSpace(studio(runRest(packageId, runId)), runSpace)) || undefined,
+            runHref: ({ runId, spaceId: runSpace, packageId = null }) =>
+              runPage({ id: runId, spaceId: runSpace, packageId }),
           }
         : null,
-    [orgId, spaceId, viewAs, runs, linkInSpace, studio],
+    [orgId, spaceId, viewAs, runs, runPage],
   );
 }
 
@@ -154,6 +152,17 @@ function useRefreshPublishedFiles(runId: string | undefined, spaceId: string | n
     void invalidatePaths(qc, ["/api/files"]);
     void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
     void invalidateOrgDetail(qc);
+  };
+}
+
+/** {@link useRefreshPublishedFiles} for a run another one launched: the row it is listed by counts them. */
+export function useRefreshSubRunFiles(runId: string | undefined, spaceId: string | undefined) {
+  const qc = useQueryClient();
+  const refresh = useRefreshPublishedFiles(runId, spaceId);
+  return () => {
+    refresh();
+    void qc.invalidateQueries({ queryKey: runTreeKeys.all });
+    void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
   };
 }
 

@@ -140,9 +140,6 @@ export function packageListRest(type: PackageType): StudioRest {
 export const runRest = (packageId: string, runId: string): StudioRest =>
   runRestOf(packageId as PackageRef, runId);
 
-/** The tab of a run's page its exchange is read in. */
-export const RUN_THREAD_HASH = "#journal";
-
 /** The tab where all a run did is read, line by line. */
 export const RUN_TRACE_HASH = "#trace";
 

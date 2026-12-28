@@ -8588,8 +8588,6 @@ export interface components {
              * @enum {string}
              */
             definition: "draft" | "published";
-            /** @description True when the agent has a published version other than a prerelease (or is a system agent) — run it via `runAgent` with `version` omitted. False means a draft or prereleases only: omitting `version` answers 404 `no_published_version`. */
-            published: boolean;
             /** @description Full manifest object (user agents only) */
             manifest?: {
                 [key: string]: unknown;

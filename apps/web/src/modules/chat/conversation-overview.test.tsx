@@ -2,8 +2,7 @@
 
 /**
  * The Conversation tab and the pages it opens: the assistant's calls, one of them, the reader's
- * access. Closed, their reads wait and nothing is drawn as an error or an empty list; open, each
- * stands on what the conversation holds.
+ * access. Each stands on what the conversation holds.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -24,6 +23,7 @@ const { failRead, renderInSpace, memberSpaceClient, testSpace } =
   await import("../../test/space-context.ts");
 const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, runsSummaryKey } =
   await import("../../test/run-fixture.ts");
+const { inPanel } = await import("../../test/panel-frame.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { assistantKey } = await import("../../hooks/use-assistant.ts");
@@ -45,7 +45,7 @@ await i18n.loadNamespaces(["chat", "common", "settings", "agents"]);
 
 const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read"])];
 const noop = () => {};
-const NAV = { back: { label: "Conversation", onClick: noop } };
+const NAV = { label: "Conversation", onClick: noop };
 
 /** A call of the conversation: its `tool_call` part and, once it answered, its response. */
 interface StoredCall {
@@ -183,7 +183,7 @@ const render = (
   node: React.ReactElement,
   queryClient: QueryClient = memberSpaceClient(spaces),
   { spanning = false }: { spanning?: boolean } = {},
-) => renderInSpace(node, { queryClient, spanning });
+) => renderInSpace(inPanel(node), { queryClient, spanning });
 
 /** The conversation as the open chat holds it, its last turn running, for the time of `body`. */
 function withLive(turns: StoredTurn[], body: () => void) {
@@ -201,22 +201,18 @@ function withLive(turns: StoredTurn[], body: () => void) {
   }
 }
 
-const overview = (client?: QueryClient, id: string | null = "chs_1", active = true) =>
-  render(<ConversationOverview conversationId={id} active={active} dispatch={noop} />, client);
-const callsPage = (client?: QueryClient, active = true) =>
-  render(
-    <AssistantCallsPage conversationId="chs_1" active={active} nav={NAV} dispatch={noop} />,
-    client,
-  );
+const overview = (client?: QueryClient, id: string | null = "chs_1") =>
+  render(<ConversationOverview conversationId={id} dispatch={noop} />, client);
+const callsPage = (client?: QueryClient) =>
+  render(<AssistantCallsPage conversationId="chs_1" nav={NAV} dispatch={noop} />, client);
 const callPage = (
   callId: string,
   client?: QueryClient,
-  { missing = false, active = true }: { missing?: boolean; active?: boolean } = {},
+  { missing = false }: { missing?: boolean } = {},
 ) =>
   render(
     <AssistantCallPage
       conversationId="chs_1"
-      active={active}
       callId={callId}
       nav={NAV}
       missing={missing}
@@ -232,23 +228,6 @@ const measured = (context: Record<string, unknown>) => ({
     model_label: "Modèle A",
     context: { tokens: 64_000, window: 128_000, compact_at: 100_000, ...context },
   },
-});
-
-describe("the Conversation tab and its pages, closed", () => {
-  const panes: [string, () => string][] = [
-    ["the tab", () => overview(undefined, "chs_1", false)],
-    ["the calls", () => callsPage(undefined, false)],
-    ["a call", () => callPage("call_1", undefined, { active: false })],
-  ];
-  for (const [name, pane] of panes) {
-    it(`holds ${name} in its loading shape, never an error or an empty list`, () => {
-      const html = pane();
-      expect(html).not.toContain(i18n.t("common:error.generic"));
-      expect(html).not.toContain(i18n.t("chat:context.calls.empty"));
-      expect(html).not.toContain(i18n.t("chat:context.calls.unknown"));
-      expect(html.split('role="status"').length - 1).toBe(1);
-    });
-  }
 });
 
 describe("the Conversation tab", () => {
@@ -298,8 +277,6 @@ describe("the Conversation tab", () => {
       expect(text).toContain("1 appel ");
       expect(text).not.toContain("échec");
       expect(text).toContain("Messages 2");
-      // Closing, it stays drawn on its way out.
-      expect(textOf(overview(client, "chs_1", false))).toBe(text);
     });
   });
 

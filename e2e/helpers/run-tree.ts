@@ -10,7 +10,7 @@ type RunRow =
 /** What a run's own read adds to it. */
 type RunDetail = Pick<
   paths["/api/runs/{id}"]["get"]["responses"][200]["content"]["application/json"],
-  "can_reply"
+  "can_reply" | "can_message"
 >;
 
 type RunsSummary =

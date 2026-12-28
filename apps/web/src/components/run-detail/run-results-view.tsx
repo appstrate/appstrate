@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { BrainCircuit, Braces, FileOutput, LoaderCircle, MessageSquareText } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
@@ -15,7 +16,6 @@ import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { classifyRunResults } from "../../lib/run-results";
-import { AgentDetailSplit } from "../agent-detail/agent-detail-split";
 import { SettingsHeading } from "../settings/settings-heading";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
@@ -23,9 +23,11 @@ import { Markdown } from "../markdown";
 import { EmptyState } from "../page-states";
 import { RunResultsSkeleton } from "../loading-skeletons";
 import { MemoryPanel } from "../persistence/memory-panel";
-import { RailButton } from "../settings/rail-link";
 import { featuredRunFile, producedRunFiles } from "../../lib/files";
+import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { FileArtifact } from "../file-artifact";
+import type { OpenFile } from "../side-panel/file-page";
+import { PANEL_TEXT_CLASS } from "../side-panel/panel-page";
 
 type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
@@ -41,6 +43,8 @@ interface RunResultsProps {
   outputLoading: boolean;
   /** The run's memory rows are still being read. */
   memoryLoading: boolean;
+  /** Opens one of the files beside the run. */
+  onOpenFile: OpenFile;
 }
 
 function RunDeliverable({ fileId }: { fileId: string }) {
@@ -91,6 +95,7 @@ export function RunResultsContent({
   handedOver,
   outputLoading,
   memoryLoading,
+  onOpenFile,
   files,
   hasMore,
   loadingMore = false,
@@ -200,7 +205,7 @@ export function RunResultsContent({
           ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
           : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
     return (
-      <div className="p-6">
+      <div className="p-4">
         <EmptyState icon={isRunning ? LoaderCircle : FileOutput} message={message} hint={hint} />
       </div>
     );
@@ -218,6 +223,7 @@ export function RunResultsContent({
           {featured && <RunDeliverable fileId={featured.id} />}
           <DocumentListPanel
             documents={outputDocuments}
+            onOpen={onOpenFile}
             isLoading={isLoading}
             error={error}
             empty={{
@@ -244,36 +250,46 @@ export function RunResultsContent({
       );
     }
     if (activeSection.id === "answer") {
-      return finalMessage ? <Markdown noRemoteImages>{finalMessage}</Markdown> : null;
+      return finalMessage ? (
+        <div className={PANEL_TEXT_CLASS}>
+          <Markdown noRemoteImages>{finalMessage}</Markdown>
+        </div>
+      ) : null;
     }
     if (activeSection.id === "structured") {
-      return output ? <StructuredOutputBody output={output} schema={outputSchema} /> : null;
+      return output ? (
+        <div className={PANEL_TEXT_CLASS}>
+          <StructuredOutputBody output={output} schema={outputSchema} />
+        </div>
+      ) : null;
     }
     return <MemoryPanel packageId={packageId} runId={run.id} />;
   })();
 
   return (
-    <AgentDetailSplit
-      data-run-results-split
-      railClassName="p-3"
-      rail={
-        <nav
-          className="max-md:no-scrollbar max-md:scroll-fade-x flex flex-col gap-0.5 max-md:flex-row max-md:overflow-x-auto"
-          aria-label={t("run.tabResults")}
-        >
-          {sections.map((section) => (
-            <RailButton
-              key={section.id}
-              icon={section.icon}
-              label={section.label}
-              active={activeSection.id === section.id}
-              onClick={() => setRequestedSection(section.id)}
-            />
-          ))}
-        </nav>
-      }
-    >
-      <section className="min-w-0 p-6">
+    <div className="flex min-w-0 flex-col gap-4 p-4">
+      <nav className="flex flex-wrap gap-1.5" aria-label={t("run.tabResults")}>
+        {sections.map(({ id, icon: Icon, label }) => {
+          const active = activeSection.id === id;
+          return (
+            <Button
+              key={id}
+              variant="outline"
+              size="sm"
+              className={cn(
+                "desktop-pointer:h-7 h-11 gap-1.5 rounded-full px-3 text-xs",
+                active ? CONTROL_ACTIVE : "text-muted-foreground bg-transparent",
+              )}
+              aria-current={active || undefined}
+              onClick={() => setRequestedSection(id)}
+            >
+              <Icon />
+              {label}
+            </Button>
+          );
+        })}
+      </nav>
+      <section className="min-w-0">
         <SettingsHeading title={activeSection.label} description={activeSection.description} />
         <div className="flex flex-col gap-4">
           {isPartial && (
@@ -285,7 +301,7 @@ export function RunResultsContent({
           {sectionBody}
         </div>
       </section>
-    </AgentDetailSplit>
+    </div>
   );
 }
 

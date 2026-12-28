@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useId, type ComponentProps, type FormEventHandler, type ReactNode } from "react";
+import {
+  useId,
+  type ComponentProps,
+  type FormEventHandler,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { DialogFooter } from "@appstrate/ui/components/dialog";
@@ -86,9 +92,27 @@ export function FormBody({
   const { t } = useTranslation("common");
   const formId = useId();
 
+  /** Cmd or Ctrl with Enter submits from any field: Enter alone is a new line in a textarea. */
+  const submitOnKey = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.defaultPrevented)
+      return;
+    // The key that confirms an IME composition is the IME's (Safari: 229).
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // React also brings up the keys of a dialog opened from a field.
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    event.preventDefault();
+    if (!isPending && !submitDisabled) event.currentTarget.requestSubmit();
+  };
+
   return (
     <>
-      <form className="flex flex-col gap-4" {...formProps} id={formId} onSubmit={onSubmit}>
+      <form
+        className="flex flex-col gap-4"
+        {...formProps}
+        id={formId}
+        onSubmit={onSubmit}
+        onKeyDown={submitOnKey}
+      >
         {children}
         <FieldError>{error}</FieldError>
       </form>

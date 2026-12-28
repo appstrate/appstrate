@@ -94,4 +94,10 @@ describe("InputLine", () => {
     expect(classOf(html)).toContain("desktop-pointer:h-8");
     expect(html).toMatch(/<button[^>]*type="button"[^>]*>.*Input · 2 fields/);
   });
+
+  it("is plain words where its values open nowhere", () => {
+    const html = renderToStaticMarkup(<InputLine label="Input · 2 fields" />);
+    expect(html).toContain("Input · 2 fields");
+    expect(html).not.toContain("<button");
+  });
 });

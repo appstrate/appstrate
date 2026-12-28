@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useRef, useState } from "react";
+import { useContext, useRef, useState, type MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { ArrowUpRight } from "lucide-react";
+import { ListTree } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { askedQuestions } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
 import {
   stepInHand,
-  toolCallText,
   type MessageItem,
   type ToolCallItem,
   type TranscriptItem,
@@ -44,47 +42,73 @@ import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
 import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
-import { useRunThreadLink, useTraceLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
+import { isModifiedPress } from "../../lib/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
+import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { shownRunNumber } from "../../lib/run-title";
 import { transcriptOutput } from "../../lib/run-transcript-facts";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-scroll";
-import { DetailSheet } from "../detail-sheet";
+import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
-import { RunActionDetail } from "../run-detail/run-action-detail";
-import { RunInput } from "../run-detail/run-input";
 import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
 import { RunDuration } from "../run-duration";
-import { RunLine } from "../run-line";
 import { RunsReadError } from "../runs-read-error";
+import type { OpenFile } from "../side-panel/file-page";
 import { RunStatusBadge } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
+import { CallCard } from "./call-cards";
+import { KnownAgentIcon } from "./known-agent-icon";
 import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
+import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
+import { ThreadLine } from "./thread-line";
 import { ThreadRule } from "./thread-rule";
+
+/**
+ * The tint of the page's own run: drawn behind it and past the column, so that nothing moves. In the
+ * light theme its greys and its blue are darker, for 4.5:1 on it.
+ */
+const SELECTED_CLASS =
+  "not-dark:*:[--muted-foreground:oklch(0.51_0.023_264.4)] not-dark:*:[--primary:oklch(0.49_0.202_262)] before:bg-primary/8 before:absolute before:-inset-x-2.5 before:-inset-y-3 before:-z-10 before:rounded-[14px] sm:before:-inset-x-4";
 
 /** Goes from the version run `from` opens to the one run `to` opens. */
 export type ChooseVersion = (from: string, to: string, step: VersionStep) => void;
 
-/** What a part's panel shows in place of an action, by its item id: the run's input. */
-const INPUT = "input";
+/** The page's side panel, for one part of the thread. */
+export interface PartPanel {
+  /** The run's page on the tab the panel shows; none when it does not open. */
+  href: string | undefined;
+  /** The same, on its Trace. */
+  traceHref: string | undefined;
+  /** One of those links opens it here. */
+  onPick: () => void;
+  /** What the panel shows of this run: a tab, and a page over it. */
+  tab: RunPanelTab | null;
+  page: RunPanelPage | null;
+  /** Opens a page of the run there, which selects it; absent when its page does not open. */
+  onOpen: ((page: RunPanelPage) => void) | undefined;
+}
 
 /**
- * One run of a thread: its line, what the person gave it, what the agent did and said, what came of
- * it, then the row under the reply. It is read once it comes near the screen; until then its line,
- * off the exchange's rows, is drawn over skeletons. The page's own is drawn as any other.
+ * One run of a thread: its line when the exchange holds others, what the person gave it, what the agent
+ * did and said, what came of it, then the row under the reply. It is read once it comes near the screen;
+ * until then its line, off the exchange's rows, is drawn over skeletons. The page's own is drawn as any
+ * other.
  */
 export function ThreadPart({
   turn,
   answers,
   first,
   current,
+  single,
+  alone,
+  panel,
   last,
   following,
   onChoose,
@@ -96,6 +120,11 @@ export function ThreadPart({
   first: boolean;
   /** It is the page's own: marked, and read live. */
   current: boolean;
+  /** It is the only one of its exchange: the page's header and panel say all its line would. */
+  single: boolean;
+  /** It is the only one drawn: there is no other run to tell it from. */
+  alone: boolean;
+  panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
   /** The runs that continue it, shown or not; `undefined` until they are known. */
@@ -121,6 +150,10 @@ export function ThreadPart({
     goes: !isTerminalRunStatus(run.status),
   });
   const { entries, status: reading } = work.reading;
+  // What stands under the work waits for it, and stays while it is read again.
+  const [told, setTold] = useState(false);
+  if (reading !== "loading" && !told) setTold(true);
+  const outcome = told ? read : undefined;
 
   // The failure said under the work is what the step closing its transcript records.
   const failure = read ? failureText(read, entries, t) : null;
@@ -160,19 +193,31 @@ export function ThreadPart({
       questions={read?.question?.asked?.questions ?? askedQuestions(call?.arguments)}
     />
   );
-  const [opened, setOpened] = useState<string | null>(null);
+  const { onOpen, page } = panel;
+  const openAction = onOpen && ((id: string) => onOpen({ kind: "action", id }));
+  const openFile: OpenFile | undefined = onOpen && ((file) => onOpen({ kind: "file", file }));
   const slots: TranscriptSlots = {
     text: (item) => <MessageText item={item} />,
-    toolLine: (props) => <ToolCallLine {...props} onOpen={() => setOpened(props.item.id)} />,
+    toolLine: (props) => (
+      <ToolCallLine
+        {...props}
+        onOpen={openAction && (() => openAction(props.item.id))}
+        current={page?.kind === "action" && page.id === props.item.id}
+      />
+    ),
     question,
+    run: (props) => <SubRunBlock props={props} onOpenFile={openFile} />,
+    breakout: (item) => <CallCard item={item} spaceId={row.spaceId} />,
   };
   const asksInWork = blocks.some(
     (block) => block.kind === "tool" && block.question && block.state !== "error",
   );
-  const asks = run.status === "input_required" && !asksInWork && reading !== "loading";
+  const asks = run.status === "input_required" && !asksInWork && told;
   // Its failure under it, or its row, says what a run without a line is at.
   const saidElsewhere =
     blocks.length === 0 && (saidTwice || (work.inFlight && reading === "ready"));
+
+  const marked = current && !alone;
 
   return (
     <article
@@ -180,14 +225,14 @@ export function ThreadPart({
       id={threadPartId(row.id)}
       tabIndex={-1}
       aria-current={current || undefined}
-      className="flex flex-col gap-1 outline-none"
+      className={cn("relative isolate flex flex-col gap-1 outline-none", marked && SELECTED_CLASS)}
     >
       {gap && (
         <ThreadRule className="mb-3">
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
-      <PartRunLine run={run} current={current} />
+      {!single && <PartRunLine run={run} current={current} marked={marked} panel={panel} />}
       <UserTurn className="empty:hidden">
         {given ? (
           <PersonSide
@@ -195,7 +240,8 @@ export function ThreadPart({
             answer={openingAnswer(work.items)}
             files={files}
             saysRefusal={first}
-            onOpenInput={() => setOpened(INPUT)}
+            onOpenInput={onOpen && (() => onOpen({ kind: "input" }))}
+            onOpenFile={openFile}
           />
         ) : !read && query.error ? (
           <RunsReadError
@@ -238,29 +284,35 @@ export function ThreadPart({
               )}
               externalTool={externalTool}
               slots={slots}
+              agentGlyph={KnownAgentIcon}
               around={(content) => (
                 <RunTranscriptScope run={run} entries={entries}>
                   {content}
+                  <SubRunFilesRefusal
+                    runId={row.id}
+                    saidFor={counts && counts.output > 0 ? row.spaceId : undefined}
+                  />
                 </RunTranscriptScope>
               )}
             />
           )}
           {asks && question()}
         </AgentTurnBody>
-        {read && (
+        {outcome && (
           <div className="mt-3 flex flex-col gap-3 empty:hidden">
-            <PartOutput run={read} entries={entries} />
-            {read.file_counts.output > 0 && (
+            <PartOutput run={outcome} entries={entries} />
+            {outcome.file_counts.output > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <MessageFiles
-                  runId={read.id}
+                  runId={outcome.id}
                   direction="output"
-                  count={read.file_counts.output}
+                  count={outcome.file_counts.output}
                   query={files}
+                  onOpen={openFile}
                 />
               </div>
             )}
-            {failure !== null && <PartFailure status={read.status} text={failure} />}
+            {failure !== null && <PartFailure status={outcome.status} text={failure} />}
           </div>
         )}
         <TurnFooter>
@@ -270,55 +322,82 @@ export function ThreadPart({
               step={stepInHand(work.blocks, words.t)}
             />
           ) : (
-            read && <PartSignature run={read} items={work.items} />
+            outcome && <PartSignature run={outcome} items={work.items} />
           )}
         </TurnFooter>
       </AgentTurn>
-      <PartPanel
-        run={row}
-        action={work.items.find(
-          (item): item is ToolCallItem => item.kind === "tool" && item.id === opened,
-        )}
-        input={opened === INPUT ? read : undefined}
-        files={files}
-        onClose={() => setOpened(null)}
-      />
     </article>
   );
 }
 
-/** Where a run starts in the thread, and which: `current` is the page's own. */
-function PartRunLine({ run, current }: { run: MessageRun; current: boolean }) {
+/**
+ * Where a run starts in the thread, and which: what it is at, then the way to its Trace. The page's
+ * own (`current`) leads nowhere, and is as tall as any other.
+ */
+function PartRunLine({
+  run,
+  current,
+  marked,
+  panel: { href, traceHref, onPick, tab, page },
+}: {
+  run: MessageRun;
+  current: boolean;
+  /** It is told from the others. */
+  marked: boolean;
+  panel: PartPanel;
+}) {
   const { t } = useTranslation(["agents", "chat"]);
-  const thread = useRunThreadLink();
-  const href = current ? undefined : thread(run);
   const number = shownRunNumber(run);
+  const name = number === null ? t("chat:run.openPage") : t("run.breadcrumb", { number });
+  const inTrace = tab === "trace" && (!page || page.kind === "line");
+  const link = {
+    state: { runNumber: number },
+    onClick: (event: MouseEvent) => {
+      if (!isModifiedPress(event)) onPick();
+    },
+  };
   return (
-    <ThreadRule
+    <ThreadLine
       id={threadLineId(run.id)}
-      className={cn(
-        "mb-2 tabular-nums",
-        current && "before:bg-primary after:bg-primary before:h-0.5 after:h-0.5",
-      )}
+      end={
+        traceHref && (
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              "desktop-pointer:h-7 h-11 shrink-0 gap-1.5 px-2.5 text-xs max-sm:w-11 max-sm:px-0",
+              inTrace && CONTROL_ACTIVE,
+            )}
+            aria-label={number === null ? undefined : `${t("run.tabTrace")} · ${name}`}
+            aria-current={inTrace || undefined}
+            render={<Link {...link} to={traceHref} />}
+          >
+            <ListTree />
+            <span className="max-sm:sr-only">{t("run.tabTrace")}</span>
+          </Button>
+        )
+      }
     >
-      {href ? (
-        <RunLine
-          href={href}
-          runNumber={number}
-          icon={ArrowUpRight}
-          label={number === null ? t("chat:run.openPage") : t("run.breadcrumb", { number })}
-        />
+      {!current && href ? (
+        <Link
+          {...link}
+          to={href}
+          className="text-foreground ring-offset-background focus-visible:ring-ring rounded-sm text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+        >
+          {name}
+        </Link>
       ) : (
-        number !== null && <span>{t("run.breadcrumb", { number })}</span>
-      )}
-      {current && (
-        <Badge className="bg-primary/10 text-primary hover:bg-primary/10 px-1.5 py-0">
-          {t("run.thread.current")}
-        </Badge>
+        number !== null && (
+          <span
+            className={cn("text-sm font-semibold", marked ? "text-primary" : "text-foreground")}
+          >
+            {name}
+          </span>
+        )
       )}
       <RunStatusBadge status={shownRunStatus(run)} />
       <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
-    </ThreadRule>
+    </ThreadLine>
   );
 }
 
@@ -345,45 +424,6 @@ function PartSignature({ run, items }: { run: EnrichedRun; items: readonly Trans
         </div>
       )}
     </>
-  );
-}
-
-/** What a line of run `run` opened, beside the thread: one of its actions, or its input. */
-function PartPanel({
-  run,
-  action,
-  input,
-  files,
-  onClose,
-}: {
-  run: MessageRun;
-  action: ToolCallItem | undefined;
-  /** The run's detail, when its input is what is open. */
-  input: EnrichedRun | undefined;
-  files: ReturnType<typeof useFiles>;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation("agents");
-  const words = useTranscriptText();
-  const trace = useTraceLink();
-  const href = action && trace(run, action);
-  return (
-    <DetailSheet
-      open={!!action || !!input}
-      onClose={onClose}
-      title={action ? toolCallText(action, words.t).label : t("run.infoInput")}
-      actions={
-        href && (
-          <Button variant="outline" size="sm" render={<Link to={href} />}>
-            <ArrowUpRight />
-            {t("run.viewInTrace")}
-          </Button>
-        )
-      }
-    >
-      {action && <RunActionDetail run={run} action={action} />}
-      {input && <RunInput run={input} files={files} />}
-    </DetailSheet>
   );
 }
 

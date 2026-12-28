@@ -63,6 +63,7 @@ function RunModalForm({
         settings={input}
         value={inputData}
         onChange={setInputData}
+        autoFocus
       />
     </FormModal>
   );

@@ -61,27 +61,19 @@ describe("RunRow — where it leads", () => {
     expect(words).toEqual(['<span class="sr-only">échoué</span>']);
   });
 
-  it("opens the thread of an agent made to be talked to, counting its runs and no sub-run", () => {
+  it("of an agent made to be talked to, counts its runs and no sub-run", () => {
     const over = {
       ...continuing(),
       message_field: "message",
       sub_runs: makeSubRuns(),
     };
     const html = drawn({ ...over, conversation: makeConversation({ total: 3 }) });
-    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1#journal"]);
+    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
     expect(html).toContain("3 runs<");
     expect(html).not.toContain("sous-run");
     const alone = drawn({ ...over, conversation: makeConversation({ total: 1 }) });
     expect(hrefs(alone)).toEqual(hrefs(html));
     expect(alone).not.toContain("1 run<");
-  });
-
-  it("opens the thread of a run that waits for an answer, and of no other task", () => {
-    const at = (over: Parameters<typeof makeRun>[0]) => hrefs(drawn(over))[0]!.split("#")[1];
-    const conversation = makeConversation({ total: 2 });
-    expect(at({ status: "input_required", conversation })).toBe("journal");
-    expect(at({ status: "input_required", answered: true, conversation })).toBeUndefined();
-    expect(at({ conversation })).toBeUndefined();
   });
 
   it("is unread as long as one of the messages is", () => {

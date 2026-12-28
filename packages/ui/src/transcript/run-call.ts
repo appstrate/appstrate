@@ -78,6 +78,8 @@ export interface RunCall {
   spaceId?: string;
   /** The agent's package, when the response names it. */
   packageId?: string;
+  /** How many files it published, when the response lists them. */
+  files?: number;
   /** The launch failed before any run existed. */
   launchFailed: boolean;
 }
@@ -122,6 +124,7 @@ export function runCallOf(item: ToolCallItem): RunCall | null {
     ...(status ? { status } : {}),
     ...(spaceId ? { spaceId } : {}),
     ...(packageId ? { packageId } : {}),
+    ...(Array.isArray(resource?.files) ? { files: resource.files.length } : {}),
     launchFailed: false,
   };
 }

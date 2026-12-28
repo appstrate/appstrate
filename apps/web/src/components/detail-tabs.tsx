@@ -7,6 +7,7 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { cn } from "@appstrate/ui/cn";
 import { ShellHeaderTabs } from "@/components/shell-header-slots";
+import { useSelectedTabInStrip } from "@/hooks/use-selected-tab-in-strip";
 import { INTEGRATED_TABLE_SURFACE } from "@/lib/table-surface";
 
 export interface DetailTab<T extends string> {
@@ -39,19 +40,6 @@ export function DetailTabs<T extends string>({
 
 /** The rule under `ContentTabBar`, and the gap to what follows; its skeleton's too. */
 export const CONTENT_TAB_RULE = "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]";
-
-/** Brings the selected tab into the strip as it changes: an address may open one the edge hides. */
-function useSelectedTabInStrip() {
-  const strip = React.useRef<HTMLDivElement>(null);
-  const shown = React.useRef<HTMLElement | null>(null);
-  React.useEffect(() => {
-    const tab = strip.current?.querySelector<HTMLElement>("[aria-selected=true]");
-    if (!strip.current || !tab || tab === shown.current) return;
-    shown.current = tab;
-    strip.current.scrollLeft = tab.offsetLeft - (strip.current.clientWidth - tab.offsetWidth) / 2;
-  });
-  return strip;
-}
 
 /**
  * Underlined tabs: the tab list of `HeaderTabBar` and of `ContentTabBar`. Needs a `<Tabs>` above.

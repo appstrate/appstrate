@@ -5,10 +5,12 @@
  * @tags @critical
  */
 
+import type { Locator } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace, activatePackageInSpace } from "../../helpers/seed.ts";
-import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
+import { addressesOf, atPath, packageRest, runRest } from "../../helpers/addresses.ts";
+import { seedModel } from "../../helpers/models.ts";
 import { AgentsPage } from "../../pages/agents-page.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
 import { WebhooksPage } from "../../pages/webhooks-page.ts";
@@ -55,18 +57,20 @@ test.describe("Agent visibility in UI", () => {
     await agents.expectAgentVisible(agentName);
   });
 
-  test("a conversation agent's button opens a new conversation on it, and sends nothing", async ({
+  test("a conversation agent is launched as any other, its message written on several lines", async ({
     authedPage: page,
     apiClient,
     browserCtx,
   }) => {
     const { orgSlug, defaultSpaceId } = browserCtx.org;
     const at = addressesOf(browserCtx.org);
+    await seedModel(apiClient);
     await createAgent(apiClient, `@${orgSlug}`, "worker");
+    const id = `@${orgSlug}/assistant`;
     const created = await apiClient.post("/packages/agents", {
       manifest: {
         schema_version: "0.1",
-        name: `@${orgSlug}/assistant`,
+        name: id,
         display_name: "Mail assistant",
         version: "0.1.0",
         type: "agent",
@@ -77,39 +81,38 @@ test.describe("Agent visibility in UI", () => {
       content: "You are a test agent.",
     });
     expect(created.status()).toBe(201);
-    const writes: string[] = [];
-    page.on("request", (request) => {
-      const { pathname } = new URL(request.url());
-      if (request.method() !== "GET") writes.push(`${request.method()} ${pathname}`);
-    });
+    // No model answers here: the launch is taken, and the page of its run opened.
+    const run = "run_launched";
+    const isLaunch = (url: URL) => url.pathname === `/api/agents/${id}/run`;
+    await page.route(isLaunch, (route) =>
+      route.fulfill({ status: 201, json: { id: run, warnings: [] } }),
+    );
 
     const marked = page.getByRole("row", { name: /Mail assistant/ });
     const other = page.getByRole("row", { name: /Test Agent worker/ });
-    const discuss = marked.getByRole("button", { name: "Discuter", exact: true });
+    const launcher = (row: Locator) => row.getByRole("button", { name: "Lancer", exact: true });
     const agents = at.studio("agents");
     await page.goto(agents);
-    await expect(discuss).toBeVisible();
-    await expect(marked.getByRole("button", { name: "Lancer", exact: true })).toHaveCount(0);
-    await expect(other.getByRole("button", { name: "Lancer", exact: true })).toBeVisible();
-    await expect(other.getByRole("button", { name: "Discuter", exact: true })).toHaveCount(0);
+    await expect(launcher(marked)).toBeVisible();
+    await expect(launcher(other)).toBeVisible();
     await page.goto(`${agents}?interaction=conversation`);
-    await expect(discuss).toBeVisible();
+    await expect(launcher(marked)).toBeVisible();
     await expect(other).toHaveCount(0);
 
-    await discuss.click();
-    const chat = atPath(at.chat(defaultSpaceId));
-    const chip = page
-      .getByRole("textbox", { name: "Message Appstrate…", exact: true })
-      .getByTestId("directive-chip");
-    await expect(page).toHaveURL(chat);
-    await expect(chip).toHaveText("Mail assistant");
-    // Until a message is sent, the agent stays with the history entry, as a draft does.
-    await page.reload();
-    await expect(chip).toHaveText("Mail assistant");
-    await expect(page).toHaveURL(chat);
-    await page.getByRole("button", { name: "Nouvelle conversation", exact: true }).click();
-    await expect(chip).toHaveCount(0);
-    expect(writes).toEqual([]);
+    await launcher(marked).click();
+    const dialog = page.getByRole("dialog");
+    const message = dialog.getByRole("textbox", { name: "request" });
+    await expect(message).toBeFocused();
+    await page.keyboard.type("Sort my mail");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("then archive it");
+    await expect(message).toHaveValue("Sort my mail\nthen archive it");
+    const launched = page.waitForRequest((request) => isLaunch(new URL(request.url())));
+    await page.keyboard.press("ControlOrMeta+Enter");
+    expect((await launched).postDataJSON()).toEqual({
+      input: { request: "Sort my mail\nthen archive it" },
+    });
+    await expect(page).toHaveURL(atPath(at.studio(runRest(id, run), defaultSpaceId)));
   });
 
   test("Custom space shows only the agents placed there", async ({

@@ -40,6 +40,8 @@ export function useThread(run: EnrichedRun) {
     ...exchange,
     turns,
     moved,
+    /** Its exchange holds no other run: nothing to tell it from. Its own read says so, before theirs. */
+    single: turns.length === 1 && (run.conversation?.total ?? 1) === 1,
     start: isShown.indexOf(true),
     end: isShown.lastIndexOf(true) + 1,
     show: (more: readonly ConversationTurn<MessageRun>[]) =>

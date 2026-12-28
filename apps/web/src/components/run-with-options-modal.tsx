@@ -78,9 +78,8 @@ function RunWithOptionsForm({
   // modal neither defaults to it nor offers it outside that circle. Everyone
   // else starts on the latest published version — the same thing an omitted
   // selector resolves to, said explicitly because a `<Select>` needs a value.
-  const [version, setVersion] = useState<string>(
-    defaultRunVersion(agent.home_writable) ?? VERSION_PUBLISHED,
-  );
+  const [picked, setPicked] = useState<string>();
+  const version = picked ?? defaultRunVersion(agent.home_writable) ?? VERSION_PUBLISHED;
   const [overrides, setOverrides] = useState<RunOverridesValue>({});
   const [dependencyOverrides, setDependencyOverrides] = useState<Record<string, string>>({});
   // Deps follow the selected version: the input / integrations / skills
@@ -129,6 +128,8 @@ function RunWithOptionsForm({
         settings={stored}
         value={inputData}
         onChange={setInputData}
+        // The fields of a version just picked leave the focus on its select.
+        autoFocus={!picked}
       />
 
       {/* Run version — a run has no schedule-style "inherit" to defer to, so
@@ -140,7 +141,7 @@ function RunWithOptionsForm({
         packageId={agent.id}
         label={t("run.overrides.versionLabel")}
         value={version}
-        onChange={setVersion}
+        onChange={setPicked}
         leadingOptions={[
           agent.home_writable
             ? { value: VERSION_DRAFT, label: t("run.overrides.versionDraft") }

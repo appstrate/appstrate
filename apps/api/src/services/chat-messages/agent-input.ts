@@ -16,7 +16,6 @@ import type { UserEntryBody } from "./user-entry.ts";
 
 /** An agent's input as `GET /api/packages/agents/{scope}/{name}` serves it to a launcher. */
 export type AgentInput = SchemaWrapper & {
-  message_field?: string;
   locked_fields: string[];
   /** `sources` names every field a level gives, `values` only those the reader is shown. */
   in_force: { values: Record<string, unknown>; sources: Record<string, unknown> };

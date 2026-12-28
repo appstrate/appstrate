@@ -883,8 +883,6 @@ export interface AgentDetail {
    * the organization's, which a field the space leaves unset takes at launch.
    */
   input: SchemaWrapper & {
-    /** The field that holds what a person says, in the definition the fields come from; absent when it names none. */
-    message_field?: string;
     values: Record<string, unknown>;
     locked_fields: string[];
     organization: { values: Record<string, unknown> };
@@ -924,8 +922,6 @@ export interface AgentDetail {
    * disables Launch instead of offering a button that cannot work.
    */
   definition: "draft" | "published";
-  /** As in the agents list: a system agent, or one with a `latest` version (a prerelease is none). */
-  published: boolean;
   manifest?: Record<string, unknown>; // Raw manifest from DB (user agents only)
 
   callback_url?: string;

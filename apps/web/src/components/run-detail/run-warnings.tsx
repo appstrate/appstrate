@@ -184,12 +184,10 @@ function RunWarningCard({
   children: ReactNode;
 }) {
   return (
-    <div className="mb-6">
-      <HealthCard title={title} tone="warning" badge={null}>
-        <p className="text-muted-foreground px-4 pt-3 text-xs">{message}</p>
-        <ul className="px-4">{children}</ul>
-      </HealthCard>
-    </div>
+    <HealthCard title={title} tone="warning" badge={null}>
+      <p className="text-muted-foreground px-4 pt-3 text-xs">{message}</p>
+      <ul className="px-4">{children}</ul>
+    </HealthCard>
   );
 }
 

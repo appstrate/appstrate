@@ -2,9 +2,8 @@
 
 /**
  * The context panel: its tabs, the pages over them, and what the Agents tab and an agent's page
- * say. Closed, its reads wait (`active` false), and nothing it draws in the meantime is an error or
- * an empty list made up from a read that never ran. What its reader opens and folds is in
- * `conversation-agents-tab.test.tsx`; the Conversation tab, in `conversation-overview.test.tsx`.
+ * say. What its reader opens and folds is in `conversation-agents-tab.test.tsx`; the Conversation
+ * tab, in `conversation-overview.test.tsx`.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -22,6 +21,7 @@ const { failRead, renderInSpace, memberSpaceClient, testSpace } =
 const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, makeSubRuns } =
   await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
+const { inPanel } = await import("../../test/panel-frame.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
@@ -48,9 +48,9 @@ await i18n.loadNamespaces(["chat", "common", "agents"]);
 const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read"])];
 const noop = () => {};
 
-const NAV = { back: { label: "Agents", onClick: noop } };
+const NAV = { label: "Agents", onClick: noop };
 /** An agent's page's props past its agent. */
-const PAGE_PROPS = { active: true, nav: NAV, missing: false, onShowInThread: noop, dispatch: noop };
+const PAGE_PROPS = { nav: NAV, missing: false, onShowInThread: noop, dispatch: noop };
 
 const orgPath = { orgId: "org_1" };
 const runsKey: QueryKey = [
@@ -117,24 +117,14 @@ const sentenceOf = (html: string) => textOf(html).replace(/\n/g, "");
 const headings = (html: string) =>
   [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, heading]) => heading);
 
-/** The member's query client, recording the options every read of the tree is built with. */
-function recordingClient() {
-  const client = memberSpaceClient(spaces);
-  const built: { key: string; enabled: unknown }[] = [];
-  const defaults = client.defaultQueryOptions.bind(client);
-  client.defaultQueryOptions = ((options: Parameters<typeof defaults>[0]) => {
-    const defaulted = defaults(options);
-    built.push({ key: JSON.stringify(defaulted.queryKey), enabled: defaulted.enabled });
-    return defaulted;
-  }) as typeof client.defaultQueryOptions;
-  return { client, built };
-}
-
 function render(node: React.ReactElement, queryClient: QueryClient = memberSpaceClient(spaces)) {
-  return renderInSpace(<ChatTransportProvider value={TRANSPORT}>{node}</ChatTransportProvider>, {
-    queryClient,
-    spanning: false,
-  });
+  return renderInSpace(
+    <ChatTransportProvider value={TRANSPORT}>{inPanel(node)}</ChatTransportProvider>,
+    {
+      queryClient,
+      spanning: false,
+    },
+  );
 }
 
 type Action = Parameters<typeof conversationSidebarReducer>[1];
@@ -152,14 +142,12 @@ function panel(
       conversationId={conversationId}
       state={actions.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE)}
       dispatch={noop}
-      closable={false}
-      onShowInThread={noop}
     />,
     queryClient,
   );
 }
 
-const TOGGLE: Action = { type: "toggle" };
+const OPEN: Action = { type: "open" };
 const tabsOf = (html: string) =>
   [...html.matchAll(/<button[^>]*role="tab"[^>]*>.*?<\/button>/g)].map(([tab]) => ({
     text: sentenceOf(tab),
@@ -177,24 +165,24 @@ describe("the panel's tabs", () => {
   ];
 
   it("count what each holds, the agents that go beside theirs", () => {
-    const html = panel([TOGGLE], counts({ total: 214, active: 5 }, 340));
+    const html = panel([OPEN], counts({ total: 214, active: 5 }, 340));
     expect(tabsOf(html)).toEqual([
       { text: "Agents21455 en cours", selected: true },
       { text: "Fichiers340", selected: false },
       { text: "Conversation", selected: false },
     ]);
-    const idle = panel([TOGGLE], counts({ total: 0 }, 2));
+    const idle = panel([OPEN], counts({ total: 0 }, 2));
     expect(tabsOf(idle).map(({ text }) => text)).toEqual(["Agents0", "Fichiers2", "Conversation"]);
   });
 
   it("open on the first that holds something, else on Conversation", () => {
-    expect(selected(panel([TOGGLE], counts({ total: 0 }, 2)))).toEqual(["Fichiers2"]);
-    expect(selected(panel([TOGGLE], counts({ total: 0 }, 0)))).toEqual(["Conversation"]);
-    expect(selected(panel([TOGGLE], [], null))).toEqual(["Conversation"]);
+    expect(selected(panel([OPEN], counts({ total: 0 }, 2)))).toEqual(["Fichiers2"]);
+    expect(selected(panel([OPEN], counts({ total: 0 }, 0)))).toEqual(["Conversation"]);
+    expect(selected(panel([OPEN], [], null))).toEqual(["Conversation"]);
   });
 
   it("select none while that is not known, over lines on their way and without a count", () => {
-    const html = panel([TOGGLE]);
+    const html = panel([OPEN]);
     expect(tabsOf(html)).toEqual(
       ["Agents", "Fichiers", "Conversation"].map((text) => ({ text, selected: false })),
     );
@@ -240,59 +228,18 @@ describe("a page over the tabs", () => {
     );
   });
 
-  it("covers the tabs and carries no close button beside the header's toggle", () => {
-    const html = panel([{ type: "show-page", page: agentPage }]);
-    expect(html).not.toContain('role="tab"');
-    expect(html).not.toContain(i18n.t("chat:context.collapse"));
+  it("covers the tabs", () => {
+    expect(panel([{ type: "show-page", page: agentPage }])).not.toContain('role="tab"');
   });
 
-  it("draws a file in its own header, over the whole height", () => {
+  it("draws a file in its own header", () => {
     const html = panel([{ type: "show-page", page: { kind: "file", file: FILE } }]);
     expect(wayBack(html)).toBe("Retour : Fichiers");
     expect(html).toContain("rapport.pdf");
-    const whole = "min-h-0 flex-col p-3 flex-1";
-    expect(html).toContain(whole);
-    expect(panel([{ type: "show-page", page: agentPage }])).not.toContain(whole);
   });
 });
 
-describe("the context panel, closed", () => {
-  const panes: [string, (active: boolean) => React.ReactElement][] = [
-    [
-      "Agents",
-      (active) => <ConversationAgents conversationId="chs_1" active={active} dispatch={noop} />,
-    ],
-    [
-      "Fichiers",
-      (active) => <ConversationFiles conversationId="chs_1" active={active} dispatch={noop} />,
-    ],
-    [
-      "la page d’un agent",
-      (active) => <ConversationAgentPage id="chs_1_run" {...PAGE_PROPS} active={active} />,
-    ],
-  ];
-  const readsOf = (pane: React.ReactElement) => {
-    const { client, built } = recordingClient();
-    const html = render(pane, client);
-    // Those of the conversation: the spaces and the packages are the whole app's.
-    return { html, reads: built.filter(({ key }) => key.includes("chs_1")) };
-  };
-
-  for (const [name, pane] of panes) {
-    it(`holds ${name} in its loading shape, its reads waiting until it opens`, () => {
-      const { html, reads } = readsOf(pane(false));
-      expect(html).not.toContain(i18n.t("common:error.generic"));
-      expect(html).not.toContain(i18n.t("chat:context.agents.empty"));
-      expect(html).not.toContain(i18n.t("chat:context.files.empty"));
-      expect(html.split('role="status"').length - 1).toBe(1);
-      expect(reads.length).toBeGreaterThan(0);
-      expect(reads.filter(({ enabled }) => enabled !== false)).toEqual([]);
-      expect(readsOf(pane(true)).reads.some(({ enabled }) => enabled === true)).toBe(true);
-    });
-  }
-});
-
-describe("the Agents and Files tabs, open", () => {
+describe("the Agents and Files tabs", () => {
   it("keep the rows they hold when a refetch fails", () => {
     const queryClient = memberSpaceClient(spaces);
     failRead(queryClient, runsKey, paged([makeRun({ runNumber: 12 })]));
@@ -300,8 +247,8 @@ describe("the Agents and Files tabs, open", () => {
     failRead(queryClient, filesKey, paged([fileFixture({ name: "rapport.pdf" })]));
     const html = render(
       <>
-        <ConversationAgents conversationId="chs_1" active dispatch={noop} />
-        <ConversationFiles conversationId="chs_1" active dispatch={noop} />
+        <ConversationAgents conversationId="chs_1" dispatch={noop} />
+        <ConversationFiles conversationId="chs_1" dispatch={noop} />
       </>,
       queryClient,
     );
@@ -318,15 +265,12 @@ const linesOf = (html: string) =>
     facts: sentenceOf(html.slice(html.indexOf(`<div id="${id}"`)).split("</div>")[0]!).trim(),
   }));
 
-describe("the Agents tab, open", () => {
+describe("the Agents tab", () => {
   function agentsTab(runs: unknown[], { total = runs.length, sum = {} } = {}): string {
     const queryClient = memberSpaceClient(spaces);
     queryClient.setQueryData(runsKey, paged(runs, total));
     queryClient.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary(sum));
-    return render(
-      <ConversationAgents conversationId="chs_1" active dispatch={noop} />,
-      queryClient,
-    );
+    return render(<ConversationAgents conversationId="chs_1" dispatch={noop} />, queryClient);
   }
   const factsOf = (over: Partial<EnrichedRun>) => linesOf(agentsTab([agentRun(over)]))[0]!.facts;
 
@@ -402,7 +346,7 @@ describe("the Agents tab, open", () => {
   it("holds its lines until it knows whether the list is a large one", () => {
     const queryClient = memberSpaceClient(spaces);
     const tab = () =>
-      render(<ConversationAgents conversationId="chs_1" active dispatch={noop} />, queryClient);
+      render(<ConversationAgents conversationId="chs_1" dispatch={noop} />, queryClient);
     queryClient.setQueryData(runsKey, paged([agentRun()]));
     expect(linesOf(tab())).toEqual([]);
     expect(tab()).toContain('role="status"');
@@ -419,7 +363,7 @@ describe("the Agents tab, open", () => {
 
   it("draws one agent on the same line for a page that names it", () => {
     const queryClient = memberSpaceClient(spaces);
-    const line = () => render(<AgentLineOf runId="run_1" active onOpen={noop} />, queryClient);
+    const line = () => render(<AgentLineOf runId="run_1" onOpen={noop} />, queryClient);
     expect(line()).toContain('role="status"');
     queryClient.setQueryData(runKey("run_1"), agentRun({ sub_runs: makeSubRuns() }));
     expect(linesOf(line())[0]!.facts).toBe("terminé 4,2 s · 0,1000 $ · 1 sous-agent");
