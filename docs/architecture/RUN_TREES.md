@@ -561,10 +561,13 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   continues it.
 - **It goes on as it was launched**, by a reply or by a message, at every door, a child's included
   (`optionsInForce`, `services/asked-run.ts`): the model, the generation settings, the connections and
-  the dependency overrides of the run that asked hold wherever the launch states none. A connection
-  that is gone is never replaced by another the person has: the launch is refused as any that names it
-  (`override_connection_unavailable`), the question stays open, and the answer comes again with the
-  connection to use. A model that is gone falls back to the agent's. A run that asked nothing is
+  the dependency overrides of the run that asked hold wherever the launch states none. Its connections
+  are those it was bound to (`runs.resolved_connections`), whatever layer chose them, for a cascade
+  read again could bind another account. One that is gone, or outside what an administrator imposes
+  now, is never replaced by another: the launch is refused as any that names it
+  (`override_connection_unavailable`, `override_outranked`), the question stays open, and the answer
+  comes again with the connection to use. An integration bound to none goes through the cascade again,
+  unless `[]` was picked for it. A model that is gone falls back to the agent's. A run that asked nothing is
   continued under what the new launch states alone.
 - **Who answers** is one rule, narrower than who may continue a run. It is written once, in SQL
   (`askingColumns.awaits`, `services/run-answer.ts`), and read by the doors (`mayAnswer`), the run
@@ -578,9 +581,10 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
 - **Once**, whatever the version of the conversation. The run that asked is locked and judged again in
   the transaction that settles it (`settleAskingRun`): a launch, a message of the chat, or a cancel
   (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
-  answered continues it again, and so does an application that sends the same answer again
-  (`assertSameAnswer`), when its answer started a run that did not succeed and that nothing continues
-  (`AnswerDoor.resends`). Another answer is refused: a failure does not take the first one back.
+  answered continues it again, and so does an application that sends the same request again
+  (`assertSameRequest`), when its answer started a run that did not succeed and that nothing continues
+  (`AnswerDoor.resends`). Another answer, or the same one with other results or another message, is
+  refused: a failure takes nothing of the first one back.
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
   it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
   good: once the message that answered is taken back, or deleted with its conversation, the run waits

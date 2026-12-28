@@ -212,6 +212,12 @@ describe("turnErrorState", () => {
       requestId: undefined,
     };
     expect(refused({})).toEqual(said);
+    for (const code of ["override_connection_unavailable", "override_outranked"]) {
+      expect(refused({ code })!.text).toEqual({
+        sentence: "question.accountReplaced",
+        integration: "@acme/docs",
+      });
+    }
     const href = "https://app.example.com/connect/start?token=t";
     expect(refused({ connect_url: href })).toEqual({
       ...said,

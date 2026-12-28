@@ -1613,7 +1613,7 @@ const canonicalRunsPaths = {
       summary: "Answer the question a run ended on",
       description:
         "Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.\n\n" +
-        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, connection and dependency overrides. A model that is gone falls back as if it had not been chosen. A connection that is gone is never replaced: the launch is refused (`override_connection_unavailable`) until `connection_overrides` names another. No input is taken, and none is required.\n\n" +
+        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. No input is taken, and none is required.\n\n" +
         "**Who.** " +
         ANSWERERS +
         " The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.\n\n" +

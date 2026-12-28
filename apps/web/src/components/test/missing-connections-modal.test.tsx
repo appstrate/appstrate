@@ -180,9 +180,11 @@ describe("MissingRow", () => {
     );
     expect(renderRow(qc)).toContain(label("missingConnections.resolved"));
     // In place of the one that was chosen: the row does not pass it for the same.
-    const replaced = renderRow(qc, undefined, "override_connection_unavailable");
-    expect(replaced).not.toContain(label("missingConnections.resolved"));
-    expect(replaced).toContain(label("missingConnections.replaced"));
+    for (const code of ["override_connection_unavailable", "override_outranked"] as const) {
+      const replaced = renderRow(qc, undefined, code);
+      expect(replaced).not.toContain(label("missingConnections.resolved"));
+      expect(replaced).toContain(label("missingConnections.replaced"));
+    }
   });
 
   it("embeds the picker of the member's pin, as the Connexions tab does", () => {

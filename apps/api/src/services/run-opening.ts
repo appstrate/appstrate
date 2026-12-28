@@ -6,7 +6,7 @@
  * follows them. Every reader of it reads it here.
  */
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import {
@@ -82,4 +82,27 @@ export async function openingAnswer(
     .from(runs)
     .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
   return run?.opening.answer?.outcome;
+}
+
+/** The first `count` tool messages of the run `runId`: what it opened on comes before its own. */
+export async function openingResponses(
+  { orgId }: OrgScope,
+  runId: string,
+  count: number,
+  executor: DbOrTx,
+): Promise<TranscriptEntryBody[]> {
+  const rows = await executor
+    .select({ entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(
+      and(
+        eq(transcriptEntries.runId, runId),
+        eq(transcriptEntries.orgId, orgId),
+        eq(transcriptEntries.kind, "message"),
+        sql`${transcriptEntries.entry} ->> 'role' = 'tool'`,
+      ),
+    )
+    .orderBy(asc(transcriptEntries.id))
+    .limit(count);
+  return rows.map(({ entry }) => entry);
 }

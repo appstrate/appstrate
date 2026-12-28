@@ -40,7 +40,13 @@ import {
   type ModelRequest,
 } from "../../helpers/chat.ts";
 import { db } from "../../helpers/db.ts";
-import { bearerOauthAuth } from "../../helpers/credential-proxy-fixtures.ts";
+import {
+  bearerApiKeyAuth,
+  bearerOauthAuth,
+  seedProxyConnection,
+  seedProxyIntegration,
+} from "../../helpers/credential-proxy-fixtures.ts";
+import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
@@ -369,6 +375,54 @@ describe("a question of an agent the assistant launched", () => {
           expect(!!error!.connect_url?.startsWith("http")).toBe(door === screen);
         }
         expect((await chat.row(id))!.headRunId).toBe(turn.id);
+      });
+
+      it("for an account that is gone: a message then names another", async () => {
+        const INTEGRATION = "@acme/service";
+        await seedProxyIntegration(
+          ctx,
+          apiIntegrationManifest({
+            name: INTEGRATION,
+            apiCall: { authKey: "primary" },
+            auths: { primary: bearerApiKeyAuth(["https://1.1.1.1/**"]) },
+          }),
+        );
+        const turn = await chat.say(id, "bonjour");
+        agentId = await seedServedAgent(ctx, "comptes", {
+          dependencies: { integrations: { [INTEGRATION]: "^1.0.0" } },
+          integrations_configuration: { [INTEGRATION]: { tools: ["api_call"] } },
+        });
+        const other = await seedProxyConnection(ctx, INTEGRATION, "primary", { token: "t" });
+        const gone = { connectionId: crypto.randomUUID(), label: "Boutique", accountId: "gone" };
+        const run = await seedAskingTurn(ctx, agentId, {
+          originRunId: turn.id,
+          originChatSessionId: id,
+          resolvedConnections: { [INTEGRATION]: [{ ...gone, source: "fallback_auto" }] },
+        });
+        const answer = { answers: [{ choices: ["Monthly"] }] };
+        const refused = await refusalOf(await chat.post(id, { answer: replyTo(run.id, answer) }));
+        expect(refused).toMatchObject({
+          status: 409,
+          code: "missing_integration_connection",
+          errors: [{ code: "override_connection_unavailable" }],
+        });
+
+        const reply = goOn({ agent: "comptes", answer });
+        const { assistant } = converse([PERIOD], reply);
+        await chat.say(id, "Par mois");
+        expect(await launched()).toHaveLength(1);
+        const read = assistant.at(-1)!.messages.map(textOf).join();
+        expect(read).toContain("override_connection_unavailable");
+
+        const connection_overrides = { [INTEGRATION]: [other] };
+        const named = { ...reply, arguments: { ...reply.arguments, connection_overrides } };
+        converse([PERIOD], named);
+        await chat.say(id, "Avec l'autre compte");
+        const [, answering] = await launched();
+        expect(answering).toMatchObject({ previousRunId: run.id, status: "success" });
+        expect(answering!.resolvedConnections![INTEGRATION]).toMatchObject([
+          { connectionId: other },
+        ]);
       });
 
       it("for an assistant that may launch no agent", async () => {

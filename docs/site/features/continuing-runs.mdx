@@ -74,7 +74,9 @@ curl -X POST https://your-instance/api/runs/run_0194.../answer \
 
 `answers` holds one item per question, in their order: the `choices` taken, by their `label`, a `text` in the person's own words, both, or neither to leave that question blank. Send `{ "skipped": true }` instead to have the agent go on without an answer.
 
-This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model that is gone is chosen again as for a new launch. A connection never is: when the one the first run was launched with is gone, the answer is refused (`409 missing_integration_connection`) and the question stays open. Send the same answer with `connection_overrides` to choose another.
+This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model that is gone is chosen again as for a new launch.
+
+The connections are those the first run used, whether someone picked them or they were [chosen for it](/integrations/which-connection). One is never replaced by another without you: when it is gone, or an administrator now imposes another and allows no addition, the answer is refused (`409 missing_integration_connection`) and the question stays open. Send the same answer with `connection_overrides` to choose another. For an integration it had no connection for, one is chosen as for a new launch, so a connection made since then is used, unless the first run was launched with `[]` for it.
 
 **Who can answer.** The one the run waits for, and nobody else, whatever they can read:
 

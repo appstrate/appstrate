@@ -150,6 +150,13 @@ const continueRunParameters = (startRun: RunToolSchema) => ({
         "The answer to the question the agent's last run ended on, when you know it or the user " +
         `gave it: ${QUESTION_REPLY_FORMS}.`,
     },
+    connection_overrides: {
+      ...(startRun.properties?.connection_overrides as object | undefined),
+      description:
+        "The connections to use in place of the agent's last ones, which it otherwise keeps: when " +
+        "the user names another, or when the call is refused over the last one. As in " +
+        `${START_RUN}'s.`,
+    },
     answer_to: ANSWER_TO_PARAMETER,
   },
   required: ["agent", "answer_to"],
@@ -407,7 +414,13 @@ async function ambiguousAnswer({ organization }: RunToolsContext, run: AgentRun)
 
 async function planContinue(
   ctx: RunToolsContext,
-  call: { agent: string; message?: string; answer?: unknown; answer_to: AnswerTo },
+  call: {
+    agent: string;
+    message?: string;
+    answer?: unknown;
+    connection_overrides?: Record<string, string[]>;
+    answer_to: AnswerTo;
+  },
   signal: AbortSignal,
 ): Promise<RunPlan> {
   const { agent } = call;
@@ -490,9 +503,12 @@ async function planContinue(
   const withStartRun = {
     start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
   };
+  // Over the connections the run keeps.
+  const named = saysSomething(call.connection_overrides) ? call.connection_overrides : undefined;
+  const picked = named ? { connection_overrides: named } : {};
   if (reply) {
     return {
-      args: { kind: "answer", previous_response_id: run.id, answer: reply },
+      args: { kind: "answer", previous_response_id: run.id, answer: reply, ...picked },
       at,
       answerTo: call.answer_to,
       filesNotSent: ctx.userParts.flatMap((part) =>
@@ -514,7 +530,14 @@ async function planContinue(
     };
   }
   if (inline) {
-    const launch = inlineLaunch(ctx, inline, { prompt: message, answerTo: call.answer_to });
+    const connectionOverrides = named
+      ? { ...inline.connectionOverrides, ...named }
+      : inline.connectionOverrides;
+    const launch = inlineLaunch(
+      ctx,
+      { ...inline, connectionOverrides },
+      { prompt: message, answerTo: call.answer_to },
+    );
     return {
       args: { ...continuation, ...launch },
       at,
@@ -542,7 +565,7 @@ async function planContinue(
     };
   }
   return {
-    args: { ...continuation, input: { ...values, ...said.values } },
+    args: { ...continuation, input: { ...values, ...said.values }, ...picked },
     at,
     answerTo: call.answer_to,
     filesNotSent: notSent,

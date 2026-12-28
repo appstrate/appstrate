@@ -205,7 +205,7 @@
   "missingConnections.retry": "Relancer le run",
   "missingConnections.launch": "Lancer le run",
   "missingConnections.continue": "Continuer",
-  "missingConnections.replaced": "La connexion choisie n'est plus accessible (supprimée ou plus partagée). Le run utilisera celle affichée ici.",
+  "missingConnections.replaced": "La connexion d'avant ne peut plus servir ici (supprimée, plus partagée, ou une autre est imposée). Le run utilisera celle affichée ici.",
   "missingConnections.resolved": "Intégration prête",
   "detail.integrationMemberPicker.maxReached": "Maximum de {{max}} connexions atteint",
   "detail.integrationMemberPicker.modalTitle": "Connexions {{name}}",

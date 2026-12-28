@@ -188,6 +188,7 @@
   "question.agentNote": "C’est l’agent qui a écrit cette question. N’y répondez jamais par un mot de passe, une clé ou un code.",
   "question.agentClosed": "L’agent n’attend plus de réponse.",
   "question.integrationRequired": "L’intégration {{integration}} est nécessaire pour continuer, et aucun de ses comptes ne peut servir ici.",
+  "question.accountReplaced": "Le compte {{integration}} avec lequel l’agent a commencé ne peut plus servir ici. Répondez plutôt par un message, en disant quel compte utiliser.",
   "question.inConversation": "L’agent a eu sa réponse dans la conversation.",
   "version.edit": "Modifier le message",
   "version.editField": "Votre message",
