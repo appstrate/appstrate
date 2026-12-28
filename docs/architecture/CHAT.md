@@ -143,7 +143,7 @@ A run that ends on a path left behind resumes nothing. Its end is posted as a no
 
 ### Replying to a run
 
-`POST …/chat/sessions` with `reply_to_run_id` opens a conversation whose head is a run of the person's assistant (`reply.ts`), so its first message reads that run's transcript and continues it. It is limited to the person it was launched for, from their dashboard session. The conversation starts with the spaces the run acted in, so it closes with them. The run stays a run: it is read in the runs, and deleting the conversation leaves it. In the conversation, the task it was given is served as what was asked of it (its `message`), or left out when nothing was: the model still reads it whole (`listServedEntries`).
+`POST …/chat/sessions` with `reply_to_run_id` opens a conversation whose head is a run of the person's assistant (`reply.ts`), so its first message reads that run's transcript and continues it. It is limited to the person it was launched for, from their dashboard session. That message holds what any other does ([The tools a message holds](#the-tools-a-message-holds)): the integrations and accounts the assistant's settings select now, never those the run was launched with, so one its schedule had set to none (`[]`) is back. The conversation starts with the spaces the run acted in, so it closes with them. The run stays a run: it is read in the runs, and deleting the conversation leaves it. In the conversation, the task it was given is served as what was asked of it (its `message`), or left out when nothing was: the model still reads it whole (`listServedEntries`).
 
 ### Memory
 
