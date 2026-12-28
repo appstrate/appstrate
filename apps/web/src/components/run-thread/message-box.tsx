@@ -27,7 +27,8 @@ import type { Thread } from "./use-thread";
  * Where the reader goes on with an exchange by a message, whichever of its runs the page is of: after
  * the last run of `thread`, at the version that run executed, when the API says they may
  * (`can_message`). It stays, out of use, while that run goes or is read; a question that waits for the
- * reader takes the message as its answer.
+ * reader takes the message as its answer, once its run is on screen. A message that `moved` leaves by
+ * the button alone, which names the run it goes after.
  */
 export function MessageBox({
   run,
@@ -67,9 +68,10 @@ export function MessageBox({
 
   if (!(last.can_message ?? likely)) return null;
   const takes = isAtRest(last) || pending === "answer";
-  const ready = !!read?.can_message && thread.known && takes;
-  const empty = !message.trim();
   const hidden = thread.end < thread.turns.length;
+  const unseen = hidden && !!read && pending === "answer";
+  const ready = !!read?.can_message && thread.known && takes && !unseen;
+  const empty = !message.trim();
   const submit = () => {
     if (!empty && ready && !launcher.isPending) send(message.trim());
   };
@@ -77,11 +79,15 @@ export function MessageBox({
     ? t("run.thread.exchangeError")
     : read && (!isTerminalRunStatus(read.status) || (thread.known && read.answered))
       ? t("run.message.wait")
-      : hidden
-        ? t("run.message.after", { number: row.runNumber })
-        : last.version_ref === VERSION_DRAFT
-          ? t("run.question.draft")
-          : null;
+      : unseen
+        ? t("run.message.asks", { number: row.runNumber })
+        : thread.moved
+          ? t("run.message.moved")
+          : hidden
+            ? t("run.message.after", { number: row.runNumber })
+            : last.version_ref === VERSION_DRAFT
+              ? t("run.question.draft")
+              : null;
   return (
     <div className={cn("mx-auto px-4 pb-4", THREAD_WIDTH_CLASS)}>
       {/* Drawn in the thread, that run says it itself. */}
@@ -118,12 +124,21 @@ export function MessageBox({
             // The key that confirms an IME composition is the IME's (Safari: 229).
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
-            submit();
+            if (!thread.moved) submit();
           }}
         />
-        {/* As tall as its button, whatever the note says. */}
-        <div className="flex items-center justify-end gap-2 pl-2">
-          <p className="text-muted-foreground mr-auto line-clamp-2 min-w-0 text-xs">{note}</p>
+        {/* As tall as its button, whatever the note says; one that names its run may go under it. */}
+        <div
+          className={cn("flex items-center justify-end gap-2 pl-2", thread.moved && "flex-wrap")}
+        >
+          <p
+            className={cn(
+              "text-muted-foreground mr-auto line-clamp-2 min-w-0 text-xs",
+              thread.moved && "grow basis-60",
+            )}
+          >
+            {note}
+          </p>
           <PendingButton
             type="submit"
             size="sm"
@@ -131,7 +146,9 @@ export function MessageBox({
             pending={launcher.isPending}
             disabled={empty || !ready}
           >
-            {t("chat:composer.send")}
+            {thread.moved
+              ? t("run.message.sendAfter", { number: row.runNumber })
+              : t("chat:composer.send")}
           </PendingButton>
         </div>
         <FieldError className="px-2">

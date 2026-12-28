@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useLayoutEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { QuestionAnswer } from "@appstrate/core/question";
@@ -18,10 +18,20 @@ interface ThreadDrafts {
   end: string | null;
   /** The run a message was just sent after, until the thread is drawn to end on another. */
   sent: string | null;
+  /** The message goes after another run than the one it was written for, which its reader did not choose. */
+  moved: boolean;
 }
 
 export const createThreadDrafts = () =>
-  createStore<ThreadDrafts>()(() => ({ message: "", answers: {}, end: null, sent: null }));
+  createStore<ThreadDrafts>()(() => ({
+    message: "",
+    answers: {},
+    end: null,
+    sent: null,
+    moved: false,
+  }));
+
+const writesMessage = ({ message }: ThreadDrafts) => message.trim() !== "";
 
 /** Held by the page: its Journal comes and goes with its tab. */
 export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadDrafts> | null>(
@@ -33,8 +43,9 @@ const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
 export function useMessageDraft() {
   const drafts = useThreadDrafts();
   const message = useStore(drafts, (held) => held.message);
-  const write = (next: string) => drafts.setState({ message: next });
-  const clear = (after: string) => drafts.setState({ message: "", sent: after });
+  const write = (next: string) =>
+    drafts.setState(next.trim() ? { message: next } : { message: next, moved: false });
+  const clear = (after: string) => drafts.setState({ message: "", sent: after, moved: false });
   return [message, write, clear] as const;
 }
 
@@ -55,7 +66,7 @@ export function useAnswerDraft(runId: string) {
 export function useHeldEnd(runs: readonly MessageRun[]): string | null {
   const drafts = useThreadDrafts();
   const end = useStore(drafts, (held) => held.end);
-  const writes = useStore(drafts, (held) => held.message.trim() !== "");
+  const writes = useStore(drafts, writesMessage);
   const answers = useStore(
     drafts,
     (held) => held.end !== null && answersOf([], held.answers[held.end] ?? NO_ANSWERS) !== null,
@@ -74,10 +85,25 @@ export function useHeldEnd(runs: readonly MessageRun[]): string | null {
   return follows || replies || sent ? end : null;
 }
 
-/** Records the run the thread is drawn to end on; `null` while its exchange is not known. */
-export function useDrawnEnd(id: string | null) {
+/**
+ * Records the run the thread is drawn to end on (`null` while its exchange is not known), and says
+ * whether the message has `moved`: the run it was to follow is no longer `drawn`, and its reader did
+ * not leave it for another branch (`left`).
+ */
+export function useDrawnEnd(
+  id: string | null,
+  drawn: (end: string) => boolean,
+  left: (end: string) => boolean,
+): boolean {
   const drafts = useThreadDrafts();
-  useEffect(() => {
-    if (id !== null && id !== drafts.getState().end) drafts.setState({ end: id, sent: null });
-  }, [id, drafts]);
+  const end = useStore(drafts, (held) => held.end);
+  const writes = useStore(drafts, writesMessage);
+  let moved = useStore(drafts, (held) => held.moved);
+  // Said as the new end is drawn, not after: a key pressed in between would send.
+  if (id !== null && end !== null && !drawn(end)) moved = writes && !left(end);
+  useLayoutEffect(() => {
+    if (id !== null && id !== drafts.getState().end)
+      drafts.setState({ end: id, sent: null, moved });
+  }, [id, moved, drafts]);
+  return moved;
 }

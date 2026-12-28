@@ -1023,6 +1023,18 @@ describe("the message box", () => {
     !elementsOf(boxOf(page)!)
       .find(({ tagName }) => tagName === "BUTTON")!
       .attributes.has("disabled");
+  const field = (page: Page) =>
+    elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA")!;
+  const note = (page: Page) => boxOf(page)!.textContent;
+  /** The key, in the field; `page.submit` is the button. */
+  const enter = (page: Page) =>
+    act(async () => {
+      const { onKeyDown } = propsOf(field(page)) as unknown as {
+        onKeyDown: (event: object) => void;
+      };
+      onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} });
+    });
+  const MOVED = "Le run que vous suiviez n’accepte plus de message.";
 
   it("follows the last run of the thread, and names it while it is not on screen", async () => {
     const runs = [message(1, null), message(2, 1)];
@@ -1070,9 +1082,6 @@ describe("the message box", () => {
         page.moves(() => void runs.push(...rows.map(([n, after]) => message(n, after))));
       return { ...page, runs, sent, arrive };
     };
-    const field = (page: Page) =>
-      elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA")!;
-    const note = (page: Page) => boxOf(page)!.textContent;
 
     it.each<[string, [number, number][][], string, string]>([
       ["a run beside it", [[[4, 2]]], "run_3", "run_4"],
@@ -1150,16 +1159,188 @@ describe("the message box", () => {
       expect(page.sent).toEqual(["run_4"]);
     });
 
-    it("unless its last run is deleted", async () => {
+    type Reading = Awaited<ReturnType<typeof reading>>;
+    const mute = (n: number, after: number) => message(n, after, { can_message: false });
+    const without = (page: Reading, ...ids: string[]) =>
+      page.moves(() => {
+        for (const id of ids)
+          page.runs.splice(
+            page.runs.findIndex((run) => run.id === id),
+            1,
+          );
+      });
+    const toTrace = async (page: Reading) => {
+      await page.go(agentPage("run_1").replace("#journal", "#trace"));
+      await page.settle();
+    };
+    const toJournal = async (page: Reading) => {
+      await page.go(agentPage("run_1"));
+      await page.settle();
+    };
+    /** Nothing leaves by the key; the button names run `n`, and sends after it. */
+    const asksFor = async (page: Reading, n: number) => {
+      expect(note(page)).toContain(`${MOVED}Envoyer après le run #${n}`);
+      await enter(page);
+      expect(page.sent).toEqual([]);
+      expect(page.written()).toEqual(["Et là ?"]);
+      await page.submit();
+      expect(page.sent).toEqual([`run_${n}`]);
+    };
+
+    it.each<[string, (page: Reading) => Promise<unknown>, number]>([
+      [
+        "deleted beside another branch",
+        async (page) => {
+          await page.arrive([4, 2]);
+          await without(page, "run_3");
+        },
+        4,
+      ],
+      ["deleted, the one above it left", (page) => without(page, "run_3"), 2],
+      [
+        "deleted, then the next one too",
+        async (page) => {
+          await page.arrive([4, 2]);
+          await without(page, "run_3");
+          await without(page, "run_4");
+        },
+        2,
+      ],
+      [
+        "deleted, a run then going on from the other",
+        async (page) => {
+          await without(page, "run_3");
+          await page.arrive([4, 2]);
+        },
+        4,
+      ],
+      [
+        "deleted, its reader then on another run of the branch",
+        async (page) => {
+          await without(page, "run_3");
+          await page.follow("Run #2");
+          await page.settle();
+        },
+        2,
+      ],
+      [
+        "deleted, its reader then on another tab and back",
+        async (page) => {
+          await without(page, "run_3");
+          await toTrace(page);
+          await toJournal(page);
+        },
+        2,
+      ],
+      [
+        "deleted while its reader is on another tab",
+        async (page) => {
+          await toTrace(page);
+          page.runs.splice(2, 1);
+          const { queryClient } = page;
+          await act(() =>
+            queryClient.refetchQueries({ queryKey: runConversationKeys.all, type: "all" }),
+          );
+          await toJournal(page);
+        },
+        2,
+      ],
+    ])("unless its last run is %s: a click then sends", async (_what, change, after) => {
       const page = await reading();
       await page.type("Et là ?", field(page));
-      await page.arrive([4, 2]);
-      await page.moves(() => void page.runs.splice(2, 1));
-      await page.submit();
-      expect(page.sent).toEqual(["run_4"]);
+      await change(page);
+      await asksFor(page, after);
     });
 
-    const mute = (n: number, after: number) => message(n, after, { can_message: false });
+    it.each<[string, (page: Reading) => Promise<unknown>, number]>([
+      ["a run goes on from it", (page) => page.arrive([4, 3]), 4],
+      [
+        "its reader chooses another version",
+        async (page) => {
+          await page.arrive([4, 2]);
+          await page.follow("Run #2");
+          await page.settle();
+          await page.press("Version suivante");
+          await page.settle();
+        },
+        4,
+      ],
+      [
+        "its reader leaves a run that takes none for another version",
+        async (page) => {
+          await page.arrive([4, 2]);
+          await page.moves(() => void page.runs.push(mute(5, 3)));
+          expect(boxOf(page)).toBeUndefined();
+          await page.press("Version suivante");
+          await page.settle();
+        },
+        4,
+      ],
+      [
+        "its reader chooses a version after it moved",
+        async (page) => {
+          await page.arrive([4, 2], [5, 2]);
+          await without(page, "run_3");
+          expect(note(page)).toContain(MOVED);
+          await page.press("Afficher le run suivant");
+          await page.settle();
+          await page.press("Version précédente");
+          await page.settle();
+        },
+        4,
+      ],
+      [
+        "it is erased, then written again",
+        async (page) => {
+          await without(page, "run_3");
+          await page.type(" ", field(page));
+          await page.type("Et là ?", field(page));
+        },
+        2,
+      ],
+      [
+        "nothing was written as its last run was deleted",
+        async (page) => {
+          await page.type("", field(page));
+          await without(page, "run_3");
+          await page.type("Et là ?", field(page));
+        },
+        2,
+      ],
+    ])("and leaves by the key when %s", async (_what, change, after) => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await change(page);
+      expect(note(page)).not.toContain(MOVED);
+      expect(note(page)).toMatch(/Envoyer$/);
+      await enter(page);
+      expect(page.sent).toEqual([`run_${after}`]);
+    });
+
+    it("asks for no click for the message after the one that moved", async () => {
+      const runs = [message(1, null), message(2, 1), message(3, 2)];
+      const sent: unknown[] = [];
+      const page = await view(runs, {
+        at: "run_1",
+        whole: true,
+        permissions: WRITER,
+        post: (_path, { body }) => {
+          sent.push(body.previous_response_id);
+          const next = message(3 + sent.length, 2);
+          runs.push(next);
+          return launched(next);
+        },
+      });
+      await page.type("Et là ?", field(page));
+      await page.moves(() => void runs.splice(2, 1));
+      expect(note(page)).toContain(MOVED);
+      await page.submit();
+      await page.settle();
+      await page.type("Et après ?", field(page));
+      expect(note(page)).not.toContain(MOVED);
+      await enter(page);
+      expect(sent).toEqual(["run_2", "run_4"]);
+    });
 
     it("unless no message may follow its last run: the box is where one may", async () => {
       const page = await reading();
@@ -1172,8 +1353,7 @@ describe("the message box", () => {
       expect(page.questions()).toEqual(["Question 1", "Question 2"]);
       expect(page.written()).toEqual(["Et là ?"]);
       await page.arrive([6, 4]);
-      await page.submit();
-      expect(page.sent).toEqual(["run_5"]);
+      await asksFor(page, 5);
     });
 
     it("until its last run, once read, says that no message may follow", async () => {
@@ -1190,7 +1370,7 @@ describe("the message box", () => {
       expect(note(page)).toContain("Part à la suite du run #4");
       read.resolve();
       await page.settle();
-      expect(note(page)).toContain("Part à la suite du run #5");
+      await asksFor(page, 5);
     });
 
     it("without its last run read again for it", async () => {
@@ -1314,6 +1494,98 @@ describe("the message box", () => {
         expect(note(page)).toContain("Part à la suite du run #5");
         expect(page.reads).not.toContain("run run_4");
       });
+    });
+  });
+
+  describe("answers no question whose run is out of the screen", () => {
+    const waits = () => asking({ question: question({ can_answer: true }) }, 4, 3);
+    it.each([
+      ["asked under the page's run alone", { whole: false, early: false }],
+      ["asked under the whole thread", { whole: true, early: false }],
+      ["asked before the page opened", { whole: false, early: true }],
+    ])("%s: what is written waits for that run to be shown", async (_when, { whole, early }) => {
+      const runs = [message(1, null), message(2, 1), message(3, 2)];
+      if (early) runs.push(waits());
+      const sent: unknown[] = [];
+      const page = await view(runs, {
+        at: "run_1",
+        whole,
+        permissions: WRITER,
+        transcripts: { run_4: ASKS },
+        post: (_path, { body }) => {
+          sent.push(body);
+          return new Promise(() => {});
+        },
+      });
+      await page.type("Oui, envoie", field(page));
+      if (!early) {
+        expect(sending(page)).toBe(true);
+        await page.moves(() => void runs.push(waits()));
+      }
+      expect(page.byTestId("run-question")).toHaveLength(0);
+      expect(note(page)).toContain("Le run #4 pose une question : affichez-le pour y répondre.");
+      await enter(page);
+      await page.submit();
+      expect(sent).toEqual([]);
+      expect(sending(page)).toBe(false);
+      expect(page.written()).toEqual(["Oui, envoie"]);
+
+      await page.press(whole ? "Afficher le run suivant" : "Afficher les 3 runs suivants");
+      await page.settle();
+      expect(page.byTestId("run-question")).toHaveLength(1);
+      expect(note(page)).not.toContain("pose une question");
+      expect(page.written()).toEqual(["", "Oui, envoie"]);
+      expect(sending(page)).toBe(true);
+      await enter(page);
+      expect(sent).toMatchObject([
+        { input: { message: "Oui, envoie" }, previous_response_id: "run_4" },
+      ]);
+    });
+
+    it("nor once shown without a click, when it took the place of the run followed", async () => {
+      const runs = [message(1, null), message(2, 1), message(3, 2)];
+      const sent: unknown[] = [];
+      const page = await view(runs, {
+        at: "run_1",
+        whole: true,
+        permissions: WRITER,
+        transcripts: { run_4: ASKS },
+        post: (_path, { body }) => {
+          sent.push(body.previous_response_id);
+          return new Promise(() => {});
+        },
+      });
+      await page.type("Oui, envoie", field(page));
+      await page.moves(
+        () => void runs.splice(2, 1, asking({ question: question({ can_answer: true }) }, 4, 2)),
+      );
+      expect(note(page)).toContain("Le run #4 pose une question");
+      await enter(page);
+      await page.submit();
+      expect(sent).toEqual([]);
+      await page.press("Afficher le run suivant");
+      await page.settle();
+      expect(note(page)).toContain(`${MOVED}Envoyer après le run #4`);
+      await enter(page);
+      expect(sent).toEqual([]);
+      const forms = page.elements().filter(({ tagName }) => tagName === "FORM");
+      await page.submit(1, forms.indexOf(boxOf(page)!));
+      expect(sent).toEqual(["run_4"]);
+    });
+
+    it("says it of no run that is still to be read", async () => {
+      const runs = [message(1, null), message(2, 1), message(3, 2), waits()];
+      const held = { run_5: new Promise(() => {}) };
+      const page = await view(runs, { at: "run_1", permissions: WRITER, held });
+      expect(note(page)).toContain("Le run #4 pose une question");
+      // Its answer, given elsewhere, opened the next one.
+      runs.push(message(5, 4));
+      await act(() => {
+        void page.queryClient.invalidateQueries({ queryKey: runConversationKeys.all });
+        return Bun.sleep(10);
+      });
+      expect(note(page)).toContain("Part à la suite du run #5");
+      expect(sending(page)).toBe(false);
     });
   });
 
