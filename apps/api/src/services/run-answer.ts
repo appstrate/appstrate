@@ -26,6 +26,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { runs } from "@appstrate/db/schema";
 import { actorFilter, actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { runNamed, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
@@ -33,7 +34,7 @@ import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
-import { openingAnswer, recordedOutcome } from "./run-question.ts";
+import { openingResponses } from "./run-question.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
 /**
@@ -78,7 +79,7 @@ export interface AnswerDoor {
   again?: SQL | undefined;
   /**
    * A run that continues it, did not succeed and leads nowhere settles nothing: the application sends
-   * its answer again, the same one ({@link assertSameAnswer}).
+   * its request again, the same one ({@link assertSameRequest}).
    */
   resends?: boolean | undefined;
 }
@@ -231,10 +232,11 @@ const answeredBy = (runId: string, by: string) =>
   );
 
 /**
- * Refuse, once a run that asked is held, an answer sent again that is not the one given first: a
- * failure does not take an answer back. `sent` is what this one opens on and the message it brings.
+ * Refuse, once a run that asked is held, a request sent again that is not the first one: a failure
+ * takes back neither the answer nor what came with it. `sent` is what this one opens on, a response
+ * to each call the run handed over, and the message it brings.
  */
-export async function assertSameAnswer(
+export async function assertSameRequest(
   tx: Tx,
   scope: OrgScope,
   runId: string,
@@ -247,11 +249,9 @@ export async function assertSameAnswer(
     .orderBy(asc(runs.startedAt), asc(runs.id))
     .limit(1);
   if (!first) return;
-  const given = await openingAnswer(scope, first.id, tx);
-  const answer = sent.entries.map(recordedOutcome).find((outcome) => outcome !== undefined);
-  const inMessage = answer !== undefined && "in_message" in answer;
-  const same =
-    Bun.deepEquals(given, answer) && (!inMessage || Bun.deepEquals(first.input, sent.input));
+  const entries = await openingResponses(scope, first.id, sent.entries.length, tx);
+  // As stored, both.
+  const same = Bun.deepEquals({ entries, input: first.input }, toPgSafe(sent));
   if (!same) throw answeredBy(runId, first.id);
 }
 

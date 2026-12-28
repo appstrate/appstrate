@@ -124,6 +124,7 @@ const integrationRefusalSchema = z.object({
     [
       z.object({
         field: z.string().startsWith(INTEGRATION_FIELD),
+        code: z.string().optional(),
         connect_url: z.url().optional(),
       }),
     ],
@@ -131,23 +132,29 @@ const integrationRefusalSchema = z.object({
   ),
 });
 
+/** The account the agent used is gone, or no longer allowed: another may serve, once it is said which. */
+const ACCOUNT_REPLACED: ReadonlySet<string | undefined> = new Set([
+  "override_connection_unavailable",
+  "override_outranked",
+]);
+
 /**
  * What a required integration that could not start says: the link that connects it, else the page of
- * the assistant that requires it. An agent's (`ofAgent`) is not the reader's to set up.
+ * the assistant that requires it. An agent's is not the reader's to set up: `agentSentence` says it.
  */
 function missingIntegration(
   integration: string,
   connectUrl: string | undefined,
   t: ChatTranslate,
-  ofAgent = false,
+  agentSentence?: string,
 ): Pick<TurnErrorState, "text" | "action" | "assistantPage"> {
-  const sentence = ofAgent ? "question.integrationRequired" : "turn.error.integrationRequired";
+  const sentence = agentSentence ?? "turn.error.integrationRequired";
   return {
     text: { sentence, integration },
     ...(connectUrl && {
       action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true },
     }),
-    ...(!connectUrl && !ofAgent && { assistantPage: true }),
+    ...(!connectUrl && !agentSentence && { assistantPage: true }),
   };
 }
 
@@ -267,9 +274,17 @@ export function refusalState(
   // taken beside the conversation.
   const { data } = integrationRefusalSchema.safeParse(err);
   if (data) {
-    const [{ field, connect_url }] = data.errors;
+    const [{ field, code, connect_url }] = data.errors;
+    const ofItsAgent = ACCOUNT_REPLACED.has(code)
+      ? "question.accountReplaced"
+      : "question.integrationRequired";
     return {
-      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t, ofAgent),
+      ...missingIntegration(
+        field.slice(INTEGRATION_FIELD.length),
+        connect_url,
+        t,
+        ofAgent ? ofItsAgent : undefined,
+      ),
       retryable: true,
       requestId,
     };

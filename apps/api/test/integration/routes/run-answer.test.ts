@@ -8,7 +8,14 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
-import { auditEvents, packages, packageVersions, runs } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  integrationPins,
+  packages,
+  packageVersions,
+  runs,
+} from "@appstrate/db/schema";
+import type { ResolvedConnection } from "@appstrate/core/integration";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
@@ -331,6 +338,120 @@ describe("a question a run asked", () => {
       const connection_overrides = { [INTEGRATION]: [left] };
       const run = await created(await answer(asked.id, { ...ANSWER, connection_overrides }));
       expect(await rowOf(run.id)).toMatchObject({ connectionOverrides: connection_overrides });
+    });
+
+    describe("the connections it was bound to, though it was launched with none picked", () => {
+      type Source = ResolvedConnection["source"];
+      /** What binds a run to one connection, for {@link INTEGRATION}. */
+      const boundTo = (connectionId: string, source: Source = "fallback_auto") => ({
+        resolvedConnections: {
+          [INTEGRATION]: [{ connectionId, source, label: "Bound", accountId: "bound" }],
+        },
+      });
+      const boundOf = async (id: string) =>
+        (await rowOf(id)).resolvedConnections?.[INTEGRATION]?.map((bound) => bound.connectionId);
+      const imposed = (connectionIds: string[], allowAdditionalConnections = false) =>
+        db.insert(integrationPins).values({
+          spaceId: ctx.defaultSpaceId,
+          packageId: agentId,
+          integrationId: INTEGRATION,
+          userId: null,
+          connectionIds,
+          allowAdditionalConnections,
+        });
+      const launched = (body: Record<string, unknown>) =>
+        post(`/api/agents/${agentId}/run`, { input: { subject: "Monthly" }, ...body });
+
+      it.each(["fallback_auto", "member_pin", "org_default", "schedule_override"] as const)(
+        "chosen by %s: by a reply, by a message, and run again",
+        async (source) => {
+          const kept = await seedIntegrationConnection(ctx, INTEGRATION);
+          // Added since: chosen anew, the run would have to be told which one.
+          await seedIntegrationConnection(ctx, INTEGRATION);
+          const [first, second] = [
+            await seedAskingTurn(ctx, agentId, boundTo(kept, source)),
+            await seedAskingTurn(ctx, agentId, boundTo(kept, source)),
+          ];
+          const replied = await created(await answer(first.id));
+          const said = await created(await launched({ previous_response_id: second.id }));
+          const again = await created(
+            await post(`/api/agents/${agentId}/run`, { rerun_from: replied.id }),
+          );
+          for (const { id } of [replied, said, again]) expect(await boundOf(id)).toEqual([kept]);
+        },
+      );
+
+      it("gone, another is never taken in its place", async () => {
+        const left = await seedIntegrationConnection(ctx, INTEGRATION);
+        const asked = await seedAskingTurn(ctx, agentId, boundTo(crypto.randomUUID()));
+        for (const refused of [
+          await answer(asked.id),
+          await launched({ previous_response_id: asked.id }),
+        ]) {
+          expect(await refusal(refused)).toMatchObject({
+            status: 409,
+            code: "missing_integration_connection",
+            errors: [
+              { field: `integrations.${INTEGRATION}`, code: "override_connection_unavailable" },
+            ],
+          });
+        }
+        await expectOpen(asked.id);
+        const connection_overrides = { [INTEGRATION]: [left] };
+        const run = await created(await answer(asked.id, { ...ANSWER, connection_overrides }));
+        expect(await boundOf(run.id)).toEqual([left]);
+      });
+
+      it("imposed: with what is imposed now, never in its place unsaid", async () => {
+        const [kept, other] = [
+          await seedIntegrationConnection(ctx, INTEGRATION),
+          await seedIntegrationConnection(ctx, INTEGRATION),
+        ];
+        const ask = () => seedAskingTurn(ctx, agentId, boundTo(kept, "admin_pin"));
+        await imposed([kept]);
+        expect(await boundOf((await created(await answer((await ask()).id))).id)).toEqual([kept]);
+
+        await db.delete(integrationPins);
+        await imposed([other], true);
+        expect(await boundOf((await created(await answer((await ask()).id))).id)).toEqual([
+          other,
+          kept,
+        ]);
+
+        await db.delete(integrationPins);
+        await imposed([other]);
+        const asked = await ask();
+        expect(await refusal(await answer(asked.id))).toMatchObject({
+          status: 409,
+          errors: [{ code: "override_outranked" }],
+        });
+        await expectOpen(asked.id);
+        const connection_overrides = { [INTEGRATION]: [other] };
+        const run = await created(await answer(asked.id, { ...ANSWER, connection_overrides }));
+        expect(await boundOf(run.id)).toEqual([other]);
+      });
+
+      it("none: the one connected since is chosen, as the agent may have asked", async () => {
+        const asked = await seedAskingTurn(ctx, agentId, {
+          resolvedConnections: { [INTEGRATION]: [] },
+        });
+        const connected = await seedIntegrationConnection(ctx, INTEGRATION);
+        const run = await created(await answer(asked.id));
+        expect(await boundOf(run.id)).toEqual([connected]);
+      });
+
+      it("for an inline run too", async () => {
+        const shadow = await seedInlineAgent({
+          orgId: ctx.orgId,
+          createdBy: ctx.user.id,
+          manifest: inlineAgentManifest([INTEGRATION]) as unknown as AgentManifest,
+          prompt: "List.",
+        });
+        const kept = await seedIntegrationConnection(ctx, INTEGRATION);
+        await seedIntegrationConnection(ctx, INTEGRATION);
+        const asked = await seedAskingTurn(ctx, shadow, boundTo(kept));
+        expect(await boundOf((await created(await answer(asked.id))).id)).toEqual([kept]);
+      });
     });
 
     it("its definition but its input, for an inline run, by whoever may compose one", async () => {

@@ -12,6 +12,7 @@ import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
 } from "@appstrate/core/dependencies";
+import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import { canComposeInline } from "@appstrate/core/permissions";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -71,13 +72,23 @@ export function continuedManifest({
 export const askedVersion = ({ system, versionRef }: AskedRun): string | undefined =>
   system ? undefined : versionRef;
 
+/** The connections a run was bound to, whoever chose them. An integration bound to none has no say. */
+const boundConnections = (resolved: ResolvedConnectionMap | null | undefined) =>
+  Object.fromEntries(
+    Object.entries(resolved ?? {})
+      .filter(([, bound]) => bound.length > 0)
+      .map(([id, bound]) => [id, bound.map(({ connectionId }) => connectionId)]),
+  );
+
 /**
  * What a launch of `manifest` runs under: what it `stated`, and, when it answers a run that asked,
  * by a reply or by a message, what that run was launched with wherever it states nothing. Run again,
  * an answer keeps what `again` had, the run that gave it. One rule for every door that continues a
  * run, for an answer never to go on under a connection, a model or a version its question was not
- * asked under. A connection that is gone stays named: the launch refuses it and leaves the question
- * open, for another to be chosen. A model that is gone falls back at the launch.
+ * asked under. Its connections are those it was bound to, picked for it or not. One that can serve no
+ * more stays named: the launch refuses it and leaves the question open, for another to be chosen. An
+ * integration that had none is chosen anew: connecting it may be what was asked. A model that is gone
+ * falls back at the launch.
  */
 export async function optionsInForce(
   scope: OrgScope,
@@ -93,6 +104,7 @@ export async function optionsInForce(
       modelId: runs.modelId,
       generation: runs.generationConfigOverride,
       connections: runs.connectionOverrides,
+      resolved: runs.resolvedConnections,
       dependencies: runs.dependencyOverrides,
     })
     .from(runs)
@@ -106,7 +118,9 @@ export async function optionsInForce(
     modelIdOverride: stated.modelIdOverride ?? kept?.modelId ?? undefined,
     generationConfigOverride: stated.generationConfigOverride ?? kept?.generation ?? undefined,
     connectionOverrides: presentOrUndefined({
+      // Picked as `[]`: none, still.
       ...declared(integrations, kept?.connections),
+      ...declared(integrations, boundConnections(kept?.resolved)),
       ...stated.connectionOverrides,
     }),
     dependencyOverrides: presentOrUndefined({

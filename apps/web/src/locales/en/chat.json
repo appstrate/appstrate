@@ -188,6 +188,7 @@
   "question.agentNote": "The agent wrote this question. Never answer it with a password, a key or a code.",
   "question.agentClosed": "The agent no longer waits for an answer.",
   "question.integrationRequired": "The integration {{integration}} is needed to go on, and none of its accounts can be used here.",
+  "question.accountReplaced": "The {{integration}} account the agent started with can no longer be used here. Answer in a message instead, saying which account to use.",
   "question.inConversation": "The agent got its answer in the conversation.",
   "version.edit": "Edit the message",
   "version.editField": "Your message",

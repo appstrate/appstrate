@@ -205,7 +205,7 @@
   "missingConnections.retry": "Re-run",
   "missingConnections.launch": "Start the run",
   "missingConnections.continue": "Continue",
-  "missingConnections.replaced": "The chosen connection is no longer reachable (deleted or unshared). The run will use the one shown here.",
+  "missingConnections.replaced": "The previous connection can no longer be used here (deleted, unshared, or another one is imposed). The run will use the one shown here.",
   "missingConnections.resolved": "Integration ready",
   "detail.integrationMemberPicker.maxReached": "Maximum of {{max}} connections reached",
   "detail.integrationMemberPicker.modalTitle": "{{name}} connections",

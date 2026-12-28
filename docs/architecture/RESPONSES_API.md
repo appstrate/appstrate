@@ -161,8 +161,8 @@ declared no tool as well. `openingResults` takes its output apart from the other
 - Who may answer, and once, is the rule of every door (`RUN_TREES.md`), but for one point: a
   run that continues the asking one and ended `failed`, `timeout` or `cancelled` does not count as its
   answer here (`AnswerDoor.resends`), while no run continues it in turn. Results cannot be replayed (below), so the
-  application sends them again, with the answer: the same output or message as the first time
-  (`assertSameAnswer`), or it is refused (`409 run_already_answered`).
+  application sends its request again: the same results, the same answer and the same message as the
+  first time (`assertSameRequest`), or it is refused (`409 run_already_answered`).
 
 `rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an
 input, and neither the tools nor the results are part of it.

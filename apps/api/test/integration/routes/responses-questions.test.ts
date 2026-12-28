@@ -180,16 +180,7 @@ describe("a question of an agent on the Responses API", () => {
       const other = await postJson(api.ctx, `/api/runs/${asked.id}/answer`, { skipped: true });
       expect(await other.json()).toMatchObject({ code: "run_already_answered" });
 
-      // The question keeps the answer it was given.
-      const [painted] = given;
-      for (const other of [[output("call_q", "Canada")], [says("France")]]) {
-        expect(await refusal(goOn(asked, painted!, ...other))).toMatchObject({
-          status: 409,
-          code: "run_already_answered",
-        });
-      }
-
-      last = await goOn(asked, ...given);
+      last = await goOn(asked, ...given.toReversed());
       expect(last).toMatchObject({ output_text: "Done.", previous_response_id: asked.id });
       expect(results(bodies.at(-1)!)).toEqual([
         ["call_p", "Blue."],
@@ -198,18 +189,73 @@ describe("a question of an agent on the Responses API", () => {
     }
   });
 
-  it("answered by a message, is answered again by the same one", async () => {
-    serve({ calls: [asks(COUNTRY)] });
-    const asked = await create();
-    const failed = await goOn(asked, says("France."));
+  describe("given again after a failure, takes the same request, whole", () => {
+    const [painted, france, message] = [
+      output("call_p", "Blue."),
+      output("call_q", "France"),
+      says("France."),
+    ];
+    const [red, canada, other] = [
+      output("call_p", "Red."),
+      output("call_q", "Canada"),
+      says("Canada."),
+    ];
+    it.each<[string, ResponseInputItem[], ResponseInputItem[][]]>([
+      [
+        "a reply",
+        [painted, france],
+        [
+          [painted, canada],
+          [red, france],
+          [painted, message],
+          [painted, france, message],
+        ],
+      ],
+      [
+        "a message, which is the reply",
+        [painted, message],
+        [
+          [painted, other],
+          [red, message],
+          [painted, france],
+          [painted, france, message],
+        ],
+      ],
+      [
+        "a reply and a message",
+        [painted, france, message],
+        [
+          [painted, canada, message],
+          [painted, france, other],
+          [red, france, message],
+          [painted, france],
+        ],
+      ],
+    ])("%s", async (_, given, others) => {
+      serve({ calls: [paints, asks(COUNTRY)] });
+      const asked = await create({ tools: [PAINT] });
+      const failed = await goOn(asked, ...given);
+      await db.update(runs).set({ status: "failed" }).where(eq(runs.id, failed.id));
+      for (const changed of others) {
+        expect(await refusal(goOn(asked, ...changed))).toMatchObject({
+          status: 409,
+          code: "run_already_answered",
+        });
+      }
+      expect(await goOn(asked, ...given)).toMatchObject({ status: "completed" });
+    });
+  });
+
+  it("is the same though its text holds what the database cannot store", async () => {
+    serve({ calls: [paints, asks(COUNTRY)] });
+    const asked = await create({ tools: [PAINT] });
+    const given = [
+      output("call_p", "Blue\\u0000."),
+      output("call_q", '{"answers":[{"text":"Fr\\u0000ance"}]}'),
+    ];
+    const failed = await goOn(asked, ...given);
     await db.update(runs).set({ status: "failed" }).where(eq(runs.id, failed.id));
-    for (const other of [says("Canada."), output("call_q", "France.")]) {
-      expect(await refusal(goOn(asked, other))).toMatchObject({
-        status: 409,
-        code: "run_already_answered",
-      });
-    }
-    expect(await goOn(asked, says("France."))).toMatchObject({ status: "completed" });
+    expect(await goOn(asked, ...given)).toMatchObject({ status: "completed" });
   });
 
   it("is owed beside the calls of the application's tools, or left to a message", async () => {

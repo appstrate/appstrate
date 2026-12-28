@@ -244,13 +244,36 @@ export function recordedOutcome(
   return part?.name === ASK_USER_TOOL_NAME ? questionOutcome(part.response) : undefined;
 }
 
+const toolMessagesOf = ({ orgId }: OrgScope, runId: string) => [
+  eq(transcriptEntries.runId, runId),
+  eq(transcriptEntries.orgId, orgId),
+  eq(transcriptEntries.kind, "message"),
+  sql`${transcriptEntries.entry} ->> 'role' = 'tool'`,
+];
+
+/** The first `count` tool messages of the run `runId`: what it opened on comes before its own. */
+export async function openingResponses(
+  scope: OrgScope,
+  runId: string,
+  count: number,
+  executor: DbOrTx,
+): Promise<TranscriptEntryBody[]> {
+  const rows = await executor
+    .select({ entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(and(...toolMessagesOf(scope, runId)))
+    .orderBy(asc(transcriptEntries.id))
+    .limit(count);
+  return rows.map(({ entry }) => entry);
+}
+
 /**
  * How the run `runId` answered the one it continued: the first response to a question of its
  * transcript, which an application's results of its own calls may come before. A run answers none
  * of the questions it asks itself.
  */
 export async function openingAnswer(
-  { orgId }: OrgScope,
+  scope: OrgScope,
   runId: string,
   executor: DbOrTx = db,
 ): Promise<QuestionOutcome | undefined> {
@@ -259,10 +282,7 @@ export async function openingAnswer(
     .from(transcriptEntries)
     .where(
       and(
-        eq(transcriptEntries.runId, runId),
-        eq(transcriptEntries.orgId, orgId),
-        eq(transcriptEntries.kind, "message"),
-        sql`${transcriptEntries.entry} ->> 'role' = 'tool'`,
+        ...toolMessagesOf(scope, runId),
         sql`${transcriptEntries.entry} -> 'parts' -> 0 ->> 'name' = ${ASK_USER_TOOL_NAME}`,
       ),
     )
