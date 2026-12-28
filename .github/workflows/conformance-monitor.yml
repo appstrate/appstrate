@@ -20,7 +20,44 @@ permissions:
   issues: write
 
 jobs:
+  # Lists the MCP servers whose publishers release them, by running their latest
+  # version: code nobody here has read. Hence a job of its own, with no secret
+  # and a read-only token kept out of the checkout. The other job reads one thing
+  # from it, a list of names it validates.
+  published-servers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.github/actions/bun-setup
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: List the publishers' own servers
+        run: bun scripts/conformance/list-published-servers.ts --out published-servers
+
+      - name: Upload the listings
+        # Also after a failure: the servers that did start are still compared.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-servers
+          path: published-servers/
+          if-no-files-found: ignore
+
   conformance:
+    needs: published-servers
+    # A server that did not start is a finding of this job, reported like any other.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -33,6 +70,15 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Download the published servers' listings
+        # A missing artifact must not stop the job before it reports: the harness
+        # fails each package that has no listing.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: published-servers
+          path: published-servers/
 
       - name: Run conformance (all tier)
         id: run
@@ -64,7 +110,7 @@ jobs:
           # Pipeline must stay in THIS shell so PIPESTATUS reflects the run's
           # exit code (a `{ … } | tee` brace-group would capture it in a
           # subshell and lose it — opening the issue on every run).
-          bun run test:system-packages --tier all --snapshot-out conformance-snapshot 2>&1 | tee -a conformance-report.md
+          bun run test:system-packages --tier all --snapshot-out conformance-snapshot --published-servers published-servers 2>&1 | tee -a conformance-report.md
           code=${PIPESTATUS[0]}
           echo '```' >> conformance-report.md
           echo "code=${code}" >> "$GITHUB_OUTPUT"

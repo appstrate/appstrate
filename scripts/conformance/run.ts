@@ -4,6 +4,7 @@
  * System-package conformance harness — CLI entrypoint.
  *
  *   bun scripts/conformance/run.ts [--tier gate|mcp|all] [--pkg <substr>] [--dir <path>]
+ *     [--snapshot-out <dir>] [--published-servers <dir>]
  *
  * Tiers:
  *   - gate  (default) — deterministic, no network/credentials. Local MCP-server
@@ -14,6 +15,9 @@
  *                       + identity-endpoint liveness + auth-reject probes
  *                       (network, no credentials).
  *   - all             — every check including auth-liveness.
+ *
+ * `--published-servers` names the output of `list-published-servers.ts`; without it the packages
+ * checked against their publisher's own server are a WARN.
  *
  * Runtime-bound integrations (`@appstrate/platform`) get no live probe on any tier (summary line).
  * The run's workspace provider (`@appstrate/sandbox`) is probed with the runner's SDK resolvable
@@ -51,6 +55,7 @@ interface Args {
   pkg?: string;
   dir: string;
   snapshotOut?: string;
+  publishedServers?: string;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -65,7 +70,13 @@ function parseArgs(argv: string[]): Args {
   const tier: Tier = tierRaw === "mcp" || tierRaw === "all" ? tierRaw : "gate";
   // Default to the built archives under the repo root (scripts/conformance → ../../system-packages).
   const dir = flag("--dir") ?? join(import.meta.dir, "../../system-packages");
-  return { tier, pkg: flag("--pkg"), dir, snapshotOut };
+  return {
+    tier,
+    pkg: flag("--pkg"),
+    dir,
+    snapshotOut,
+    publishedServers: flag("--published-servers"),
+  };
 }
 
 async function main(): Promise<void> {
@@ -102,7 +113,12 @@ async function main(): Promise<void> {
       if (probeOptions(entry.manifest).runnerSdk) runnerSdk.push(entry.packageId);
       findings.push(...(await checkMcpLocalParity(entry)));
     } else if (klass === "mcp-remote" && runRemote) {
-      findings.push(...(await checkMcpRemoteParity(entry, { snapshotDir: args.snapshotOut })));
+      findings.push(
+        ...(await checkMcpRemoteParity(entry, {
+          snapshotDir: args.snapshotOut,
+          publishedServers: args.publishedServers,
+        })),
+      );
     } else if (klass === "integration-runtime") {
       runtimeBound.push(entry.packageId);
     } else if (klass === "integration-cred") {

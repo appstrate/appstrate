@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/browserless",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Browserless",
   "icon": "mdi:application-outline",
-  "description": "Browserless's MCP server, on Browserless Cloud or on your own instance (its URL is a connection variable): headless browsers for agents. Scrape a page as markdown, HTML, links, a screenshot or a PDF; crawl or map a site; search the web; fetch a page in its native format, optionally zipped with its resources; run a Lighthouse audit or Puppeteer code. On Cloud, also read account usage, sessions and logs, and get a live viewer link. Connect with an API token. A self-hosted open-source Browserless runs only Puppeteer code and the built-in browsing recipes. Cloud calls consume units.",
+  "description": "Browserless's MCP server, on Browserless Cloud or on your own instance (its URL is a connection variable): headless browsers for agents. Scrape a page as markdown, HTML, links, a screenshot or a PDF; crawl or map a site; search the web; fetch a page in its native format, optionally zipped with its resources; run a Lighthouse audit or Puppeteer code. On Cloud, also read account usage, sessions, logs and hosted agent runs, and get a live viewer link. Connect with an API token. A self-hosted open-source Browserless runs only Puppeteer code and the built-in browsing recipes. Cloud calls consume units.",
   "keywords": ["browser-automation", "web-scraping", "ai"],
   "license": "Apache-2.0",
   "source": {
@@ -66,6 +66,7 @@
   },
   "default_tools": [
     "browserless_account",
+    "browserless_agent_runs",
     "browserless_crawl",
     "browserless_export",
     "browserless_function",
@@ -73,6 +74,7 @@
     "browserless_logs",
     "browserless_map",
     "browserless_performance",
+    "browserless_performance_result",
     "browserless_profiles",
     "browserless_search",
     "browserless_sessions",
@@ -80,25 +82,40 @@
     "browserless_smartscraper",
     "browserless_usage"
   ],
-  "hidden_tools": ["browserless_agent", "browserless_link_checkout", "browserless_link_connect"],
+  "hidden_tools": [
+    "browserless_agent",
+    "browserless_link_checkout",
+    "browserless_link_connect",
+    "browserless_show",
+    "browserless_stage_file",
+    "browserless_view_data"
+  ],
   "tools_policy": {
     "browserless_account": {},
     "browserless_agent": {},
+    "browserless_agent_runs": {},
     "browserless_crawl": {},
     "browserless_export": {},
+    "browserless_feedback": {},
     "browserless_function": {},
     "browserless_link_checkout": {},
     "browserless_link_connect": {},
     "browserless_live_url": {},
     "browserless_logs": {},
     "browserless_map": {},
+    "browserless_pdf": {},
     "browserless_performance": {},
+    "browserless_performance_result": {},
     "browserless_profiles": {},
+    "browserless_screenshot": {},
     "browserless_search": {},
     "browserless_sessions": {},
+    "browserless_show": {},
     "browserless_skill": {},
     "browserless_smartscraper": {},
-    "browserless_usage": {}
+    "browserless_stage_file": {},
+    "browserless_usage": {},
+    "browserless_view_data": {}
   },
   "_meta": {
     "dev.appstrate/package": {

@@ -1,0 +1,255 @@
+{
+  "name": "@appstrate/twenty-mcp",
+  "version": "1.1.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Twenty",
+  "icon": "simple-icons:twenty",
+  "description": "Twenty CRM integration backed by Twenty's own MCP server ({server}/mcp), for Twenty Cloud (api.twenty.com) and for any self-hosted server: the server URL is a connection variable, so one package serves every deployment and each connection reaches only its own. The sidecar opens a Streamable HTTP MCP client and injects the selected credential as `Authorization: Bearer …`. Two interchangeable auths. (1) OAuth, chosen per connection against the server the user named: RFC 9728 protected-resource discovery on the rendered MCP URL, whose authorization server must be that server's origin, RFC 8414 metadata, RFC 7591 Dynamic Client Registration as a public client (`token_endpoint_auth_method: none`), RFC 7636 PKCE (S256) and the RFC 9207 `iss` response parameter, one client per server and space; the `api` scope reaches the workspace data and `profile` the user's identity, and Twenty issues a refresh token with every authorization code. (2) API key — a workspace key created under Settings → APIs & Webhooks, whose access is the role it is assigned. The tools are the same in every workspace: the record tools (`find_records`, `create_records`, `update_record`…) take the object as an argument, custom objects included, and `get_workspace_schema` describes the objects. The others cover the data model, views, dashboards, workflows, emails, campaigns, members and roles. An agent that selects no tool only reads records; the role behind the credential bounds every tool. A server older than Twenty 2.59 has `get_tool_catalog`, `learn_tools`, `execute_tool` and `list_object_metadata_names` instead: select them there. `allow_undeclared_tools` lets an agent take whatever a server's version advertises.",
+  "keywords": ["crm", "sales"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "{$variable.base_url}/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "variables": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "title": "URL du serveur Twenty",
+          "description": "Adresse de l'API de votre serveur, sans chemin (ex. https://crm.example.com) ; gardez https://api.twenty.com pour Twenty Cloud.",
+          "default": "https://api.twenty.com"
+        }
+      },
+      "required": ["base_url"]
+    }
+  },
+  "allow_undeclared_tools": true,
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": ["profile", "api"],
+      "scope_catalog": [
+        {
+          "value": "api",
+          "label": "Workspace data",
+          "description": "Read and write the workspace's records and metadata through the MCP server, within the user's role."
+        },
+        {
+          "value": "profile",
+          "label": "Profile",
+          "description": "The connected user's identity."
+        }
+      ],
+      "authorized_uris": ["{$variable.base_url}/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    },
+    "api_key": {
+      "type": "api_key",
+      "authorized_uris": ["{$variable.base_url}/**"],
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "api_key": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Clé d'API",
+              "description": "Clé créée dans Settings → APIs & Webhooks → Create key, affichée une seule fois. Elle agit avec le rôle qui lui est attribué (Settings → Members → Roles) : choisissez-en un qui limite ce que l'agent peut lire et modifier."
+            }
+          },
+          "required": ["api_key"]
+        }
+      },
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.api_key}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "find_records",
+    "get_workspace_schema",
+    "group_records",
+    "list_skills",
+    "load_skills",
+    "search_help_center",
+    "search_records"
+  ],
+  "tools_policy": {
+    "assign_role_to_workspace_member": {},
+    "cancel_campaign": {},
+    "check_record_access": {},
+    "complete_file_upload": {},
+    "create_agent": {},
+    "create_calendar_event": {},
+    "create_campaign_suppression": {},
+    "create_complete_dashboard": {},
+    "create_fields": {},
+    "create_file_upload": {},
+    "create_inbox_channel": {},
+    "create_mcp_server": {},
+    "create_message_list_members": {},
+    "create_navigation_menu_item": {},
+    "create_objects": {},
+    "create_page_layout_tab": {},
+    "create_page_layout_widget": {},
+    "create_records": {},
+    "create_role": {},
+    "create_skill": {},
+    "create_validation_rule": {},
+    "create_webhook": {},
+    "delete_agent": {},
+    "delete_campaign_suppression": {},
+    "delete_field": {},
+    "delete_inbox_channel": {},
+    "delete_mcp_server": {},
+    "delete_navigation_menu_item": {},
+    "delete_object": {},
+    "delete_page_layout_widget": {},
+    "delete_records": {},
+    "delete_role": {},
+    "delete_skill": {},
+    "delete_unsubscribe_topic": {},
+    "delete_validation_rule": {},
+    "delete_view": {},
+    "delete_webhook": {},
+    "delete_workflow": {},
+    "destroy_records": {},
+    "discard_workflow_draft": {},
+    "draft_email": {},
+    "duplicate_dashboard": {},
+    "duplicate_message_list": {},
+    "duplicate_workflow": {},
+    "execute_tool": {},
+    "find_records": {},
+    "get_dashboard": {},
+    "get_front_component_draft": {},
+    "get_front_component_ui_docs": {},
+    "get_page_layout_widget": {},
+    "get_record_sharing": {},
+    "get_skill": {},
+    "get_tool_catalog": {},
+    "get_view": {},
+    "get_view_query_parameters": {},
+    "get_workflow": {},
+    "get_workflow_run": {},
+    "get_workspace_schema": {},
+    "group_records": {},
+    "install_application": {},
+    "invite_workspace_members": {},
+    "learn_tools": {},
+    "list_agents": {},
+    "list_applications": {},
+    "list_campaign_suppressions": {},
+    "list_connected_accounts": {},
+    "list_dashboards": {},
+    "list_fields": {},
+    "list_front_components": {},
+    "list_inbox_channels": {},
+    "list_mcp_servers": {},
+    "list_navigation_menu_items": {},
+    "list_object_metadata_names": {},
+    "list_objects": {},
+    "list_record_page_layouts": {},
+    "list_related_record_paths": {},
+    "list_roles": {},
+    "list_skills": {},
+    "list_unsubscribe_topics": {},
+    "list_validation_rules": {},
+    "list_views": {},
+    "list_webhooks": {},
+    "list_workflow_logic_functions": {},
+    "list_workflow_runs": {},
+    "list_workflows": {},
+    "list_workspace_invitations": {},
+    "load_skills": {},
+    "merge_records": {},
+    "place_front_component": {},
+    "preview_front_component": {},
+    "publish_front_component": {},
+    "read_file": {},
+    "remove_workspace_member": {},
+    "restore_records": {},
+    "revoke_workspace_invitation": {},
+    "run_workflow": {},
+    "save_campaign": {},
+    "save_unsubscribe_topic": {},
+    "save_view": {},
+    "save_workflow": {},
+    "search_help_center": {},
+    "search_marketplace": {},
+    "search_records": {},
+    "send_campaign": {},
+    "send_email": {},
+    "set_object_permissions": {},
+    "set_permission_flags": {},
+    "set_record_private": {},
+    "set_row_level_permission_rules": {},
+    "share_record": {},
+    "sync_mcp_server_tools": {},
+    "uninstall_application": {},
+    "unshare_record": {},
+    "update_agent": {},
+    "update_application_variable": {},
+    "update_fields": {},
+    "update_inbox_channel": {},
+    "update_mcp_server": {},
+    "update_navigation_menu_item": {},
+    "update_objects": {},
+    "update_page_layout_tab": {},
+    "update_page_layout_widget": {},
+    "update_record": {},
+    "update_records": {},
+    "update_role": {},
+    "update_skill": {},
+    "update_validation_rule": {},
+    "update_webhook": {},
+    "update_workflow": {},
+    "update_workflow_run": {},
+    "upsert_field_permissions": {},
+    "upsert_records": {},
+    "upsert_related_record_path": {},
+    "validate_formula_expression": {},
+    "validate_validation_rule_expression": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
