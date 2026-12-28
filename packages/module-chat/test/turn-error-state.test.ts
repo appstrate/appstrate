@@ -385,11 +385,20 @@ describe("turnErrorState", () => {
     });
   });
 
-  it("gives the app's sentence the detail it may quote", () => {
+  it("gives the app's sentence the detail it may quote, and the field it blames", () => {
     const said = (key: string, params?: object) => `${key} ${JSON.stringify(params)}`;
     const refusal = { status: 422, code: "dependency_unresolved", message: "No version 2." };
     expect(turnErrorState(failed(refusal), said, member, true)!.text).toStartWith(
-      'common:apiError.dependency_unresolved {"message":"No version 2."',
+      'common:apiError.dependency_unresolved {"message":"No version 2.","context":"nofield"',
+    );
+    const blamed = {
+      status: 400,
+      code: "invalid_input",
+      message: "Too long.",
+      param: "input.note",
+    };
+    expect(turnErrorState(failed(blamed), said, member, true)!.text).toStartWith(
+      'common:apiError.invalid_input {"message":"Too long.","field":"note","defaultValue"',
     );
   });
 

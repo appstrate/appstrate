@@ -30,7 +30,33 @@ const HOST_PROVIDER = "appstrate";
 export const isOpeningMessage = (message: { provider?: string }): boolean =>
   message.provider === HOST_PROVIDER;
 
+/**
+ * What Google takes as the signature of a call its model did not make. Gemini 3 and later refuse a
+ * request whose current turn holds a call with none.
+ */
+const GEMINI_FOREIGN_CALL = "skip_thought_signature_validator";
+
 type ToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
+
+/** Of a Gemini request, what the signature of a call is written on. */
+interface GeminiPayload {
+  contents?: { parts?: { functionCall?: { id?: string } }[] }[];
+}
+
+/** `payload`, a request to Gemini, with the call `id` signed; `undefined` for another provider's. */
+function signedForGemini(payload: unknown, id: string): object | undefined {
+  const { contents } = (payload ?? {}) as GeminiPayload;
+  if (!Array.isArray(contents)) return undefined;
+  return {
+    ...(payload as object),
+    contents: contents.map((turn) => ({
+      ...turn,
+      parts: turn.parts?.map((part) =>
+        part.functionCall?.id === id ? { ...part, thoughtSignature: GEMINI_FOREIGN_CALL } : part,
+      ),
+    })),
+  };
+}
 
 function openingMessage({ id, name, arguments: args }: OpeningCall): AssistantMessage {
   return {
@@ -63,6 +89,7 @@ export function openingCallExtension(
 ): ExtensionFactory {
   let made = false;
   return (pi) => {
+    pi.on("before_provider_request", ({ payload }) => signedForGemini(payload, call.id));
     pi.on("before_agent_start", () => {
       if (made) return;
       const agent = agentOf();

@@ -552,7 +552,7 @@ export function createTranscriptDriver(
       void record(entry, message);
     }
     latch(message);
-    if (!opening) countRequest(message);
+    countRequest(message);
   };
 
   const toolStarts = new Map<string, number>();

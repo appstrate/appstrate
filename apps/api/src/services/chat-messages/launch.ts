@@ -436,22 +436,6 @@ async function prepareAndStart(
     );
     const words =
       entry.kind === "message" ? userEntryTitleText(entry.parts) : openedOnCard(question, response);
-    const position = await storeOpening({ ...conversationRef, runId, userId: user.id }, entry, {
-      words,
-      model: picked.choose,
-    });
-    // What `scripts/bench/chat` reads the time before the model from.
-    logger.info("chat preamble", {
-      chatSessionId,
-      runId,
-      providerId: picked.model.providerId,
-      credentialMode: model.binding.authMode === "oauth2" ? "oauth2" : "api-key",
-      phaseAMs: readAt - now.getTime(),
-      phaseBMs: preparedAt - readAt,
-      claimTurnMs: claimedAt - preparedAt,
-      preambleMs: Date.now() - now.getTime(),
-    });
-    const prompt: TurnPrompt = { ...entry, id: String(position), turn_id: runId };
     const { generation } = picked;
     const acting = {
       author,
@@ -483,7 +467,31 @@ async function prepareAndStart(
     rights = openMessageRights(acting);
     const { access } = rights;
     const given =
-      toAgent && (await giveReply(access, turnSpaces, runId, toAgent, !!request.connectOffers));
+      toAgent &&
+      (await giveReply(
+        access,
+        turnSpaces,
+        { runId, opening: entry },
+        toAgent,
+        !!request.connectOffers,
+      ));
+    const position = await storeOpening({ ...conversationRef, runId, userId: user.id }, entry, {
+      words,
+      model: picked.choose,
+      stored: given !== undefined,
+    });
+    // What `scripts/bench/chat` reads the time before the model from.
+    logger.info("chat preamble", {
+      chatSessionId,
+      runId,
+      providerId: picked.model.providerId,
+      credentialMode: model.binding.authMode === "oauth2" ? "oauth2" : "api-key",
+      phaseAMs: readAt - now.getTime(),
+      phaseBMs: preparedAt - readAt,
+      claimTurnMs: claimedAt - preparedAt,
+      preambleMs: Date.now() - now.getTime(),
+    });
+    const prompt: TurnPrompt = { ...entry, id: String(position), turn_id: runId };
     const ended = answerMessage({
       ...acting,
       runLoop: request.runLoop ?? runMessageLoop,

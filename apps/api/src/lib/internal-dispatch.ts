@@ -35,6 +35,7 @@
 
 import type { Context } from "hono";
 import { setRowTargetChecker } from "@appstrate/core/permissions";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 /** Lower-case so it round-trips through `Headers` (which lower-cases names). */
@@ -84,6 +85,8 @@ export interface DispatchPin {
 export interface LaunchOrigin {
   runId: string;
   toolCallId: string | null;
+  /** What that run opens on, for a launch made before anything of it is stored: stored with the launch. */
+  opening?: TranscriptEntryBody | undefined;
 }
 
 /** What an in-process dispatch carries beside its request. */
