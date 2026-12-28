@@ -1,0 +1,324 @@
+{
+  "name": "@appstrate/airtable-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Airtable",
+  "icon": "logos:airtable",
+  "description": "Airtable's hosted MCP server (mcp.airtable.com): bases, tables, records, comments, interfaces, forms and automations, within the Airtable permissions of the connected user. Two interchangeable auths: OAuth, whose client the platform registers itself and where the user picks the bases to share on Airtable's consent screen, or a personal access token limited to the scopes and bases it was created with. The default selection only reads bases, tables, records and interface pages; the tools that write, delete, comment, submit a form or change a base, an interface or an automation are selected per agent, and OAuth then asks for the scope they need. An automation is only saved as a draft: a person turns it on in Airtable.",
+  "keywords": ["project-management", "database", "collaboration"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.airtable.com/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://airtable.com/oauth2/v1",
+      "token_endpoint_auth_method": "none",
+      "required_scopes": ["data.records:read", "schema.bases:read", "workspacesAndBases:read"],
+      "scope_catalog": [
+        {
+          "value": "data.records:read",
+          "label": "Read records"
+        },
+        {
+          "value": "data.records:write",
+          "label": "Create, update and delete records"
+        },
+        {
+          "value": "data.recordComments:read",
+          "label": "Read comments on records"
+        },
+        {
+          "value": "data.recordComments:write",
+          "label": "Comment on records"
+        },
+        {
+          "value": "schema.bases:read",
+          "label": "Read base structure",
+          "description": "Bases, tables and fields."
+        },
+        {
+          "value": "schema.bases:write",
+          "label": "Change base structure",
+          "description": "Create a base, and create or change its tables and fields."
+        },
+        {
+          "value": "workspacesAndBases:read",
+          "label": "Read workspaces and views",
+          "description": "Metadata of workspaces, bases, interfaces and views."
+        }
+      ],
+      "authorized_uris": ["https://mcp.airtable.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    },
+    "pat": {
+      "type": "api_key",
+      "authorized_uris": ["https://mcp.airtable.com/**"],
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "personal_access_token": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Jeton d'accès personnel",
+              "description": "Jeton créé sur https://airtable.com/create/tokens. Donnez-lui accès aux seules bases utiles, avec les droits data.records:read, schema.bases:read et workspacesAndBases:read ; ajoutez data.records:write pour écrire des fiches, data.recordComments:read et data.recordComments:write pour les commentaires, et schema.bases:write pour modifier la structure d'une base."
+            }
+          },
+          "required": ["personal_access_token"]
+        }
+      },
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.personal_access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "analyze_table",
+    "get_record_for_page",
+    "get_table_schema",
+    "list_bases",
+    "list_pages_for_base",
+    "list_records_for_page",
+    "list_records_for_table",
+    "list_tables_for_base",
+    "list_views_for_table",
+    "search_bases",
+    "search_records"
+  ],
+  "tools_policy": {
+    "analyze_table": {},
+    "build_custom_element": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_automation": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_base": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_custom_element": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_field": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_interface": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_page": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_record_comment": {
+      "required_scopes": {
+        "oauth": ["data.recordComments:write"]
+      }
+    },
+    "create_records_for_table": {
+      "required_scopes": {
+        "oauth": ["data.records:write"]
+      }
+    },
+    "create_skill": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_table": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "create_view": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "delete_automation": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "delete_interface": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "delete_page": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "delete_records_for_table": {
+      "required_scopes": {
+        "oauth": ["data.records:write"]
+      }
+    },
+    "delete_skill": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "delete_table": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "describe_custom_element": {},
+    "describe_page_element": {},
+    "describe_page_type": {},
+    "fetch_automation_input_data": {},
+    "get_automation": {},
+    "get_create_automation_instructions": {},
+    "get_custom_element_documentation": {},
+    "get_form_schema": {},
+    "get_page_layout": {},
+    "get_record_for_page": {},
+    "get_skill": {},
+    "get_table_schema": {},
+    "list_automation_runs": {},
+    "list_automations": {},
+    "list_bases": {},
+    "list_external_accounts": {},
+    "list_pages_for_base": {},
+    "list_permission_sets": {},
+    "list_record_comments": {
+      "required_scopes": {
+        "oauth": ["data.recordComments:read"]
+      }
+    },
+    "list_records_for_page": {},
+    "list_records_for_table": {},
+    "list_secrets": {},
+    "list_skills": {},
+    "list_tables_for_base": {},
+    "list_views_for_table": {},
+    "list_workspaces": {},
+    "manage_automation_sections": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "ping": {},
+    "publish_form": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "publish_interface": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "report_missing_capability": {},
+    "revert_action": {
+      "required_scopes": {
+        "oauth": ["data.records:write", "schema.bases:write"]
+      }
+    },
+    "search_bases": {},
+    "search_candidate_linked_records": {},
+    "search_records": {},
+    "submit_form": {
+      "required_scopes": {
+        "oauth": ["data.records:write"]
+      }
+    },
+    "test_automation_webhook_trigger": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_automation": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_custom_element_config": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_field": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_page": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_records_for_table": {
+      "required_scopes": {
+        "oauth": ["data.records:write"]
+      }
+    },
+    "update_skill": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_table": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    },
+    "update_view": {
+      "required_scopes": {
+        "oauth": ["schema.bases:write"]
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

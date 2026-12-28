@@ -151,6 +151,38 @@ export const PUBLISHED_CATALOGS: Record<string, PublishedCatalog> = {
       why: "the former search tool, which the server no longer lists",
     },
   },
+  // A name alone on its line is a tool's entry; one inside a sentence only refers to it.
+  "@appstrate/airtable-mcp": {
+    kind: "pages",
+    urls: ["https://airtable.com/developers/agents/mcp/tools.md"],
+    names: (page) => all(page, /^`([a-z_]+)`$/gm),
+    absent: {
+      tools: [
+        "analyze_table",
+        "create_record_comment",
+        "create_skill",
+        "create_view",
+        "delete_skill",
+        "get_skill",
+        "list_automation_runs",
+        "list_record_comments",
+        "list_secrets",
+        "list_skills",
+        "manage_automation_sections",
+        "ping",
+        "publish_form",
+        "publish_interface",
+        "report_missing_capability",
+        "update_skill",
+        "update_view",
+      ],
+      why: "listed by the server and missing from the page",
+    },
+    leftOut: {
+      tools: ["display_records_for_table"],
+      why: "renders a widget in the chat; the server does not list it to Appstrate",
+    },
+  },
   "@appstrate/canva-mcp": {
     kind: "pages",
     urls: ["https://www.canva.dev/docs/mcp/tools/"],
