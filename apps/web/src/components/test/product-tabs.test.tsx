@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import type { StudioRest } from "../../lib/addresses.ts";
+import { chatRest, type StudioRest } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -53,6 +53,17 @@ function productTabs(
 const space = (id: string, permissions: string[], studio = true) =>
   testSpace(id, permissions, id, { studio });
 
+/** A loaded conversation list of `unread` conversations, `chs_0` onwards, each with an unread reply. */
+const unreadList = (unread: number) => ({
+  pages: [
+    {
+      data: Array.from({ length: unread }, (_, i) => ({ id: `chs_${i}`, unread: true })),
+      hasMore: false,
+    },
+  ],
+  pageParams: [undefined],
+});
+
 describe("the products toggle", () => {
   it("is not drawn with the Studio alone (the chat module off)", () => {
     // No space to enter: the permission set is the org's, and the toggle answers at once.
@@ -73,17 +84,8 @@ describe("the products toggle", () => {
         seed: (queryClient) => {
           if (!seedUnread) return;
           // The selected space's list holds one unread reply, « Tous les espaces »'s three.
-          const list = (unread: number) => ({
-            pages: [
-              {
-                data: Array.from({ length: unread }, (_, i) => ({ id: `chs_${i}`, unread: true })),
-                hasMore: false,
-              },
-            ],
-            pageParams: [undefined],
-          });
-          queryClient.setQueryData(["chat", "sessions", "org_1", "spc_a"], list(1));
-          queryClient.setQueryData(["chat", "sessions", "org_1", null], list(3));
+          queryClient.setQueryData(["chat", "sessions", "org_1", "spc_a"], unreadList(1));
+          queryClient.setQueryData(["chat", "sessions", "org_1", null], unreadList(3));
         },
       });
     const chatter = OTHER_ACTING;
@@ -122,6 +124,20 @@ describe("the products toggle", () => {
       productTabs(spaces, { rest }).match(/<a[^>]*aria-current="page"[^>]*>/g);
     expect(marked("assistant")).toEqual([expect.stringContaining("/s/spc_a/dashboard")]);
     expect(marked("chat")).toEqual([expect.stringContaining("/s/spc_a/chat")]);
+  });
+
+  it("keeps the unread count on the Chat tab in the chat, less the open conversation", () => {
+    const spaces = [space("spc_a", ["runs:read", "chat:read", "chat:write", "mcp:read"])];
+    const tabs = (rest: StudioRest, unread = 2) =>
+      productTabs(spaces, {
+        rest,
+        seed: (queryClient) =>
+          queryClient.setQueryData(["chat", "sessions", "org_1", "spc_a"], unreadList(unread)),
+      });
+    expect(tabs("chat")).toContain('aria-label="2 conversations non lues"');
+    expect(tabs(chatRest("chs_0"))).toContain('aria-label="1 conversation non lue"');
+    // The open conversation is the only unread one: no badge at all.
+    expect(tabs(chatRest("chs_0"), 1)).not.toContain("non lue");
   });
 
   it("is not drawn for a role without the Studio: the chat is its one product", () => {
