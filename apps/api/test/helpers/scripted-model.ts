@@ -5,7 +5,7 @@
  * the answers to its requests, and the launch and end of a run.
  */
 
-import { afterEach, beforeEach, expect } from "bun:test";
+import { afterEach, expect } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -77,13 +77,10 @@ export async function setNativeModel(
 /**
  * Registers the hooks of a suite that scripts the model of its runs: once those of a test have
  * ended, so does what {@link openAnswer} left open, the network is put back, then `restore` is
- * called. Before the suite's own `beforeEach`, when that one scripts a model.
+ * called. The network is the one of the call, whichever hook then scripts the model.
  */
 export function scriptedRuns(restore: () => void = () => {}): void {
-  let real: typeof fetch;
-  beforeEach(() => {
-    real = globalThis.fetch;
-  });
+  const real = globalThis.fetch;
   afterEach(async () => {
     await waitForRunPipelineSettled();
     for (const end of openAnswers) end();
