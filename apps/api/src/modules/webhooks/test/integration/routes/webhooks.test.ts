@@ -12,6 +12,7 @@ import {
 } from "../../../../../../test/helpers/auth.ts";
 import {
   seedApiKey,
+  seedPackage,
   seedSpace,
   seedUnreachableSpace,
 } from "../../../../../../test/helpers/seed.ts";
@@ -261,6 +262,78 @@ describe("Webhooks API", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as any;
       expect(body.url).toBe("https://example.com/updated");
+    });
+  });
+
+  describe("a package filter", () => {
+    const AGENT = "@testorg/followed";
+
+    beforeEach(async () => {
+      await seedPackage({ id: AGENT, orgId: ctx.orgId });
+    });
+
+    const write = (path: string, method: string, body?: Record<string, unknown>) =>
+      app.request(path, {
+        method,
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+
+    it("survives the deletion of its package, which switches the webhook off", async () => {
+      await seedPackage({ id: "@testorg/other", orgId: ctx.orgId });
+      const following = [
+        await createWebhook({ packageId: AGENT }),
+        await createWebhook({ level: "org", spaceId: undefined, packageId: AGENT }),
+      ];
+      const untouched = [
+        await createWebhook({ packageId: "@testorg/other" }),
+        await createWebhook(),
+      ];
+
+      expect((await write(`/api/packages/agents/${AGENT}`, "DELETE")).status).toBe(204);
+
+      const read = async (wh: { id: string }) =>
+        (await app.request(`/api/webhooks/${wh.id}`, { headers: authHeaders(ctx) })).json();
+      for (const wh of following)
+        expect(await read(wh)).toMatchObject({ packageId: AGENT, enabled: false });
+      expect(await read(untouched[0]!)).toMatchObject({
+        packageId: "@testorg/other",
+        enabled: true,
+      });
+      expect(await read(untouched[1]!)).toMatchObject({ packageId: null, enabled: true });
+
+      const reenabled = await write(`/api/webhooks/${following[0]!.id}`, "PATCH", {
+        enabled: true,
+      });
+      expect(await reenabled.json()).toMatchObject({ packageId: AGENT, enabled: true });
+    });
+
+    it("names a package of the organization or of the system, and is removed with null", async () => {
+      await seedPackage({ id: "@appstrate/shipped", orgId: null, source: "system" });
+      const wh = await createWebhook({ packageId: "@appstrate/shipped" });
+      expect(wh.packageId).toBe("@appstrate/shipped");
+
+      for (const packageId of [AGENT, null]) {
+        const res = await write(`/api/webhooks/${wh.id}`, "PATCH", { packageId });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ packageId });
+      }
+    });
+
+    it("answers another organization's package like one that does not exist", async () => {
+      const elsewhere = await createTestContext({ orgSlug: "elsewhere" });
+      await seedPackage({ id: "@elsewhere/agent", orgId: elsewhere.orgId });
+      const wh = await createWebhook({ packageId: AGENT });
+
+      for (const packageId of ["@elsewhere/agent", "@testorg/missing", ""]) {
+        for (const res of [
+          await write("/api/webhooks", "POST", webhookPayload({ packageId })),
+          await write(`/api/webhooks/${wh.id}`, "PATCH", { packageId }),
+        ]) {
+          expect(res.status).toBe(404);
+          expect(await res.json()).toMatchObject({ detail: `Package '${packageId}' not found` });
+        }
+      }
     });
   });
 

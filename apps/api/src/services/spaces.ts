@@ -28,6 +28,7 @@ import {
 } from "./oauth-clients.ts";
 import { settleToolReviews } from "./integration-tool-review.ts";
 import { readDeletedIntegrationNotices } from "./state/notifications.ts";
+import { switchOffPackageWebhooks } from "./package-webhooks.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
 import { countInProgressRuns, lockRunAdmission } from "./state/runs.ts";
 import {
@@ -765,8 +766,10 @@ export async function emptyAndDeletePersonalSpace(
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
     const { removedShares } = await deleteLockedSpace(tx, orgId, current, "sweeper");
-    if (deletedPackageIds.length > 0)
+    if (deletedPackageIds.length > 0) {
+      await switchOffPackageWebhooks(tx, orgId, deletedPackageIds);
       await readDeletedIntegrationNotices(tx, orgId, deletedPackageIds);
+    }
     return {
       counts: { rehomedPackages, deletedPackages: deletedPackageIds.length },
       erased,

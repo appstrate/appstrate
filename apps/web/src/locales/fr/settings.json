@@ -197,7 +197,7 @@
   "packages.type.integrations": "Intégrations",
   "packages.emptyItems": "Aucun {{type}} dans cet espace.",
   "packages.emptyItemsAcross": "Aucun {{type}} dans vos espaces.",
-  "packages.deleteConfirm": "Supprimer définitivement « {{name}} » ({{type}}) de l’organisation ? Ce package sera retiré de tous les espaces.",
+  "packages.deleteConfirm": "Supprimer définitivement « {{name}} » ({{type}}) de l’organisation ? Ce package sera retiré de tous les espaces, et les webhooks limités à ce package seront désactivés.",
   "schedules.tableLabel": "Liste des planifications",
   "schedules.neverRan": "Jamais exécutée",
   "schedules.column.name": "Planification",

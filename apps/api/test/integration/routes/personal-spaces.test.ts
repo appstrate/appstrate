@@ -33,6 +33,7 @@ import {
   spaceMembers,
   spacePackages,
   spaces,
+  webhooks,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -1294,6 +1295,18 @@ describe("personal spaces — offboarding", () => {
     await seedPackageShare(otherSpace.id, SHARED);
     await seedSpacePackage(otherSpace.id, SHARED);
 
+    await db.insert(webhooks).values(
+      [HOMED, SHARED].map((packageId) => ({
+        id: `wh_${packageId}`,
+        level: "org" as const,
+        orgId: owner.orgId,
+        url: "https://example.com/hook",
+        events: ["run.success"],
+        packageId,
+        secret: "whsec_test",
+      })),
+    );
+
     await removeMember(owner.orgId, member.user.id, ownerActor(owner));
     await ageOrphan(personalId);
 
@@ -1308,6 +1321,16 @@ describe("personal spaces — offboarding", () => {
     // Lived only there → deleted with the person who wrote it.
     expect(await db.select().from(packages).where(eq(packages.id, HOMED))).toHaveLength(0);
     expect(await db.select().from(spaces).where(eq(spaces.id, personalId))).toHaveLength(0);
+    // Only the deleted one's webhook has nothing left to report. Its filter stays.
+    for (const [packageId, enabled] of [
+      [HOMED, false],
+      [SHARED, true],
+    ] as const) {
+      expect(await getDbRow(webhooks, eq(webhooks.id, `wh_${packageId}`))).toMatchObject({
+        packageId,
+        enabled,
+      });
+    }
   });
 
   it("re-homes a package the org still runs, and its row keeps placing it there", async () => {

@@ -95,7 +95,7 @@
   "detail.run": "Run",
   "detail.unsavedBlocksAction": "Save or discard your changes first.",
   "detail.connectionWarning": "Integration connections required before running",
-  "detail.deleteConfirm": "Delete agent \"{{name}}\"? This will permanently remove it from the organization. It will be removed from all spaces.",
+  "detail.deleteConfirm": "Delete agent \"{{name}}\"? This will permanently remove it from the organization. It will be removed from all spaces, and the webhooks limited to this agent will be switched off.",
   "detail.deleteTitle": "Delete the agent?",
   "detail.deletePackageTitle": "Delete the package?",
   "detail.tabRuns": "Runs",

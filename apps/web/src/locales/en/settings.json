@@ -197,7 +197,7 @@
   "packages.type.integrations": "Integrations",
   "packages.emptyItems": "No {{type}} in this space.",
   "packages.emptyItemsAcross": "No {{type}} in your spaces.",
-  "packages.deleteConfirm": "Permanently delete “{{name}}” ({{type}}) from the organization? It will be removed from all spaces.",
+  "packages.deleteConfirm": "Permanently delete “{{name}}” ({{type}}) from the organization? It will be removed from all spaces, and the webhooks limited to this package will be switched off.",
   "schedules.tableLabel": "Schedule list",
   "schedules.neverRan": "Never ran",
   "schedules.column.name": "Schedule",
