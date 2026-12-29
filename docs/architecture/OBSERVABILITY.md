@@ -137,6 +137,10 @@ which carries no negotiated HTTP version, and semconv forbids guessing. On a
 Conditionally Required): the escaped exception's class name when `app.onError`
 caught a throw, else the status code as a string.
 
+A span whose work throws records the exception as the logs write it: the message with every cause
+under it, and the stack (`formatErrorChain`, `formatErrorStack` in `packages/core/src/errors.ts`). A
+failed query keeps its statement there, never its parameters.
+
 For unmatched requests (404) no low-cardinality template resolves: per OTel HTTP
 semconv the span name is the **method alone** (`GET`) — never the raw path,
 which would let a scanner spraying distinct paths explode the span-name

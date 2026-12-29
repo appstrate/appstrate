@@ -42,7 +42,13 @@ import { getPackage, packageExists } from "./package-catalog.ts";
 import { resolveAgentRunVersion, versionRefOf } from "./agent-version-resolver.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { ApiError, conflict, internalError } from "../lib/errors.ts";
-import { inTransaction, scopedWhere, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import {
+  inTransaction,
+  scopedWhere,
+  failureMessage,
+  type DbOrTx,
+  type Tx,
+} from "../lib/db-helpers.ts";
 import { computeNextRun } from "../lib/cron.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { runReadCondition } from "../lib/run-visibility.ts";
@@ -601,7 +607,7 @@ export async function triggerScheduledRun(
         packageId,
         error: getErrorMessage(err),
       });
-      await failSchedule(`Preflight error: ${getErrorMessage(err)}`);
+      await failSchedule(`Preflight error: ${failureMessage(err)}`);
       return row;
     }
 

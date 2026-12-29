@@ -310,6 +310,37 @@ describe("observability — enabled (in-memory exporters)", () => {
     expect(span!.attributes["error.type"]).toBe("FlakyUpstreamError");
   });
 
+  it("records what was thrown: its type, its causes, and no parameter of a failed query", async () => {
+    const failedQuery = new Error('Failed query: insert into "entries"\nparams: a person said so', {
+      cause: new Error("violates foreign key constraint"),
+    });
+    const thrown: [unknown, { type?: string; message: string }][] = [
+      [
+        failedQuery,
+        {
+          type: "Error",
+          message: `Failed query: insert into "entries": violates foreign key constraint`,
+        },
+      ],
+      [
+        Object.assign(new TypeError("reset"), { code: "ECONNRESET" }),
+        { type: "ECONNRESET", message: "reset" },
+      ],
+      ["a plain string", { message: "a plain string" }],
+    ];
+    for (const [err, { type, message }] of thrown) {
+      spanExporter.reset();
+      await runWithSpan("run.write", {}, () => Promise.reject(err)).catch(() => {});
+      const [span] = spanExporter.getFinishedSpans();
+      expect(span!.status).toEqual({ code: SpanStatusCode.ERROR, message });
+      const exception = span!.events[0]!.attributes!;
+      expect(exception["exception.type"]).toBe(type);
+      expect(exception["exception.message"]).toBe(message);
+      if (err instanceof Error) expect(exception["exception.stacktrace"]).toMatch(/\n\s+at /);
+      expect(JSON.stringify(span!.events)).not.toContain("a person said so");
+    }
+  });
+
   it("clamps the terminal error_code label to the bounded allowlist", async () => {
     // Known stable code passes through; an arbitrary runner string collapses to
     // "other" so the dimension's cardinality stays bounded.
