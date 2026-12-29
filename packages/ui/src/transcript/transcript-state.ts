@@ -16,8 +16,9 @@
  * - A turn's end (its `turn_end` step) retires every message in progress of that turn, `settled`
  *   or not, and a piece arriving for an ended turn starts nothing: a message cut short without
  *   its `settled` never lingers into the next turn.
- * - `end` (a run's transcript, once the run is over) completes it: every entry was sent, and a
- *   message still in progress will never settle, so it is dropped.
+ * - `end` (a run's transcript, once the run is over) completes it, as its last page does when it has
+ *   no stream: every entry was sent, and a message still in progress will never settle, so it is
+ *   dropped.
  * - A conversation whose path changed is read again from its start: `replaced` puts what was read
  *   in place of what is held, in one step.
  */
@@ -46,7 +47,7 @@ export interface TranscriptState {
   settled: ReadonlySet<string>;
   /** Turns whose `turn_end` is held: what is live for one is dropped, and nothing starts for it. */
   endedTurns: ReadonlySet<string>;
-  /** The stream ended (`end`): every entry is held, nothing more comes. */
+  /** Read to its end: every entry is held, nothing more comes. */
   complete: boolean;
 }
 
@@ -66,7 +67,7 @@ export type TranscriptAction =
   | { type: "settled"; message: string }
   /** The stream connected again: what it streams now is sent afresh. */
   | { type: "reopened" }
-  /** The stream ended: the transcript is complete. */
+  /** The stream ended, or there is none to follow: the transcript is complete. */
   | { type: "ended" }
   /** Read again from its start: these entries, and none of those held. */
   | { type: "replaced"; entries: readonly PublicTranscriptEntry[] };

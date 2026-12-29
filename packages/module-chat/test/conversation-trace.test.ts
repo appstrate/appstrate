@@ -7,6 +7,7 @@ import { tracedReplies } from "../src/ui/conversation-trace.ts";
 import {
   assistantEntry,
   inTurn,
+  questionAskedEntry,
   questionPart,
   stepEntry,
   threadOf,
@@ -118,6 +119,19 @@ describe("tracedReplies", () => {
       turnEndEntry("e1"),
     ]);
     expect(tracedReplies(messages).map(lines)).toEqual([["u1", "a1:0 error", "a2:0"]]);
+  });
+
+  it("keeps, as interrupted, a question whose refusal was lost, and draws no line for the one asked", () => {
+    const messages = threadOf([
+      userEntry("u1", "hi"),
+      assistantEntry("a1", [questionPart("c1", { question: "Lequel ?" })]),
+      assistantEntry("a2", [questionPart("c1", { question: "Pour qui ?" })]),
+      questionAskedEntry("q1", "a2", "c1"),
+      turnEndEntry("e1"),
+    ]);
+    expect(tracedReplies(messages).map(lines)).toEqual([
+      ["u1", "a1:0 interrupted", "a2:0 handed_over"],
+    ]);
   });
 
   it("leaves out a send the server refused", () => {

@@ -14,6 +14,7 @@ import {
 } from "@appstrate/core/question";
 import {
   fitTranscriptEntry,
+  questionAsked,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -22,7 +23,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { invalidRequest } from "../lib/errors.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { continuedTurn, type RunContinuation } from "./run-continuation.ts";
-import { checkReply, openQuestion, pendingCalls } from "./run-question.ts";
+import { checkReply, pendingCalls } from "./run-question.ts";
 import { listLastCalls } from "./state/transcript.ts";
 
 export interface ClientToolResult {
@@ -98,7 +99,8 @@ export async function handedOverCalls(
 ): Promise<PendingCall[]> {
   if (!run.client_tools?.length && run.status !== "input_required") return [];
   const lastCalls = await lastCallsOf(scope, run.id, run.status);
-  return [...pendingCalls(lastCalls, ({ client, question }) => client || question).values()];
+  const asked = questionAsked(lastCalls);
+  return [...pendingCalls(lastCalls, ({ id, client }) => client || id === asked?.callId).values()];
 }
 
 /**
@@ -112,7 +114,7 @@ export async function openingResults(
 ): Promise<{ entries: TranscriptEntryBody[]; answer?: QuestionReply }> {
   const previous = continuation && continuedTurn(continuation);
   const lastCalls = previous ? await lastCallsOf(scope, previous.runId, previous.status) : [];
-  const question = openQuestion(lastCalls);
+  const question = questionAsked(lastCalls);
   const [given, ...again] = results.filter(({ callId }) => callId === question?.callId);
   if (again.length > 0) throw noSuchCall(again[0]!.callId);
   const entries = answerPendingCalls(

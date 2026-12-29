@@ -248,7 +248,7 @@ export interface LoopEnding {
    */
   finishReason: "stop" | "error" | "cancelled" | "deadline";
   /** It ends on a question to the person ({@link PiRunnerOptions.question}): neither failed nor cancelled. */
-  asked?: true;
+  asked?: TerminalRunResult["asked"];
   /** The failure it ends on, which a cancel may have cut short. */
   error?: RunError;
   modelCalls: number;
@@ -762,7 +762,7 @@ export class PiRunner {
     const endTurn = async (
       finishReason: LoopEnding["finishReason"],
       error: RunError | undefined,
-      asked = false,
+      asked?: TerminalRunResult["asked"],
     ): Promise<void> => {
       if (!turnEnd) return;
       // Settled first: the tokens given back beside a last summary are known once it is stored.
@@ -837,7 +837,9 @@ export class PiRunner {
     if (answered && !error) {
       await closingStep("deadline", "warn", { deadline_ms: Math.round(timeoutSeconds * 1000) });
     }
-    const asked = loop?.asked === true && !error && !cancelled;
+    // The id of the question's entry is known once it is stored.
+    await loop?.settle();
+    const asked = error || cancelled ? undefined : loop?.asked;
     await endTurn(
       cancelled ? "cancelled" : error ? "error" : answered ? "deadline" : "stop",
       error,
@@ -849,6 +851,7 @@ export class PiRunner {
       status: error ? "failed" : asked ? "input_required" : "success",
       ...(error ? { error } : {}),
       ...(loop?.handedOver && !error && !asked ? { handedOver: true } : {}),
+      ...(asked ? { asked } : {}),
       ...(answered && !error ? { cutAtDeadline: true } : {}),
       // Authoritative usage + cost travel with the finalize body, so the platform
       // does not depend on the side-channel `appstrate.metric` having landed.
@@ -1771,7 +1774,7 @@ export function driveRunTranscript(
         );
         gauge?.givenBack(tokens);
       }
-      await stored;
+      return stored;
     },
     onUsage: async ({ usage, cost }) => {
       await sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost));

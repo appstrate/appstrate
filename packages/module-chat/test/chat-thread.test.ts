@@ -19,6 +19,7 @@ import {
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionAskedEntry,
   questionPart,
   stepEntry,
   threadOf,
@@ -346,6 +347,7 @@ describe("a question asked by a run that is no message", () => {
     "run_1",
     userEntry("1", "fais le bilan"),
     assistantEntry("2", [questionPart("c1", FORMAT)]),
+    questionAskedEntry("2.5", "2", "c1"),
   );
   const outcome = { answers: [{ choices: ["PDF"] }] };
   const answer = inTurn("trn_a", answerEntry("3", "c1", outcome));
@@ -414,11 +416,59 @@ describe("a question asked by a run that is no message", () => {
     expect(new Set(steps.slice(1).map((messages) => reply(messages, 3).id)).size).toBe(1);
   });
 
+  it("has no state while its message runs, not yet known to be the one asked", () => {
+    const messages = threadOf(asking.slice(0, -1), { running: true });
+    expect(questions(messages)).toEqual([]);
+    expect(replyItems(reply(messages, 1))).toMatchObject([{ question: true, state: "running" }]);
+  });
+
+  describe("beside one whose refusal was lost", () => {
+    const LOST = { question: "Pour qui ?" };
+    const states = (messages: readonly ChatThreadMessage[]) =>
+      replyItems(reply(messages, 1)).flatMap((item) =>
+        item.kind === "tool" ? `${item.id} ${item.state}` : [],
+      );
+    const ended = (...entries: Parameters<typeof inTurn>[1][]) =>
+      threadOf([userEntry("1", "fais le bilan"), ...entries, turnEndEntry("9")]);
+
+    it("is alone in waiting: nothing does when the reply went on in plain text", () => {
+      const messages = ended(
+        assistantEntry("2", [questionPart("c1", LOST)]),
+        assistantEntry("4", "Je choisis."),
+      );
+      expect(questions(messages)).toEqual([]);
+      expect(questionsWaiting(messages)).toBe(0);
+      expect(states(messages)).toEqual(["2:0 interrupted"]);
+    });
+
+    it("is alone in waiting: the first of a message that called twice", () => {
+      const messages = ended(
+        assistantEntry("2", [questionPart("c1", FORMAT, FORMAT), questionPart("c2", LOST)]),
+        questionAskedEntry("4", "2", "c1"),
+      );
+      expect(questions(messages)).toMatchObject([{ phase: "open" }]);
+      expect(questionsWaiting(messages)).toBe(2);
+      expect(states(messages)).toEqual(["2:0 handed_over", "2:1 interrupted"]);
+    });
+
+    it("is alone in waiting: the later of two calls under one id", () => {
+      const messages = ended(
+        assistantEntry("2", [questionPart("c1", LOST)]),
+        assistantEntry("4", [questionPart("c1", FORMAT, FORMAT)]),
+        questionAskedEntry("5", "4", "c1"),
+      );
+      expect(questions(messages)).toMatchObject([{ phase: "open" }]);
+      expect(questionsWaiting(messages)).toBe(2);
+      expect(states(messages)).toEqual(["2:0 interrupted", "4:0 handed_over"]);
+    });
+  });
+
   it("waits on through the answer to another call of its message that bears its id", () => {
     const entries = inTurn(
       "run_1",
       assistantEntry("2", [toolCallPart("c1", "search"), questionPart("c1", FORMAT)]),
       toolEntry("3", [toolResponsePart("c1", "found")]),
+      questionAskedEntry("4", "2", "c1"),
     );
     const messages = threadOf(entries);
     expect(questions(messages)).toEqual([{ runId: "run_1", phase: "open" }]);
@@ -451,7 +501,7 @@ describe("a question asked by a run that is no message", () => {
 
     it("leaves the one asked after it waiting", () => {
       const real = assistantEntry("3", [questionPart("c1", FORMAT, { question: "Pour qui ?" })]);
-      const messages = cutThen("error", real);
+      const messages = cutThen("error", real, questionAskedEntry("4", "3", "c1"));
       expect(questions(messages)).toMatchObject([{ phase: "open" }]);
       expect(questionsWaiting(messages)).toBe(2);
     });

@@ -21,7 +21,7 @@ import type { Db } from "@appstrate/db/client";
 import { modelCostSchema, type ModelCost } from "@appstrate/core/module";
 import type { TokenPricingStatus } from "@appstrate/afps-runtime/runner";
 import type { ModelPayer } from "@appstrate/core/model-payer";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { TranscriptEntryBody, TranscriptStepType } from "@appstrate/core/transcript";
 import { recordLlmUsageReliably } from "../llm-usage-retry.ts";
 import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { cumulativeCostUsd } from "../token-cost.ts";
@@ -42,6 +42,9 @@ export function runUsageSnapshot(event: RunEvent): TokenUsage | null {
   return readRunMetric(event)?.usage ?? null;
 }
 
+/** The steps the platform alone records, of a launch (`createRun`) and of a run's end (`finalizeRun`). */
+const PLATFORM_STEPS: ReadonlySet<TranscriptStepType> = new Set(["run_launched", "question_asked"]);
+
 type CarriedEntry = { entry: TranscriptEntryBody } | { error: string } | null;
 
 export function carriedEntry(event: RunEvent): CarriedEntry {
@@ -49,9 +52,8 @@ export function carriedEntry(event: RunEvent): CarriedEntry {
   if (!transcript) return null;
   if (!transcript.ok) return { error: transcript.error };
   const { entry } = transcript;
-  // A `run_launched` step is the platform's record of a launch (`createRun`): a runner's is forged.
-  return entry.kind === "step" && entry.type === "run_launched"
-    ? { error: "a run_launched step is recorded by the platform, never by a runner" }
+  return entry.kind === "step" && PLATFORM_STEPS.has(entry.type)
+    ? { error: `a ${entry.type} step is recorded by the platform, never by a runner` }
     : { entry };
 }
 

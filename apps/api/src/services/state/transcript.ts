@@ -412,7 +412,7 @@ const repliedRun = (orgId: string, chatSessionId: string): SQL => sql`(
 const repliedExchange = (orgId: string, chatSessionId: string): SQL =>
   pathTo(orgId, repliedRun(orgId, chatSessionId));
 
-/** The run's last assistant message and the tool results after it, in order. */
+/** The run's last assistant message, the tool results after it and the `question_asked` step, in order. */
 export async function listLastCalls(
   scope: OrgScope,
   runId: string,
@@ -444,7 +444,10 @@ export async function listLastCalls(
         eq(transcriptEntries.orgId, scope.orgId),
         eq(transcriptEntries.runId, runId),
         gte(transcriptEntries.id, sql`(${lastMessage})`),
-        eq(transcriptEntries.kind, "message"),
+        or(
+          eq(transcriptEntries.kind, "message"),
+          sql`${transcriptEntries.entry} ->> 'type' = 'question_asked'`,
+        ),
       ),
     )
     .orderBy(transcriptEntries.id);

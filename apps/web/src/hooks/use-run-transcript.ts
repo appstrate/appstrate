@@ -79,14 +79,15 @@ export function useRunTranscriptIn(
 /** The lines of `run`'s transcript, what is being written (`live`) after what is recorded. */
 export function useRunItems(
   run: Parameters<typeof handsOverCalls>[0] & Pick<EnrichedRun, "status">,
-  entries: TranscriptReading["entries"],
-  live: TranscriptReading["live"],
+  transcript: Pick<TranscriptReading, "entries" | "live" | "complete">,
+  live = transcript.live,
 ) {
+  const { entries, complete } = transcript;
   const running = isInFlight(run);
   const handsOver = handsOverCalls(run);
   return useMemo(
-    () => transcriptItems(entries, live, { running, handsOver }),
-    [entries, live, running, handsOver],
+    () => transcriptItems(entries, live, { running, handsOver, unread: !complete }),
+    [entries, live, running, handsOver, complete],
   );
 }
 

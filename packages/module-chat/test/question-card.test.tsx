@@ -31,6 +31,7 @@ import {
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionAskedEntry,
   questionPart,
   stepEntry,
   threadOf,
@@ -52,12 +53,16 @@ const MONTHS = {
 };
 const NAME = { question: "Quel nom ?" };
 
-const asked = (...questions: Parameters<typeof questionPart>[1][]) =>
+const calls = (...questions: Parameters<typeof questionPart>[1][]) =>
   inTurn(
     "trn_q",
     userEntry("1", "prépare"),
     assistantEntry("2", [questionPart("c1", ...questions)]),
   );
+const asked = (...questions: Parameters<typeof questionPart>[1][]) => [
+  ...calls(...questions),
+  ...inTurn("trn_q", questionAskedEntry("2.5", "2", "c1")),
+];
 const asks = [...asked(FORMAT), ...inTurn("trn_q", turnEndEntry("3"))];
 const answered = (outcome: QuestionOutcome, turn = "trn_a") =>
   inTurn(
@@ -205,7 +210,7 @@ describe("a question that waits", () => {
   });
 
   it("is drawn with nothing to press while its message runs", () => {
-    const { card, phase } = render(asked(FORMAT), { running: true });
+    const { card, phase } = render(calls(FORMAT), { running: true });
     expect(phase).toBe("waiting");
     expectOutOfUse(card);
   });
@@ -300,7 +305,12 @@ describe("a question answered", () => {
     const again = [
       ...asks,
       ...answered({ answers: [{ choices: ["PDF"] }] }),
-      ...inTurn("trn_a", assistantEntry("6", [questionPart("c1", NAME)]), turnEndEntry("7")),
+      ...inTurn(
+        "trn_a",
+        assistantEntry("6", [questionPart("c1", NAME)]),
+        questionAskedEntry("6.5", "6", "c1"),
+        turnEndEntry("7"),
+      ),
     ];
     const phases = [...render(again).html.matchAll(/data-phase="(\w+)"/g)].map(
       ([, phase]) => phase,
@@ -319,11 +329,8 @@ describe("a question answered", () => {
 });
 
 describe("a question nobody can answer any more", () => {
-  it.each([
-    ["stopped", inTurn("trn_q", turnEndEntry("3", { finish_reason: "cancelled" }))],
-    ["failed", inTurn("trn_q", turnEndEntry("3", { finish_reason: "error" }))],
-  ])("%s, is drawn closed", (_, end) => {
-    const { card, phase } = render([...asked(FORMAT), ...end]);
+  it("left behind by the message that followed, is drawn closed", () => {
+    const { card, phase } = render([...asks, ...inTurn("trn_b", userEntry("4", "sinon ?"))]);
     expect(phase).toBe("closed");
     expect(card).toContain("common:apiError.chat_question_closed");
     expectOutOfUse(card);
@@ -346,9 +353,17 @@ describe("a question nobody can answer any more", () => {
     expectOutOfUse(card);
   });
 
+  it.each(["cancelled", "error", "stop"])(
+    "is not drawn when its message ended without asking it: %s",
+    (finish_reason) => {
+      const end = inTurn("trn_q", turnEndEntry("3", { finish_reason }));
+      expect(render([...calls(FORMAT), ...end]).card).toBe("");
+    },
+  );
+
   it("is not drawn when its call was refused in the same message", () => {
     const entries = [
-      ...asked(FORMAT),
+      ...calls(FORMAT),
       ...inTurn(
         "trn_q",
         toolEntry("3", [toolResponsePart("c1", "bad arguments", { is_error: true })]),

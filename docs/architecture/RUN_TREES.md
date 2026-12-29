@@ -556,7 +556,14 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
 - **The loop serves it**, not the run MCP server: `PiRunner` takes it as `question`, offers it last
   under its bare name, and ends the run on the call as on a client tool's. The other calls of the
   step answer first. The run is `input_required` and owes no `output`. It is `failed` when its question
-  could not be stored, for nobody could answer it: `finalizeRun` reads it back before it closes the run.
+  could not be stored, for nobody could answer it.
+- **Which call asks is recorded, never inferred.** The loop hands over the call it accepted, with the
+  entry that holds it. `finalizeRun` checks that this entry is stored, and records a `question_asked`
+  step (`entry_id`, `tool_call_id`) in the transaction that ends the run. Every reader takes the
+  question from that step (`questionAsked`, `@appstrate/core/transcript`): the doors that answer, the
+  chat, the Journal and the Trace. A question call without it was never asked, whether or not its
+  refusal was stored. The step names the entry too, since a provider may give calls of two messages one
+  id.
 - **What launched the run** with `start_run` reads the questions in its result, never an error, with
   the one sentence that says how to answer (`START_RUN_HOW_TO_ANSWER`,
   `@appstrate/core/start-run-client`). A child's end notice and its `run-result` say the same, and an

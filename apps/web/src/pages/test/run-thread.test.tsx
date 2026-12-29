@@ -1110,6 +1110,15 @@ const asking = (over: object = {}, n = 1, after: number | null = null) =>
     question: question(),
     ...over,
   } as Partial<EnrichedRun>);
+/** The step naming the call its run ended on: `c1` of the entry `entry_id`. */
+const askedStep = (id: string, entry_id: string) => ({
+  id,
+  turn_id: "trn_1",
+  kind: "step",
+  type: "question_asked",
+  level: "info",
+  data: { entry_id, tool_call_id: "c1" },
+});
 /** The transcript of a run that asks, then of the one its answer opens. */
 const ASKS = [
   said("Je m’en occupe."),
@@ -1125,6 +1134,7 @@ const ASKS = [
       },
     ],
   },
+  askedStep("3", "2"),
 ];
 const answered = (response: object) => ({
   ...said(""),
@@ -1304,6 +1314,56 @@ describe("a question", () => {
     expect(page.said()).toBe(
       "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.",
     );
+  });
+
+  it("whose refusal was lost, was never asked: no card, no line", async () => {
+    const [words, call] = ASKS;
+    const page = await view([message(1, null)], {
+      transcripts: { run_1: [words, call, said("Je choisis.", "4")] },
+    });
+    expect(cards(page)).toEqual([]);
+    expect(page.said()).toBe(
+      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.",
+    );
+  });
+
+  it("keeps its card when its run ends before the last entries are read", async () => {
+    const encoder = new TextEncoder();
+    let stream: ReadableStreamDefaultController<Uint8Array>;
+    const run = message(1, null, { status: "running" });
+    const page = await view([run], {
+      transcripts: { run_1: ASKS.slice(0, 2) },
+      stream: () =>
+        new Response(
+          new ReadableStream<Uint8Array>({ start: (opened) => void (stream = opened) }),
+          {
+            headers: { "Content-Type": "text/event-stream" },
+          },
+        ),
+    });
+    const [card] = page.byTestId("run-question");
+    expect(card).toBeDefined();
+    await page.moves(() =>
+      Object.assign(run, asking({ question: question({ can_answer: true }) })),
+    );
+    expect(page.byTestId("run-question")[0] === card).toBe(true);
+    expect(page.names()).toContain("Passer");
+    await act(async () => {
+      const last = `event: entry\ndata: ${JSON.stringify(ASKS[2])}\n\nevent: end\ndata: {}\n\n`;
+      stream.enqueue(encoder.encode(last));
+      stream.close();
+    });
+    await page.settle();
+    expect(page.byTestId("run-question")[0] === card).toBe(true);
+    expect(cards(page)).toHaveLength(1);
+  });
+
+  it("asked beside one whose refusal was lost, is the one card", async () => {
+    const [words, call, asked] = ASKS;
+    const page = await view([asking({ question: question({ can_answer: true }) })], {
+      transcripts: { run_1: [words, { ...call, id: "1.5" }, call, asked] },
+    });
+    expect(cards(page)).toHaveLength(1);
   });
 });
 
@@ -2601,7 +2661,7 @@ describe("a question settled from here", () => {
     const runs = [run];
     const posted: string[] = [];
     const page = await view(runs, {
-      transcripts: { run_1: [asks] },
+      transcripts: { run_1: [asks, askedStep("2", "1")] },
       post: (path) => {
         posted.push(path);
         settle(run);

@@ -107,26 +107,25 @@ describe("persistRunEvent", () => {
     });
   });
 
-  it("refuses a run_launched step from a runner: the platform records launches", async () => {
-    await persist(
-      transcriptEntryEvent(
-        runId,
-        transcriptStep("run_launched", "info", {
-          tool_call_id: "call_1",
-          runId: "run_forged",
-          spaceId: ctx.defaultSpaceId,
-          packageId: agentId,
-        }),
-      ),
-    );
-
-    const rows = await runTranscriptRows(runId);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.entry).toMatchObject({
-      kind: "step",
-      type: "warning",
-      data: { code: "event_rejected" },
-    });
+  it("refuses from a runner the steps the platform records: a launch, a question asked", async () => {
+    const launched = {
+      tool_call_id: "call_1",
+      runId: "run_forged",
+      spaceId: ctx.defaultSpaceId,
+      packageId: agentId,
+    };
+    for (const step of [
+      transcriptStep("run_launched", "info", launched),
+      transcriptStep("question_asked", "info", { entry_id: "1", tool_call_id: "call_1" }),
+    ]) {
+      await persist(transcriptEntryEvent(runId, step));
+      expect((await runTranscriptRows(runId)).at(-1)!.entry).toMatchObject({
+        kind: "step",
+        type: "warning",
+        data: { code: "event_rejected", message: expect.stringContaining(step.type) },
+      });
+    }
+    expect(await runTranscriptRows(runId)).toHaveLength(2);
   });
 
   // Runners send only transcript entries and metrics; anything else (a third party's

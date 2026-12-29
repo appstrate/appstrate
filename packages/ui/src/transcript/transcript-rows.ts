@@ -25,8 +25,8 @@
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
  * - a question the agent asks is a block of its own too, and the step opening the run its answer
- *   starts is no line: the answer says it. One refused in its own message, or cut with it, was
- *   never asked, and is nothing.
+ *   starts is no line: the answer says it. Of a run that is over, the one asked is the call its
+ *   `question_asked` step names, no line either; any other was never asked, and is nothing.
  *
  * A run's Trace draws the items themselves, each a block of its own.
  */
@@ -41,6 +41,7 @@ import {
 import {
   PROPOSAL_ANSWERED_REASON,
   QUESTION_ANSWERED_REASON,
+  questionAsked,
   RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
   type PublicTranscriptEntry,
@@ -213,17 +214,21 @@ interface TranscriptProgress {
   running: boolean;
   /** Its run's end hands over the external calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
   handsOver?: boolean;
+  /** Its run is over, its last entries still to be read: they may say which question was asked. */
+  unread?: boolean;
 }
 
 function callState(
   call: Pick<ToolCallItem, "client" | "question">,
+  /** The run ended on it. */
+  asked: boolean,
   response: ToolResponsePart | undefined,
-  { running, handsOver }: TranscriptProgress,
+  { running, handsOver, unread }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
     if (running) return "running";
-    // However the run ended since, its question was put.
-    return call.question || (call.client && handsOver) ? "handed_over" : "interrupted";
+    if (asked || (call.client && handsOver)) return "handed_over";
+    return call.question && unread ? "running" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
@@ -288,7 +293,7 @@ interface HeldCall {
    * Between which entries a launch may be its own, even before its message, for the record may be
    * stored first: after the last call of its id, or the last that launches nothing when it launches,
    * or the end of that last call for a response alone; until its answer, or the next message bearing
-   * its id.
+   * its id. The question asked awaits no answer here.
    */
   from: number;
   until: number;
@@ -319,6 +324,9 @@ export function transcriptItems(
   live: readonly LiveTranscriptMessage[],
   progress: TranscriptProgress,
 ): TranscriptItem[] {
+  const question = questionAsked(entries);
+  const isAsked = (call: Pick<ToolCallPart, "id" | "question">, entryId: string) =>
+    !!call.question && entryId === question?.entryId && call.id === question.callId;
   const held = new Map<string, HeldCall>();
   /** By call id: a provider may give several calls one. */
   const bearers = new Map<string, HeldCall[]>();
@@ -359,7 +367,8 @@ export function transcriptItems(
           call.until = Math.min(call.until, at);
           if (!launches || !call.launches) from = call.at;
         }
-        hold(part.id, partItemId(entry.id, index), { launches, at, from, until: Infinity });
+        const until = isAsked(part, entry.id) ? at : Infinity;
+        hold(part.id, partItemId(entry.id, index), { launches, at, from, until });
       });
     }
   });
@@ -408,7 +417,7 @@ export function transcriptItems(
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
       ...(runEnded ? { runEnded } : {}),
-      state: callState(call, answered?.part, progress),
+      state: callState(call, isAsked(call, entryId), answered?.part, progress),
     };
   };
 
@@ -422,6 +431,7 @@ export function transcriptItems(
       } else if (
         entry.type !== "turn_end" &&
         entry.type !== "run_launched" &&
+        entry.type !== "question_asked" &&
         !opensOnAnswer(entry)
       ) {
         items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
@@ -614,8 +624,11 @@ function isRoutineStep(item: TranscriptItem): boolean {
   );
 }
 
-/** A question refused (its own message answers it: a person's answer opens the next one) or cut. */
-export function neverAsked(item: TranscriptItem): boolean {
+/**
+ * A question refused (its own message answers it: a person's answer opens the next one), cut, or of a
+ * run that did not end on it.
+ */
+function neverAsked(item: TranscriptItem): boolean {
   return (
     item.kind === "tool" && !!item.question && (!!item.response || item.state === "interrupted")
   );

@@ -21,7 +21,7 @@ import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
 import { LLM_PROXY_ROUTES } from "../src/llm-proxy-routes.ts";
 import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent, ExecutionContext } from "@appstrate/afps-runtime/types";
-import type { RunResult } from "@appstrate/afps-runtime/runner";
+import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import {
   BUNDLE_FORMAT_VERSION,
   bundleIntegrity,
@@ -125,9 +125,9 @@ export function createFakeSession(
  */
 interface CaptureSink extends EventSink {
   events: RunEvent[];
-  finalized: RunResult | null;
+  finalized: TerminalRunResult | null;
   finalizeCalls: number;
-  finalize: (result: RunResult) => Promise<void>;
+  finalize: (result: TerminalRunResult) => Promise<void>;
 }
 
 /** `receipt` answers an entry in place of its id at once: a store that is slow, stalls or fails. */
@@ -143,7 +143,7 @@ export function createCaptureSink(
       events.push(event);
       if (event.type === TRANSCRIPT_ENTRY_EVENT) return receipt(String(entriesOf(events).length));
     },
-    finalize: async (result: RunResult) => {
+    finalize: async (result: TerminalRunResult) => {
       sink.finalized = result;
       sink.finalizeCalls += 1;
     },
