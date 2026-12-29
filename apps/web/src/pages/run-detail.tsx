@@ -12,7 +12,7 @@ import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles } from "../hooks/use-run-transcript";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
-import type { MessageRun } from "../hooks/use-run-conversation";
+import { useExchange, type MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -151,6 +151,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const shown = state.pagesOf === runId ? shownPage(state.pages) : null;
   const view = useRunView(run, { memories: state.open });
   const { run: enrichedRun, ancestors, transcript } = view;
+  const exchange = useExchange(enrichedRun);
   const runHref = useRunPageLink();
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });
   const turns = useUrlModal(TURNS_PARAM);
@@ -229,7 +230,8 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         <RunMessageNotice runId={run.id} />
       </div>
       <RunJournal
-        run={enrichedRun}
+        exchange={exchange}
+        selected={runId}
         agentName={identity?.display_name || packageId}
         panel={{
           tab: state.open ? panel.tab : null,

@@ -100,8 +100,6 @@ interface Shown {
   agent?: object | ((version?: string) => unknown);
   /** The agents of the organization's library. */
   library?: unknown[];
-  /** The runs on both sides of the page's are asked for. */
-  whole?: boolean;
   /** The parts near the screen as the page opens; all of them by default. */
   near?: readonly string[];
   /** What a transcript's stream answers; it stays open, silent, by default. */
@@ -357,10 +355,6 @@ export function runPage(container: () => HTMLElement) {
       return most;
     };
     await settle();
-    if (shown.whole) {
-      const sides = mounted.names().filter((name) => /^Afficher les? .*runs? (pré|sui)/.test(name));
-      for (const side of sides) await mounted.press(side);
-    }
     if (shown.near) await comeNear(...shown.near);
     await settle();
     const elements = mounted.elements;

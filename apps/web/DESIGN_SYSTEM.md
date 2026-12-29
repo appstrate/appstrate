@@ -951,19 +951,17 @@ picks a model uses this component.
   - A link from there to another run's page opens on the tab the panel shows, on none while it is
     closed: `useRunPageLink` does it, for every link.
 - **A run's Journal** (`run-thread/run-journal.tsx`) is the thread of its exchange over the box to
-  go on with it, on the page itself, in no card and under no toolbar: it alone as it opens, then
-  « Afficher les 2 runs précédents » at the top and « Afficher le run suivant » at the bottom draw one
-  side each, for good: what was drawn stays while the reader moves along the exchange. It is drawn
-  as the chat's exchange and never as a second one: the thread's column (`ThreadColumn`), one
-  `ThreadPart` per run, 32px apart. What one shows of a thread, the other shows, but for the list of
-  « The Journal and the chat », in the chat's section. **Every run is drawn alike**: the selected
-  one, once others are drawn, lies on a pale `primary` tint that takes no room, so that going from
-  one to the other moves nothing; in the light theme the greys and the blue of what lies on it are
+  go on with it, on the page itself, in no card and under no toolbar: the whole branch the selected run
+  is on, from its first run to its last. It is drawn as the chat's exchange and never as a second one:
+  the thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart. What one shows of a
+  thread, the other shows, but for the list of « The Journal and the chat », in the chat's section.
+  **Every run is drawn alike**: the selected one, in an exchange that holds others, lies on a pale
+  `primary` tint that takes no room, so that going from one to the other moves nothing; in the light theme the greys and the blue of what lies on it are
   darker there, for 4.5:1 (`SELECTED_CLASS`). What only one of them would show goes to its Trace.
   - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration. The
     name of another run is the link that selects it. A run alone in its exchange has no line: the page's header and panel
-    say all it would. One whose exchange holds others has it from the start, drawn alone or not
-    (`conversation.total`), so that nothing comes over it once they are read or shown.
+    say all it would. One whose exchange holds others has it from the start (`conversation.total`), so
+    that nothing comes over it once they are read.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
@@ -1011,21 +1009,20 @@ picks a model uses this component.
     person's side, a message or an answer, and opens the version chosen itself. It replaces the
     address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread opens on the card of the question its run waits on (its title at the top when it is
-    taller than the view), else at its end when its run goes on, else at the head of its run, or at the
-    top when that run is the first drawn, and where it is when that run's line is already on screen; the
-    reader's own scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
-    move nothing in view: the line of the run under the button keeps its place, or takes the button's
-    when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
-    question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
-    two sides.
+    taller than the view), else at its end when its run goes on, else on its run, whose line stands
+    under the top of the screen, room being made under a thread that ends too early for it; and where it
+    is when that line is already on screen. The reader's own scroll takes over (`createThreadScroll`,
+    the one controller of its scroll). Until a part comes near the screen its run's line is drawn over
+    the skeletons of its two sides; the runs read above, of any height, move nothing in view. The focus
+    of a link that goes away once followed lands on the run opened, on its question first.
   - While sub-runs of the exchange's last run go, a band at the foot (`running-sub-runs.tsx` over
     `RunningBand`) says how many, the title's own number for that run, on the message box or alone where
     there is none. The thread always keeps the room for it at its end (`ThreadColumn`) and the band lies
     over it: it comes and goes without moving a line.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
-    with an exchange of theirs, whichever of its runs the page is of: the message follows the last one,
-    which a note names while it is not drawn. The note has its row, said or not. A question that waits
-    takes the message as its answer. The page then moves to the new run: what is drawn stays.
+    with an exchange of theirs, whichever of its runs the page is of: the message follows the last one.
+    Its note has its row, said or not. A question that waits takes the message as its answer. The page
+    then moves to the new run: what is drawn stays.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
@@ -1592,6 +1589,7 @@ What one shows of a thread, the other shows, but for this list:
 | ----------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
 | « sous-run » / « sous-agent »                                                             | Journal / chat | Each page's own word                                                                              |
 | The line « Run #58, status, duration », in an exchange of several runs                    | Journal        | A thread there is made of runs                                                                    |
+| The run of the address on a tint, the thread opened on it                                 | Journal        | Its address is that of one run, the chat's that of the conversation                               |
 | An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal  | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |

@@ -44,21 +44,31 @@ const elementAt = (offset: () => number, height: () => number, isConnected: () =
   },
   getBoundingClientRect: () => ({ top: header + offset() - scrollTop, height: height() }),
   querySelectorAll: () => steps.filter(({ enabled }) => enabled),
+  closest: (_selector: string): object | null => null,
 });
-const partOf = (id: string) =>
-  id in heights
-    ? {
-        ...elementAt(
-          () => offsetOf(id),
-          () => heights[id]!,
-          () => id in heights,
-        ),
-        id,
-        focus: ({ preventScroll }: FocusOptions) => {
-          focused = preventScroll ? id : `scrolled to ${id}`;
-        },
-      }
-    : null;
+const drawnPart = (id: string) => {
+  const at = elementAt(
+    () => offsetOf(id),
+    () => heights[id]!,
+    () => id in heights,
+  );
+  return Object.assign(at, {
+    id,
+    closest: () => at,
+    focus: ({ preventScroll }: FocusOptions) => {
+      focused = preventScroll ? id : `scrolled to ${id}`;
+    },
+  });
+};
+/** One element per part, line or card drawn. */
+let drawnParts = new Map<string, ReturnType<typeof drawnPart>>();
+const partOf = (id: string) => {
+  if (!(id in heights)) return null;
+  if (!drawnParts.has(id)) drawnParts.set(id, drawnPart(id));
+  return drawnParts.get(id)!;
+};
+/** What stands under the top of the card, when it is not a part. */
+let under: object | null = null;
 
 const drawnLine = (id: string, line: (typeof entries)[string]) => ({
   ...elementAt(
@@ -87,12 +97,21 @@ const column = {
     () => true,
   ),
   style: { marginBottom: "" },
+  get children() {
+    return Object.keys(heights).map((id) => partOf(id)!);
+  },
+  get firstElementChild(): object | null {
+    return this.children[0] ?? null;
+  },
 };
 const card = {
   clientHeight: 500,
   firstElementChild: column,
-  // `[data-item-id="7"]`, whichever line is marked as the open one.
-  querySelector: (selector: string) => entryOf(selector.match(/"(.*)"/)![1]!),
+  // The first part, or `[data-item-id="7"]`, whichever line is marked as the open one.
+  querySelector: (selector: string) =>
+    selector.startsWith("[id^=")
+      ? partOf(Object.keys(heights).find((id) => /^\w/.test(id)) ?? "")
+      : entryOf(selector.match(/"(.*)"/)![1]!),
   children: [],
   get scrollHeight() {
     return Math.max(500, total() + (Number.parseFloat(column.style.marginBottom) || 0));
@@ -134,8 +153,8 @@ beforeAll(() => {
             ].includes(elementId),
           ) ?? "",
         ),
-      // What stands under the top of the card.
       elementFromPoint: () =>
+        under ??
         partOf(
           Object.keys(heights)
             .filter((id) => offsetOf(id) <= scrollTop + 1)
@@ -167,6 +186,8 @@ beforeEach(() => {
   header = 0;
   entries = {};
   focused = "";
+  drawnParts = new Map();
+  under = null;
   steps = [button("previous"), button("next")];
   column.style.marginBottom = "";
 });
@@ -316,14 +337,14 @@ describe("a thread opened on a run", () => {
 
   it("moves for another run only when its line is out of view", () => {
     const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 100, "-c": 20, c: 1000 });
-    scroll.open("a", null, "top");
+    scroll.open("a", null, "run");
     scrollTo(300);
-    scroll.open("b", null, "head");
+    scroll.open("b", null, "run");
     expect(scrollTop).toBe(300);
-    scroll.open("a", null, "top");
+    scroll.open("a", null, "run");
     expect(scrollTop).toBe(0);
-    scroll.open("c", null, "head");
-    expect(scrollTop).toBe(760);
+    scroll.open("c", null, "run");
+    expect(scrollTop).toBe(744);
     // It goes on, or waits for the reader: there is something to follow.
     scrollTo(300);
     scroll.open("b", null, "end");
@@ -333,7 +354,7 @@ describe("a thread opened on a run", () => {
   it("does not move for a run picked in the thread, wherever its line is, once", () => {
     const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 1000 });
     scroll.open("b", null, "end");
-    for (const start of ["top", "end"] as const) {
+    for (const start of ["run", "end"] as const) {
       scrollTo(300);
       scroll.pick("a");
       scroll.open("a", null, start);
@@ -363,43 +384,103 @@ describe("a thread opened on a run", () => {
   });
 });
 
-describe("runs drawn on a side of those that were", () => {
-  it("move nothing in view, before nor after they are read, and have the focus under the line", () => {
-    const scroll = attached({ button: 60, "-b": 20, b: 1000 });
-    scroll.open("b", null, "top");
-    scroll.extend("b", () => (heights = { a: 300, "-b": 20, b: 1000, button: 60 }));
-    expect([scrollTop, focused]).toEqual([240, "b"]);
-    grow("a", 1000);
-    expect(scrollTop).toBe(940);
-
-    // At the end, where the button is.
-    scrollTo(1580);
-    scroll.extend("c", () => (heights = { a: 1000, "-b": 20, b: 1000, "-c": 20, c: 100 }));
-    expect([scrollTop, focused]).toEqual([1580, "c"]);
+describe("a thread opened on a run among others", () => {
+  it("stands on it, however tall those above turn out, and little what follows it", () => {
+    const scroll = attached({ "~": 300 });
+    scroll.open("c", null, "run");
+    expect(scrollTop).toBe(0);
+    // Its exchange is read, then the runs near the screen, in any order.
+    heights = { a: 300, b: 300, c: 300 };
+    resized();
+    expect([scrollTop, card.scrollHeight]).toEqual([584, 1084]);
+    grow("b", 1000);
+    expect([scrollTop, card.scrollHeight]).toEqual([1284, 1784]);
+    grow("c", 450);
+    grow("a", 700);
+    expect([scrollTop, card.scrollHeight]).toEqual([1684, 2184]);
     grow("c", 900);
-    expect(scrollTop).toBe(1580);
-    grow("b", 1200);
-    expect(scrollTop).toBe(1780);
+    expect([scrollTop, card.scrollHeight]).toEqual([1684, 2600]);
   });
 
-  it("are given room under a run too short to stay where it is, until the thread goes elsewhere", () => {
-    const scroll = attached({ button: 60, "-b": 20, b: 100 });
-    scroll.open("b", null, "top");
-    scroll.extend("b", () => (heights = { a: 300, "-b": 20, b: 100 }));
-    expect([scrollTop, card.scrollHeight]).toEqual([240, 740]);
-    grow("a", 1000);
-    expect([scrollTop, card.scrollHeight]).toEqual([940, 1440]);
-    // What comes at its end takes the room.
-    grow("b", 300);
-    expect([scrollTop, card.scrollHeight]).toEqual([940, 1440]);
-    // A reader who has scrolled keeps their place too.
-    scrollTo(800);
-    grow("b", 100);
-    expect([scrollTop, card.scrollHeight]).toEqual([800, 1300]);
-    grow("a", 1400);
-    expect([scrollTop, card.scrollHeight]).toEqual([800, 1520]);
+  it("shows all that is above the first one, and that one alone once others come over it", () => {
+    const scroll = attached({ "~": 40, b: 100 });
+    scroll.open("b", null, "run");
+    expect([scrollTop, card.scrollHeight]).toEqual([0, 500]);
+    heights = { a: 1000, b: 100 };
+    resized();
+    expect(scrollTop).toBe(984);
+  });
+
+  it("gives what comes at its end the room under it, whoever scrolled there included", () => {
+    const scroll = attached({ a: 1000, b: 100 });
+    scroll.open("b", null, "run");
+    scrollTo(900);
+    scrollTo(984);
+    heights.c = 300;
+    resized();
+    expect([scrollTop, card.scrollHeight]).toEqual([984, 1484]);
     scroll.follow(true);
-    expect([scrollTop, card.scrollHeight]).toEqual([1020, 1520]);
+    expect([scrollTop, card.scrollHeight]).toEqual([900, 1400]);
+  });
+
+  it("offers no way back to an end that is in view", () => {
+    const scroll = attached({ a: 100, b: 100 });
+    scroll.open("a", null, "run");
+    expect(scroll.isAway()).toBe(false);
+    grow("b", 900);
+    expect(scroll.isAway()).toBe(true);
+  });
+});
+
+describe("what is read above the end", () => {
+  /** What part `of` draws until its transcript is read, `under` the top of the card. */
+  const placeholder = (of: string) => {
+    let drawn = true;
+    let over = 100;
+    const at = elementAt(
+      () => offsetOf(of) + over,
+      () => 200,
+      () => drawn,
+    );
+    under = Object.assign(at, { closest: () => partOf(of) });
+    return {
+      /** What the person said is read before it. */
+      pushed: (by: number) => {
+        over += by;
+        grow(of, heights[of]! + by);
+      },
+      read: () => {
+        drawn = false;
+        under = null;
+      },
+    };
+  };
+
+  it("stays when its run is read in the place of what held it, those above it then too", () => {
+    const scroll = attached({ a: 300, b: 300, c: 300, d: 1000 });
+    scroll.open("d", null, "run");
+    const { pushed, read } = placeholder("c");
+    scrollTo(750);
+    // The run above is read first, then both in one go.
+    grow("b", 500);
+    expect(scrollTop).toBe(950);
+    pushed(50);
+    expect(scrollTop).toBe(1000);
+    read();
+    heights.b = 600;
+    grow("c", 900);
+    expect(scrollTop).toBe(1100);
+    grow("a", 1000);
+    expect(scrollTop).toBe(1800);
+  });
+
+  it("stays between two runs, whichever above is read", () => {
+    const scroll = attached({ a: 300, b: 300, c: 1000 });
+    scroll.open("c", null, "run");
+    under = column;
+    scrollTo(290);
+    grow("a", 800);
+    expect(scrollTop).toBe(790);
   });
 });
 

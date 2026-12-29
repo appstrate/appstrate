@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
-import type { EnrichedRun } from "@appstrate/shared-types";
 import { FieldError } from "@appstrate/ui/components/field";
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { cn } from "@appstrate/ui/cn";
@@ -19,85 +18,60 @@ import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { RunLaunchRecovery } from "../run-launch-recovery";
-import { RunsReadError } from "../runs-read-error";
 import { useMessageDraft } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 /**
- * Where the reader goes on with an exchange by a message, whichever of its runs the page is of: after
- * the last run of `thread`, at the version that run executed, when the API says they may
- * (`can_message`). It stays, out of use, while that run goes or is read; a question that waits for the
- * reader takes the message as its answer, once its run is on screen. A message that `moved` leaves by
- * the button alone, which names the run it goes after.
+ * Where the reader goes on with an exchange by a message: after the last run of `thread`, at the
+ * version that run executed, when the API says they may (`can_message`). It stays, out of use, while
+ * that run goes or is read; a question that waits for the reader takes the message as its answer. A
+ * message that `moved` leaves by the button alone, which names the run it goes after.
  */
-export function MessageBox({
-  run,
-  thread,
-  agentName,
-}: {
-  /** The page's own. */
-  run: EnrichedRun;
-  thread: Thread;
-  agentName: string;
-}) {
+export function MessageBox({ thread, agentName }: { thread: Thread; agentName: string }) {
   const { t } = useTranslation(["agents", "chat"]);
   const mayLaunch = usePermissions().can("agents:run");
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  const row = thread.turns[thread.turns.length - 1]!.message;
-  const own = row.id === run.id;
-  const query = useRun(own || !mayLaunch ? undefined : row.id);
-  const read = own ? run : query.isPlaceholderData ? undefined : query.data;
-  // Until the last run is read, the one read before it says whether there is a box.
-  const [held, setHeld] = useState(run);
-  if (read && read !== held) setHeld(read);
-  const last = read ?? held;
-  // A list's row does not say it: a guess off the row holds the box's place, and lets nothing be sent.
-  const likely =
-    mayLaunch &&
-    isTalkedTo(last) &&
-    last.userId === viewerId &&
-    !last.root_run_id &&
-    !last.origin_chat_session_id &&
-    !last.message_session_id;
+  const { last: row, known, moved } = thread;
+  const query = useRun(mayLaunch ? row.id : undefined);
+  // A list's row may stand in for the run, without what is asked here.
+  const read = query.isPlaceholderData ? undefined : query.data;
+  const last = read ?? row;
+  // Until the last run is read, the one read before it holds the box's place, else a guess off its row.
+  const [held, setHeld] = useState(
+    () =>
+      isTalkedTo(row) &&
+      row.userId === viewerId &&
+      !row.root_run_id &&
+      !row.origin_chat_session_id &&
+      !row.message_session_id,
+  );
+  const may = read?.can_message ?? held;
+  if (may !== held) setHeld(may);
 
-  const pending = pendingQuestion(last, viewerId);
+  const pending = read ? pendingQuestion(read, viewerId) : null;
   const [message, setMessage, clearMessage] = useMessageDraft();
   const { send, error, ...launcher } = useSendMessage(last, last.message_field ?? "", {
     onSent: () => clearMessage(last.id),
   });
 
-  if (!(last.can_message ?? likely)) return null;
+  if (!mayLaunch || !may) return null;
   const takes = isAtRest(last) || pending === "answer";
-  const hidden = thread.end < thread.turns.length;
-  const unseen = hidden && !!read && pending === "answer";
-  const ready = !!read?.can_message && thread.known && takes && !unseen;
+  const ready = !!read?.can_message && known && takes;
   const empty = !message.trim();
   const submit = () => {
     if (!empty && ready && !launcher.isPending) send(message.trim());
   };
   const note = thread.failure
     ? t("run.thread.exchangeError")
-    : read && (!isTerminalRunStatus(read.status) || (thread.known && read.answered))
+    : read && (!isTerminalRunStatus(read.status) || (known && read.answered))
       ? t("run.message.wait")
-      : unseen
-        ? t("run.message.asks", { number: row.runNumber })
-        : thread.moved
-          ? t("run.message.moved")
-          : hidden
-            ? t("run.message.after", { number: row.runNumber })
-            : last.version_ref === VERSION_DRAFT
-              ? t("run.question.draft")
-              : null;
+      : moved
+        ? t("run.message.moved")
+        : last.version_ref === VERSION_DRAFT
+          ? t("run.question.draft")
+          : null;
   return (
     <div className={cn("mx-auto px-4 pb-4", THREAD_WIDTH_CLASS)}>
-      {/* Drawn in the thread, that run says it itself. */}
-      {hidden && !read && query.error && (
-        <RunsReadError
-          message={t("run.thread.partError")}
-          error={query.error}
-          retry={() => void query.refetch()}
-        />
-      )}
       <form
         data-testid="exchange-message"
         className="border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2"
@@ -124,17 +98,15 @@ export function MessageBox({
             // The key that confirms an IME composition is the IME's (Safari: 229).
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
-            if (!thread.moved) submit();
+            if (!moved) submit();
           }}
         />
         {/* As tall as its button, whatever the note says; one that names its run may go under it. */}
-        <div
-          className={cn("flex items-center justify-end gap-2 pl-2", thread.moved && "flex-wrap")}
-        >
+        <div className={cn("flex items-center justify-end gap-2 pl-2", moved && "flex-wrap")}>
           <p
             className={cn(
               "text-muted-foreground mr-auto line-clamp-2 min-w-0 text-xs",
-              thread.moved && "grow basis-60",
+              moved && "grow basis-60",
             )}
           >
             {note}
@@ -146,7 +118,7 @@ export function MessageBox({
             pending={launcher.isPending}
             disabled={empty || !ready}
           >
-            {thread.moved
+            {moved
               ? t("run.message.sendAfter", { number: row.runNumber })
               : t("chat:composer.send")}
           </PendingButton>

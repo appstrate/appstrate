@@ -103,7 +103,7 @@ A run read by its id says all this in `question`: what was `asked`, whom the run
 
 **In the web app.** The question stands in the run's [Journal](#read-a-conversation), where the agent asked it (Preview). The one it waits for answers there, skips it or abandons it; anyone else who reads the run sees the question and whom it waits for. Never answer with a password, a key or a code: the agent wrote the question.
 
-Once it is settled, the card stays as it was, filled with the answer and out of use. The answer also opens the next run; on the page of the run that asked, **Show the next run** draws it under the question. When someone answers first, the page says so, and the same button shows the answer that was kept.
+Once it is settled, the card stays as it was, filled with the answer and out of use. The answer also opens the next run, drawn under the question. When someone answers first, the page says so, and the next run shows the answer that was kept.
 
 ## Continue an inline run
 
@@ -173,19 +173,19 @@ It is `null` for a run that belongs to no conversation. The runs a chat launched
 
 ## Read a conversation
 
-In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the page of its latest run (Preview). The **Journal** of a run opens on that run alone. **Show the previous runs**, at the top, draws the runs it continues above it, and **Show the next runs**, at the bottom, those that continue it. Each run shows:
+In the web app, a conversation is [one line of the runs list](/features/runs#the-runs-list), and that line opens the page of its latest run (Preview). The **Journal** of a run shows the whole conversation: the runs it continues above it, and those that continue it below. Each run shows:
 
 - **what the person said**, with the files sent: the value of the [message field](/features/agents#an-agent-people-talk-to), the prompt of an inline run, or [the answer](#answer-a-run-that-asked) to the question of the run above, with who gave it. The input of any other run is one line, **Input**, that opens its values in the panel beside the Journal;
 - **what the agent did**, folded, then its answer, its structured output and the files it published. A tool call opens in the panel, on its arguments and its response. A run that failed says why there;
 - **what the agent asked**, when the run ended on a question, with the choices it gave.
 
-When the conversation holds several runs, a line starts each one, with its number, its status and its duration, and a **Trace** button is under its reply once it has ended. The run whose page you are on is tinted once others are shown; the number of any other leads to [its page](/features/runs#the-run-page), and the panel stays on its tab. The rest, from the instructions the agent received to each system step, is in the [Trace](/features/runs#the-trace) of each run.
+When the conversation holds several runs, a line starts each one, with its number, its status and its duration, and a **Trace** button is under its reply once it has ended. The run whose page you are on is tinted; the number of any other leads to [its page](/features/runs#the-run-page), and the panel stays on its tab. The rest, from the instructions the agent received to each system step, is in the [Trace](/features/runs#the-trace) of each run.
 
-The Journal opens on the question when its run waits for an answer, at the end when it is in progress, at the top otherwise.
+The Journal opens on the question when its run waits for an answer, at the end when it is in progress, on its run otherwise.
 
-**Go on with it.** Under an exchange you hold with a saved agent, a box sends the next message, and the page moves to the new run. The message always follows the last run of the version shown, and uses the same version of the agent as that run. While that run is not on screen, the box names it.
+**Go on with it.** Under an exchange you hold with a saved agent, a box sends the next message, and the page moves to the new run. The message always follows the last run of the version shown, and uses the same version of the agent as that run.
 
-The box is there when the agent has a text message field and needs no other input. It is not shown where you could not launch the agent: it is switched off in the space, that version was deleted, or the run used a draft you may not run. It waits while a run is in progress. When the last run ended on a question for you, the message is your answer, and the box waits until that run is on screen.
+The box is there when the agent has a text message field and needs no other input. It is not shown where you could not launch the agent: it is switched off in the space, that version was deleted, or the run used a draft you may not run. It waits while a run is in progress. When the last run ended on a question for you, the message is your answer.
 
 **Several runs continue the same one.** The Journal shows one version at a time. On the page of an earlier run, it follows the version that leads to the last run started below it. While you write a message or an answer, it stays on the version you are reading, and what you send goes there. If the run your message was to follow is deleted, or takes no more messages, your text stays and the button names the run it would now follow: click it to send, **Enter** does nothing. A **1 / 2** under a message or an answer says that others compete for its place, and its arrows open the page of another version.
 

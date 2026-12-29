@@ -154,10 +154,10 @@ its conversation, so a later one always carries `conversation_id`. The condition
 ### A conversation in the Journal
 
 The web app draws a conversation from the reads above, in the Journal of each of its runs
-(`apps/web/src/components/run-thread/`): that run alone as it opens, then, each side at a click, the runs
-it continues and those that continue it. What was drawn stays while the reader moves along the
-conversation (`RunThread`), and a run is drawn the same whether the page is its own or not: what the
-platform wrote to the agent and its routine steps are in the Trace of each run, never here.
+(`apps/web/src/components/run-thread/`): the whole branch that run is on, opened on it. What was drawn
+stays while the reader moves along the conversation (`RunThread`), and a run is drawn the same whether
+the page is its own or not: what the platform wrote to the agent and its routine steps are in the Trace
+of each run, never here.
 
 - **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
   again whenever a run of the conversation, or of the tree of one of its messages, moves

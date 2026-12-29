@@ -8,7 +8,7 @@ import { conversationKey } from "../lib/run-conversation";
 import { readOrgRuns } from "./use-run-tree";
 import { useCurrentOrgId } from "./use-scope";
 
-/** What the thread draws of a run until it is read: never what was asked nor answered. */
+/** What the thread and its box know of a run until it is read: never what was asked nor answered. */
 const MESSAGE_FIELDS = [
   "id",
   "root_run_id",
@@ -16,11 +16,14 @@ const MESSAGE_FIELDS = [
   "previous_run",
   "conversation_id",
   "message_session_id",
+  "origin_chat_session_id",
+  "userId",
   "packageId",
   "spaceId",
   "agent_name",
   "api_key_name",
   "package_ephemeral",
+  "version_ref",
   "runNumber",
   "status",
   "error",
@@ -54,6 +57,8 @@ export interface Exchange {
   failure: { error: unknown; retry: () => void } | null;
   /** They were read: what the run continues and what continues it are known. */
   known: boolean;
+  /** It holds one run, as that run's own read says before theirs. */
+  single: boolean;
 }
 
 /**
@@ -81,5 +86,6 @@ export function useExchange(run: EnrichedRun): Exchange {
     loading: continues && !alone && !data && !error,
     failure: !data && error ? { error, retry: () => void refetch() } : null,
     known: !!data,
+    single: runs.length === 1 && (run.conversation?.total ?? 1) === 1,
   };
 }

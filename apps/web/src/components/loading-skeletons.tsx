@@ -368,11 +368,10 @@ function ThreadPartSkeleton({ line }: { line?: ReactNode }) {
   );
 }
 
-/** A run that continues others, while they are being read: the way to them, then it alone. */
+/** A run that continues others, while they are being read. */
 export function ThreadSkeleton() {
   return (
-    <Waiting className="flex flex-col gap-8">
-      <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
+    <Waiting>
       <ThreadPartSkeleton
         line={
           <ThreadLine>

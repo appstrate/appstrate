@@ -64,7 +64,7 @@ import { ThreadLine } from "./thread-line";
 import { ThreadRule } from "./thread-rule";
 
 /**
- * The tint of the page's own run: drawn behind it and past the column, so that nothing moves. In the
+ * The tint of the run selected: drawn behind it and past the column, so that nothing moves. In the
  * light theme its greys and its blue are darker, for 4.5:1 on it.
  */
 const SELECTED_CLASS =
@@ -93,8 +93,8 @@ export interface PartPanel {
 /**
  * One run of a thread: its line when the exchange holds others, what the person gave it, what the agent
  * did and said, what came of it, then the row under the reply. It is read once it comes near the screen;
- * until then its line, off the exchange's rows, is drawn over skeletons. The page's own is drawn as any
- * other.
+ * until then its line, off the exchange's rows, is drawn over skeletons. The one selected is drawn as
+ * any other.
  */
 export function ThreadPart({
   turn,
@@ -102,27 +102,24 @@ export function ThreadPart({
   first,
   current,
   single,
-  alone,
   panel,
   last,
   following,
   onChoose,
 }: {
   turn: ConversationTurn<MessageRun>;
-  /** The run it continues, drawn or not, asked a question. */
+  /** The run it continues asked a question. */
   answers: boolean;
-  /** It is the first one drawn. */
+  /** It opens the thread. */
   first: boolean;
-  /** It is the page's own: marked, and read live. */
+  /** It is the one selected: marked, and read live. */
   current: boolean;
   /** It is the only one of its exchange: the page's header and panel say all its line would. */
   single: boolean;
-  /** It is the only one drawn: there is no other run to tell it from. */
-  alone: boolean;
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
-  /** The runs that continue it, shown or not; `undefined` until they are known. */
+  /** The runs that continue it, on every branch; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
   onChoose: ChooseVersion;
 }) {
@@ -226,22 +223,23 @@ export function ThreadPart({
   const saidElsewhere =
     blocks.length === 0 && (saidTwice || (work.inFlight && reading === "ready"));
 
-  const marked = current && !alone;
-
   return (
     <article
       ref={ref}
       id={threadPartId(row.id)}
       tabIndex={-1}
       aria-current={current || undefined}
-      className={cn("relative isolate flex flex-col gap-1 outline-none", marked && SELECTED_CLASS)}
+      className={cn(
+        "relative isolate flex flex-col gap-1 outline-none",
+        current && !single && SELECTED_CLASS,
+      )}
     >
       {gap && (
         <ThreadRule className="mb-3">
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
-      {!single && <PartRunLine run={run} current={current} marked={marked} panel={panel} />}
+      {!single && <PartRunLine run={run} current={current} panel={panel} />}
       <UserTurn className="empty:hidden">
         {given ? (
           <PersonSide
@@ -348,17 +346,14 @@ const pageLink = (run: MessageRun, { onPick }: PartPanel) => ({
   },
 });
 
-/** Where a run starts in the thread, and which: what it is at. The page's own (`current`) leads nowhere. */
+/** Where a run starts in the thread, and which: what it is at. The one selected (`current`) leads nowhere. */
 function PartRunLine({
   run,
   current,
-  marked,
   panel,
 }: {
   run: MessageRun;
   current: boolean;
-  /** It is told from the others. */
-  marked: boolean;
   panel: PartPanel;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
@@ -377,7 +372,7 @@ function PartRunLine({
       ) : (
         number !== null && (
           <span
-            className={cn("text-sm font-semibold", marked ? "text-primary" : "text-foreground")}
+            className={cn("text-sm font-semibold", current ? "text-primary" : "text-foreground")}
           >
             {name}
           </span>
