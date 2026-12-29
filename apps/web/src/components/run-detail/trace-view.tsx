@@ -72,7 +72,7 @@ export function TraceView({
   filter?: TranscriptFilter | undefined;
   /** The line it opens on, marked; a run it launched, unfolded. */
   focus?: TranscriptItem | undefined;
-  /** The line opened, at the right or over it: once back, the reader finds it marked, in view. */
+  /** The line opened, at the right or over it, then the one gone back from: it is marked, in view. */
   over: string | null;
   /** Over every line, until a search or a filter keeps some; given the id of the marked one. */
   lead?: ((marked: string | null) => ReactNode) | undefined;

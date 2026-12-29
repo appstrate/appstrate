@@ -48,7 +48,7 @@ export function RunTrace({
   title: string;
   /** Read as it is mounted: mounted anew for another. */
   opening: TraceOpening;
-  /** The line whose page is over it, as {@link lineAt} reads it. */
+  /** The line whose page is over it, or was last, as {@link lineAt} reads it. */
   over: string | null;
   onOpenLine: (id: string, among: string[] | undefined) => void;
   /** Opens the run it continues. Default: a link to its page. */

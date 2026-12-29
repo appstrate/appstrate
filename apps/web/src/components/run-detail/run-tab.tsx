@@ -28,7 +28,7 @@ export function RunTab({
   /** The run's own. */
   title: string;
   turnsDetail: TurnsDetail;
-  /** What the Trace opens on, afresh for another `key`, and its line whose page is `over` it. */
+  /** What the Trace opens on, afresh for another `key`, and its line whose page is `over` it, or was last. */
   trace: { key: string; opening: TraceOpening; over: string | null };
   /** Goes to another tab, the Trace on `filter`. */
   onSelectTab: (tab: RunPanelTab, filter?: TranscriptFilter) => void;

@@ -18,6 +18,7 @@ import {
   _resetShutdownGateForTesting,
   beginShutdownDrain,
 } from "../../../src/middleware/shutdown-gate.ts";
+import { drainAudits } from "../../../src/services/audit.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { runMessageLoop } from "../../../src/services/chat-messages/loop.ts";
@@ -849,6 +850,21 @@ describe("the messages the platform opens", () => {
       expect(requests).toEqual([]);
       await wake();
       expect(requests).toHaveLength(1);
+    });
+
+    it("are waited for by a process that stops, though what asks for them is not", async () => {
+      await ended();
+      expect((await drainAudits(5_000)).drained).toBe(true);
+      const reached = Promise.withResolvers<void>();
+      const launch = Promise.withResolvers<never>();
+      void wakeConversation(ref(), () => {
+        reached.resolve();
+        return launch.promise;
+      });
+      await reached.promise;
+      expect((await drainAudits(50)).drained).toBe(false);
+      launch.reject(new Error("database gone"));
+      expect((await drainAudits(5_000)).drained).toBe(true);
     });
 
     it("are opened by that process as soon as it launches runs, however recent the end", async () => {

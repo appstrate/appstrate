@@ -41,6 +41,7 @@ import { conflict } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { startPeriodicJob, type PeriodicJob } from "../../lib/periodic-job.ts";
 import { isShuttingDown } from "../../middleware/shutdown-gate.ts";
+import { trackAudit } from "../audit.ts";
 import { whenRunCapacityReady } from "../orchestrator/agent-runtime-readiness.ts";
 import { authorNow } from "./author.ts";
 import { openSession, type ConversationRef } from "./conversation.ts";
@@ -259,19 +260,24 @@ async function openMessage(
 
 const waitedTooLong = () => new Date(Date.now() - MESSAGE_WAIT_MS);
 
-/** `tell`, unless this process is stopping, its failure logged: what is owed stays so. */
+/**
+ * `tell`, unless this process is stopping, its failure logged: what is owed stays so. Tracked, for
+ * the answer or the run's end that asks for it does not wait: it may create the author's assistant.
+ */
 async function telling<T>(
   conversation: ConversationRef,
   tell: () => Promise<T>,
 ): Promise<T | undefined> {
   if (isShuttingDown()) return undefined;
-  return tell().catch((err: unknown) => {
-    logger.warn("chat: telling what a conversation is owed failed", {
-      ...conversation,
-      err: String(err),
-    });
-    return undefined;
-  });
+  return trackAudit(
+    tell().catch((err: unknown) => {
+      logger.warn("chat: telling what a conversation is owed failed", {
+        ...conversation,
+        err: String(err),
+      });
+      return undefined;
+    }),
+  );
 }
 
 /**

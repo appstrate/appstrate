@@ -183,6 +183,9 @@ describe("an agent's page", () => {
     await tab.press("Retour");
     // As it was left, on the call read last.
     expect(current(tab)).toEqual(["1:1"]);
+    // However fast its reader goes back.
+    await tab.pressAtOnce("send_page", "Retour");
+    expect(current(tab)).toEqual(["1:2"]);
     await tab.press("Vue d’ensemble");
     await tab.press("Trace");
     expect(current(tab)).toEqual([]);
