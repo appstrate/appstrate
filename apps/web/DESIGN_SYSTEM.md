@@ -1022,8 +1022,9 @@ picks a model uses this component.
     chosen itself. It replaces the address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread opens on the card of the question its run waits on (its title at the top when it is
     taller than the view), else at its end when its run goes on, else on its run, whose top stands
-    under the top of the screen, room being made under a thread that ends too early for it; and where it
-    is when that top is already on screen. The reader's own scroll takes over (`createThreadScroll`,
+    under the top of the screen, with nothing of the row above it (the thread at its very top for its
+    first run), room being made under a thread that ends too early for it; and where it is when that top
+    is already on screen. The reader's own scroll takes over (`createThreadScroll`,
     the one controller of its scroll). Until a part comes near the screen its two sides are
     skeletons, and its row already says which run it is; the runs read above, of any height, move
     nothing in view. The focus

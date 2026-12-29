@@ -5,8 +5,8 @@ import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/ver
 /** How far from the end still counts as at the end, in px. */
 const AT_END_SLACK = 40;
 
-/** What stays free over a run the thread opens on, in px: as over its first one, whose column starts there. */
-const OVER_RUN = 24;
+/** What stays free over a run the thread opens on, in px: what `AgentTurn` leaves under the row above it. */
+const OVER_RUN = 8;
 
 /**
  * Where the reader stands: at the end, or with an element at a height of what they see. Until it is
@@ -117,7 +117,8 @@ export function createThreadScroll() {
           find: () => {
             const part = byId(threadPartId(runId))();
             const first = part && scroller?.querySelector(PARTS) === part;
-            return first ? (columnOf()?.firstElementChild ?? null) : part;
+            // Its top has nothing over it: the thread stops at its very top.
+            return first ? columnOf() : part;
           },
           at: OVER_RUN,
         };

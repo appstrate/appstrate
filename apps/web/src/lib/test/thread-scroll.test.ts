@@ -379,7 +379,7 @@ describe("a thread opened on a run", () => {
     scroll.open("a", null, "run");
     expect(scrollTop).toBe(0);
     scroll.open("c", null, "run");
-    expect(scrollTop).toBe(676);
+    expect(scrollTop).toBe(692);
     // It goes on, or waits for the reader: there is something to follow.
     scrollTo(300);
     scroll.open("b", null, "end");
@@ -427,33 +427,36 @@ describe("a thread opened on a run among others", () => {
     // Its exchange is read, then the runs near the screen, in any order.
     heights = { a: 300, b: 300, c: 300 };
     resized();
-    expect([scrollTop, card.scrollHeight]).toEqual([576, 1076]);
+    expect([scrollTop, card.scrollHeight]).toEqual([592, 1092]);
     grow("b", 1000);
-    expect([scrollTop, card.scrollHeight]).toEqual([1276, 1776]);
+    expect([scrollTop, card.scrollHeight]).toEqual([1292, 1792]);
     grow("c", 450);
     grow("a", 700);
-    expect([scrollTop, card.scrollHeight]).toEqual([1676, 2176]);
+    expect([scrollTop, card.scrollHeight]).toEqual([1692, 2192]);
     grow("c", 900);
-    expect([scrollTop, card.scrollHeight]).toEqual([1676, 2600]);
+    expect([scrollTop, card.scrollHeight]).toEqual([1692, 2600]);
   });
 
   it("shows all that is above the first one, and that one alone once others come over it", () => {
     const scroll = attached({ "~": 40, b: 100 });
     scroll.open("b", null, "run");
     expect([scrollTop, card.scrollHeight]).toEqual([0, 500]);
+    // No room is made for it, and to be stopped there is not a scroll of the reader's.
+    expect(column.style.marginBottom).toBe("");
+    listeners.get("scroll")!({});
     heights = { a: 1000, b: 100 };
     resized();
-    expect(scrollTop).toBe(976);
+    expect(scrollTop).toBe(992);
   });
 
   it("gives what comes at its end the room under it, whoever scrolled there included", () => {
     const scroll = attached({ a: 1000, b: 100 });
     scroll.open("b", null, "run");
     scrollTo(900);
-    scrollTo(976);
+    scrollTo(992);
     heights.c = 300;
     resized();
-    expect([scrollTop, card.scrollHeight]).toEqual([976, 1476]);
+    expect([scrollTop, card.scrollHeight]).toEqual([992, 1492]);
     scroll.follow(true);
     expect([scrollTop, card.scrollHeight]).toEqual([900, 1400]);
   });

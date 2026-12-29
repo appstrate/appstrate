@@ -100,7 +100,7 @@ const standing = (page: Page, id: string) =>
 async function expectOpenedOn(page: Page, id: string, above: Locator) {
   await expect(above).toBeAttached();
   await expect
-    .poll(async () => Math.abs((await standing(page, id)).offset - 24))
+    .poll(async () => Math.abs((await standing(page, id)).offset - 8))
     .toBeLessThanOrEqual(1);
 }
 
@@ -196,6 +196,23 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await expect(page).toHaveURL(new RegExp(`${studio("runs")}$`));
 });
 
+test("a thread opened on its first run stands at its very top, those read under it included", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { studio } = addressesOf(browserCtx.org);
+  await stubConversation(page, browserCtx.org.defaultSpaceId);
+  await page.goto(studio(runPage("premier")));
+  const first = part(page, "premier").getByText("Paragraphe 24 de la réponse.");
+  await expect(first).toBeAttached();
+  await expect(shown(page)).toHaveCount(4);
+  expect((await standing(page, "premier")).scrolled).toBe(0);
+  // It is the reader's to leave.
+  await thread(page).hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(async () => (await standing(page, "premier")).scrolled).toBe(300);
+});
+
 test("a thread opens on its run, which those read above it do not move", async ({
   authedPage: page,
   browserCtx,
@@ -208,6 +225,11 @@ test("a thread opens on its run, which those read above it do not move", async (
   await expect(part(page, "variante").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
   const above = part(page, "premier").getByText("Paragraphe 24 de la réponse.");
   await expectOpenedOn(page, "variante", above);
+  // Nothing of the row of the run above shows over it.
+  const row = (await named(page, "premier", "Run #51").locator("../..").boundingBox())!;
+  const edge = (await thread(page).boundingBox())!.y;
+  expect(row.height).toBe(28);
+  expect(row.y + row.height).toBeLessThanOrEqual(edge + 0.5);
 
   // A run gone to from the thread moves nothing: only the mark does.
   await named(page, "quatrieme", "Run #54").scrollIntoViewIfNeeded();
