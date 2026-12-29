@@ -295,7 +295,8 @@ export const runs = pgTable(
     messageField: text("message_field"),
     // The top-level fields of `input` that the person's own dashboard request carried: they read them
     // back whatever their role. Never a field the author, the space or a schedule filled in.
-    // NULL = not recorded: any other caller, or a run created before the column.
+    // NULL = not recorded: any other caller, an inline run, whose input is all its caller's, or a run
+    // created before the column.
     authoredFields: text("authored_fields").array(),
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.

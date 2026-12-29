@@ -262,7 +262,7 @@ export async function launchInlineRun(
     c,
     requestLaunchedFrom(c),
     definition,
-    { input: body.input, authoredFields: authoredFields(c, body.input), continuation, answer },
+    { input: body.input, continuation, answer },
     parentScope,
   );
 }
