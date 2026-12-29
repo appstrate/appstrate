@@ -316,8 +316,9 @@ function holdsToolCall(id: string): SQL {
 /**
  * The entries of `owner` after position `afterId`, in order, at most `limit`; with `toolCallId`,
  * only those holding that tool call ({@link holdsToolCall}). A conversation that replies to a run
- * opens on that run's own entries, its instructions left out, and what the person asked in place of
- * its task message, which the platform wrote around it for the model; nothing when they asked nothing.
+ * opens on the entries of the whole exchange that run ends ({@link repliedExchange}), the runs'
+ * instructions left out, and what the person asked of each in place of its task message, which the
+ * platform wrote around it for the model; nothing when they asked nothing.
  * Of a conversation, `afterId` is the last entry its reader holds, and one that is not on the current
  * path is refused (`chat_head_moved`): the rest would not follow what they hold.
  */
@@ -365,12 +366,20 @@ export async function listTranscriptEntries(
     entryOnPath(transcriptEntries, pathTo(scope.orgId, headOf(scope.orgId, owner.chatSessionId))),
     withheldFilter(withheld),
   );
-  const replied = select(
+  const ofRun = select(
     askedOfRun,
-    eq(transcriptEntries.runId, repliedRun(scope.orgId, owner.chatSessionId)),
+    eq(transcriptEntries.runId, sql`exchange.id`),
     withheldFilter(new Set([...withheld, "system"])),
     or(isNull(roleOf), not(eq(roleOf, "user")), not(isNull(askedOfRun))),
-  );
+  ).as("of_run");
+  // A page of each run, by its index: under one `ANY`, the planner may look for the first entries by
+  // walking the whole table in order, for a conversation that replies to nothing as well.
+  const replied = db
+    .select({ id: ofRun.id, turnId: ofRun.turnId, entry: ofRun.entry, question: ofRun.question })
+    .from(sql`${repliedExchange(scope.orgId, owner.chatSessionId)} exchange`)
+    .crossJoinLateral(ofRun)
+    .orderBy(ofRun.id)
+    .limit(limit);
   const served = unionAll(replied, own).as("page");
   const rows = await db.select().from(served).orderBy(served.id).limit(limit);
   if (held !== undefined && rows.shift()?.id !== held) throw headMoved();
@@ -403,6 +412,13 @@ const repliedRun = (orgId: string, chatSessionId: string): SQL => sql`(
     WHERE message.message_session_id = ${chatSessionId}
   )) LIMIT 1
 )`;
+
+/**
+ * The run a conversation replies to and every run that one goes on from: what its model reads before
+ * its messages, and what its reader is served there.
+ */
+const repliedExchange = (orgId: string, chatSessionId: string): SQL =>
+  pathTo(orgId, repliedRun(orgId, chatSessionId));
 
 /** The run's last assistant message and the tool results after it, in order. */
 export async function listLastCalls(
@@ -540,7 +556,7 @@ const onConversationPath = (scope: OrgScope, chatSessionId: string, to?: SQL | s
       eq(transcriptEntries.chatSessionId, chatSessionId),
       entryOnPath(transcriptEntries, pathTo(scope.orgId, to ?? headOf(scope.orgId, chatSessionId))),
     ),
-    onPath(transcriptEntries.runId, pathTo(scope.orgId, repliedRun(scope.orgId, chatSessionId))),
+    onPath(transcriptEntries.runId, repliedExchange(scope.orgId, chatSessionId)),
   )!;
 
 function toEntry(

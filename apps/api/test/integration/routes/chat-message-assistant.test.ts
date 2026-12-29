@@ -12,7 +12,7 @@ import {
 } from "@appstrate/core/integration";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
-import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   modelProviderCredentials,
@@ -21,13 +21,14 @@ import {
   runs,
   spaces,
 } from "@appstrate/db/schema";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { PublicTranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import * as platformApp from "../../../src/lib/platform-app.ts";
 import { getPubSub } from "../../../src/infra/index.ts";
 import { createProposal, refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { defaultModel } from "../../../src/services/org-models.ts";
+import { initRealtime } from "../../../src/services/realtime.ts";
 import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -57,6 +58,7 @@ import {
 import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { completionResponse } from "../../../../../e2e/helpers/completion-stream.ts";
 import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { collectSSEEvents } from "../../helpers/sse.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
@@ -85,6 +87,10 @@ describe("a conversation and its author's assistant", () => {
   let chat: ReturnType<typeof chatOf>;
   let modelId: string;
   const script = useChatScript();
+
+  beforeAll(async () => {
+    await initRealtime();
+  });
 
   beforeEach(async () => {
     ({ ctx, chat, modelId } = await seedChat());
@@ -256,6 +262,123 @@ describe("a conversation and its author's assistant", () => {
       expect(read).toContain("Premier résultat.");
       expect(read).toContain("Trois factures sont en retard.");
       expect(read).not.toContain("à part");
+    });
+
+    /** An exchange of three runs, each going on from the one before; the second was asked nothing. */
+    async function exchange(who = ctx) {
+      const ids: string[] = [];
+      for (const [n, name] of ["un", "deux", "trois"].entries()) {
+        const run = await assistantRun(
+          who,
+          [
+            task[0]!,
+            said("user", `## User Input: demande ${name}`),
+            said("assistant", `Résultat ${name}.`),
+            END,
+          ] as TranscriptEntryBody[],
+          {
+            input: n === 1 ? null : { message: `Demande ${name}` },
+            previousRunId: ids.at(-1) ?? null,
+            conversationId: ids[0] ?? null,
+          },
+        );
+        ids.push(run.id);
+      }
+      return ids as [string, string, string];
+    }
+    /** What an entry says, and whose it is. */
+    const wordsOfEntry = (entry: PublicTranscriptEntry) => [
+      entry.turn_id,
+      entry.kind === "message"
+        ? entry.parts.map((part) => ("content" in part ? part.content : "")).join("")
+        : entry.type,
+    ];
+
+    it("serves the whole exchange its model reads, by page and by stream", async () => {
+      const [first, second, third] = await exchange();
+      const id = String((await reply(third)).body.id);
+      const before = [
+        [first, "Demande un"],
+        [first, "Résultat un."],
+        [first, "turn_end"],
+        [second, "Résultat deux."],
+        [second, "turn_end"],
+        [third, "Demande trois"],
+        [third, "Résultat trois."],
+        [third, "turn_end"],
+      ];
+      expect((await chat.transcript(id)).map(wordsOfEntry)).toEqual(before);
+
+      const { requests } = script(() => "Entendu.");
+      const message = await chat.say(id, "relance-les");
+      const read = requests[0]!.messages.map(textOf);
+      for (const name of ["un", "deux", "trois"]) {
+        expect(read).toContain(`## User Input: demande ${name}`);
+        expect(read).toContain(`Résultat ${name}.`);
+      }
+      const served = await chat.transcript(id);
+      expect(served.slice(0, before.length).map(wordsOfEntry)).toEqual(before);
+      expect(new Set(served.slice(before.length).map((entry) => entry.turn_id))).toEqual(
+        new Set([message.id]),
+      );
+
+      const paged: PublicTranscriptEntry[] = [];
+      for (let more = true; more;) {
+        const after = paged.length > 0 ? `&after=${paged.at(-1)!.id}` : "";
+        const response = await chat.request(`/sessions/${id}/transcript?limit=3${after}`);
+        const page = (await response.json()) as { data: PublicTranscriptEntry[]; hasMore: boolean };
+        paged.push(...page.data);
+        more = page.hasMore;
+      }
+      expect(paged).toEqual(served);
+
+      // Cut in the middle of the first run: the stream goes on from there.
+      const streamed = await app.request(
+        `/api/realtime/transcript?chat_session_id=${id}&orgId=${ctx.orgId}&after=${served[1]!.id}`,
+        { headers: { Cookie: ctx.cookie, Accept: "text/event-stream" } },
+      );
+      expect(streamed.status).toBe(200);
+      const rest = served.slice(2);
+      const frames = await collectSSEEvents(streamed.body!, rest.length, {
+        ignoreEvents: ["ping"],
+      });
+      expect(frames.map((frame) => JSON.parse(frame.data))).toEqual(rest);
+    });
+
+    it("starts where its model does once a run of the exchange is deleted", async () => {
+      const [first, second, third] = await exchange();
+      const id = String((await reply(third)).body.id);
+      await db.delete(runs).where(eq(runs.id, first));
+      const { requests } = script(() => "Entendu.");
+      const message = await chat.say(id, "relance-les");
+      const turns = (await chat.transcript(id)).map((entry) => entry.turn_id);
+      expect([...new Set(turns)]).toEqual([second, third, message.id]);
+      const read = requests[0]!.messages.map(textOf);
+      expect(read).not.toContain("Résultat un.");
+      expect(read).toContain("Résultat deux.");
+    });
+
+    it("has the spaces of the whole exchange, and is refused once one is out of reach", async () => {
+      const member = await memberContext(ctx, "member", "operator");
+      const beta = (await seedSpace({ orgId: ctx.orgId, name: "Beta" })).id;
+      const [first, , third] = await exchange(member);
+      await seedRun({
+        packageId: null,
+        orgId: ctx.orgId,
+        spaceId: beta,
+        userId: member.user.id,
+        status: "success",
+        originRunId: first,
+        rootRunId: first,
+      });
+      const theirs = chatOf(member);
+      const { status, body } = await reply(third, theirs);
+      expect(status).toBe(201);
+      const personal = (await assistantOf(member)).scope.spaceId;
+      expect((body.space_ids as string[]).toSorted()).toEqual([beta, personal].toSorted());
+      await db.update(spaces).set({ visibility: "closed" }).where(eq(spaces.id, beta));
+      expect((await reply(third, theirs)).status).toBe(404);
+      expect((await theirs.request(`/sessions/${String(body.id)}/transcript`)).status).toBe(404);
     });
 
     it("opens on the answer of a run that was asked nothing, page after page", async () => {

@@ -5046,7 +5046,7 @@ export interface paths {
          *
          *     `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).
          *
-         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
+         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation goes on from that run and every run it continues. It starts with the spaces they acted in, its transcript opens on their entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
          *
          *     Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).
          */
@@ -5200,7 +5200,9 @@ export interface paths {
         };
         /**
          * Get a chat session's transcript
-         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). A conversation that replies to a run (`reply_to_run_id`) opens on that run's own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider's signature.
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). What the platform adds to a message for the model is not served. No part carries its provider's signature.
+         *
+         *     A conversation that replies to a run (`reply_to_run_id`) opens on the entries of that run and of every run it continues, the earliest first, each under its run's id. A run's task message is served as what was asked (the `message` of its input), and left out when nothing was.
          *
          *     Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.
          *
@@ -33379,7 +33381,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
-            /** @description `reply_to_run_id` names no run the caller may reply to: unknown, another person's, not one of their assistant's, itself a chat message, one that acted in a space they no longer read, or asked for during a role preview. */
+            /** @description `reply_to_run_id` names no run the caller may reply to: unknown, another person's, not one of their assistant's, itself a chat message, one that acted, or continues a run that acted, in a space they no longer read, or asked for during a role preview. */
             404: components["responses"]["NotFound"];
             /** @description `run_in_progress`: the run to reply to has not ended. `run_not_continuable`: it no longer has its transcript. RFC 9457 problem+json. */
             409: {

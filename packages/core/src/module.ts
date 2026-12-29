@@ -1449,7 +1449,7 @@ export interface ReachedSpaces {
 /** Where a conversation replying to a run starts. */
 export interface ReplyOrigin {
   headRunId: string;
-  /** What the run read: its own space, and those it acted in. The conversation starts with them. */
+  /** Where that run, and those it goes on from, acted. The conversation starts with them. */
   spaceIds: string[];
 }
 
