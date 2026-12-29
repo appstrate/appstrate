@@ -345,6 +345,46 @@ describe("TranscriptBlocks", () => {
     expect(line([{ type: "reasoning", content: "Look for" }], [])).toBe("reasoning.done");
   });
 
+  it("shows what an activity's calls act on from the first call made, each subject once", () => {
+    const call = (id: string, subjectId: string): PublicTranscriptEntry => ({
+      id: `call-${id}`,
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool_call",
+          id,
+          name: "call_integration_tool",
+          arguments: {},
+          presentation: {
+            call: "remote_tool",
+            title: "Search",
+            subject: { kind: "integration", id: subjectId },
+          },
+        },
+      ],
+    });
+    const response = (id: string): PublicTranscriptEntry => ({
+      id: `response-${id}`,
+      turn_id: "trn_1",
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id, response: "ok", is_error: false }],
+    });
+    const glyphs = (list: PublicTranscriptEntry[], running = true) =>
+      render({ blocks: transcriptBlocks(transcriptItems(list, [], { running })), running }).split(
+        "lucide-puzzle",
+      ).length - 1;
+    const first = [call("a", "@acme/web"), response("a")];
+    const both = [...first, call("b", "@acme/web"), call("c", "@acme/mail")];
+    expect(glyphs(first.slice(0, 1))).toBe(1);
+    // Between two calls, while the model thinks.
+    expect(glyphs(first)).toBe(1);
+    expect(glyphs(both)).toBe(2);
+    expect(glyphs([...both, response("b"), response("c")], false)).toBe(2);
+  });
+
   it("ends the line at work with the loader where its host asks for one, and that line alone", () => {
     const call = (id: string, callId: string): PublicTranscriptEntry => ({
       id,

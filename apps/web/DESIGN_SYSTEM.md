@@ -1601,6 +1601,8 @@ While it ends the running turn it names the step in progress, in shimmering text
 plain under reduced motion): of several calls, the last one that runs. Settled, it counts its calls,
 one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after them (« ·
 1 erreur »); while the model thinks after a call, the count stays (« 1 consultation · réflexion… »).
+The glyphs of what its calls act on (an integration's logo, an agent's tile) follow the label from the
+first call made, running as settled: each once, « +N » past three.
 Reasoning alone reads its first line. The thread names, the context panel details: a reasoning reads
 in place, once clicked, a call never unfolds in the thread.
 
