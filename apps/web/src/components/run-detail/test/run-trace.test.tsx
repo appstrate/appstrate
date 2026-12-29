@@ -216,6 +216,15 @@ describe("a run's Trace", () => {
     expect((await trace()).said()).not.toContain("Poursuit");
   });
 
+  it("keeps a question refused in its own message, which the Journal leaves out", async () => {
+    const [asks, refusal] = [called("5", "c1", "ask_user", {}), answered("6", "c1", "Trop")];
+    Object.assign(asks.parts[0]!, { question: true });
+    Object.assign(refusal.parts[0]!, { is_error: true });
+    const page = await trace("", {}, [said("Un instant."), asks, refusal, said("Fini.", "7")]);
+    expect(lines(page)).toEqual(["1:0", "5:0", "7:0"]);
+    expect(page.said()).toMatch(/Un instant\.Question.*Fini\./);
+  });
+
   it("says how many of its events were lost", async () => {
     const lost = {
       id: "1",

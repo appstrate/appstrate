@@ -956,7 +956,9 @@ picks a model uses this component.
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
     question muted over what was answered, and who gave it. The input of an agent that names no such
-    field is not there: its Trace has it, and the run opens on the agent's side. A message past its
+    field is not there: its Trace has it, and the run opens on the agent's side. The run of a chat
+    message has no input: what was said is read off its transcript and drawn as the chat draws it
+    (`SentMessage`), with nothing on that side when the platform opened the message. A message past its
     retention is said in words in its place; one the reader's role does not show, once, on the first
     part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
@@ -975,7 +977,8 @@ picks a model uses this component.
     wrote, one line each and nothing to act on.
   - The row under the reply (`TurnFooter`) is always there, at one height, with « Copier » and the
     model once the run ended, as in the chat. The loader and its clock follow the chat's rule (§ « The
-    thread »); until the run's loop opens, that row says « Démarrage… ».
+    thread »); until the run's loop opens, that row says « Démarrage… », but for the run of a chat message,
+    which starts nothing.
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
     nor the chat (`transcriptBlocks`); a warning and an error are in both.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its
@@ -1672,6 +1675,9 @@ réponse ». Answered in another tab or by a plain message, what was being typed
 composer. What asks and what is answered are drawn by `packages/ui`, for any page: `QuestionForm`
 (`question-form.tsx`) gives a reply and never sends it, `GivenAnswer` (`answer-lines.tsx`) reads the
 questions with their answers, never the text the model reads.
+
+A question the platform refused in the message that asked it was never asked: neither the thread nor
+the Journal draws it (`transcriptBlocks`), and both Traces keep its call, failed.
 
 The question of an agent the assistant launched is the same card, under the agent's line: its title
 names the agent, and a note above the buttons says that the agent wrote it, never to be answered with

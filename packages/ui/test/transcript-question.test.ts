@@ -90,6 +90,33 @@ describe("a question in a transcript", () => {
     ]);
   });
 
+  it("refused in its own message, was never asked: an item, no block", () => {
+    const calls = (id: string, call: Record<string, unknown>) => ({
+      ...asking,
+      id,
+      parts: [{ type: "tool_call", arguments: {}, ...call }],
+    });
+    const refusal = { id: "c1", response: "Too many questions", is_error: true };
+    const entries = parseTranscriptEntries([
+      calls("1", { id: "c0", name: "search" }),
+      calls("2", { id: "c1", name: "ask_user", question: true }),
+      {
+        ...asking,
+        id: "3",
+        role: "tool",
+        parts: [{ type: "tool_call_response", ...refusal }],
+      },
+      calls("4", { id: "c2", name: "search" }),
+    ]);
+    const items = transcriptItems(entries, [], { running: true });
+    expect(items.map(({ id }) => id)).toEqual(["1:0", "2:0", "4:0"]);
+    expect(items[1]).toMatchObject({ question: true, state: "error" });
+    // The work on each side of it is one.
+    expect(transcriptBlocks(items)).toMatchObject([
+      { kind: "activity", items: [{ id: "1:0" }, { id: "4:0" }] },
+    ]);
+  });
+
   it("opens the next message on its answer, the step beside it unsaid", () => {
     const items = transcriptItems([answering({ content: "x", skipped: true }), reprompt], [], {
       running: true,

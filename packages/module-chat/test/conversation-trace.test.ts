@@ -7,6 +7,7 @@ import { tracedReplies } from "../src/ui/conversation-trace.ts";
 import {
   assistantEntry,
   inTurn,
+  questionPart,
   stepEntry,
   threadOf,
   toolCallPart,
@@ -106,6 +107,17 @@ describe("tracedReplies", () => {
       { id: "a1:0", arguments: { n: 1 }, response: { response: "answer 1" } },
       { id: "a2:0", arguments: { n: 2 }, response: { response: "answer 2" } },
     ]);
+  });
+
+  it("keeps a question refused in its own message, which the thread leaves out", () => {
+    const messages = threadOf([
+      userEntry("u1", "hi"),
+      assistantEntry("a1", [questionPart("c1", { question: "Lequel ?" })]),
+      toolEntry("t1", [toolResponsePart("c1", "Too many questions", { is_error: true })]),
+      assistantEntry("a2", "Je choisis."),
+      turnEndEntry("e1"),
+    ]);
+    expect(tracedReplies(messages).map(lines)).toEqual([["u1", "a1:0 error", "a2:0"]]);
   });
 
   it("leaves out a send the server refused", () => {

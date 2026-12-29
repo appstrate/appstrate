@@ -234,6 +234,21 @@ describe("a settled reply", () => {
   });
 });
 
+describe("a question refused in its own message", () => {
+  it("is drawn as nothing, what the assistant says after it where it stands", () => {
+    const { above } = parts(
+      render([
+        assistantEntry("e_a1", [questionPart("c_q", { question: "Quel nom ?" })]),
+        toolEntry("e_r1", [toolResponsePart("c_q", "Too many questions", { is_error: true })]),
+        assistantEntry("e_a2", "Je choisis **Budget**."),
+        turnEndEntry("e_end"),
+      ]),
+    );
+    expect(above).toContain("<strong>Budget</strong>");
+    expect(above).not.toMatch(/ask_user|Quel nom|Too many|aria-expanded/);
+  });
+});
+
 describe("a running reply", () => {
   const writing = (...parts: LiveTranscriptMessage["parts"]): LiveTranscriptMessage[] => [
     { turn_id: "trn_1", message: "m_live", seq: 1, parts },

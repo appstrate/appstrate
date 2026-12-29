@@ -528,17 +528,14 @@ function leftOut(entry: PublicTranscriptEntry, end: ChatTurnEnd | null): boolean
 const itemsOfReply = new WeakMap<AssistantThreadMessage, readonly TranscriptItem[]>();
 
 /**
- * What the reply draws, in order: the shared renderer's items over its entries and what the model
+ * What the reply holds, in order: the shared renderer's items over its entries and what the model
  * is writing. Built once per message: the thread keeps a settled reply's identity.
  */
 export function replyItems(message: AssistantThreadMessage): readonly TranscriptItem[] {
   let items = itemsOfReply.get(message);
   if (!items) {
     const entries = message.entries.filter((entry) => !leftOut(entry, message.end));
-    items = transcriptItems(entries, message.live, { running: message.running }).filter(
-      // A question refused in its own message was never asked.
-      (item) => item.kind !== "tool" || !item.question || !item.response,
-    );
+    items = transcriptItems(entries, message.live, { running: message.running });
     itemsOfReply.set(message, items);
   }
   return items;

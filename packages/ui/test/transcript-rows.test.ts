@@ -543,7 +543,6 @@ describe("where a running transcript shows that its agent works", () => {
   it("is nowhere while it waits for a run, an answer or an external tool", () => {
     expect(at([call("1", "r", "start_run")])).toBe("none");
     expect(at([asks])).toBe("none");
-    expect(at([asks, response("10", "q")])).toBe("none");
     const own = assistant("1", [
       { type: "tool_call", id: "c", name: "own", arguments: {}, client: true },
     ]);

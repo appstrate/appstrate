@@ -24,7 +24,8 @@
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
  * - a question the agent asks is a block of its own too, and the step opening the run its answer
- *   starts is no line: the answer says it.
+ *   starts is no line: the answer says it. One refused in its own message was never asked, and is
+ *   nothing.
  *
  * A run's Trace draws the items themselves, each a block of its own.
  */
@@ -528,6 +529,11 @@ function isRoutineStep(item: TranscriptItem): boolean {
   );
 }
 
+/** A question its own message answers: refused, since a person's answer opens the next one. */
+function neverAsked(item: TranscriptItem): boolean {
+  return item.kind === "tool" && !!item.question && !!item.response;
+}
+
 /** What a thread draws of `items` (the module's rule). */
 export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
@@ -535,7 +541,7 @@ export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBl
   /** How many activities each message starts. */
   const started = new Map<string | null, number>();
   for (const item of items) {
-    if (saidByItsStep(item) || isRoutineStep(item)) continue;
+    if (saidByItsStep(item) || isRoutineStep(item) || neverAsked(item)) continue;
     const last = blocks[blocks.length - 1];
     if (item.kind === "tool" && isRunCall(item)) {
       const together = runsByEntry.get(item.entryId);
@@ -600,7 +606,7 @@ export type WorkPlace = "line" | "text" | "none" | "row";
 export function workPlace(blocks: readonly TranscriptBlock[]): WorkPlace {
   const { block, call } = blockInHand(blocks);
   if (block?.kind === "activity") return "line";
-  if (call || (block?.kind === "tool" && block.question && block.state !== "error")) return "none";
+  if (call || (block?.kind === "tool" && block.question)) return "none";
   return block?.kind === "message" && block.role === "assistant" ? "text" : "row";
 }
 

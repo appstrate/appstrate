@@ -165,18 +165,26 @@ export function ThreadPart({
     (block) => !(block.kind === "client_result" && block.answer),
   );
 
-  // Until its loop opens: the sandbox starts, the tools connect. Unread, its status tells.
+  const ofChat = row.message_session_id !== null;
+  // Until its loop opens: the sandbox starts, the tools connect. Unread, its status tells. A chat
+  // message's run has none of it, and records no such step.
   const starting =
-    reading === "ready"
+    !ofChat &&
+    (reading === "ready"
       ? !entries.some((entry) => entry.kind === "step" && entry.type === "runtime_ready")
-      : run.status === "pending";
+      : run.status === "pending");
 
-  // A message is in the run's detail, an answer opens its transcript: drawn once it is known which.
-  const given = answers && reading === "loading" && entries.length === 0 ? undefined : read;
+  // A message is in the run's detail, an answer and a message of the chat open its transcript: drawn
+  // once it is known which.
+  const opens = answers || ofChat;
+  const given = opens && reading === "loading" && entries.length === 0 ? undefined : read;
+  const sent = ofChat
+    ? entries.find((entry) => entry.kind === "message" && entry.role === "user")?.parts
+    : undefined;
   // Just launched under the one it continues, it has nothing to hold a place for.
   const holdsPlace = first || work.ended;
   // Its agent names no field for words: nothing is to come on the person's side.
-  const wordless = row.message_field === null && !row.package_ephemeral && !answers;
+  const wordless = row.message_field === null && !row.package_ephemeral && !opens;
 
   const externalTool = useExternalToolFacts(run, {
     turns: following ?? [],
@@ -214,9 +222,7 @@ export function ThreadPart({
     breakout: (item) => <CallCard item={item} spaceId={row.spaceId} />,
     onOpenOutput: panel.onOpenResults,
   };
-  const asksInWork = blocks.some(
-    (block) => block.kind === "tool" && block.question && block.state !== "error",
-  );
+  const asksInWork = blocks.some((block) => block.kind === "tool" && block.question);
   const asks = run.status === "input_required" && !asksInWork && told;
   // Its failure under it, or its row, says what a run without a line is at.
   const saidElsewhere =
@@ -242,6 +248,7 @@ export function ThreadPart({
         {given ? (
           <PersonSide
             run={given}
+            sent={sent}
             answer={openingAnswer(work.items)}
             files={files}
             saysRefusal={first}
