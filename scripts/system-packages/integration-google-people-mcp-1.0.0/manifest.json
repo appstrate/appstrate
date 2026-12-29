@@ -1,0 +1,136 @@
+{
+  "name": "@appstrate/google-people-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Google People",
+  "icon": "thesvg-color:google-contacts-2026",
+  "description": "The user's Google contacts, the directory of their Google Workspace organization and their own profile, through the MCP server of Google's People API (people.googleapis.com). It only reads: `@appstrate/google-contacts` creates and changes contacts. A personal Google account has no directory. Google provides no `/mcp/v1self` endpoint here; on `/mcp/v1`, it refuses a call that needs the user's approval (MCP elicitation), which Appstrate cannot relay.",
+  "keywords": ["contacts", "directory", "productivity"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://people.googleapis.com/mcp/v1",
+      "transport": "streamable-http"
+    }
+  },
+  "setup_guide": {
+    "steps": [
+      {
+        "label": "Créer ou sélectionner un projet Google Cloud",
+        "url": "https://console.cloud.google.com/projectcreate"
+      },
+      {
+        "label": "Activer l'API People, qui comprend son serveur MCP",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=people.googleapis.com"
+      },
+      {
+        "label": "Configurer l'écran de consentement OAuth",
+        "url": "https://console.cloud.google.com/auth/overview"
+      },
+      {
+        "label": "Créer un ID client OAuth de type « Application Web » en cochant « Use this client for an AI-powered agent » (exigé par Google pour ses serveurs MCP)",
+        "url": "https://console.cloud.google.com/auth/clients"
+      }
+    ]
+  },
+  "auths": {
+    "primary": {
+      "type": "oauth2",
+      "issuer": "https://accounts.google.com",
+      "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_endpoint": "https://oauth2.googleapis.com/token",
+      "userinfo_endpoint": "https://openidconnect.googleapis.com/v1/userinfo",
+      "required_scopes": ["openid", "email", "https://www.googleapis.com/auth/userinfo.email"],
+      "token_endpoint_auth_method": "client_secret_post",
+      "authorization_params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "identity_claims": {
+        "account_id": "$.email",
+        "sub": "$.sub",
+        "email": "$.email",
+        "name": "$.name",
+        "picture": "$.picture"
+      },
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "Identity (OpenID)",
+          "description": "Identifies the connected Google account."
+        },
+        {
+          "value": "email",
+          "label": "Email address",
+          "description": "The connected account's email address."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/userinfo.email",
+          "label": "Email address (Google canonical scope)",
+          "description": "Google's canonical form of the OIDC `email` scope — returned in token responses in place of `email`.",
+          "implies": ["email"]
+        },
+        {
+          "value": "https://www.googleapis.com/auth/contacts.readonly",
+          "label": "Read contacts",
+          "description": "Search the user's contacts."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/directory.readonly",
+          "label": "Read the organization directory",
+          "description": "Search the people of the Google Workspace organization."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/userinfo.profile",
+          "label": "Read the profile",
+          "description": "The connected account's name and picture."
+        }
+      ],
+      "authorized_uris": ["https://people.googleapis.com/mcp/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": ["search_contacts", "search_directory_people", "get_user_profile"],
+  "tools_policy": {
+    "search_contacts": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/contacts.readonly"]
+      }
+    },
+    "search_directory_people": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/directory.readonly"]
+      }
+    },
+    "get_user_profile": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/userinfo.profile"]
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
