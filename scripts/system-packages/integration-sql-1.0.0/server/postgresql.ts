@@ -153,7 +153,9 @@ const OUTSIDE_EXTENSIONS = ["dblink", "pg_background", "pg_cron", "http", "aws_s
  * only a superuser runs until someone grants them (`pg_read_file`,
  * `lo_export`…). `writes` reads the grants themselves, in one pass over the
  * tables: asking `has_table_privilege` for each role takes seconds on a large
- * schema.
+ * schema. `extensions`: a call by name needs USAGE on the function's schema too,
+ * the one right a hosted database's client can withhold when the provider owns
+ * the extension's functions.
  */
 const ACCOUNT_QUERY = `WITH reach AS (SELECT * FROM pg_roles
   WHERE pg_has_role(session_user, oid, 'MEMBER') OR pg_has_role(current_user, oid, 'MEMBER'))
@@ -169,10 +171,11 @@ SELECT current_setting('server_version') AS version,
         WHERE i.classoid = 'pg_proc'::regclass AND i.privtype = 'i'
           AND EXISTS (SELECT 1 FROM reach r WHERE has_function_privilege(r.oid, i.objoid, 'EXECUTE'))) AS granted,
   (SELECT string_agg(e.extname, ', ' ORDER BY e.extname) FROM pg_extension e WHERE e.extname IN (${OUTSIDE_EXTENSIONS.map((e) => `'${e}'`).join(", ")})
-        AND EXISTS (SELECT 1 FROM pg_depend d CROSS JOIN reach r
+        AND EXISTS (SELECT 1 FROM pg_depend d JOIN pg_proc p ON p.oid = d.objid CROSS JOIN reach r
           WHERE d.classid = 'pg_proc'::regclass AND d.refclassid = 'pg_extension'::regclass
             AND d.refobjid = e.oid AND d.deptype = 'e'
-            AND has_function_privilege(r.oid, d.objid, 'EXECUTE'))) AS extensions,
+            AND has_schema_privilege(r.oid, p.pronamespace, 'USAGE')
+            AND has_function_privilege(r.oid, p.oid, 'EXECUTE'))) AS extensions,
   (SELECT string_agg(DISTINCT a.privilege_type, ', ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         LEFT JOIN pg_attribute t ON t.attrelid = c.oid AND t.attacl IS NOT NULL
         CROSS JOIN aclexplode(coalesce(c.relacl, acldefault('r', c.relowner)) || coalesce(t.attacl, '{}')) a
@@ -215,7 +218,7 @@ export function accountRefusal(a: Account): string | null {
     return `this database account can run ${a.granted}, which PostgreSQL keeps for administrators. Revoke EXECUTE on it from PUBLIC and from the account's roles`;
   }
   if (a.extensions) {
-    return `this database account can run the functions of ${a.extensions}, which act outside the read-only transaction. Revoke EXECUTE on them from PUBLIC and from the account's roles`;
+    return `this database account can run the functions of ${a.extensions}, which act outside the read-only transaction. Keep the extension in a schema the account has no USAGE on, or revoke EXECUTE on its functions from PUBLIC and from the account's roles`;
   }
   return null;
 }

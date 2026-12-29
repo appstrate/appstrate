@@ -801,7 +801,8 @@ function sshFailure(what: string, res: RunResult): Error {
   }
   let hint = "";
   if (/CONNECT refused by proxy/i.test(tail)) {
-    hint = "\nhint: the egress proxy refused the target (private address or blocked host).";
+    hint =
+      "\nhint: the egress proxy refused the target: this connection does not allow that address.";
   } else if (what === "sftp" && /^connection closed/i.test(tail)) {
     // Only when the closed channel is the FIRST thing said: a forced command
     // without an sftp arm refuses the subsystem before a single packet, which

@@ -88,7 +88,10 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
         allowAllUris: false,
       }),
       isBlockedHostFn: (h) => h !== "127.0.0.1" && isBlockedHost(h),
-      resolveHostFn: async (h) => (h === "private.example" ? ["10.1.2.3"] : ["127.0.0.1"]),
+      resolveHostFn: async (h) => {
+        if (h === "unknown.example") throw new Error("ENOTFOUND");
+        return h === "private.example" ? ["10.1.2.3"] : ["127.0.0.1"];
+      },
       isPeerAllowed: async () => true,
     });
     await listener.ready;
@@ -275,12 +278,27 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     );
     expect(await refusal("masked")).toContain("superuser");
     expect(await refusal("peeker")).toContain("can run pg_read_file(text)");
-    // The extension grants its functions to PUBLIC.
+  }, 30_000);
+
+  it("refuses an account that can call dblink, not one its schema is closed to", async () => {
+    const refusal = async (user: string) => (await call("SELECT 1", { SQL_USER: user })).reason;
+    psql(
+      `CREATE ROLE toolers; CREATE ROLE borrower LOGIN NOINHERIT PASSWORD '${PASSWORD}'; GRANT toolers TO borrower`,
+    );
+    // The extension grants its functions to PUBLIC, and so does the public schema its names.
     psql("CREATE EXTENSION dblink");
     try {
       expect(await refusal("reader")).toContain("functions of dblink");
+      psql(
+        "DROP EXTENSION dblink; CREATE SCHEMA tools; CREATE EXTENSION dblink SCHEMA tools; GRANT USAGE ON SCHEMA tools TO toolers",
+      );
+      expect((await call("SELECT 1")).rows).toEqual([[1]]);
+      expect((await call("SELECT tools.dblink_get_connections()")).error).toContain(
+        "permission denied for schema tools",
+      );
+      expect(await refusal("borrower")).toContain("functions of dblink");
     } finally {
-      psql("DROP EXTENSION dblink");
+      psql("DROP EXTENSION IF EXISTS dblink; DROP SCHEMA IF EXISTS tools");
     }
   }, 30_000);
 
@@ -386,7 +404,13 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     const elsewhere = { SQL_PORT: "1" };
     expect((await call("SELECT 1", elsewhere)).error).toContain("CONNECT refused by proxy");
     const internal = await call("SELECT 1", await connection({ host: "private.example" }));
-    expect(internal.error).toContain("could not open a session on private.example");
+    expect(internal.error).toContain("private.example is, or resolves to, an internal address");
+  }, 30_000);
+
+  it("says that the host has no address, not that a proxy refused it", async () => {
+    const { error } = await call("SELECT 1", await connection({ host: "unknown.example" }));
+    expect(error).toContain("unknown.example does not resolve to an address");
+    expect(error).not.toContain("proxy");
   }, 30_000);
 
   it("reports the server's own errors, a wrong password included, without the password", async () => {

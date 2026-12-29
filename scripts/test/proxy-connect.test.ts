@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
+import { connectRefusal, type ProxyRefusal } from "../../sandbox/sidecar/connect-tunnel.ts";
 
 const SOURCES = join(import.meta.dir, "../system-packages");
 const copies = [...new Bun.Glob("*/server/proxy-connect.ts").scanSync(SOURCES)].sort();
@@ -24,6 +25,24 @@ describe("proxy-connect.ts", () => {
     for (const [i, text] of texts.entries()) {
       expect({ copy: copies[i], text }).toEqual({ copy: copies[i], text: texts[0]! });
     }
+  });
+
+  // The sidecar answers 403 to all of them: only `Proxy-Status` tells a mistyped name apart.
+  it.each<[ProxyRefusal, string]>([
+    ["dns_error", "db.example.com does not resolve to an address"],
+    [
+      "destination_ip_prohibited",
+      "db.example.com is, or resolves to, an internal address, which this sandbox does not reach",
+    ],
+    ["http_request_denied", "CONNECT refused by proxy: HTTP/1.1 403 Forbidden"],
+  ])("says why the sidecar refused the target: %s", async (refusal, message) => {
+    proxy = createServer(
+      (socket) => void socket.once("data", () => socket.end(connectRefusal(refusal))),
+    );
+    await new Promise<void>((resolve) => proxy!.listen(0, "127.0.0.1", resolve));
+    const { port } = proxy.address() as AddressInfo;
+    const dialled = dial(`http://127.0.0.1:${port}`, "db.example.com", 5432);
+    expect(await dialled.catch((err: Error) => err.message)).toBe(message);
   });
 
   it("hangs up on a silent proxy when the caller gives up", async () => {

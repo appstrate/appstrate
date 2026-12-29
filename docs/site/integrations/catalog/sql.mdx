@@ -23,7 +23,15 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO appstrate_reader;
 - An account that can write is accepted, and every reply then carries a warning. The tool runs each statement in a read-only transaction that it always rolls back, but only the account's rights guarantee that no data gets written.
 - An account that is, or can become, a superuser or a replication account, or that is a member of a predefined role that reaches past the database (`pg_read_server_files`, `pg_monitor`…), is refused.
 - So is an account that was granted a function PostgreSQL keeps for administrators, such as `pg_read_file`, `lo_export` or `pg_reload_conf`.
-- So is an account that can run the functions of `dblink`, `pg_background`, `pg_cron`, `http`, `aws_s3` or `aws_lambda`, which act outside the transaction. PostgreSQL lets every account run an extension's functions by default: revoke `EXECUTE` on them from `PUBLIC`.
+- So is an account that can run the functions of `dblink`, `pg_background`, `pg_cron`, `http`, `aws_s3` or `aws_lambda`, which act outside the transaction. PostgreSQL lets every account run an extension's functions by default. Keep the extension in a schema on which the account has no `USAGE`, or revoke `EXECUTE` on its functions from `PUBLIC`. On a hosted database, those functions may belong to the provider, and your `REVOKE` then changes nothing: use the schema. For `dblink`:
+
+```sql
+DROP EXTENSION dblink;
+CREATE SCHEMA extensions_private;
+CREATE EXTENSION dblink SCHEMA extensions_private;
+```
+
+`DROP EXTENSION` fails when a view or a function depends on the extension. Your application's statements that call `dblink` must then name that schema, or have it in their `search_path`.
 
 Appstrate identifies the connection by its host. Reconnecting it with another account or another database of the same host keeps its shares and the agents that use it, which lets you replace an account that can write by one that can only read. For a second database on the same host, create another connection.
 
@@ -32,7 +40,7 @@ Appstrate identifies the connection by its host. Reconnecting it with another ac
 The runner can reach only the host and port of the connection, through the sidecar of the run, which resolves the name and refuses internal addresses. The host must be a DNS name or a public IPv4 address. IPv6 is not supported.
 
 - A private, loopback or link-local address typed as the host is refused when the connection is created, with a message on the form.
-- A name is not resolved when the connection is created, and nothing connects to the database then: the first call of the tool is the connection test.
+- A name is not resolved when the connection is created, and nothing connects to the database then: the first call of the tool is the connection test. It says when the name has no address, or an internal one.
 
 The connection is always encrypted (TLS), and the server's certificate is verified against the host. When a public authority did not sign it, as on Amazon RDS, paste the certificate of the authority that did. A server without TLS is not supported.
 
