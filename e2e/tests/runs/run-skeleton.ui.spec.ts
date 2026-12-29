@@ -53,20 +53,20 @@ async function steadyBoxes(page: Page) {
   return last;
 }
 
-/** Where the left edge of the panel goes, frame by frame, from now on. */
+/** Where the left edge of the panel goes, frame by frame, from now on: null where there is none. */
 const watchPanel = (page: Page) =>
   page.evaluate(() => {
-    const seen = new Set<number>();
+    const seen = new Set<number | null>();
     Object.assign(window, { panelEdges: seen });
     const look = () => {
       const panel = document.getElementById("run-panel");
-      if (panel) seen.add(Math.round(panel.getBoundingClientRect().x));
+      seen.add(panel && Math.round(panel.getBoundingClientRect().x));
       requestAnimationFrame(look);
     };
     look();
   });
 const panelEdges = (page: Page) =>
-  page.evaluate(() => [...(window as unknown as { panelEdges: Set<number> }).panelEdges]);
+  page.evaluate(() => [...(window as unknown as { panelEdges: Set<number | null> }).panelEdges]);
 
 for (const { width, hash, closed = false } of [
   { width: 1440, hash: "" },
@@ -125,7 +125,7 @@ for (const { width, hash, closed = false } of [
     await expect(page.locator("main article")).toBeAttached();
     await expect(page.locator("main article")).toContainText("Voici");
     await expect.poll(() => boxes(page)).toEqual(waiting);
-    expect((await panelEdges(page)).length).toBeLessThanOrEqual(1);
+    expect(await panelEdges(page)).toHaveLength(1);
   });
 }
 
@@ -166,9 +166,12 @@ for (const { width, act, kept } of [
     await act(page);
     await kept(page);
     expect(asked).toBeGreaterThan(0);
+    await steadyBoxes(page);
+    await watchPanel(page);
 
     load();
     await expect(page.locator("main article")).toContainText("Voici");
     await kept(page);
+    expect(await panelEdges(page)).toHaveLength(1);
   });
 }
