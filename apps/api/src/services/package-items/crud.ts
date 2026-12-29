@@ -30,6 +30,7 @@ import { scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { lockIdleAgent } from "../state/runs.ts";
 import { activeInSpaces, activeSpaceIds } from "../space-packages.ts";
 import { readDeletedIntegrationNotices } from "../state/notifications.ts";
+import { switchOffPackageWebhooks } from "../package-webhooks.ts";
 
 export class PackageAlreadyExistsError extends Error {
   constructor(public packageId: string) {
@@ -451,7 +452,10 @@ export async function deleteOrgItem(
     // (org, id) while the delete additionally filters on type and
     // non-ephemeral, so a type mismatch would otherwise queue the deletion of
     // an object whose row is still live.
-    if (deleted.length > 0) await enqueueStorageDeletion(tx, jobs);
+    if (deleted.length > 0) {
+      await enqueueStorageDeletion(tx, jobs);
+      await switchOffPackageWebhooks(tx, orgId, [itemId]);
+    }
     if (cfg.type === "integration") await readDeletedIntegrationNotices(tx, orgId, [itemId]);
   });
 

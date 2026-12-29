@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { eventItems } from "./schemas.ts";
+import { eventItems, packageFilter } from "./schemas.ts";
 
 export const webhooksPaths = {
   "/api/webhooks": {
@@ -276,7 +276,7 @@ export const webhooksPaths = {
                   minItems: 1,
                   items: eventItems,
                 },
-                packageId: { type: ["string", "null"] },
+                packageId: packageFilter,
                 payloadMode: { type: "string", enum: ["full", "summary"] },
                 enabled: { type: "boolean" },
               },

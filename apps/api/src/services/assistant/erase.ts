@@ -21,15 +21,7 @@ import {
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
-import {
-  chatSessions,
-  fileLinks,
-  files,
-  packages,
-  runs,
-  spaces,
-  webhooks,
-} from "@appstrate/db/schema";
+import { chatSessions, fileLinks, files, packages, runs, spaces } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
@@ -41,6 +33,7 @@ import { forgetLaunchers, lockConversations, releaseRunFiles } from "../chat-mes
 import { detachOrDeleteContainedFiles, protectingLink } from "../files.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import { packageStorageDeletionJobs } from "../package-storage-deletion.ts";
+import { switchOffPackageWebhooks } from "../package-webhooks.ts";
 import { cancelRun } from "../run-cancel.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { enqueueStorageDeletion } from "../storage-deletion.ts";
@@ -241,15 +234,9 @@ async function eraseRuns(tx: Tx, orgId: string, runIds: readonly string[]): Prom
   );
 }
 
-/**
- * Its versions, schedules, memory, settings and pins cascade. A webhook that named it has nothing
- * left to report: it is switched off.
- */
+/** Its versions, schedules, memory, settings and pins cascade. */
 async function erasePackage(tx: Tx, orgId: string, packageId: string): Promise<void> {
-  await tx
-    .update(webhooks)
-    .set({ enabled: false, updatedAt: new Date() })
-    .where(and(eq(webhooks.orgId, orgId), eq(webhooks.packageId, packageId)));
+  await switchOffPackageWebhooks(tx, orgId, [packageId]);
   // Read before the delete: the versions' keys cascade with the row.
   const jobs = await packageStorageDeletionJobs(tx, orgId, packageId, REASON);
   await tx.delete(packages).where(and(eq(packages.id, packageId), eq(packages.orgId, orgId)));

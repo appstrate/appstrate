@@ -95,7 +95,7 @@
   "detail.run": "Lancer",
   "detail.unsavedBlocksAction": "Enregistrez ou annulez d'abord vos modifications.",
   "detail.connectionWarning": "Connexions d'intégration requises pour le lancement",
-  "detail.deleteConfirm": "Supprimer définitivement l'agent \"{{name}}\" de l'organisation ? Il sera retiré de tous les espaces.",
+  "detail.deleteConfirm": "Supprimer définitivement l'agent \"{{name}}\" de l'organisation ? Il sera retiré de tous les espaces, ses planifications seront supprimées et les webhooks limités à cet agent seront désactivés.",
   "detail.deleteTitle": "Supprimer l'agent ?",
   "detail.deletePackageTitle": "Supprimer le package ?",
   "detail.tabRuns": "Runs",

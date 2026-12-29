@@ -143,6 +143,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `DELETE /api/orgs/{orgId}/invitations/{invitationId}` answers `404` when the invitation is not pending (already accepted, cancelled or expired) or does not exist, instead of `204`.
 - `GET /api/spaces/{id}/packages` answers `400` to an unknown `?type=`, naming the parameter, instead of a `500`.
 - `GET /api/files` and `GET /api/orgs/{orgId}/files` send a `Link` header with `rel="next"` when another page follows, as the other cursor lists do.
+- Deleting a package switches off the webhooks limited to it, and they keep its id as their `packageId`. The dialog that deletes an agent says so, and that its schedules are deleted with it. A new `packageId` that the caller cannot see is refused with `404` when a webhook is created or changed. The audit row `webhook.created` names the `packageId`.
 - A new webhook secret is standard base64 after its `whsec_` prefix, instead of URL-safe base64, so any Standard Webhooks library reads it. Existing secrets are unchanged and keep signing the same way.
 - `appstrate run` tells the agent that it runs directly on the user's machine, with the user's rights and nothing isolating it. A run reported to an instance needs `mcp_url` and `heartbeat_url` in the instance's answer; the CLI no longer derives them when they are missing.
 - **BREAKING**: `appstrate run` refuses the model API `pi-messages` (`--model-api`, `APPSTRATE_MODEL_API`) as unknown. No model was served through it.
