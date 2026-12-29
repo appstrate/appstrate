@@ -15,11 +15,13 @@
  * `ModelRuntime`, the resource loader, the projected history.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
+import { DrizzleQueryError } from "drizzle-orm";
 import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
+import { logger } from "../../../../src/lib/logger.ts";
 import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
 import {
   messageLoopInput,
@@ -253,6 +255,47 @@ describe("message loop teardown", () => {
       TURN_TIMEOUT_MS,
     );
   }
+
+  it(
+    "says why a query failed, never what it held, and is not classified by it",
+    async () => {
+      const steps: TranscriptEntryBody[] = [];
+      const errors = spyOn(logger, "error");
+      try {
+        const outcome = await runMessageLoop(
+          await messageLoopInput({
+            modelBinding: BINDING,
+            sink: {
+              append: async (entry) => {
+                steps.push(entry);
+                return { entryId: "2" };
+              },
+              end: async (ending) => void steps.push(ending.step),
+              live: NOT_STREAMED,
+            },
+            tools: mcpTransport(),
+            abortSignal: new AbortController().signal,
+            createSession: () =>
+              Promise.reject(
+                new DrizzleQueryError(
+                  "select 1",
+                  ["429 rate limit exceeded"],
+                  new Error("connection reset"),
+                ),
+              ),
+            windDownGraceMs: WIND_DOWN_GRACE_MS,
+          }),
+        );
+        expect(outcome.finishReason).toBe("error");
+        const told = JSON.stringify([steps, errors.mock.calls]);
+        expect(told).toContain("connection reset");
+        expect(told).not.toMatch(/429|rate.?limit/);
+      } finally {
+        errors.mockRestore();
+      }
+    },
+    TURN_TIMEOUT_MS,
+  );
 
   it(
     "stores every entry handed before the turn ends, when its closing throws",

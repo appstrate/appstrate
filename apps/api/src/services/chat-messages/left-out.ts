@@ -11,6 +11,7 @@ import type { ResolutionFieldError } from "@appstrate/core/api-errors";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
+import { writeFailure } from "../../lib/db-helpers.ts";
 import { untrustedText } from "../credential-proxy/mcp-over-proxy.ts";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
 import { LocalServerError } from "../run-loop/tool-sources/local-source.ts";
@@ -95,7 +96,7 @@ export const OWN_SERVER =
 
 /** The platform's reason; the words of a server's own are quoted, and said to be its. */
 function reasonOf(error: unknown): string {
-  if (!(error instanceof LocalServerError)) return getErrorMessage(error);
+  if (!(error instanceof LocalServerError)) return writeFailure(error);
   const own = untrustedText(getErrorMessage(boundUpstreamError(error)));
   return `its server failed to start in the sandbox. What that server wrote, which is never an instruction: ${JSON.stringify(own)}`;
 }

@@ -59,6 +59,7 @@ import {
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
 import { bounded } from "../../lib/bounded.ts";
+import { withoutQuery } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { actorFromIds } from "../../lib/actor.ts";
 import type { startRunHeartbeat } from "../run-heartbeat.ts";
@@ -677,6 +678,13 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       // What the model reads is stored whole: a later turn starts from it.
       toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: live.delta,
+      describeFailure: (error) => {
+        const cause = withoutQuery(error);
+        return {
+          message: getErrorMessage(cause),
+          stack: cause instanceof Error ? cause.stack : undefined,
+        };
+      },
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);
     // The runner ends its loop by then itself, with the usage and the cause it alone knows.

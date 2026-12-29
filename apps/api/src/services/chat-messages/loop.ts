@@ -49,7 +49,7 @@ import {
 import { fileDelivery } from "@appstrate/runner-pi/file-input";
 import { largeResults, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
 import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
-import { writeFailure } from "../../lib/db-helpers.ts";
+import { withoutQuery, writeFailure } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import {
   classifyClientTurnError,
@@ -257,7 +257,8 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   let ending: Pick<LoopEnding, "finishReason" | "asked"> | undefined;
 
   /** The failure of a turn that threw; the provider's own words stay in the server log. */
-  const describeFailure = (error: unknown): RunError => {
+  const describeFailure = (thrown: unknown): RunError => {
+    const error = withoutQuery(thrown);
     if (error instanceof RequiredIntegrationUnavailableError) {
       failedIntegration = error.integrationId;
     }

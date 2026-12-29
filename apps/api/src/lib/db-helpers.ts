@@ -46,9 +46,15 @@ export async function olderThanTimestampCursor(
   return sql`(${timestamp}, ${id}) < (${cursor.timestamp}::timestamptz, ${cursorId})`;
 }
 
-/** For a log: a failed query's own message quotes its parameters, an entry's text among them. */
-export const writeFailure = (err: unknown): string =>
-  getErrorMessage(err instanceof DrizzleQueryError ? (err.cause ?? "query failed") : err);
+/**
+ * For a log and a run's error: a failed query's own message and stack quote its parameters, an
+ * entry's text among them, so its cause stands for it.
+ */
+export const withoutQuery = (err: unknown): unknown =>
+  err instanceof DrizzleQueryError ? (err.cause ?? "query failed") : err;
+
+/** The message of {@link withoutQuery}. */
+export const writeFailure = (err: unknown): string => getErrorMessage(withoutQuery(err));
 
 /**
  * A Drizzle executor — the root `db`, or a transaction handle a caller already

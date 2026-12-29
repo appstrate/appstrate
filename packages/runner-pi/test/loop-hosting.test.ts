@@ -161,6 +161,16 @@ describe("how a loop ends", () => {
       error: { code: "broken", message: "It broke." },
     });
   });
+
+  it("names the model by its alias in its host's words too", async () => {
+    const { run, sink } = await hosted({
+      modelName: "the-alias",
+      createAgentSession: () => Promise.reject(new Error("no session")),
+      describeFailure: () => ({ message: "gateway-model broke.", stack: "at gateway-model" }),
+    });
+    await run;
+    expect(sink.finalized?.error).toEqual({ message: "the-alias broke.", stack: "at the-alias" });
+  });
 });
 
 const withImages = (origin: string) => ({

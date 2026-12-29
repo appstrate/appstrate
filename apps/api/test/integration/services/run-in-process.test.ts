@@ -13,7 +13,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, DrizzleQueryError, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   auditEvents,
@@ -61,6 +61,7 @@ import {
 } from "../../../src/services/orchestrator/docker-run-resources.ts";
 import type { LoadedPackage } from "../../../src/types/index.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
+import type { SharedSandbox } from "../../../src/services/run-loop/shared-sandbox.ts";
 import type { WorkspacePort } from "@appstrate/runner-pi";
 import { abortRun, listHostedRuns } from "../../../src/services/run-tracker.ts";
 import { acquireRunSeat, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
@@ -385,6 +386,7 @@ function launch(
     timeoutBootGraceMs?: number;
     deps?: InProcessRunDeps;
     launchSteps?: ExecuteAgentInBackgroundInput["launchSteps"];
+    sharedSandbox?: ExecuteAgentInBackgroundInput["sharedSandbox"];
     deadlineAt?: number;
   } = {},
 ) {
@@ -651,6 +653,67 @@ describe("in-process run", () => {
     const firstAssistant = entries.findIndex((e) => e.kind === "message" && e.role === "assistant");
     expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
   });
+
+  /** How each place that may throw is made to. */
+  const throwing: Record<
+    string,
+    (error: Error) => { plan?: Partial<AppstrateRunPlan> } & Parameters<typeof launch>[2]
+  > = {
+    "before the runner starts": (error) => ({
+      deps: {
+        createRunner: () => {
+          throw error;
+        },
+      },
+    }),
+    "in the runner's loop": (error) => ({
+      deps: {
+        createRunner: (options) =>
+          new PiRunner({ ...options, createAgentSession: () => Promise.reject(error) }),
+      },
+    }),
+    "before the executor": (error) => ({
+      plan: {
+        integrations: [
+          {
+            integrationId: "@acme/shell",
+            namespace: "shell",
+            sourceKind: "local",
+            manifest: { name: "@acme/shell", version: "1.0.0" },
+            spawnEnv: {},
+          },
+        ],
+      },
+      sharedSandbox: { join: () => Promise.reject(error) } as unknown as SharedSandbox,
+    }),
+  };
+  for (const [where, throws] of Object.entries(throwing)) {
+    it(`says why a query failed, never what it held, ${where}`, async () => {
+      const failed = new DrizzleQueryError(
+        'insert into "run_transcript"',
+        ["a sentence of the reader"],
+        new Error("connection reset"),
+      );
+      const errors = spyOn(logger, "error");
+      try {
+        for (const [error, message] of [
+          [failed, "connection reset"],
+          [new Error("no such image"), "no such image"],
+        ] as const) {
+          const runId = await seedPendingRun();
+          const { plan, ...extra } = throws(error);
+          await launch(runId, buildPlan(plan), extra);
+          expect(await statusOf(runId)).toEqual({ status: "failed", error: message });
+          const told = JSON.stringify([errors.mock.calls, await runTranscript(runId)]);
+          expect(told).toContain(message);
+          expect(told).not.toContain("a sentence of the reader");
+          expect(told).not.toContain("run_transcript");
+        }
+      } finally {
+        errors.mockRestore();
+      }
+    });
+  }
 
   it("writes exactly one runner usage row on the subscription route, with the token in memory", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });

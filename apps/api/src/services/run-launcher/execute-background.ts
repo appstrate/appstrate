@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RunIntegrationUnbound } from "@appstrate/core/integration";
+import { withoutQuery } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import type { LoadedPackage } from "../../types/index.ts";
 import { updateRun } from "../state/runs.ts";
@@ -143,12 +144,13 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         ...timeoutGrace,
         ...(input.inProcess ? { deps: input.inProcess } : {}),
       });
-    } catch (err) {
+    } catch (thrown) {
       // An infrastructure failure (a sandbox that did not start, a required integration that
       // did not start, ...) before the runner finished. On an aborted signal the aborter
       // owns the terminal — we only synthesise a terminal failure for genuine errors.
       if (signal.aborted) return;
       // The stack stays in this process's log: a run's error is read by its tenant.
+      const err = withoutQuery(thrown);
       const message = getErrorMessage(err);
       logger.error("run executor threw — synthesising failed terminal", {
         runId,
@@ -190,9 +192,10 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       status: "success",
       durationMs: Date.now() - startTime,
     });
-  } catch (err) {
+  } catch (thrown) {
     if (signal.aborted) return;
-    const message = err instanceof Error ? err.message : "Unknown error";
+    const err = withoutQuery(thrown);
+    const message = getErrorMessage(err);
     logger.error("Unhandled error in executeAgentInBackground", {
       runId,
       error: message,
