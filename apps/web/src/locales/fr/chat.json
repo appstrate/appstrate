@@ -315,6 +315,8 @@
   "turn.error.modelCredentialRequired": "Ce modèle demande votre clé perso ou votre abonnement perso, et aucun ne le sert. Ajoutez-le dans Mes clés de modèles, ou réactivez-le s'il est suspendu.",
   "turn.error.modelCredentialRequiredOrg": "Ce modèle est fourni par l'organisation, et aucune de ses connexions ne le sert. Demandez à un administrateur d'en configurer une, ou de réactiver celle qui est suspendue.",
   "turn.error.managePersonalModels": "Ajouter ma clé perso",
+  "turn.error.noEnabledModel": "Aucun modèle n'est configuré. Ajoutez-en un pour envoyer un message.",
+  "turn.error.noEnabledModelMember": "Aucun modèle n'est configuré. Demandez à un administrateur de l'organisation d'en ajouter un.",
   "model.answeredBy": "Répondu par {{model}}",
   "model.failedWith": "Échec avec {{model}}",
   "model.servedBy": "Connexion : {{connection}}",

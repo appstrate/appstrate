@@ -104,6 +104,11 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assista
       fix: "personalModels",
     },
   },
+  no_enabled_model: {
+    text: "turn.error.noEnabledModel",
+    memberText: "turn.error.noEnabledModelMember",
+    fix: "models",
+  },
   org_deleting: { text: "turn.error.orgDeleting" },
   chat_turn_scope_changed: { text: "turn.error.scopeChanged" },
   chat_turn_in_flight: { text: "turn.error.turnInFlight" },

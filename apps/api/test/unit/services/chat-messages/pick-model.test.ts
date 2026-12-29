@@ -72,4 +72,8 @@ describe("pickModel liveness", () => {
       /No chat-usable model is configured/,
     );
   });
+
+  it("codes an organization without any model, so the chat can word it", () => {
+    expect(() => pickModel([])).toThrow(expect.objectContaining({ code: "no_enabled_model" }));
+  });
 });
