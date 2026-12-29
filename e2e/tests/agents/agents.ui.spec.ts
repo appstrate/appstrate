@@ -57,6 +57,33 @@ test.describe("Agent visibility in UI", () => {
     await agents.expectAgentVisible(agentName);
   });
 
+  test("a long description is read whole in the agent's overview", async ({
+    authedPage: page,
+    apiClient,
+    browserCtx,
+  }) => {
+    const id = `@${browserCtx.org.orgSlug}/long-description`;
+    const description = `Reads the request, ${"then checks every line of it, ".repeat(8)}then answers. See https://example.invalid/${"procedure-".repeat(12)}end`;
+    const created = await apiClient.post("/packages/agents", {
+      manifest: {
+        schema_version: "0.1",
+        name: id,
+        display_name: "Long description",
+        version: "0.1.0",
+        type: "agent",
+        description,
+      },
+      content: "You are a test agent.",
+    });
+    expect(created.status()).toBe(201);
+
+    await page.goto(addressesOf(browserCtx.org).studio(packageRest("agent", id)));
+    const value = page.getByRole("definition").filter({ hasText: description });
+    await expect(value).toBeVisible();
+    // Neither cut at the end of its line nor wider than its card.
+    expect(await value.evaluate((dd) => dd.scrollWidth <= dd.clientWidth)).toBe(true);
+  });
+
   test("a conversation agent is launched as any other, its message written on several lines", async ({
     authedPage: page,
     apiClient,

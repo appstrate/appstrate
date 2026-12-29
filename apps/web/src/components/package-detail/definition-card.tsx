@@ -33,7 +33,7 @@ export function DefinitionCard({
     <DetailSectionCard title={t("detail.overview.definition")} icon={FileText} bodyClassName="p-0">
       <dl className="divide-y">
         <OperationalStat
-          size="sm"
+          size="text"
           label={t("detail.overview.description")}
           value={
             description || (

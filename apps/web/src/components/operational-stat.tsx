@@ -6,14 +6,16 @@ import { TargetArrow, TargetLink, type ActionTarget } from "./action-target";
 const VALUE_CLASS = {
   md: "mt-1 text-xl font-semibold tabular-nums",
   sm: "mt-1 truncate text-sm",
+  text: "mt-1 text-sm break-words",
   tile: "mt-auto text-base font-semibold tabular-nums",
 };
 
 /**
  * One figure of a summary strip: a label over its value, inside a `<dl>`.
  * With a target the whole tile leads there, arrow included.
- * `size="sm"` is for a value that is a sentence or a date rather than a count, `"tile"` for a
- * figure in a frame of its own, without the arrow.
+ * `size="sm"` is for a value that is a line or a date rather than a count, `"text"` for one read
+ * whole, over as many lines as it takes, `"tile"` for a figure in a frame of its own, without the
+ * arrow.
  */
 export function OperationalStat({
   label,
