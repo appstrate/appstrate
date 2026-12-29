@@ -314,17 +314,17 @@ describe("messages that race, stop or lose their process", () => {
       });
       expect(response.ok, await response.text()).toBe(true);
     };
-    for (const [what, category, status, withdraw] of [
+    for (const [what, category, code, withdraw] of [
       [
         "the model",
         "invalid_request",
-        400,
+        "no_enabled_model",
         async () => remove(`/api/models/${(await db.select().from(orgModels))[0]!.id}`),
       ],
       [
         "its connection",
         "credential_unavailable",
-        409,
+        "model_credential_required",
         async () => {
           const [connection] = await db.select().from(modelProviderCredentials);
           await remove(`/api/model-provider-credentials/${connection!.id}`);
@@ -344,7 +344,8 @@ describe("messages that race, stop or lose their process", () => {
         expect(requests).toHaveLength(1);
         expect((await kinds()).slice(-2)).toEqual(["error", "turn_end"]);
         const refused = await chat.send(id, "encore");
-        expect(refused.status).toBe(status);
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ code });
         expect((await chat.row(id))!.headRunId).toBe(first.id);
         expect(piChatConcurrencyStats().active).toBe(0);
         await seedScriptedModel(ctx.orgId, "another");
