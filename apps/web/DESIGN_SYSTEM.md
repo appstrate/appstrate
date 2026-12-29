@@ -969,8 +969,8 @@ picks a model uses this component.
     field is not there: its Trace has it, and the run opens on the agent's side. The run of a chat
     message has no input: what was said is read off its transcript and drawn as the chat draws it
     (`SentMessage`), with nothing on that side when the platform opened the message. A message past its
-    retention is said in words in its place; one the reader's role does not show, once, on the first
-    part.
+    retention is said in words in its place; words the reader's role does not show, once, on the
+    first run read that has some.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
@@ -1023,6 +1023,11 @@ picks a model uses this component.
     with an exchange of theirs, whichever of its runs the page is of: the message follows the last one.
     Its note has its row, said or not. A question that waits takes the message as its answer. The page
     then moves to the new run: what is drawn stays.
+    - It takes what the agent's input declares at that run's version (`messageFields`): `＋` names the
+      file fields, « Paramètres » holds the others in the launch form's own fields, and a required one
+      without a value stands in the box. An agent that asks for its message alone has neither button.
+    - Its last row is as tall with its buttons as without: they come once the agent is read.
+    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
@@ -1593,6 +1598,7 @@ What one shows of a thread, the other shows, but for this list:
 | An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal  | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
+| `＋` names the agent's file fields, « Paramètres » its other fields                       | Journal        | A run takes the input its agent declares; the chat's files go to the reader's space               |
 | « Épingler » on a skill read                                                              | Chat           | A skill is pinned to a conversation                                                               |
 | The tint of the action whose page is open                                                 | Journal        | The page beside it holds several runs; the chat's panel leads back with « Voir dans le fil »      |
 | The way to the Trace: « Trace » under a reply, the panel's tab                            | Chat / Journal | The chat's Trace holds every reply, a run's its own                                               |

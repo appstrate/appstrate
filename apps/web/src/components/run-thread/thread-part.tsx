@@ -104,6 +104,8 @@ export function ThreadPart({
   single,
   panel,
   last,
+  saysRefusal,
+  onWithheld,
   following,
   onChoose,
 }: {
@@ -119,6 +121,9 @@ export function ThreadPart({
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
+  /** As `PersonSide` takes them. */
+  saysRefusal: boolean;
+  onWithheld: (runId: string, withheld: boolean) => void;
   /** The runs that continue it, on every branch; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
   onChoose: ChooseVersion;
@@ -247,7 +252,8 @@ export function ThreadPart({
             sent={sent}
             answer={openingAnswer(work.items)}
             files={files}
-            saysRefusal={first}
+            saysRefusal={saysRefusal}
+            onWithheld={onWithheld}
             onOpenFile={openFile}
           />
         ) : !read && query.error ? (

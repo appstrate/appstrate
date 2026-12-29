@@ -9,9 +9,29 @@ import { usePermissions } from "../../hooks/use-permissions";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRun } from "../../hooks/use-runs";
 
-/** What the reader writes in a thread, and the run it goes after. */
-interface ThreadDrafts {
+/** A file of the message being written, from the moment it is chosen. */
+export interface DraftFile {
+  id: string;
+  /** The field of the agent's input it goes to. */
+  field: string;
+  file: File;
+  /** Once uploaded. */
+  uri?: string;
+  /** Why it does not go with the message. */
+  error?: string;
+  upload: AbortController;
+}
+
+/** A message not sent yet. */
+interface MessageDraft {
   message: string;
+  files: readonly DraftFile[];
+  /** The other fields the person set, by name; `undefined` for one they emptied. */
+  settings: Readonly<Record<string, unknown>>;
+}
+
+/** What the reader writes in a thread, and the run it goes after. */
+interface ThreadDrafts extends MessageDraft {
   /** By the id of the run that asks. */
   answers: Readonly<Record<string, readonly QuestionAnswer[]>>;
   /** The run the thread was last drawn to end on. */
@@ -22,16 +42,20 @@ interface ThreadDrafts {
   moved: boolean;
 }
 
+const NOTHING: MessageDraft = { message: "", files: [], settings: {} };
+
 export const createThreadDrafts = () =>
   createStore<ThreadDrafts>()(() => ({
-    message: "",
+    ...NOTHING,
     answers: {},
     end: null,
     sent: null,
     moved: false,
   }));
 
-const writesMessage = ({ message }: ThreadDrafts) => message.trim() !== "";
+/** Whether there is something to send: a refused file is not. */
+const writesMessage = ({ message, files, settings }: MessageDraft) =>
+  message.trim() !== "" || files.some(({ error }) => !error) || Object.keys(settings).length > 0;
 
 /** Held by the page for one exchange, whichever of its runs is shown. */
 export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadDrafts> | null>(
@@ -43,11 +67,28 @@ const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
 export function useMessageDraft() {
   const drafts = useThreadDrafts();
   const message = useStore(drafts, (held) => held.message);
-  const write = (next: string) =>
-    drafts.setState(next.trim() ? { message: next } : { message: next, moved: false });
-  const clear = (after: string) => drafts.setState({ message: "", sent: after, moved: false });
-  return [message, write, clear] as const;
+  const files = useStore(drafts, (held) => held.files);
+  const settings = useStore(drafts, (held) => held.settings);
+  const change = (to: (held: MessageDraft) => Partial<MessageDraft>) =>
+    drafts.setState((held) => {
+      const next = { ...held, ...to(held) };
+      return { ...next, moved: held.moved && writesMessage(next) };
+    });
+  return {
+    message,
+    files,
+    settings,
+    writes: writesMessage({ message, files, settings }),
+    change,
+    /** Once sent after the run `after`. */
+    clear: (after: string) => drafts.setState({ ...NOTHING, sent: after, moved: false }),
+  };
 }
+
+/** Gives up what is still uploaded for a message that will not be sent. */
+export const abandonUploads = (drafts: ReturnType<typeof createThreadDrafts>) => {
+  for (const { upload } of drafts.getState().files) upload.abort();
+};
 
 const NO_ANSWERS: readonly QuestionAnswer[] = [];
 

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import { extractFileIds } from "@appstrate/core/file-uri";
+import { asRecord } from "@appstrate/core/safe-json";
 import { FileChip } from "@appstrate/ui/components/file-chip";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
@@ -32,6 +33,7 @@ export function PersonSide({
   answer,
   files,
   saysRefusal,
+  onWithheld,
   onOpenFile,
 }: {
   run: EnrichedRun;
@@ -40,8 +42,10 @@ export function PersonSide({
   /** The answer it opens on. */
   answer: QuestionOutcome | undefined;
   files: ReturnType<typeof useFiles>;
-  /** Whether to say that the reader's role may not show it all; else nothing stands for it. */
+  /** Whether to say here that the reader's role does not show the words; else nothing stands for them. */
   saysRefusal: boolean;
+  /** Told whether the words are there and not shown to the reader. */
+  onWithheld: (runId: string, withheld: boolean) => void;
   /** Left out where the run's page does not open. */
   onOpenFile: OpenFile | undefined;
 }) {
@@ -53,8 +57,17 @@ export function PersonSide({
   // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
   const said = ofChat || (reply && run.package_ephemeral) ? null : runSaid(run);
   const given = useGivenAnswerFacts(run, !!reply);
-  const withheld = !ofChat && runInputWithheld(run, canReadAgent) && saysRefusal && !reply;
-  const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
+  const field = run.message_field;
+  const withheld =
+    !ofChat &&
+    !reply &&
+    field !== null &&
+    runInputWithheld(run, canReadAgent) &&
+    !(field in asRecord(run.input));
+  // Before the part is painted: the note comes with it.
+  useLayoutEffect(() => onWithheld(run.id, withheld), [onWithheld, run.id, withheld]);
+  const refused = withheld && saysRefusal;
+  const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, refused);
   const inlineFileNames = said?.inlineFileNames ?? [];
 
   if (reply && given.loading) return <UserTurnSkeleton width="w-2/5" />;
@@ -90,7 +103,7 @@ export function PersonSide({
           <span className="text-muted-foreground">{t("run.thread.expired")}</span>
         </UserBubble>
       )}
-      {withheld && <Note>{roleRefusalText(t, "agents:run.snapshotInputNoAccess", refusal)}</Note>}
+      {refused && <Note>{roleRefusalText(t, "agents:run.snapshotInputNoAccess", refusal)}</Note>}
     </>
   );
 }

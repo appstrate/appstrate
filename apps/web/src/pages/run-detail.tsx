@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -29,7 +29,11 @@ import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-tit
 import { shownRunStatus } from "../lib/shown-run-status";
 import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
-import { createThreadDrafts, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
+import {
+  abandonUploads,
+  createThreadDrafts,
+  ThreadDraftsContext,
+} from "../components/run-thread/thread-drafts";
 import { RunSidePanel } from "../components/run-detail/run-panel";
 import { RunPanelToggle } from "../components/run-detail/run-panel-frame";
 import { RunTab } from "../components/run-detail/run-tab";
@@ -54,7 +58,7 @@ import { useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
 export function RunDetailPage() {
   const { runId = "" } = useParams<{ runId: string }>();
   // Every word its thread is drawn with: one still to load would suspend what is on screen.
-  useTranslation(["agents", "common", "chat"]);
+  useTranslation(["agents", "common", "chat", "settings"]);
   const panel = useRunPanel(runId);
   return (
     <ShownRunTabContext value={panel.state.open ? panel.tab : null}>
@@ -100,6 +104,7 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
 function ExchangeScope({ children }: { children: ReactNode }) {
   const [transcripts] = useState(createTranscriptHolder);
   const [drafts] = useState(createThreadDrafts);
+  useEffect(() => () => abandonUploads(drafts), [drafts]);
   return (
     <TranscriptHolderContext value={transcripts}>
       <ThreadDraftsContext value={drafts}>{children}</ThreadDraftsContext>

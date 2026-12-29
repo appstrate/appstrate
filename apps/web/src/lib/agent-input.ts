@@ -9,11 +9,14 @@
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
-import type { JSONSchemaObject, SchemaWrapper } from "@appstrate/core/form";
+import { getOrderedKeys, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
 import {
+  missingRequiredFields,
+  openFileFields,
   resolvedInputDefaults,
   withoutLockedFields,
   type AgentInputSettings,
+  type AgentLaunchInput,
 } from "@appstrate/core/input-resolution";
 
 /** Narrows a wrapper to `keys` with its per-field metadata; a `required` naming an absent property would make the subset unsatisfiable, so it is dropped. `null` when empty. */
@@ -101,6 +104,40 @@ export function initialInputValues(
  */
 export function storedInputValues(settings: AgentInputSettings): Record<string, unknown> {
   return withoutLockedFields(settings.values, settings.locked_fields);
+}
+
+/** An input field's name for a person. */
+export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): string {
+  return wrapper?.schema?.properties?.[key]?.title || key;
+}
+
+/** The input an agent's detail serves, as {@link launchInput} reads it. */
+export type MessageInput = AgentLaunchInput & AgentInputSettings;
+
+/**
+ * Where a message to the agent holds its fields other than `text`, each list in presentation order:
+ * its `files`, those `asked` at each message (required, and given by no level), and the `settings`
+ * that have a value or can go without. `form` is what draws them: a field whose value the reader is
+ * not shown has one, so it is not required there.
+ */
+export function messageFields(input: MessageInput, text: string) {
+  const keys = getOrderedKeys(input.schema, input.property_order);
+  const files = openFileFields(input);
+  const missing = missingRequiredFields(input).open;
+  const empty = Object.fromEntries(keys.map((key) => [key, undefined]));
+  const form = {
+    ...input,
+    schema: { ...input.schema, required: missingRequiredFields(input, empty).open },
+  };
+  const others = keys.filter(
+    (key) => key !== text && !files.includes(key) && !input.locked_fields.includes(key),
+  );
+  return {
+    form,
+    files,
+    asked: others.filter((key) => missing.includes(key)),
+    settings: others.filter((key) => !missing.includes(key)),
+  };
 }
 
 /** Compact rendering of a resolved value for read-only display; `undefined` = no layer supplies one. */

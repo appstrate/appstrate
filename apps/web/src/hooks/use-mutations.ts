@@ -412,10 +412,9 @@ export function useAnswerRun(run: ExchangeRun) {
   };
 }
 
-/** Goes on with the exchange `run` ends by a message in `field`, at the version `run` executed. */
+/** Goes on with the exchange `run` ends by a message, at the version `run` executed. */
 export function useSendMessage(
   run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
-  field: string,
   { onSent }: { onSent: () => void },
 ) {
   const open = useOpenNextRun();
@@ -432,9 +431,9 @@ export function useSendMessage(
     ...launcher,
     refusal: here ? launcher.refusal : null,
     error: here ? runAgent.error : null,
-    send: (message: string) =>
+    send: (input: Record<string, unknown>) =>
       launcher.launch(
-        { input: { [field]: message }, previous_response_id: run.id, version: run.version_ref },
+        { input, previous_response_id: run.id, version: run.version_ref },
         run.spaceId,
       ),
   };

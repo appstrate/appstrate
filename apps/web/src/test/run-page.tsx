@@ -267,6 +267,7 @@ export function runPage(container: () => HTMLElement) {
                 type: "object",
                 properties: { message: { type: "string" } },
               },
+              message_field: "message",
               locked_fields: [],
               in_force: { values: {}, sources: {} },
             },

@@ -705,13 +705,21 @@ describe("the person's side", () => {
     expect(withheld.said()).toMatch(/Indisponible.*Réponse 1.*Réponse 2/);
     // The same refusal holds for every message: the first one says it.
     expect(withheld.said().match(/Indisponible/g)).toHaveLength(1);
-    // The input of an agent that names no message field is no more theirs to read.
-    expect(await asked({ ...TASK, input: null }, ["runs:read"])).toContain("Indisponible");
+    // Above it, a run whose words are shown has nothing to say.
+    const later = await view([message(1, null), message(2, 1, over), message(3, 2, over)], {
+      permissions,
+    });
+    expect(later.said()).toMatch(
+      /Question 1Message.*Réponse 1.*Run #2.*Indisponible.*Réponse 2.*Run #3.*Réponse 3/,
+    );
+    expect(later.said().match(/Indisponible/g)).toHaveLength(1);
   });
 
-  it("is shown to the reader it is served to, whose role may hide other values", async () => {
-    const page = await view([message(1, null)], { permissions: ["runs:read"] });
-    expect(page.said()).toMatch(/Question 1.*Indisponible.*Réponse 1/);
+  it("says nothing of a role that hides no words", async () => {
+    const permissions = ["runs:read"];
+    expect(await asked({}, permissions)).toMatch(/^Question 1Message.*Réponse 1/);
+    // An agent that names no field for words shows nothing of its input to anyone.
+    expect(await asked({ ...TASK, input: null }, permissions)).toMatch(/^Message.*Réponse 1/);
   });
 
   it("says above the page's run too which run brought the result of an external tool", async () => {
@@ -2455,7 +2463,10 @@ describe("the message box", () => {
 
   describe("whose launch is refused for a connection", () => {
     const integrations = [{ id: "@acme/crm", version: "^1.0.0", tools: ["find"], scopes: [] }];
-    /** The page once a message was refused; its agent's detail at the version refused is `read`. */
+    /**
+     * The page once a message was refused; its agent's detail at the version refused, which the box
+     * could not read, is `read`.
+     */
     const refused = async (read: () => unknown) => {
       const versions: unknown[] = [];
       const errors = [{ field: "integrations.@acme/crm", code: "not_connected", message: "no" }];
@@ -2463,7 +2474,7 @@ describe("the message box", () => {
         permissions: WRITER,
         agent: (version) => {
           if (version === undefined) return {};
-          versions.push(version);
+          if (versions.push(version) === 1) throw FORBIDDEN;
           return read();
         },
         post: () => {
@@ -2472,7 +2483,7 @@ describe("the message box", () => {
           });
         },
       });
-      expect(versions).toEqual([]);
+      expect(versions).toEqual(["1.0.0"]);
       await page.type("Question 2", page.area());
       await page.submit();
       await act(() => Bun.sleep(20));
@@ -2495,7 +2506,7 @@ describe("the message box", () => {
       agent.resolve({ dependencies: { skills: [], integrations } });
       await page.settle();
       expect(offered(page)).toEqual([integrations as never]);
-      expect(page.versions).toEqual(["1.0.0"]);
+      expect(page.versions).toEqual(["1.0.0", "1.0.0"]);
       expect(page.written()).toEqual(["Question 2"]);
     });
 

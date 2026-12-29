@@ -1,31 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type RjsfForm from "@rjsf/core";
+import { SlidersHorizontalIcon } from "lucide-react";
 import { useStore } from "zustand";
+import { isMultipleFileField } from "@appstrate/core/form";
+import { missingRequiredFields, rawTextField } from "@appstrate/core/input-resolution";
+import { Badge } from "@appstrate/ui/components/badge";
+import { Button } from "@appstrate/ui/components/button";
 import { FieldError } from "@appstrate/ui/components/field";
+import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { cn } from "@appstrate/ui/cn";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useSendMessage } from "../../hooks/use-mutations";
+import { usePackageDetail } from "../../hooks/use-packages";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
+import { changedInputValues, fieldTitle, launchInput, messageFields } from "../../lib/agent-input";
 import { isAtRest, isTalkedTo } from "../../lib/exchange-message";
 import { errorMessage } from "../../lib/mutation-error";
 import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
+import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
+import { AttachButton, MessageAttachments } from "./message-attachments";
+import { useAttach, useSettings } from "./message-fields";
 import { useMessageDraft } from "./thread-drafts";
 import type { Thread } from "./use-thread";
+
+const NONE: string[] = [];
 
 /**
  * Where the reader goes on with an exchange by a message: after the last run of `thread`, at the
  * version that run executed, when the API says they may (`can_message`). It stays, out of use, while
  * that run goes or is read; a question that waits for the reader takes the message as its answer. A
- * message that `moved` leaves by the button alone, which names the run it goes after.
+ * message that `moved` leaves by the button alone, which names the run it goes after. It takes what
+ * the agent's input declares at that version, and the text alone when that cannot be read.
  */
 export function MessageBox({ thread, agentName }: { thread: Thread; agentName: string }) {
   const { t } = useTranslation(["agents", "chat"]);
@@ -48,38 +63,132 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const may = read?.can_message ?? held;
   if (may !== held) setHeld(may);
 
-  const pending = read ? pendingQuestion(read, viewerId) : null;
-  const [message, setMessage, clearMessage] = useMessageDraft();
-  const { send, error, ...launcher } = useSendMessage(last, last.message_field ?? "", {
-    onSent: () => clearMessage(last.id),
+  const agent = usePackageDetail("agent", last.packageId ?? undefined, {
+    version: last.version_ref,
+    enabled: !!read?.can_message,
   });
+  const input = agent.data && launchInput(agent.data.input);
+  const textField = (input && rawTextField(input)) ?? last.message_field ?? "";
+  const fields = useMemo(() => input && messageFields(input, textField), [input, textField]);
+
+  const pending = read ? pendingQuestion(read, viewerId) : null;
+  const { message, files, writes, change, clear } = useMessageDraft();
+  const { settings, filled, values, set } = useSettings(input);
+  const attach = useAttach(input);
+  const [dropped, setDropped] = useState<File[] | null>(null);
+  const [over, setOver] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const askedForm = useRef<RjsfForm>(null);
+  const settingsForm = useRef<RjsfForm>(null);
+  const { send, error, ...launcher } = useSendMessage(last, { onSent: () => clear(last.id) });
 
   if (!mayLaunch || !may) return null;
-  const takes = isAtRest(last) || pending === "answer";
-  const ready = !!read?.can_message && known && takes;
-  const empty = !message.trim();
-  const submit = () => {
-    if (!empty && ready && !launcher.isPending) send(message.trim());
+  const fileFields = fields?.files ?? NONE;
+  const asked = fields?.asked ?? NONE;
+  const changed = fields?.settings.filter((key) => key in settings).length ?? 0;
+  const text = message.trim();
+  const sent: Record<string, unknown> = {
+    ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
+    ...(input ? changedInputValues(input, input, settings) : settings),
   };
-  const note = thread.failure
+  for (const { field, uri } of files) {
+    if (!uri) continue;
+    const property = input?.schema.properties[field];
+    sent[field] =
+      property && isMultipleFileField(property)
+        ? [...((sent[field] as string[] | undefined) ?? []), uri]
+        : uri;
+  }
+  if (text) sent[textField] = text;
+
+  const takes = isAtRest(last) || pending === "answer";
+  const ready = !!read?.can_message && known && takes && !agent.isPending;
+  const uploading = files.some(({ uri, error: refused }) => !uri && !refused);
+  // The message itself is not named while nothing is written.
+  const missing = (input ? missingRequiredFields(input, sent).open : NONE).filter(
+    (key) => writes || key !== textField,
+  );
+  const sendable = ready && writes && !uploading && missing.length === 0;
+  const submit = () => {
+    if (!sendable || launcher.isPending) return;
+    const asksRight = askedForm.current?.validateForm() ?? true;
+    const setRight = settingsForm.current?.validateForm() ?? true;
+    if (!setRight) setSettingsOpen(true);
+    if (asksRight && setRight) send(sent);
+  };
+  const takesFiles = fileFields.length > 0 && !launcher.isPending;
+  /** Files dropped or pasted: whether the message takes them. */
+  const take = (given: File[]) => {
+    if (given.length === 0 || !takesFiles) return false;
+    if (fileFields.length === 1) attach(fileFields[0]!, given);
+    else setDropped(given);
+    return true;
+  };
+
+  const waits = thread.failure
     ? t("run.thread.exchangeError")
     : read && (!isTerminalRunStatus(read.status) || (known && read.answered))
       ? t("run.message.wait")
-      : moved
-        ? t("run.message.moved")
-        : last.version_ref === VERSION_DRAFT
-          ? t("run.question.draft")
-          : null;
+      : null;
+  const says = [
+    moved && t("run.message.moved"),
+    missing.length > 0 &&
+      t("run.message.missing", {
+        fields: missing.map((key) => fieldTitle(input, key)).join(", "),
+      }),
+    !input && agent.isError && t("run.message.fieldsUnread"),
+  ].filter(Boolean);
+  const note =
+    waits ??
+    (says.join(" ") || (last.version_ref === VERSION_DRAFT ? t("run.question.draft") : null));
+  const drawn = {
+    wrapper: fields?.form,
+    value: values,
+    onChange: set,
+    disabled: launcher.isPending,
+    // A re-run's form may ask for the same fields on the same page.
+    idPrefix: "message",
+    // An empty list no one chose is no value.
+    experimental_defaultFormStateBehavior: { emptyObjectFields: "skipEmptyDefaults" },
+  } as const;
   return (
     <div className={cn("mx-auto px-4 pb-4", THREAD_WIDTH_CLASS)}>
       <form
         data-testid="exchange-message"
-        className="border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2"
+        noValidate
+        className={cn(
+          "border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2",
+          over && "border-primary bg-primary/5",
+        )}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
+        onKeyDown={(event) => {
+          const { target } = event;
+          if (moved && event.key === "Enter" && (target as Element).tagName === "INPUT")
+            event.preventDefault();
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          if (!takesFiles) event.dataTransfer.dropEffect = "none";
+          setOver(takesFiles);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setOver(false);
+          take(Array.from(event.dataTransfer.files));
+        }}
+        onPaste={(event) => {
+          if (take(Array.from(event.clipboardData.files))) event.preventDefault();
+        }}
       >
+        <MessageAttachments input={input} fields={fileFields} disabled={launcher.isPending} />
         <Textarea
           aria-label={t("run.message.label", { agent: agentName })}
           placeholder={
@@ -92,7 +201,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           className="field-sizing-content max-h-60 min-h-14 resize-none border-0 bg-transparent px-2 focus-visible:ring-0 focus-visible:ring-offset-0"
           value={message}
           readOnly={launcher.isPending}
-          onChange={(event) => setMessage(event.target.value)}
+          onChange={(event) => change(() => ({ message: event.target.value }))}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey) return;
             // The key that confirms an IME composition is the IME's (Safari: 229).
@@ -101,11 +210,69 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
             if (!moved) submit();
           }}
         />
-        {/* As tall as its button, whatever the note says; one that names its run may go under it. */}
-        <div className={cn("flex items-center justify-end gap-2 pl-2", moved && "flex-wrap")}>
+        {asked.length > 0 && (
+          <div className="max-h-60 overflow-y-auto px-2 py-1" data-testid="message-asked-fields">
+            <InputFields {...drawn} ref={askedForm} keys={asked} />
+          </div>
+        )}
+        {/* As tall whatever it holds: its buttons come once the agent is read, and its note comes and
+            goes. One that names its run may go under it. */}
+        <div
+          className={cn(
+            "desktop-pointer:min-h-9 flex min-h-12 items-center gap-2",
+            moved && "flex-wrap",
+          )}
+        >
+          {input && fileFields.length > 0 && (
+            <AttachButton
+              input={input}
+              fields={fileFields}
+              attach={attach}
+              dropped={dropped}
+              onAsked={() => setDropped(null)}
+              disabled={launcher.isPending}
+            />
+          )}
+          {input && fields && fields.settings.length + input.locked_fields.length > 0 && (
+            <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    // The name replaces the content, badge included.
+                    aria-label={
+                      changed > 0
+                        ? `${t("run.message.settings")} (${changed})`
+                        : t("run.message.settings")
+                    }
+                    className="text-muted-foreground desktop-pointer:h-9 h-11 shrink-0 max-sm:min-w-11 max-sm:px-2"
+                  />
+                }
+              >
+                <SlidersHorizontalIcon aria-hidden />
+                <span className="max-sm:hidden">{t("run.message.settings")}</span>
+                {changed > 0 && (
+                  <Badge variant="secondary" className="rounded-sm px-1 font-normal">
+                    {changed}
+                  </Badge>
+                )}
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                // Validated with the message, closed or not.
+                keepMounted={Object.keys(settings).length > 0}
+                className="flex max-h-(--available-height) w-96 flex-col gap-4 overflow-y-auto"
+              >
+                <LockedFields wrapper={input} settings={input} />
+                <InputFields {...drawn} ref={settingsForm} keys={fields.settings} />
+              </PopoverContent>
+            </Popover>
+          )}
           <p
             className={cn(
-              "text-muted-foreground mr-auto line-clamp-2 min-w-0 text-xs",
+              "text-muted-foreground mr-auto line-clamp-2 min-w-0 pl-2 text-xs max-sm:line-clamp-3",
               moved && "grow basis-60",
             )}
           >
@@ -116,7 +283,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
             size="sm"
             className="shrink-0 max-sm:h-10"
             pending={launcher.isPending}
-            disabled={empty || !ready}
+            disabled={!sendable}
           >
             {moved
               ? t("run.message.sendAfter", { number: row.runNumber })

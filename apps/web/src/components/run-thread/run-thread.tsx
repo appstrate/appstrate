@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
@@ -49,10 +49,22 @@ export function RunThread({
   const words = useTranscriptWords("runs");
   const [scroll] = useState(createThreadScroll);
 
+  // The runs read so far whose words the reader's role does not show: the first one says it for all.
+  const [withheld, setWithheld] = useState<readonly string[]>([]);
+  const onWithheld = useCallback(
+    (runId: string, is: boolean) =>
+      setWithheld((held) => {
+        if (held.includes(runId) === is) return held;
+        return is ? [...held, runId] : held.filter((id) => id !== runId);
+      }),
+    [],
+  );
+
   const { runs, loading, failure, known, turns, last, single } = thread;
   const { spaceId, status, answered } = turns.find(
     ({ message }) => message.id === selected,
   )!.message;
+  const refused = turns.find(({ message }) => withheld.includes(message.id))?.message.id;
   const host = useNestedRunHost(spaceId, undefined);
 
   const choose: ChooseVersion = (from, to, step) => {
@@ -108,6 +120,8 @@ export function RunThread({
               single={single}
               panel={part}
               last={message === last}
+              saysRefusal={id === refused}
+              onWithheld={onWithheld}
               following={
                 known ? runs.filter((each) => each.previous_response_id === id) : undefined
               }
