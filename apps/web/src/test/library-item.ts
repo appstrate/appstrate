@@ -12,6 +12,7 @@ export function libraryItem(overrides: Partial<LibraryPackageItem> = {}): Librar
     description: "",
     icon: null,
     source_kind: null,
+    replaced_by: null,
     home_space_id: "spc_a",
     home_writable: true,
     home_deletable: true,

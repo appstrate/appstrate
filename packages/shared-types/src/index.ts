@@ -1072,6 +1072,8 @@ export interface IntegrationIndexItem extends OrgPackageItem {
   server: { type: string; entry_point: string } | null;
   /** `false` for an integration that declares no `auths` (AFPS §7.2): it binds no connection. */
   authenticated: boolean;
+  /** The integration its publisher recommends in its place, by package id; `null` when none. */
+  replaced_by: string | null;
 }
 
 // The detail endpoint does not emit the list-only `used_by_agents`, so it is

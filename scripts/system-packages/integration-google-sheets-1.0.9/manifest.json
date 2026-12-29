@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/google-sheets",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Google Sheets (API)",
@@ -98,6 +98,9 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/replaced-by": {
+      "integration": "@appstrate/google-sheets-mcp"
     },
     "dev.appstrate/api": {
       "auths": {

@@ -2744,7 +2744,13 @@ export const schemas = {
   OrgPackageItem: ORG_PACKAGE_ITEM_SCHEMA,
   IntegrationIndexItem: {
     ...ORG_PACKAGE_ITEM_SCHEMA,
-    required: [...ORG_PACKAGE_ITEM_SCHEMA.required, "source_kind", "server", "authenticated"],
+    required: [
+      ...ORG_PACKAGE_ITEM_SCHEMA.required,
+      "source_kind",
+      "server",
+      "authenticated",
+      "replaced_by",
+    ],
     properties: {
       ...ORG_PACKAGE_ITEM_SCHEMA.properties,
       source_kind: {
@@ -2770,6 +2776,11 @@ export const schemas = {
         type: "boolean",
         description:
           "Whether the integration declares `auths`. `false` for an unauthenticated integration (AFPS §7.2): it injects no credential and binds no connection.",
+      },
+      replaced_by: {
+        type: ["string", "null"],
+        description:
+          'The integration its publisher recommends in place of this one (`_meta["dev.appstrate/replaced-by"].integration` of the draft manifest), by package id; `null` when it names none. An announcement alone: the integration keeps working, and nothing switches to the other one.',
       },
     },
   },
@@ -4043,6 +4054,7 @@ export const schemas = {
         "description",
         "icon",
         "source_kind",
+        "replaced_by",
         "home_space_id",
         "home_writable",
         "home_deletable",
@@ -4082,6 +4094,11 @@ export const schemas = {
           enum: ["local", "remote", "none", null],
           description:
             "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.",
+        },
+        replaced_by: {
+          type: ["string", "null"],
+          description:
+            "The integration its publisher recommends in its place, by package id, as its index row carries it (`IntegrationIndexItem.replaced_by`); `null` when it names none. Always `null` for an agent or a skill.",
         },
         ...LIBRARY_HOME_PROPERTIES,
         access: {

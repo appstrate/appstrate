@@ -23,9 +23,11 @@
  * No source may inject a credential over HTTP (`delivery.http` or the auth-type
  * default) without an allowlist that names its hosts (`findUnboundedInjectedCredentials`),
  * hold an expression the platform does not evaluate (`findUnevaluableExpressions`), declare
- * a scope that is not one OAuth scope token (`findInvalidScopeTokens`), nor default to a tool
- * it hides or one outside the catalog its manifest declares (`findUnexposedDefaultTools`): four of the
- * `@appstrate/core/integration` rules every manifest write path applies.
+ * a scope that is not one OAuth scope token (`findInvalidScopeTokens`), default to a tool
+ * it hides or one outside the catalog its manifest declares (`findUnexposedDefaultTools`), nor
+ * misdeclare the integration that replaces it (`findInvalidReplacement`): five of the
+ * `@appstrate/core/integration` rules every manifest write path applies. That replacement must
+ * also be one of these sources: every instance ships them, so the announcement always leads there.
  *
  * Usage:
  *   bun run scripts/build-system-packages.ts           # build archives
@@ -38,11 +40,13 @@ import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import {
   findInvalidLocalToolSchemas,
+  findInvalidReplacement,
   findInvalidScopeTokens,
   findPartlyDeclaredToolSchemas,
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
   findUnexposedDefaultTools,
+  replacedByIntegration,
 } from "@appstrate/core/integration";
 
 /**
@@ -99,6 +103,21 @@ export function findSchemaVersionDrift(
   return drift;
 }
 
+/** The sources naming as their replacement a package that is not one of them. */
+export function findUnshippedReplacements(
+  manifests: ReadonlyMap<string, unknown>,
+): { dirName: string; path: string[]; message: string }[] {
+  const shipped = new Set(
+    [...manifests.values()].map((m) => (m as { name?: unknown } | null)?.name),
+  );
+  return [...manifests].flatMap(([dirName, manifest]) => {
+    const id = replacedByIntegration(manifest);
+    return id === null || shipped.has(id)
+      ? []
+      : [{ dirName, path: ["_meta"], message: `replaced by ${id}, which is not a system package` }];
+  });
+}
+
 const checkOnly = process.argv.includes("--check");
 const SOURCES_DIR = join(import.meta.dir, "system-packages");
 const OUTPUT_DIR = join(import.meta.dir, "../system-packages");
@@ -147,6 +166,7 @@ async function main() {
 
   const refused = [...manifests].flatMap(([dirName, manifest]) =>
     [
+      findInvalidReplacement,
       findUnboundedInjectedCredentials,
       findUnevaluableExpressions,
       findInvalidScopeTokens,
@@ -155,6 +175,7 @@ async function main() {
       findPartlyDeclaredToolSchemas,
     ].flatMap((find) => find(manifest).map((v) => ({ dirName, ...v }))),
   );
+  refused.push(...findUnshippedReplacements(manifests));
   if (refused.length > 0) {
     console.error(`\nMANIFEST POLICY: ${refused.length} write-path violation(s):`);
     for (const { dirName, path, message } of refused) {

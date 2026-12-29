@@ -316,6 +316,18 @@ Activate the integration in a space, register an OAuth client if it needs one, t
 }
 ```
 
+## Recommend a replacement (Preview)
+
+When you publish an integration meant to take over from an older one, say so in the older one's manifest and publish a new version of it:
+
+```json
+"_meta": {
+  "dev.appstrate/replaced-by": { "integration": "@acme/internal-api-mcp" }
+}
+```
+
+It is an announcement alone. The older integration keeps working and no agent is changed. Its page shows the recommended one with a link, the lists mark it **Replaced**, and an assistant that looks for an integration proposes the recommended one. The value must be the id of another package. A fork copies the announcement: remove it from the fork if it does not apply there.
+
 ## Common problems
 
 | Symptom                                                                                                                  | Cause                                                                                                                                                                                                                            | Fix                                                                                                                                                               |

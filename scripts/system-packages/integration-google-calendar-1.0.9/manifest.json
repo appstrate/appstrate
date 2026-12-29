@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/google-calendar",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Google Calendar (API)",
@@ -110,6 +110,9 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/replaced-by": {
+      "integration": "@appstrate/google-calendar-mcp"
     },
     "dev.appstrate/api": {
       "auths": {

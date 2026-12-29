@@ -46,6 +46,7 @@ function integration(id: string, authenticated: boolean, overrides: Partial<Row>
     home_deletable: false,
     home_shareable: false,
     source_kind: "remote",
+    replaced_by: null,
     server: null,
     authenticated,
     ...overrides,
@@ -103,6 +104,13 @@ describe("the integration table's columns", () => {
 });
 
 describe("the integration table's name cell", () => {
+  it("says that another integration is recommended instead, naming it on hover", () => {
+    const html = nameCell(integration("@acme/old", true, { replaced_by: "@acme/new" }));
+    expect(html).toContain(">Remplacée<");
+    expect(html).toContain('title="@acme/new est recommandée à la place"');
+    expect(nameCell(integration("@acme/new", true))).not.toContain("Remplacée");
+  });
+
   it("draws the name over its source and its version", () => {
     const html = nameCell(integration("@acme/linear", true));
     expect(html).toContain(">@acme/linear<");

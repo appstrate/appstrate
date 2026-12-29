@@ -14,6 +14,7 @@ import {
   isConnectionOptional,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
+  replacedByIntegration,
   type IntegrationManifest,
   type IntegrationSourceKind,
 } from "@appstrate/core/integration";
@@ -47,6 +48,8 @@ export interface AddableFacts extends IntegrationIdentity {
   manifest: IntegrationManifest;
   description: string;
   source: IntegrationSourceKind;
+  /** The integration its publisher recommends in its place, by package id. */
+  replacedBy: string | null;
   /** Switched on in the personal space. */
   active: boolean;
   /**
@@ -213,6 +216,7 @@ export async function readAddableFacts(
       manifest,
       description: typeof manifest.description === "string" ? manifest.description : "",
       source: sourceKindOrNone(manifest),
+      replacedBy: replacedByIntegration(manifest),
       active,
       account:
         accounts.length > 0

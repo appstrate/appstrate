@@ -425,6 +425,7 @@ describe("the integration index across spaces", () => {
       [
         packageRow(["spc_a", "spc_b"], {
           source_kind: "remote",
+          replaced_by: null,
           server: null,
           authenticated: true,
         }),

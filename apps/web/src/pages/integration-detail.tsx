@@ -24,7 +24,7 @@ import {
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
-import { judgesExtraScopes } from "@appstrate/core/integration";
+import { judgesExtraScopes, replacedByIntegration } from "@appstrate/core/integration";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
@@ -53,6 +53,7 @@ import { ErrorState } from "../components/page-states";
 import { ListTabSkeleton, PackageDetailSkeleton } from "../components/loading-skeletons";
 import { SetupGuideSteps } from "../components/package-detail/setup-guide-steps";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
+import { ReplacementNotice } from "../components/package-detail/replacement-notice";
 import { UnplacedPackagePage } from "../components/package-detail/unplaced-package-page";
 import { DefinitionCard } from "../components/package-detail/definition-card";
 import { RoleLimitNotice } from "../components/role-limit-notice";
@@ -487,6 +488,8 @@ export function IntegrationDetailPage() {
           </>
         }
       />
+
+      <ReplacementNotice replacedBy={replacedByIntegration(m)} />
 
       <PackageOwnershipNotice
         type="integration"

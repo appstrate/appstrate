@@ -56,6 +56,8 @@ import {
   isUnauthenticatedIntegration,
   findConnectionlessVariables,
   findInvalidConnectionRequirement,
+  findInvalidReplacement,
+  replacedByIntegration,
   isConnectionOptional,
   connectionRequirement,
   declaredConnectionRequirement,
@@ -3598,6 +3600,36 @@ describe('connection requirement (_meta["dev.appstrate/connection"])', () => {
     expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: "yes" } }))).toEqual([
       `_meta.${CONNECTION_META_KEY}`,
     ]);
+  });
+});
+
+describe("the replacement a publisher recommends", () => {
+  const KEY = "dev.appstrate/replaced-by";
+  const naming = (value: unknown) => baseManifest({ _meta: { [KEY]: value } });
+
+  it("reads the integration named, and `null` when there is none or it is malformed", () => {
+    expect(replacedByIntegration(naming({ integration: "@acme/new" }))).toBe("@acme/new");
+    for (const manifest of [
+      baseManifest(),
+      naming({ integration: "new" }),
+      naming({}),
+      naming("@acme/new"),
+      null,
+    ]) {
+      expect(replacedByIntegration(manifest)).toBeNull();
+    }
+  });
+
+  it("refuses on the write path what is not another package's id, and nothing else", () => {
+    const at = (manifest: unknown) =>
+      findInvalidReplacement(manifest).map((issue) => issue.path.join("."));
+    expect(at(baseManifest())).toEqual([]);
+    expect(at(naming({ integration: "@acme/new" }))).toEqual([]);
+    expect(at(naming({ integration: "new" }))).toEqual([`_meta.${KEY}.integration`]);
+    expect(at(naming({}))).toEqual([`_meta.${KEY}.integration`]);
+    expect(at(naming({ integration: "@acme/new", since: "1.0.0" }))).toEqual([`_meta.${KEY}`]);
+    expect(at(naming("@acme/new"))).toEqual([`_meta.${KEY}`]);
+    expect(at(naming({ integration: baseManifest().name }))).toEqual([`_meta.${KEY}.integration`]);
   });
 });
 

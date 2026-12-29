@@ -17,6 +17,7 @@ import { RunStatusBadge } from "./status-badge";
 import { buttonVariants } from "@appstrate/ui/components/button";
 import { RunAgentButton } from "./run-agent-button";
 import { ConversationBadge } from "./conversation-badge";
+import { ReplacedBadge } from "./replaced-badge";
 import { PackageIcon } from "./package-icon";
 import { useCatalogueOriginColumn } from "./catalogue-columns";
 import { CountBadge } from "./count-badge";
@@ -79,6 +80,7 @@ export function usePackageNameColumn(holds?: PackageType, spanning = false): Dat
           marks={
             <>
               <ConversationBadge messageField={item.messageField} compact />
+              <ReplacedBadge replacedBy={item.replacedBy} compact />
               <PackageSharedFrom homeSpaceId={item.homeSpaceId} system={item.source === "system"} />
               <CountBadge
                 count={item.unreadCount ?? 0}

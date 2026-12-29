@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/firecrawl",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Firecrawl (API)",
@@ -46,6 +46,9 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/replaced-by": {
+      "integration": "@appstrate/firecrawl-mcp"
     },
     "dev.appstrate/api": {
       "auths": {

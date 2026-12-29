@@ -644,6 +644,7 @@ Each check of `checkManifest` (`services/package-items/config.ts`), applied when
 | `findInvalidConnectionRequirement`  | A malformed connection requirement, or `optional` where it cannot hold                                                                                          |
 | `findInvalidConnectMeta`            | An unknown or mistyped key in the connect metadata                                                                                                              |
 | `findInvalidFilesMeta`              | A malformed declaration of the file a tool answers, on a source other than remote, or for a tool the integration does not expose                                |
+| `findInvalidReplacement`            | A malformed `_meta["dev.appstrate/replaced-by"]`, or one naming the integration itself                                                                          |
 | `findUnsupportedRemoteTransport`    | The `sse` transport: remote MCP servers are opened over Streamable HTTP only                                                                                    |
 | `findRuntimeBinding`                | What only a system package may declare: the platform's run tools, a runner's network or size request                                                            |
 | `findWorkspaceMountCollisions`      | A workspace mount overlapping a system path or one the sidecar writes. The sidecar also refuses to start such a runner                                          |

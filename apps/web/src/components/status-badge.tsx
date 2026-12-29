@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
 import { cn } from "@appstrate/ui/cn";
@@ -20,14 +21,17 @@ export function MetaBadge({
   title,
   italic,
   className,
+  narrowIcon: NarrowIcon,
 }: {
   label: string;
   /** Why the badge is there, for the badge that explains a missing action. */
   title?: string;
   italic?: boolean;
   className?: string;
+  /** Stands for the word where a table is narrow (`DataTable`'s container, below 32rem). */
+  narrowIcon?: LucideIcon;
 }) {
-  return (
+  const badge = (
     <span
       title={title}
       className={cn(
@@ -36,11 +40,23 @@ export function MetaBadge({
         // A badge that explains itself on hover has to stay above a table
         // row's link overlay, or the row takes the hover with the click.
         title && "relative z-10",
+        NarrowIcon && "hidden @lg/table:inline",
         className,
       )}
     >
       {label}
     </span>
+  );
+  if (!NarrowIcon) return badge;
+  return (
+    <>
+      <NarrowIcon
+        className="text-muted-foreground size-3.5 shrink-0 @lg/table:hidden"
+        role="img"
+        aria-label={title ?? label}
+      />
+      {badge}
+    </>
   );
 }
 

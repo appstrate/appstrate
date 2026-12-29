@@ -35,8 +35,11 @@ export const OWN_INTEGRATIONS_DESCRIPTION =
   "list), `active` (switched on in their personal space), `account` (`connected`, " +
   "`needs_reconnection`, `none` or `not_needed`), `accounts` (one whose `state` is `to_replace` " +
   "cannot be reconnected), `space_id` (where an account of it is connected), `tools` as far as " +
-  "known, `pending_approval` (how many tools wait for approval) and `why_no_tool` (why it has no " +
-  "tool to propose yet). To get one, or to put back one of your list that gives you no tool:\n" +
+  "known, `pending_approval` (how many tools wait for approval), `why_no_tool` (why it has no " +
+  "tool to propose yet) and `replaced_by` (the integration recommended in its place: propose " +
+  "that one instead, unless the person wants this one or that one cannot do what is needed; one " +
+  "already on your list keeps working). To get one, or to put back one of your list that gives " +
+  "you no tool:\n" +
   "1. When `account` is `none` or `needs_reconnection`, an account comes first: offer " +
   "`initiateIntegrationConnect` with that `space_id`, and with the `connection_id` of the account " +
   "to reconnect; leave it out to connect another in place of one `to_replace`. Without a " +
@@ -62,6 +65,7 @@ function item(integration: AddableIntegration, ofAssistant: boolean) {
     id: integration.integration_package_id,
     display_name: integration.display_name,
     ...(description ? { description: excerpt(description) } : {}),
+    ...(integration.replacedBy ? { replaced_by: integration.replacedBy } : {}),
     on_list: integration.onList,
     active: integration.active,
     account: integration.account,

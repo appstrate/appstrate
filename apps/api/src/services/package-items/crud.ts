@@ -15,6 +15,7 @@ import { isReservedScope, parseScopedName } from "@appstrate/core/naming";
 import {
   getLocalServer,
   isUnauthenticatedIntegration,
+  replacedByIntegration,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import { sourceKindOrNone } from "../integration-manifest-helpers.ts";
@@ -289,6 +290,7 @@ function integrationIndexFields(manifest: IntegrationManifest) {
     source_kind: sourceKindOrNone(manifest),
     server: server ? { type: server.type, entry_point: server.entry_point } : null,
     authenticated: !isUnauthenticatedIntegration(manifest),
+    replaced_by: replacedByIntegration(manifest),
   };
 }
 

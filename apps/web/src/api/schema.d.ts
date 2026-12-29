@@ -9792,6 +9792,8 @@ export interface components {
             } | null;
             /** @description Whether the integration declares `auths`. `false` for an unauthenticated integration (AFPS §7.2): it injects no credential and binds no connection. */
             authenticated: boolean;
+            /** @description The integration its publisher recommends in place of this one (`_meta["dev.appstrate/replaced-by"].integration` of the draft manifest), by package id; `null` when it names none. An announcement alone: the integration keeps working, and nothing switches to the other one. */
+            replaced_by: string | null;
         };
         /** @description Integration manifest (AFPS integration, `type: "integration"`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. */
         IntegrationManifest: ({
@@ -10163,6 +10165,8 @@ export interface components {
              * @enum {string|null}
              */
             source_kind: "local" | "remote" | "none" | null;
+            /** @description The integration its publisher recommends in its place, by package id, as its index row carries it (`IntegrationIndexItem.replaced_by`); `null` when it names none. Always `null` for an agent or a skill. */
+            replaced_by: string | null;
             /** @description Space (`spc_…`) whose `<type>:write` authorizes editing, publishing, renaming and deleting this package — emitted ONLY when the caller reaches that space. `null` means the home is not a space this caller can see: a colleague's personal space, for instance, which is readable through a placement but never nameable, or a system package, which the platform ships into every space instead of housing in one. Use `home_writable` rather than inferring authority from this field. Other spaces the package is placed in consume it and never gain write authority. */
             home_space_id: string | null;
             /** @description Whether THIS caller holds the package type's `write` in its home space — the exact predicate the write routes enforce (`PUT`, publish, restore, rename, move). `false` on a package the caller may read but not author, including one whose `home_space_id` is withheld. It does NOT answer for `DELETE`, which enforces `<type>:delete`: read `home_deletable` for that. */
@@ -24096,6 +24100,7 @@ export interface operations {
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
                      *             "icon": null,
                      *             "source_kind": null,
+                     *             "replaced_by": null,
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -24151,6 +24156,7 @@ export interface operations {
                      *             "description": "Google Mail OAuth integration.",
                      *             "icon": "logos:google-gmail",
                      *             "source_kind": "none",
+                     *             "replaced_by": null,
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -43007,6 +43013,7 @@ export interface operations {
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
                      *             "icon": null,
                      *             "source_kind": null,
+                     *             "replaced_by": null,
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -43062,6 +43069,7 @@ export interface operations {
                      *             "description": "Google Mail OAuth integration.",
                      *             "icon": "logos:google-gmail",
                      *             "source_kind": "none",
+                     *             "replaced_by": null,
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,

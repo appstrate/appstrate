@@ -29,6 +29,8 @@ export interface CardItem {
   identity?: { icon?: string | null; color?: string | null };
   /** The field that holds what a person says to an agent, `null` when it names none; undefined where the list does not carry it (the catalogue). */
   messageField?: string | null;
+  /** The integration recommended in place of this one, by package id; `null` when none. */
+  replacedBy?: string | null;
   /** The integrations an agent uses that take a connection, drawn as a stack of their logos. */
   integrations?: AgentListIntegration[];
   /** The agent's required integrations not active in the space, which refuse its launch (single-space index only). */
@@ -73,6 +75,8 @@ interface PackageIndexRow {
   keywords?: string[] | null;
   used_by_agents?: number;
   auto_installed?: boolean;
+  /** An integration's alone. */
+  replaced_by?: string | null;
 }
 
 /** A skill, MCP server or integration of the space's index. */
@@ -88,6 +92,7 @@ export function packageCardItem(row: PackageIndexRow, type: PackageType): CardIt
     keywords: row.keywords ?? undefined,
     usedByAgents: row.used_by_agents,
     autoInstalled: row.auto_installed,
+    replacedBy: row.replaced_by,
     logo: type === "integration" ? (row.icon ?? undefined) : undefined,
   };
 }

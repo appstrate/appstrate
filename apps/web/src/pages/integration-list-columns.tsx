@@ -6,6 +6,7 @@ import type { DataColumn } from "../components/data-table";
 import { PackageIcon } from "../components/package-icon";
 import { PackageSharedFrom } from "../components/package-shared-from";
 import { PackageSpaces } from "../components/package-spaces";
+import { ReplacedBadge } from "../components/replaced-badge";
 import { LocalUnavailableHint } from "../components/integration-source-label";
 import { useCatalogueOriginColumn } from "../components/catalogue-columns";
 import { CellIdentity, CellPlaceholder } from "../components/table-cells";
@@ -40,10 +41,13 @@ export function useIntegrationListColumns(
           media={<PackageIcon type="integration" icon={integration.icon} size="sm" />}
           name={integration.name}
           marks={
-            <PackageSharedFrom
-              homeSpaceId={integration.home_space_id}
-              system={integration.source === "system"}
-            />
+            <>
+              <ReplacedBadge replacedBy={integration.replaced_by} compact />
+              <PackageSharedFrom
+                homeSpaceId={integration.home_space_id}
+                system={integration.source === "system"}
+              />
+            </>
           }
           detail={[
             t(`integrations.source.${integration.source_kind}`),

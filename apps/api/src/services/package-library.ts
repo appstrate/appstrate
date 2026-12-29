@@ -16,7 +16,11 @@ import {
 } from "@appstrate/db/schema";
 import { orgOrSystemFilter, notEphemeralFilter, getPackageIcon } from "../lib/package-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
-import type { IntegrationManifest, IntegrationSourceKind } from "@appstrate/core/integration";
+import {
+  replacedByIntegration,
+  type IntegrationManifest,
+  type IntegrationSourceKind,
+} from "@appstrate/core/integration";
 import { sourceKindOrNone } from "./integration-manifest-helpers.ts";
 import {
   packagePermission,
@@ -99,6 +103,8 @@ interface LibraryPackage {
   icon: string | null;
   /** An integration's `source.kind`, as its index row says it; `null` for the other types. */
   source_kind: IntegrationSourceKind | null;
+  /** The integration its publisher recommends in its place, by package id; `null` when none. */
+  replaced_by: string | null;
   home_space_id: string | null;
   home_writable: boolean;
   home_deletable: boolean;
@@ -403,6 +409,7 @@ async function readPackageLibrary(
       description: typeof m.description === "string" ? m.description : "",
       icon: row.type === "integration" ? getPackageIcon(row) : null,
       source_kind: row.type === "integration" ? sourceKindOrNone(m as IntegrationManifest) : null,
+      replaced_by: row.type === "integration" ? replacedByIntegration(m) : null,
       placements,
       activation,
     });

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The `schema_version` guard of `build:system-packages` (the allowlist rule it also runs is
- * `findUnboundedInjectedCredentials`, tested in `packages/core/test/integration.test.ts`).
+ * The guards `build:system-packages` holds alone: `schema_version`, and a replacement every instance
+ * ships (the manifest rules it also runs are tested in `packages/core/test/integration.test.ts`).
  *
  * Driven from synthetic manifests, not the repo's sources: the gate must hold
  * whatever version the tree happens to be at. A guard that stops comparing
@@ -12,7 +12,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
-import { findSchemaVersionDrift } from "../build-system-packages.ts";
+import { findSchemaVersionDrift, findUnshippedReplacements } from "../build-system-packages.ts";
 import {
   matchesAuthorizedUriSpec,
   wildcardMatchStaysWithinBound,
@@ -61,6 +61,25 @@ describe("findSchemaVersionDrift", () => {
       { dirName: "integration-e-1.0.0", declared: undefined },
       { dirName: "integration-f-1.0.0", declared: undefined },
     ]);
+  });
+});
+
+describe("findUnshippedReplacements", () => {
+  it("refuses a replacement that is not one of the sources", () => {
+    const replacedBy = (integration: string) => ({
+      ...manifest(AFPS_SCHEMA_VERSION),
+      _meta: { "dev.appstrate/replaced-by": { integration } },
+    });
+    const other = { ...manifest(AFPS_SCHEMA_VERSION), name: "@appstrate/zoom-mcp" };
+    const refusedDirs = (integration: string) =>
+      findUnshippedReplacements(
+        new Map<string, unknown>([
+          [DIR, replacedBy(integration)],
+          ["integration-zoom-mcp-1.0.0", other],
+        ]),
+      ).map(({ dirName }) => dirName);
+    expect(refusedDirs("@appstrate/zoom-mcp")).toEqual([]);
+    expect(refusedDirs("@appstrate/zoom-next")).toEqual([DIR]);
   });
 });
 

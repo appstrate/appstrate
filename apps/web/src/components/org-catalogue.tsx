@@ -63,6 +63,7 @@ const toCardItem = (pkg: LibraryPackageItem): CardItem => ({
   description: pkg.description,
   type: pkg.type,
   source: pkg.source as CardItem["source"],
+  replacedBy: pkg.replaced_by,
 });
 
 export function OrgCatalogue({

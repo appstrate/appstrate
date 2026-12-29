@@ -118,6 +118,22 @@ By authentication method: 43 OAuth 2.0 and 15 API key integrations reached throu
 
 An API-key integration needs no OAuth client: the user creates a key in the service's dashboard and pastes it into the hosted connect form. When the service offers restricted keys (Stripe does), give the key only the permissions the agent needs.
 
+## Integrations with a recommended replacement
+
+<Callout type="info" title="Preview">
+  The announcement of a replacement is not yet in the latest release.
+</Callout>
+
+Some services have two integrations: one that calls the service's API directly, and one that uses the service's own MCP server. For these, the MCP one is recommended:
+
+| Integration                  | Recommended instead              | What the recommended one does not do                                       |
+| ---------------------------- | -------------------------------- | -------------------------------------------------------------------------- |
+| `@appstrate/firecrawl`       | `@appstrate/firecrawl-mcp`       | Extract JSON that follows a schema                                         |
+| `@appstrate/google-calendar` | `@appstrate/google-calendar-mcp` | Delete an event, or an action for which Google asks for your consent       |
+| `@appstrate/google-sheets`   | `@appstrate/google-sheets-mcp`   | Send a workspace file, or an action for which Google asks for your consent |
+
+Nothing changes by itself. The integration keeps working, and the agents that use it keep it. Its page shows the recommended one with a link, the lists mark it **Replaced**, and your assistant proposes the recommended one when it looks for an integration. To switch, connect the recommended integration, then select it and its tools in the agent's editor: the two are separate packages with separate connections.
+
 ## Need another service
 
 Author your own integration with the same manifest format and runtime as the ones above: [Custom Integrations](/integrations/custom-integrations).

@@ -1231,8 +1231,9 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   tints the surface, border and icon, never the text. `size="sm"` inside a form or a dialog. A
   static fact passes `role="note"` (`RoleLimitNotice`).
   - `MetaBadge` (same file) is the outline badge that says WHAT a row is (Inline, Supprimé), not how
-    it ended. `ConversationBadge` wears it on an agent, after its name; in a narrow table, its icon
-    alone. A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
+    it ended. `ConversationBadge` wears it on an agent, `ReplacedBadge` on an integration
+    whose publisher recommends another, after the name; in a narrow table, its icon alone
+    (`narrowIcon`). A version is a `secondary` badge with `font-mono`; an agent whose working copy differs
     from its last published version (or has none) wears « Brouillon » in its place, and only then; a
     disabled reason hangs on `DisabledReasonTooltip`.
 

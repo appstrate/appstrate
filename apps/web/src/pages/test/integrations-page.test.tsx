@@ -54,6 +54,7 @@ function integration(
     home_deletable: false,
     home_shareable: false,
     source_kind: sourceKind,
+    replaced_by: null,
     server: sourceKind === "local" ? { type: "node", entry_point: "server/index.js" } : null,
     authenticated,
   };

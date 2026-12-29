@@ -4,8 +4,9 @@
  * `GET /api/packages/integrations` carries the two facts of `source` the
  * integration index splits and labels its list by — `source_kind` and the
  * local `server` (runtime + entry point) — so the page draws itself from the index alone, and
- * `authenticated`, false for an integration declaring no `auths` (it binds no connection). Other
- * types' index rows carry none of them.
+ * `authenticated`, false for an integration declaring no `auths` (it binds no connection), and
+ * `replaced_by`, the integration its publisher recommends instead. Other types' index rows carry
+ * none of them.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -61,7 +62,10 @@ beforeEach(async () => {
     }),
   );
   await seedActive(REMOTE, remoteIntegrationManifest({ name: REMOTE, auths }));
-  await seedActive(API, apiIntegrationManifest({ name: API, auths }));
+  await seedActive(API, {
+    ...apiIntegrationManifest({ name: API, auths }),
+    _meta: { "dev.appstrate/replaced-by": { integration: REMOTE } },
+  });
   await seedActive(SWITCHED_OFF, remoteIntegrationManifest({ name: SWITCHED_OFF, auths }), false);
   // AFPS §7.2: an unauthenticated integration omits `auths` altogether.
   const { auths: _omitted, ...unauthenticated } = remoteIntegrationManifest({
@@ -97,6 +101,12 @@ describe("GET /api/packages/integrations — source facts", () => {
     expect(rows[UNAUTHENTICATED]).toMatchObject({ authenticated: false });
   });
 
+  it("names the integration recommended instead, `null` when there is none", async () => {
+    const rows = await listIntegrations();
+    expect(rows[API]).toMatchObject({ replaced_by: REMOTE });
+    expect(rows[REMOTE]).toMatchObject({ replaced_by: null });
+  });
+
   it("leaves out an integration switched off in this space", async () => {
     const rows = await listIntegrations();
     expect(rows[SWITCHED_OFF]).toBeUndefined();
@@ -118,5 +128,6 @@ describe("GET /api/packages/integrations — source facts", () => {
     expect(skill).not.toHaveProperty("source_kind");
     expect(skill).not.toHaveProperty("server");
     expect(skill).not.toHaveProperty("authenticated");
+    expect(skill).not.toHaveProperty("replaced_by");
   });
 });

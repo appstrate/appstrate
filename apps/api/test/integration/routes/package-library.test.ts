@@ -64,6 +64,7 @@ interface LibraryRow {
   id: string;
   icon: string | null;
   source_kind: string | null;
+  replaced_by: string | null;
   used_by_agents: number;
   home_space_id: string | null;
   home_writable: boolean;
@@ -606,7 +607,7 @@ describe("integrations take their state from the activation resolver", () => {
     expect(await isIntegrationActive(CATALOG_INTEGRATION, personalId)).toBe(false);
   });
 
-  it("carries an integration's manifest icon and source, even where it runs nowhere, and neither for the other types", async () => {
+  it("carries an integration's icon, source and replacement, even where it runs nowhere, and none for the other types", async () => {
     const LOGO_INTEGRATION = "@appstrate/system-logo";
     await seedPackage({
       id: LOGO_INTEGRATION,
@@ -620,6 +621,7 @@ describe("integrations take their state from the activation resolver", () => {
         type: "integration",
         icon: "logos:airtable",
         source: { kind: "remote", url: "https://mcp.example.com/mcp" },
+        _meta: { "dev.appstrate/replaced-by": { integration: INTEGRATION } },
       },
     });
     await db
@@ -631,12 +633,21 @@ describe("integrations take their state from the activation resolver", () => {
     const logo = rowOf(body, "integration", LOGO_INTEGRATION);
     // Active in no space: the index spanning the spaces does not list it, the library does.
     expect(logo?.placements.every((p) => p.state !== "active")).toBe(true);
-    expect(logo).toMatchObject({ icon: "logos:airtable", source_kind: "remote" });
+    expect(logo).toMatchObject({
+      icon: "logos:airtable",
+      source_kind: "remote",
+      replaced_by: INTEGRATION,
+    });
     expect(rowOf(body, "integration", INTEGRATION)).toMatchObject({
       icon: null,
       source_kind: "none",
+      replaced_by: null,
     });
-    expect(rowOf(body, "agent", AGENT)).toMatchObject({ icon: null, source_kind: null });
+    expect(rowOf(body, "agent", AGENT)).toMatchObject({
+      icon: null,
+      source_kind: null,
+      replaced_by: null,
+    });
   });
 });
 

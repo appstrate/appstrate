@@ -24,6 +24,7 @@ import { VersionBanners } from "../components/version-banners";
 import { CreateVersionModal } from "../components/create-version-modal";
 import { PackageActionsDropdown } from "../components/package-detail/package-actions-dropdown";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
+import { ReplacementNotice } from "../components/package-detail/replacement-notice";
 import { PackageVersionsSection } from "../components/package-detail/package-versions-section";
 import { PackageFilesView } from "../components/package-files/package-files-view";
 import { PackageUsage } from "../components/package-detail/package-usage";
@@ -255,6 +256,8 @@ function PackageSheetBody({
           versionDetail={versionDetail}
           activeUrl={sheet(packageId)}
         />
+
+        <ReplacementNotice replacedBy={row.replaced_by} />
 
         {/* Said here, not on the Studio pages: the sheet's menu is where a package is duplicated.
             An agent's header already marks a system agent. */}

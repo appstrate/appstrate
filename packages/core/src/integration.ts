@@ -52,6 +52,7 @@ import {
   type HttpDeliveryPlacement,
 } from "@appstrate/afps-shared/delivery-http";
 import { normaliseMcpToolBody, normaliseMcpToolNamespace } from "@appstrate/afps-shared/mcp-naming";
+import { parseScopedName } from "./naming.ts";
 import { isPlainObject } from "./safe-json.ts";
 import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonpath";
 import { isVariableTemplate, variableRefs } from "@appstrate/afps-shared/connection-variables";
@@ -101,6 +102,13 @@ export const CONNECTION_META_KEY = "dev.appstrate/connection";
  */
 export const CONNECTION_REQUIREMENTS = ["required", "optional"] as const;
 export type ConnectionRequirement = (typeof CONNECTION_REQUIREMENTS)[number];
+/** Integration-level `_meta` key `{ integration }`: see {@link replacedByIntegration}. */
+const REPLACED_BY_META_KEY = "dev.appstrate/replaced-by";
+const replacedByMetaSchema = z.strictObject({
+  integration: z
+    .string()
+    .refine((id) => parseScopedName(id) !== null, "must be a package id, such as @scope/name"),
+});
 const authMetaSchema = z.object({ required: z.boolean().optional() });
 const connectionMetaSchema = z.strictObject({
   requirement: z.enum(CONNECTION_REQUIREMENTS).optional(),
@@ -1582,6 +1590,38 @@ export function findInvalidConnectionRequirement(
   if (parsed.data.requirement === undefined) return [];
   const issue = connectionRequirementIssue(manifest, parsed.data.requirement);
   return issue === null ? [] : [{ path: [...path, "requirement"], message: issue }];
+}
+
+/**
+ * The integration a publisher recommends in place of this one, by package id; `null` when the
+ * manifest names none, or names it wrong. An announcement alone: nothing is refused, redirected or
+ * switched because of it, and an agent that uses this integration keeps it.
+ */
+export function replacedByIntegration(manifest: unknown): string | null {
+  return (
+    replacedByMetaSchema.safeParse(metaValue(manifest, REPLACED_BY_META_KEY)).data?.integration ??
+    null
+  );
+}
+
+/**
+ * WRITE-path rule of {@link replacedByIntegration}: `{ integration }` and nothing else, another
+ * package's id. Whether that package exists is not judged: it may be published later.
+ */
+export function findInvalidReplacement(manifest: unknown): { path: IssuePath; message: string }[] {
+  const value = metaValue(manifest, REPLACED_BY_META_KEY);
+  if (value === undefined) return [];
+  const path: IssuePath = ["_meta", REPLACED_BY_META_KEY];
+  const parsed = replacedByMetaSchema.safeParse(value);
+  if (!parsed.success) {
+    return parsed.error.issues.map((issue) => ({
+      path: [...path, ...issue.path.map(String)],
+      message: issue.message,
+    }));
+  }
+  return parsed.data.integration === (manifest as { name?: unknown }).name
+    ? [{ path: [...path, "integration"], message: "an integration cannot replace itself" }]
+    : [];
 }
 
 /**

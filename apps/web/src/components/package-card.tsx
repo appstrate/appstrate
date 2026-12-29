@@ -11,6 +11,7 @@ import { CountBadge } from "./count-badge";
 import { PackageIcon } from "./package-icon";
 import { RunAgentButton } from "./run-agent-button";
 import { ConversationBadge } from "./conversation-badge";
+import { ReplacedBadge } from "./replaced-badge";
 import type { CardItem } from "../lib/package-card-item";
 import { useSpaceLink } from "../hooks/use-current-space";
 import { PackageSpaces } from "./package-spaces";
@@ -46,6 +47,7 @@ export function PackageCard({
   icon,
   identity,
   messageField,
+  replacedBy,
   logo,
   integrations,
   inactiveIntegrations,
@@ -156,6 +158,7 @@ export function PackageCard({
               />
             )}
             <ConversationBadge messageField={messageField} />
+            <ReplacedBadge replacedBy={replacedBy} />
           </div>
           {/* Two lines held even when it is shorter: the card's height never follows its text. */}
           <p className="text-muted-foreground mt-0.5 line-clamp-2 h-8 text-xs leading-4">

@@ -38,6 +38,7 @@ const PACKAGE: LibraryPackageItem = {
   description: "",
   icon: null,
   source_kind: null,
+  replaced_by: null,
   home_space_id: "spc_on",
   home_writable: true,
   home_deletable: true,

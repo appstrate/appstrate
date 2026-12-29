@@ -338,6 +338,19 @@ describe("integrations, for an agent", () => {
       expect(upstreamHits).toBe(0);
     });
 
+    it("names the integration recommended in place of one, on that one alone", async () => {
+      const old = {
+        ...api("@acme/old", "Old"),
+        _meta: { "dev.appstrate/replaced-by": { integration: "@acme/new" } },
+      };
+      await seedIntegration(old, personal);
+      await seedIntegration(api("@acme/new", "New"), personal);
+      const items = await search(await message());
+
+      expect(find(items, "@acme/old")).toMatchObject({ replaced_by: "@acme/new" });
+      expect(find(items, "@acme/new")).not.toHaveProperty("replaced_by");
+    });
+
     it("lists exactly what the activation button of the personal space accepts", async () => {
       const board = await seedSpace({ orgId: member.orgId, name: "Board", visibility: "private" });
       await seedIntegration(api("@acme/off", "Off"), personal, false);

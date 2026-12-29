@@ -8,8 +8,8 @@
  * platform can prove the integration does not expose (`findUnexposedDefaultTools`), an
  * optional connection the manifest cannot honour (`findInvalidConnectionRequirement`), an unknown
  * `_meta["dev.appstrate/connect"]` key (`findInvalidConnectMeta`), a misdeclared
- * `_meta["dev.appstrate/files"]` (`findInvalidFilesMeta`) and the SSE transport
- * (`findUnsupportedRemoteTransport`).
+ * `_meta["dev.appstrate/files"]` (`findInvalidFilesMeta`), a replacement that is not another
+ * package (`findInvalidReplacement`) and the SSE transport (`findUnsupportedRemoteTransport`).
  */
 
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
@@ -280,6 +280,19 @@ describe("an optional connection the manifest cannot honour", () => {
       remoteIntegrationManifest({ name: ID, auths }) as unknown as Record<string, unknown>,
     );
     expect((await create(remote)).status).toBe(201);
+  });
+});
+
+describe("the replacement an integration announces", () => {
+  it("create refuses one that is not another package, and accepts another's id", async () => {
+    const announcing = (integration: string) => ({
+      ...manifest({ type: "api_key", authorizedUris: ["https://api.example.com/**"] }),
+      _meta: { "dev.appstrate/replaced-by": { integration } },
+    });
+    const field = "manifest._meta.dev.appstrate/replaced-by.integration";
+    await expectRefused(await create(announcing("not-an-id")), field);
+    await expectRefused(await create(announcing(ID)), field);
+    expect((await create(announcing("@alloworg/api-mcp"))).status).toBe(201);
   });
 });
 
