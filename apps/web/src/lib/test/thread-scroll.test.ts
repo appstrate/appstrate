@@ -291,58 +291,64 @@ describe("a thread opened at its end", () => {
 });
 
 describe("a thread the browser pulls back, its content shorter for a moment", () => {
-  /** `b` drawn twice, shorter then taller, before the scroll of the first is told. */
-  const redraw = () => {
+  /** `b` loses its text, then has another; the scroll is told before or after what is drawn. */
+  const redraw = (told: () => void) => {
     heights.b = 100;
     card.scrollTop = scrollTop;
-    heights.b = 1080;
-    listeners.get("scroll")!({});
+    told();
+    grow("b", 1080);
   };
+  const scrolled = () => listeners.get("scroll")!({});
 
   it("keeps the place it was given, at its end or on a part", () => {
-    for (const [start, place] of [
-      ["end", 1580],
-      ["head", 1000],
-    ] as const) {
-      const scroll = attached({ a: 1000, b: 1000 });
-      scroll.open("b", null, start);
-      redraw();
-      expect(scrollTop).toBe(place);
-      expect(scroll.isFollowing()).toBe(start === "end");
+    for (const told of [scrolled, () => redrawn(), () => resized()]) {
+      for (const [start, place] of [
+        ["end", 1580],
+        ["head", 1000],
+      ] as const) {
+        const scroll = attached({ a: 1000, b: 1000 });
+        scroll.open("b", null, start);
+        redraw(told);
+        scrolled();
+        expect(scrollTop).toBe(place);
+        expect(scroll.isFollowing()).toBe(start === "end");
+      }
     }
   });
 
-  it("keeps its place where the content is as tall again before anything measures it", () => {
-    for (const [start, place] of [
-      ["end", 1500],
-      ["head", 1000],
-    ] as const) {
-      const scroll = attached({ a: 1000, b: 1000 });
-      scroll.open("b", null, start);
-      heights.b = 100;
-      card.scrollTop = scrollTop;
-      heights.b = 1000;
-      redrawn();
-      listeners.get("scroll")!({});
-      expect(scrollTop).toBe(place);
-      expect(scroll.isFollowing()).toBe(start === "end");
-    }
-  });
-
-  it("does not fight its reader, whose scroll measures what it reaches", () => {
+  it("gives its reader back the place they scrolled to, above its end", () => {
     const scroll = attached({ a: 1000, b: 1000 });
     scroll.open("b", null, "end");
-    listeners.get("wheel")!({});
-    heights.b = 1300;
-    scrollTo(900);
-    expect(scrollTop).toBe(900);
+    scrollTo(1400);
+    redraw(scrolled);
+    expect(scrollTop).toBe(1400);
     expect(scroll.isFollowing()).toBe(false);
+  });
+});
 
-    scroll.open("a", null, "end");
-    listeners.get("wheel")!({});
-    card.scrollTop = 700;
-    redrawn();
-    expect(scrollTop).toBe(700);
+describe("a scroll that comes with no gesture: find in page, a screen reader", () => {
+  it("moves the reader, what is drawn before it is told included", () => {
+    for (const drawn of [() => redrawn(), () => resized(), () => {}]) {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, "end");
+      card.scrollTop = 400;
+      heights.b = 1300;
+      drawn();
+      listeners.get("scroll")!({});
+      expect(scrollTop).toBe(400);
+      expect(scroll.isFollowing()).toBe(false);
+      grow("b", 1400);
+      expect(scrollTop).toBe(400);
+    }
+  });
+
+  it("moves the reader before the next run takes the end", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end", true);
+    card.scrollTop = 400;
+    heights.c = 300;
+    scroll.open("c", null, "end", true);
+    expect(scrollTop).toBe(400);
   });
 });
 

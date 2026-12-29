@@ -101,24 +101,28 @@ function WindowedBlocks({
   });
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = neverAdjusts;
 
+  const rows = virtualizer.getVirtualItems();
+  const end = rows[rows.length - 1]?.end ?? offset;
   return (
     // A run named by a line is drawn whole inside its row.
     <TranscriptScrollContext value={null}>
-      <div ref={listRef} className="relative" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((row) => {
-          const block = blocks[row.index]!;
-          return (
-            <div
-              key={row.key}
-              data-index={row.index}
-              ref={virtualizer.measureElement}
-              className="absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${row.start - offset}px)` }}
-            >
-              {render(block)}
-            </div>
-          );
-        })}
+      {/* In the flow, over the room of those not mounted: a row has its height before it is measured. */}
+      <div
+        ref={listRef}
+        className="flow-root"
+        style={{ paddingBottom: offset + virtualizer.getTotalSize() - end }}
+      >
+        {rows.map((row, at) => (
+          <div
+            key={row.key}
+            data-index={row.index}
+            ref={virtualizer.measureElement}
+            className="flow-root"
+            style={{ marginTop: row.start - (rows[at - 1]?.end ?? offset) }}
+          >
+            {render(blocks[row.index]!)}
+          </div>
+        ))}
       </div>
     </TranscriptScrollContext>
   );

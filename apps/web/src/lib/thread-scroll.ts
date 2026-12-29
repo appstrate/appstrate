@@ -8,9 +8,6 @@ const AT_END_SLACK = 40;
 /** What stays free over a run the thread opens on, in px: as over its first one, whose column starts there. */
 const OVER_RUN = 16;
 
-/** What a reader scrolls with: the wheel, a finger, a key, the bar. */
-const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
-
 /**
  * Where the reader stands: at the end, or with an element at a height of what they see. Until it is
  * drawn they do not move, or are at the end (`or`). What they read is held at a height of the screen
@@ -45,7 +42,8 @@ export type ThreadStart = "end" | "head" | "question" | "top" | "run";
 
 /**
  * Scrolls a thread, and nothing else does: it keeps the reader where they stand while what is above
- * loads, unfolds or is measured, and at the end while they stay there. A gesture of theirs moves them.
+ * loads, unfolds or is measured, and at the end while they stay there. Whatever else scrolls it is them:
+ * the wheel, find in page, a screen reader.
  */
 export function createThreadScroll() {
   let scroller: HTMLElement | null = null;
@@ -61,12 +59,8 @@ export function createThreadScroll() {
   let named = false;
   /** The last scroll offset written or seen. */
   let last = 0;
-  /** How far the thread could be scrolled when it was last put in its place. */
-  let reach = 0;
   /** What is held keeps its height even where the thread ends too early for it: the room is made. */
   let roomy = false;
-  /** The reader has had a hand on the thread since it was given its place. */
-  let touched = false;
   /** What the listeners were last told. */
   let told = { following: true, away: false };
   const listeners = new Set<() => void>();
@@ -101,10 +95,10 @@ export function createThreadScroll() {
     const room = height - column.getBoundingClientRect().height;
     column.style.marginBottom = room > 0 ? `${room}px` : "";
   };
-  /** {@link take}, until the reader has a hand on the thread again. */
+  /** {@link take}, wherever the thread was scrolled to until now. */
   const place = (next: Stand, room = false) => {
     take(next);
-    touched = false;
+    if (scroller) last = scroller.scrollTop;
     roomy = room;
     if (!room) makeRoom(0);
   };
@@ -203,24 +197,28 @@ export function createThreadScroll() {
       named = false;
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
-    reach = scroller.scrollHeight - scroller.clientHeight;
     tell();
   };
 
-  const onScroll = () => {
+  /** The reader stands where they scrolled to since the thread was last put in its place. */
+  const look = () => {
     const { scrollTop, scrollHeight, clientHeight } = scroller!;
-    if (Math.abs(scrollTop - last) <= 1) return;
-    // The browser pulls the offset back under a content that is shorter for a moment.
-    if (!touched && scrollHeight - clientHeight !== reach) return settle();
+    const moved = Math.abs(scrollTop - last) > 1;
+    if (!moved) return;
+    const below = scrollHeight - clientHeight - scrollTop;
+    // The browser moves it too: back to the end of what became shorter, and nowhere else. What is drawn
+    // has its height at once (`WindowedBlocks`), or that end would be further down by now.
+    const pulledBack = scrollTop < last && below <= 1;
     last = scrollTop;
+    if (pulledBack) return;
     // The room made under a thread is not its end: what comes there takes it.
-    if (!columnOf()?.style.marginBottom && scrollHeight - scrollTop - clientHeight < AT_END_SLACK) {
-      take("end");
-      touched = false;
-    } else holdWhatIsRead();
+    if (!columnOf()?.style.marginBottom && below < AT_END_SLACK) take("end");
+    else holdWhatIsRead();
   };
-  const onGesture = () => {
-    touched = true;
+  /** Drawn anew, maybe before the scroll that precedes it is told. */
+  const onDrawn = () => {
+    look();
+    settle();
   };
   /** What the reader unfolds stays under their pointer, and away from the end the line they press. */
   const onClick = (event: Event) => {
@@ -232,24 +230,20 @@ export function createThreadScroll() {
     attach(element: HTMLElement) {
       if (element !== attached) opened = null;
       scroller = attached = element;
-      element.addEventListener("scroll", onScroll, { passive: true });
+      last = element.scrollTop;
+      element.addEventListener("scroll", look, { passive: true });
       element.addEventListener("click", onClick);
-      for (const name of GESTURES) element.addEventListener(name, onGesture, { passive: true });
-      const observer = new ResizeObserver(settle);
+      const observer = new ResizeObserver(onDrawn);
       observer.observe(element);
       for (const child of element.children) observer.observe(child);
-      // Drawn shorter then as tall in one step, the column resizes for no one, and the browser pulled
-      // the offset back.
-      const redrawn = new MutationObserver(() => {
-        if (!touched) settle();
-      });
+      // Before what is drawn is shown, and where the column keeps its size.
+      const redrawn = new MutationObserver(onDrawn);
       redrawn.observe(element, { childList: true, subtree: true });
       return () => {
         observer.disconnect();
         redrawn.disconnect();
-        element.removeEventListener("scroll", onScroll);
+        element.removeEventListener("scroll", look);
         element.removeEventListener("click", onClick);
-        for (const name of GESTURES) element.removeEventListener(name, onGesture);
         scroller = null;
       };
     },
@@ -261,6 +255,7 @@ export function createThreadScroll() {
      * comes after it moves nothing.
      */
     open(runId: string, itemId: string | null, start: ThreadStart, follows = false) {
+      look();
       const before = opened;
       opened = { runId, itemId, start };
       const another = before?.runId !== runId;

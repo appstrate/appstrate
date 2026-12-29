@@ -5,7 +5,7 @@
  * agents, a local model and the platform between them.
  */
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, packageRest, runRest } from "../../helpers/addresses.ts";
 import type { ApiClient } from "../../helpers/api-client.ts";
@@ -122,16 +122,33 @@ async function say(page: Page, text: string) {
 }
 const rowOf = (page: Page, name: string) =>
   page.locator('[data-sidebar="menu-item"]', { hasText: name });
+const threadOf = (page: Page) => page.getByRole("main").getByRole("log");
 /** The thread is at its end. */
 const expectAtEnd = (page: Page) =>
   expect
-    .poll(() =>
-      page
-        .getByRole("main")
-        .getByRole("log")
-        .evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
-    )
+    .poll(() => threadOf(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThanOrEqual(1);
+
+/** The first line that starts in view: whose it is, its words, and how far down the thread it stands. */
+const lineRead = (page: Page) =>
+  threadOf(page).evaluate((el) => {
+    const { top } = el.getBoundingClientRect();
+    const lines = [...el.querySelectorAll("p")].map((line) => ({
+      part: line.closest("article")!.id,
+      words: line.textContent!,
+      at: line.getBoundingClientRect().top - top,
+    }));
+    return lines.find(({ at }) => at >= 0)!;
+  });
+/** `line` is where it was under the reader's eyes. */
+async function expectUnmoved(
+  page: Page,
+  { part, words, at }: Awaited<ReturnType<typeof lineRead>>,
+) {
+  const line = page.locator(`[id="${part}"]`).getByText(words, { exact: true });
+  const top = async (of: Locator) => (await of.boundingBox())!.y;
+  expect(Math.abs((await top(line)) - (await top(threadOf(page))) - at)).toBeLessThanOrEqual(1);
+}
 
 test("replying to a run puts its conversation in the chat, where it goes on at one address", async ({
   authedPage: page,
@@ -231,6 +248,57 @@ test("a conversation taken off the list stays with its agent, and a reply brings
   });
 });
 
+test("the open conversation taken off the list from its row leaves its place to a new one", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  const at = addressesOf(org);
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const first = await runOnce(apiClient, agent, { message: "Demande un" });
+    await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+    await page.goto(at.chat(ALL_SPACES, await conversationOf(apiClient, first)));
+    await expect(parts(page)).toHaveCount(2);
+    const row = rowOf(page, "Demande un");
+    await row.hover();
+    await row.getByRole("button", { name: "Actions de « Demande un »" }).click();
+    await menuItem(page, "Retirer de la liste").click();
+    await expect(row).toHaveCount(0);
+    await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES)));
+  });
+});
+
+test("a name being typed from the header stays when the thread comes", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  const at = addressesOf(org);
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const first = await runOnce(apiClient, agent, { message: "Demande un" });
+    const last = await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+    const read = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === `/api/runs/${last}`,
+      async (route) => {
+        await read.promise;
+        await route.continue();
+      },
+    );
+    await page.goto(at.chat(ALL_SPACES, await conversationOf(apiClient, first)));
+    await page.getByTestId("chat-conversation-menu").click();
+    await menuItem(page, "Renommer").click();
+    const name = page.getByRole("dialog").getByRole("textbox");
+    await name.fill("Contrat Dupont");
+    read.resolve();
+    // The page behind an open dialog is out of the accessibility tree.
+    await expect(page.getByRole("article", { includeHidden: true })).toHaveCount(2);
+    await expect(name).toHaveValue("Contrat Dupont");
+  });
+});
+
 test("a file and a required setting go with one message, and the next one starts without them", async ({
   authedPage: page,
   apiClient,
@@ -321,24 +389,116 @@ test("a long conversation opens at its end in the chat, and stays where its read
       });
       await page.goto(at.chat(org.defaultSpaceId, id));
       await expect(parts(page)).toHaveCount(5);
-      await expect(parts(page).last().getByText("Paragraphe 30.")).toBeInViewport();
+      await expect(
+        parts(page).last().getByText("Paragraphe 30.", { exact: true }),
+      ).toBeInViewport();
       await expectAtEnd(page);
       // One read says its kind; nothing of the assistant's is asked for it.
       expect(chatReads.filter((path) => !path.endsWith(id))).toEqual([]);
 
       // Read from above, the next message leaves the reader where they are until they send it.
-      const log = page.getByRole("main").getByRole("log");
-      await log.evaluate((el) => el.scrollTo({ top: 200 }));
-      const stood = await log.evaluate((el) => el.scrollTop);
+      await threadOf(page).hover();
+      await page.mouse.wheel(0, -2000);
+      await expect(parts(page).last()).not.toBeInViewport();
+      const read = await lineRead(page);
       await runOnce(apiClient, agent, { message: "Demande six" }, last);
       await expect(rowOf(page, "Demande un")).toBeVisible();
-      expect(await log.evaluate((el) => el.scrollTop)).toBe(stood);
+      await expect(parts(page)).toHaveCount(6);
+      await expect(parts(page).last()).toContainText("Paragraphe 30.");
+      await expectUnmoved(page, read);
 
       // On the runs' page, the same exchange opens on the run of the address.
       await page.goto(at.studio(runRest(agent, ids[2]!)));
       await expect(parts(page).nth(2)).toHaveAttribute("aria-current", "true");
       await expect(parts(page).nth(2)).toContainText("Réponse trois");
       await expect(parts(page).nth(2)).toBeInViewport();
+    },
+    30,
+  );
+});
+
+test("a line read stays in place as the runs above it are read, however the reader got there", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withModel(
+    apiClient,
+    async () => {
+      const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+      const ids = [await runOnce(apiClient, agent, { message: "Demande un" })];
+      for (const asked of ["deux", "trois", "quatre"]) {
+        ids.push(await runOnce(apiClient, agent, { message: `Demande ${asked}` }, ids.at(-1)));
+      }
+      const above = Promise.withResolvers<void>();
+      await page.route(
+        ({ pathname }) => ids.slice(0, 2).some((id) => pathname === `/api/runs/${id}/transcript`),
+        async (route) => {
+          await above.promise;
+          await route.continue();
+        },
+      );
+      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, ids[0]!)));
+      const third = parts(page).nth(2).getByText("Paragraphe 2.", { exact: true });
+      await expect(third).toBeAttached();
+      await expectAtEnd(page);
+      // As find in page or a screen reader does: no wheel, no key, no pointer. Read once it is shown.
+      await third.evaluate(async (el) => {
+        el.scrollIntoView();
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      });
+      const read = await lineRead(page);
+      expect(read.words).toBe("Paragraphe 2.");
+      above.resolve();
+      for (const part of [0, 1]) {
+        await expect(
+          parts(page).nth(part).getByText("Paragraphe 30.", { exact: true }),
+        ).toBeAttached();
+      }
+      await expectUnmoved(page, read);
+    },
+    30,
+  );
+});
+
+test("who leaves the end while an answer is written is not taken back to it", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withModel(
+    apiClient,
+    async () => {
+      const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+      const first = await runOnce(apiClient, agent, { message: "Demande un" });
+      await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
+      await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
+      await expectAtEnd(page);
+      await say(page, "Demande trois lentement");
+      await expect(parts(page).last()).toContainText("Paragraphe 2.");
+      // Without a gesture, and often enough to fall between a word drawn and its frame.
+      const stood = await threadOf(page).evaluate(async (el) => {
+        const frames = async (count: number) => {
+          for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+        };
+        const offsets: number[] = [];
+        for (let i = 0; i < 20; i++) {
+          el.scrollTo({ top: el.scrollHeight });
+          await frames(2);
+          await new Promise((resolve) => setTimeout(resolve, i % 16));
+          el.scrollTo({ top: 400 });
+          await frames(3);
+          offsets.push(el.scrollTop);
+        }
+        return offsets;
+      });
+      expect(stood).toEqual(stood.map(() => 400));
+      const read = await lineRead(page);
+      await expect(parts(page).last().getByRole("button", { name: "Copier" })).toBeAttached();
+      await expectUnmoved(page, read);
     },
     30,
   );
