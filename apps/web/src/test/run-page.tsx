@@ -76,8 +76,8 @@ interface Shown {
   rest?: string;
   /** By run; a function answers instead, whole (a failure, an answer that waits, one page of several). */
   transcripts?: Record<string, unknown[] | (() => unknown)>;
-  /** Those of a run (`runId`) answer its reads alone. */
-  files?: { runId?: string | null }[];
+  /** Those of a run (`runId`) answer its reads alone; each answers its own by `id`. */
+  files?: { id?: string; runId?: string | null }[];
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
   /** The agents of every space the reader reaches. */
@@ -222,6 +222,11 @@ export function runPage(container: () => HTMLElement) {
         if (path === "/api/files") {
           reads.push(`files ${params.query?.runId}`);
           return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));
+        }
+        if (path.endsWith("/files/{id}")) {
+          const found = files.find((file) => file.id === id);
+          if (!found) throw new ApiError("not_found", "gone", 404);
+          return found;
         }
         if (path === "/api/packages/agents/{scope}/{name}") {
           return {
