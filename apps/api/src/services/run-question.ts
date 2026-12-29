@@ -3,7 +3,7 @@
 /**
  * What an agent asks the person its run acts for (`ask_user`), in a chat message or in any other run
  * this platform hosts. The call ends its run, `input_required`, with no response; the run that
- * continues it opens on the response.
+ * continues it opens on the response. A question that could not be stored fails its run.
  */
 
 import { z } from "zod";

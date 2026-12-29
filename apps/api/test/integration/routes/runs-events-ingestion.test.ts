@@ -2522,6 +2522,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const usage = { input_tokens: 100, output_tokens: 50 };
     const ended = async (result: Partial<TerminalRunResult>) => {
       const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+      await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", { question: "Which one?" }));
       await finalizeHosted(runId, { status: "input_required", usage, ...result });
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       return row!;
@@ -2534,7 +2535,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const wrong = await ended({ output: { wrong: 1 } });
     expect(wrong.status).toBe("failed");
     expect(wrong.error).toMatch(/^Output validation failed/);
-    // It asked nothing: its model was never reached.
+    // Its model was never reached.
     const silent = await ended({ usage: { input_tokens: 0, output_tokens: 0 } });
     expect(silent.status).toBe("failed");
     expect(silent.error).toContain("LLM API");

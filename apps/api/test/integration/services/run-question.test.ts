@@ -6,9 +6,9 @@
  * process on a scripted model, whose requests are read as it receives them.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { packages, runs } from "@appstrate/db/schema";
+import { notifications, packages, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
@@ -32,7 +32,8 @@ import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { created, launchInlineRun, postJson, runEnded } from "../../helpers/scripted-model.ts";
 import { seedSchedule } from "../../helpers/seed.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
-import { runTranscript } from "../../helpers/transcript.ts";
+import { runTranscript, warningSteps } from "../../helpers/transcript.ts";
+import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 
 const QUESTIONS = [
   { question: "Which country?", choices: [{ label: "France" }, { label: "Canada" }] },
@@ -51,6 +52,7 @@ describe("an agent that asks a question", () => {
   beforeEach(() => {
     ctx = suite.owner;
   });
+  afterEach(clearTranscriptFault);
 
   /** An agent whose prompt says `You are <name>.`, taking a `message`. */
   const seedAsker = (
@@ -280,6 +282,18 @@ describe("an agent that asks a question", () => {
       await expectAsked(byStatus("input_required"));
     });
   });
+
+  it("fails when its question could not be stored, and notifies of no question", async () => {
+    serveScripts({ "You are asker": [() => ASK] });
+    const agentId = await seedAsker("asker");
+    await failTranscriptInsert("Canada", "40001");
+    const run = await runEnded(await launch(agentId));
+    expect(run.status).toBe("failed");
+    expect(run.error).toContain("question that could not be recorded");
+    expect(await warningSteps(run.id, "events_lost")).toMatchObject([{ data: { count: 1 } }]);
+    const told = await db.select().from(notifications).where(eq(notifications.runId, run.id));
+    expect(told.map(({ type }) => type)).toEqual(["run_failed"]);
+  }, 20_000);
 
   it("runs the other tools of the step once, and ends", async () => {
     const turns = serveScripts({
