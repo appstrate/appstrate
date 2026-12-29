@@ -43,11 +43,11 @@ export interface ActivityGroupProps {
 
 /**
  * An activity: one line that names the step in progress, else counts its calls (« 3 consultations ·
- * 1 action »), and that the model thinks after them, or names its reasoning, its failures, the
- * subjects it acted on; its steps on a rail under it once open. The loader comes last, so that
- * nothing on the line moves as it leaves. A reasoning alone that says nothing past its first line
- * is that line, with nothing to open. What it keeps in view (`breakout`) follows the line in one
- * place of the tree, whatever the line becomes, so it never remounts.
+ * 1 action »), and that the model thinks after them, or names its reasoning; then, running or not,
+ * the subjects of its calls and its failures; its steps on a rail under it once open. The loader
+ * comes last, so that nothing on the line moves as it leaves. A reasoning alone that says nothing
+ * past its first line is that line, with nothing to open. What it keeps in view (`breakout`)
+ * follows the line in one place of the tree, whatever the line becomes, so it never remounts.
  */
 export function ActivityGroup({
   block,
@@ -101,9 +101,7 @@ export function ActivityGroup({
             {label}
             <ActivityChevron />
           </CollapsibleTrigger>
-          {!running && facts.subjects.length > 0 ? (
-            <SubjectStack subjects={facts.subjects} agentGlyph={agentGlyph} />
-          ) : null}
+          <SubjectStack subjects={facts.subjects} agentGlyph={agentGlyph} />
           {failures}
           {loader}
         </ActivityLine>
