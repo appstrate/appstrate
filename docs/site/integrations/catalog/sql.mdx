@@ -22,6 +22,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO appstrate_reader;
 
 - An account that can write is accepted, and every reply then carries a warning. The tool runs each statement in a read-only transaction that it always rolls back, but only the account's rights guarantee that no data gets written.
 - An account that is, or can become, a superuser or a replication account, or that is a member of a predefined role that reaches past the database (`pg_read_server_files`, `pg_monitor`…), is refused.
+- So is an account that was granted a function PostgreSQL keeps for administrators, such as `pg_read_file`, `lo_export` or `pg_reload_conf`.
 - So is an account that can run the functions of `dblink`, `pg_background`, `pg_cron`, `http`, `aws_s3` or `aws_lambda`, which act outside the transaction. PostgreSQL lets every account run an extension's functions by default: revoke `EXECUTE` on them from `PUBLIC`.
 
 Appstrate identifies the connection by its host. Reconnecting it with another account or another database of the same host keeps its shares and the agents that use it, which lets you replace an account that can write by one that can only read. For a second database on the same host, create another connection.
@@ -47,13 +48,13 @@ Each connection is one database, and an agent can use several. On a self-hosted 
 
 ## What a call runs
 
-One statement per call: `SELECT`, `WITH`, `TABLE`, `VALUES`, `EXPLAIN` of a read, or `SHOW`. A connection runs at most four at once; a cancelled one may take a moment to end on the server. A call returns at most 500 rows and 256 KiB, and a statement stops after 30 seconds. Cancelling the call hangs up, and PostgreSQL then stops the statement within a second or so on Linux, at the 30-second limit elsewhere.
+One statement per call: `SELECT`, `WITH`, `TABLE`, `VALUES`, `EXPLAIN` of a read, or `SHOW`. In one run, a connection runs at most four at once; a cancelled one may take a moment to end on the server. Runs do not share that limit: the account's `CONNECTION LIMIT` bounds them all. A call returns at most 500 rows and 256 KiB, and a statement stops after 30 seconds. A call whose rows pass 4 MiB on their way from the server fails: select fewer columns, or cut long values with `left(column, n)`. Cancelling the call hangs up, and PostgreSQL then stops the statement within a second or so on Linux, at the 30-second limit elsewhere.
 
 A heavy statement still uses the server's processor and memory, like any query of that account. On a database your application depends on, connect a replica.
 
-Some functions are refused by name, wherever the name appears in the statement, because a read-only transaction runs them all the same: those that stop other sessions (`pg_terminate_backend`, `pg_cancel_backend`), take advisory locks, change the session's settings (`set_config`), leave an effect that no rollback undoes (`pg_logical_emit_message`, `autoprewarm_start_worker`, `gin_clean_pending_list`…), or run a statement held in a string (`query_to_xml`, `ts_stat`, `crosstab`…).
+Some functions are refused by name, wherever the name appears in the statement, because a read-only transaction runs them all the same: those that stop other sessions (`pg_terminate_backend`, `pg_cancel_backend`), take advisory locks, change the session's settings (`set_config`), leave an effect that no rollback undoes (`pg_logical_emit_message`, `autoprewarm_start_worker`, `gin_clean_pending_list`…), or run a statement held in a string (`query_to_xml`, `ts_stat`, `crosstab`, PostGIS's `ST_FindExtent`, pgRouting's `pgr_` functions…).
 
-A function of your own database runs with the rights its author gave it. If one does more than read, such as sending a request, revoke `EXECUTE` on it from the account.
+That list cannot know every function of your database and its extensions. One that sends a request, or that runs a statement built from the text it is given, goes past it: revoke `EXECUTE` on such a function from `PUBLIC` and from the account.
 
 ## Related
 

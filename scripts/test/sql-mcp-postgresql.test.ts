@@ -176,7 +176,7 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
           "2024-01-02",
           { base64: "AP8=", bytes: 2 },
           '{"id": 9007199254740993}',
-          ["a", null],
+          "{a,NULL}",
         ],
       ],
       row_count: 1,
@@ -237,7 +237,7 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     expect(psql("SELECT count(*) FROM pg_largeobject_metadata")).toBe("0");
     expect(psql("SELECT count(*) FROM notes")).toBe("0");
     expect((await call("SELECT 1", asWriter)).warnings).toEqual([
-      expect.stringContaining("can also write (INSERT, DELETE)"),
+      expect.stringContaining("can also write (DELETE, INSERT)"),
     ]);
   }, 60_000);
 
@@ -247,6 +247,13 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     );
     const { warnings } = await call("SELECT 1", { SQL_USER: "aside" });
     expect(warnings).toEqual([expect.stringContaining("can also write (INSERT)")]);
+    // A right on one column is one too; a table nobody holds a right on is none.
+    psql(
+      `CREATE ROLE clerk LOGIN PASSWORD '${PASSWORD}'; GRANT UPDATE (body) ON notes TO clerk; CREATE TABLE sealed (id int); REVOKE ALL ON sealed FROM postgres`,
+    );
+    expect((await call("SELECT 1", { SQL_USER: "clerk" })).warnings).toEqual([
+      expect.stringContaining("can also write (UPDATE)"),
+    ]);
   }, 30_000);
 
   it("opens four sessions at once, no more, and gives them back", async () => {
@@ -262,6 +269,12 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     expect(await refusal("postgres")).toContain("superuser");
     expect(await refusal("sneaky")).toContain("superuser");
     expect(await refusal("filer")).toContain("member of pg_read_server_files");
+    // A superuser whose sessions start as a plain role is one still.
+    psql(
+      `CREATE ROLE masked SUPERUSER LOGIN PASSWORD '${PASSWORD}'; ALTER ROLE masked SET role = 'filers'; CREATE ROLE peeker LOGIN PASSWORD '${PASSWORD}'; GRANT EXECUTE ON FUNCTION pg_read_file(text) TO peeker`,
+    );
+    expect(await refusal("masked")).toContain("superuser");
+    expect(await refusal("peeker")).toContain("can run pg_read_file(text)");
     // The extension grants its functions to PUBLIC.
     psql("CREATE EXTENSION dblink");
     try {
@@ -302,57 +315,72 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     }
   }, 30_000);
 
-  it("hangs up on a server that floods before it lets anyone in, and stays responsive", async () => {
+  const flood = (tls: TLSSocket) => {
     const notice = Buffer.alloc(65_000, "A");
     notice.write("N", 0);
     notice.writeUInt32BE(notice.length - 1, 1);
     notice.write("M", 5);
     notice.fill(0, notice.length - 2);
-    const secureContext = createSecureContext({
-      key: readFileSync(join(work, "server.key")),
-      cert: readFileSync(join(work, "server.crt")),
-    });
-    const flooding: Server = createServer((s) => {
-      s.on("error", () => {});
-      s.once("data", () => {
-        s.pause();
-        s.write("S");
-        const tls = new TLSSocket(s, { isServer: true, secureContext });
-        const flood = () => {
-          while (!tls.destroyed && tls.write(notice));
-        };
-        tls.on("error", () => {});
-        tls.on("drain", flood);
-        tls.once("data", flood);
+    const send = () => {
+      while (!tls.destroyed && tls.write(notice));
+    };
+    tls.on("drain", send);
+    send();
+  };
+  // Alone in its packet: the client would find the missing end in the bytes that follow.
+  const emptyNotice = (tls: TLSSocket) => {
+    tls.write(Buffer.from("4e00000004", "hex"));
+    setTimeout(() => tls.end(), 200);
+  };
+  it.each([
+    ["floods before it lets anyone in", flood, "more than 4 MiB"],
+    ["sends a notice with no end", emptyNotice, "could not open a session"],
+  ])(
+    "answers for a server that %s, and stays responsive",
+    async (_, attack, answer) => {
+      const secureContext = createSecureContext({
+        key: readFileSync(join(work, "server.key")),
+        cert: readFileSync(join(work, "server.crt")),
       });
-    });
-    await new Promise<void>((resolve) => flooding.listen(0, "127.0.0.1", resolve));
-    try {
-      const at = (flooding.address() as { port: number }).port;
-      const child = Bun.spawn(["bun", manifest.source.server.entry_point], {
-        cwd: PACKAGE,
-        env: { PATH: process.env.PATH!, ...(await connection({ port: at })) },
-        stdin: "pipe",
-        stdout: "pipe",
+      const hostile: Server = createServer((s) => {
+        s.on("error", () => {});
+        s.once("data", () => {
+          s.pause();
+          s.write("S");
+          const tls = new TLSSocket(s, { isServer: true, secureContext });
+          tls.on("error", () => {});
+          tls.once("data", () => attack(tls));
+        });
       });
-      const params = { name: "sql_query", arguments: { sql: "SELECT 1" } };
-      const replies = child.stdout.getReader();
-      const ask = async (message: object) => {
-        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-        child.stdin.flush();
-        return new TextDecoder().decode((await replies.read()).value);
-      };
+      await new Promise<void>((resolve) => hostile.listen(0, "127.0.0.1", resolve));
       try {
-        expect(await ask({ id: 1, method: "tools/call", params })).toContain("more than 16 MiB");
-        await Bun.sleep(200);
-        expect(await ask({ id: 2, method: "ping" })).toContain('"id":2');
+        const at = (hostile.address() as { port: number }).port;
+        const child = Bun.spawn(["bun", manifest.source.server.entry_point], {
+          cwd: PACKAGE,
+          env: { PATH: process.env.PATH!, ...(await connection({ port: at })) },
+          stdin: "pipe",
+          stdout: "pipe",
+        });
+        const params = { name: "sql_query", arguments: { sql: "SELECT 1" } };
+        const replies = child.stdout.getReader();
+        const ask = async (message: object) => {
+          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+          child.stdin.flush();
+          return new TextDecoder().decode((await replies.read()).value);
+        };
+        try {
+          expect(await ask({ id: 1, method: "tools/call", params })).toContain(answer);
+          await Bun.sleep(200);
+          expect(await ask({ id: 2, method: "ping" })).toContain('"id":2');
+        } finally {
+          child.kill(9);
+        }
       } finally {
-        child.kill(9);
+        hostile.close();
       }
-    } finally {
-      flooding.close();
-    }
-  }, 15_000);
+    },
+    15_000,
+  );
 
   it("cannot leave for another address than the connection's", async () => {
     const elsewhere = { SQL_PORT: "1" };
@@ -369,9 +397,9 @@ describe.skipIf(!dockerTestsEnabled).each(["14", "17"])("PostgreSQL %s", (series
     expect(reply.error).not.toContain("not-the-password");
   }, 30_000);
 
-  it("gives up on a result past 16 MiB", async () => {
+  it("gives up on a result past 4 MiB", async () => {
     const reply = await call("SELECT repeat('x', 1000000) FROM items");
-    expect(reply.error).toContain("more than 16 MiB");
+    expect(reply.error).toContain("more than 4 MiB");
     expect(await until(() => sessions("reader") === 0, 5_000)).toBe(true);
   }, 30_000);
 

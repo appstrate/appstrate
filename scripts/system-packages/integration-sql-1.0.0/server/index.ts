@@ -62,14 +62,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): PgConfig {
 
 // ─────────────────────────────── the reply ────────────────────────────
 
-type Cell = string | number | boolean | null | { base64: string; bytes: number } | Cell[];
+type Cell = string | number | boolean | null | { base64: string; bytes: number };
 
 export function toCell(value: unknown): Cell {
   if (value === null || value === undefined) return null;
   if (typeof value === "boolean") return value;
   // JSON has no NaN and no Infinity: it would write null.
   if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
-  if (Array.isArray(value)) return value.map(toCell);
   if (value instanceof Uint8Array) {
     const head = Buffer.from(value.subarray(0, BINARY_MAX_BYTES));
     return { base64: head.toString("base64"), bytes: value.length };
@@ -85,12 +84,12 @@ export function buildReply(result: PgResult): string {
   const rows = result.rows.slice(0, MAX_ROWS).map((row) => row.map(toCell));
   let truncated = result.rows.length > MAX_ROWS;
   const warnings: string[] = [];
-  if (result.writePrivileges.length > 0) {
+  if (result.writePrivileges) {
     warnings.push(
-      `this database account can also write (${result.writePrivileges.join(", ")}). The tool only reads, but an account with SELECT alone is what guarantees that no data gets written: tell the user to ask the database administrator for one`,
+      `this database account can also write (${result.writePrivileges}). The tool only reads, but an account with SELECT alone is what guarantees that no data gets written: tell the user to ask the database administrator for one`,
     );
   }
-  let size = Buffer.byteLength(JSON.stringify(result.columns));
+  let size = Buffer.byteLength(JSON.stringify([result.version, result.columns, warnings]));
   if (size > MAX_REPLY_BYTES) {
     throw new Refusal(`the column names alone pass ${MAX_REPLY_BYTES / 1024} KiB: select fewer`);
   }
@@ -127,7 +126,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"];
 export const TOOL = {
   name: "sql_query",
   description:
-    "Run ONE read statement on the connection's PostgreSQL database: SELECT, WITH, TABLE, VALUES, EXPLAIN of a read, or SHOW. Returns JSON: `engine`, `version`, `columns`, `rows` (arrays in column order), `row_count`, `truncated`. To discover the schema, read information_schema.tables and information_schema.columns. Limits: 500 rows, 256 KiB per reply, 30 s, 4 calls at once. When `truncated` is true you saw only part of the result: filter, aggregate or page instead of concluding from it. Dates (in UTC), bigint, numeric and JSON values come back as PostgreSQL's own text, binary values as base64 cut at 1 KiB. Every call is a new session, in a read-only transaction that is always rolled back. A refusal says why: correct the statement, do not work around it.",
+    "Run ONE read statement on the connection's PostgreSQL database: SELECT, WITH, TABLE, VALUES, EXPLAIN of a read, or SHOW. Returns JSON: `engine`, `version`, `columns`, `rows` (arrays in column order), `row_count`, `truncated`. To discover the schema, read information_schema.tables and information_schema.columns. Limits: 500 rows, 256 KiB per reply, 30 s, 4 calls at once. When `truncated` is true you saw only part of the result: filter, aggregate or page instead of concluding from it. Dates (in UTC), bigint, numeric, JSON and array values come back as PostgreSQL's own text, binary values as base64 cut at 1 KiB. Every call is a new session, in a read-only transaction that is always rolled back. A refusal says why: correct the statement, do not work around it.",
   inputSchema: {
     type: "object",
     properties: { sql: { type: "string", description: "One read statement, for PostgreSQL." } },
@@ -178,7 +177,7 @@ export function createServer(write: (message: object) => void, env = process.env
       return running.get(params.requestId)?.abort();
     }
     // Any other notification, or an answer to a request this server never sends.
-    if (id === undefined || id === null || method === undefined) return;
+    if (id === undefined || id === null || typeof method !== "string") return;
     const answer = (result: object) => write({ jsonrpc: "2.0", id, result });
     const fail = (code: number, message: string) =>
       write({ jsonrpc: "2.0", id, error: { code, message } });
@@ -197,7 +196,8 @@ export function createServer(write: (message: object) => void, env = process.env
       case "tools/list":
         return answer({ tools: [TOOL] });
       case "tools/call": {
-        if (params?.name !== TOOL.name) return fail(-32602, `Unknown tool: ${params?.name}`);
+        if (params?.name !== TOOL.name)
+          return fail(-32602, `This server has one tool, ${TOOL.name}`);
         if (running.has(id)) return fail(-32600, "A call with this id is still running");
         const controller = new AbortController();
         running.set(id, controller);

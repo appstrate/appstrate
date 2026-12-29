@@ -3225,7 +3225,7 @@ var require_parser = __commonJS(function(exports) {
   var parseErrorMessage = (reader, name) => {
     const fields = {};
     let fieldType = reader.string(1);
-    while (fieldType !== "\x00") {
+    while (fieldType !== "\x00" && fieldType !== "") {
       fields[fieldType] = reader.cstring();
       fieldType = reader.string(1);
     }

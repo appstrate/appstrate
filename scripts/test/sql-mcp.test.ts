@@ -81,6 +81,10 @@ describe("the statement", () => {
     "SELECT set_config('work_mem', '8GB', true)",
     "SELECT * FROM crosstab('SELECT 1')",
     "SELECT * FROM run_command_on_workers('SELECT 1')",
+    "SELECT ST_FindExtent('a', 'b', 'c'), st_find_extent('a', 'b')",
+    "SELECT * FROM pgr_dijkstra('SELECT 1', 1, 2)",
+    // What a Turkish database in a single-byte encoding reads as pg_terminate_backend.
+    "SELECT pg_termİnate_backend(12)",
   ])("refuses %s, which reaches past the statement", (sql) => {
     expect(() => readKind(sql)).toThrow("is refused, wherever it appears");
   });
@@ -106,13 +110,14 @@ describe("the account", () => {
     read_only: true,
     superuser: false,
     replication: false,
-    predefined: [],
-    extensions: [],
-    writes: [],
+    predefined: null,
+    granted: null,
+    extensions: null,
+    writes: null,
   };
   it("accepts one that reads, and one that may write", () => {
     expect(accountRefusal(reader)).toBeNull();
-    expect(accountRefusal({ ...reader, writes: ["INSERT"] })).toBeNull();
+    expect(accountRefusal({ ...reader, writes: "INSERT" })).toBeNull();
   });
   it.each([
     [{ version_num: 130009 }, "not PostgreSQL 14 or later"],
@@ -121,24 +126,24 @@ describe("the account", () => {
     [{ superuser: true }, "superuser"],
     [{ superuser: null }, "superuser"],
     [{ replication: true }, "replication account"],
-    [{ predefined: ["pg_read_server_files"] }, "member of pg_read_server_files"],
-    [{ extensions: ["dblink"] }, "functions of dblink"],
+    [{ predefined: "pg_read_server_files" }, "member of pg_read_server_files"],
+    [{ granted: "pg_read_file(text)" }, "can run pg_read_file(text)"],
+    [{ extensions: "dblink" }, "functions of dblink"],
   ])("refuses %j", (over, reason) => {
     expect(accountRefusal({ ...reader, ...over })).toContain(reason);
   });
 });
 
 describe("the reply", () => {
-  const result = { version: "17.1", columns: ["a"], rows: [["x"]], writePrivileges: [] };
+  const result = { version: "17.1", columns: ["a"], rows: [["x"]], writePrivileges: "" };
 
   it("keeps JSON's own values, and writes the others as text", () => {
-    expect([1.5, true, null, NaN, Infinity, [1, null], "a"].map(toCell)).toEqual([
+    expect([1.5, true, null, NaN, Infinity, "a"].map(toCell)).toEqual([
       1.5,
       true,
       null,
       "NaN",
       "Infinity",
-      [1, null],
       "a",
     ]);
     expect(toCell(Buffer.alloc(5000, 1)).bytes).toBe(5000);
@@ -158,9 +163,11 @@ describe("the reply", () => {
     expect(one.warnings[0]).toContain("the first row alone passes 256 KiB");
   });
 
-  it("counts the column names, and cuts an error like any value", async () => {
+  it("counts all the server names, and cuts an error like any value", async () => {
     const columns = Array(1600).fill("\u0001".repeat(63));
     expect(() => buildReply({ ...result, columns })).toThrow("column names alone pass 256 KiB");
+    const version = "1".repeat(300_000);
+    expect(() => buildReply({ ...result, version })).toThrow("pass 256 KiB");
     const { content } = await callTool("SELECT 1", {
       SQL_HOST: "a",
       SQL_PORT: "1",
@@ -173,7 +180,7 @@ describe("the reply", () => {
   });
 
   it("warns that the account can write", () => {
-    const { warnings } = JSON.parse(buildReply({ ...result, writePrivileges: ["INSERT"] }));
+    const { warnings } = JSON.parse(buildReply({ ...result, writePrivileges: "INSERT" }));
     expect(warnings).toEqual([expect.stringContaining("can also write (INSERT)")]);
   });
 });
@@ -261,6 +268,10 @@ describe("the protocol", () => {
     ]);
     expect(await ask({ method: "notifications/initialized" })).toEqual([]);
     expect(await ask("null")).toEqual([]);
+    expect(await ask({ id: 1, method: { toString: 1 } })).toEqual([]);
+    expect(
+      await ask({ id: 1, method: "tools/call", params: { name: { toString: 1 } } }),
+    ).toMatchObject([{ error: { code: -32602 } }]);
   });
 
   it("answers a refused statement as a result the agent reads", async () => {

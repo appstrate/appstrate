@@ -55,15 +55,14 @@ const MAX_HEADER_BYTES = 16 * 1024;
  * its header; rejects with the proxy's own status line when it refused, and
  * with `CONNECT tunnel closed by the proxy without a response` when it closed
  * the connection first (the sidecar's answer to a target it could not reach).
- * With `timeoutMs`, a proxy still silent at that deadline is treated the same:
- * the socket is destroyed and the same rejection follows. Without it, dial
- * waits as long as the connection stays open.
+ * Aborting `signal` before the proxy accepted closes the connection, with the
+ * same rejection. Without it, dial waits as long as the connection stays open.
  */
 export function dial(
   proxyUrl: string,
   host: string,
   port: number,
-  opts: { timeoutMs?: number } = {},
+  signal?: AbortSignal,
 ): Promise<{ socket: Socket; rest: Buffer }> {
   return new Promise((resolve, reject) => {
     let parsed: URL;
@@ -77,8 +76,8 @@ export function dial(
     const socket = connect(proxyPort, parsed.hostname, () => {
       socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`);
     });
-    const deadline =
-      opts.timeoutMs === undefined ? undefined : setTimeout(() => socket.destroy(), opts.timeoutMs);
+    const abandon = () => socket.destroy();
+    signal?.addEventListener("abort", abandon);
 
     let banner = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {
@@ -100,14 +99,14 @@ export function dial(
         reject(new Error(`CONNECT refused by proxy: ${verdict.statusLine}`));
         return;
       }
-      clearTimeout(deadline);
+      signal?.removeEventListener("abort", abandon);
       resolve({ socket, rest: verdict.rest });
     };
     socket.on("data", onData);
     socket.once("error", (err) => reject(new Error(`CONNECT dial failed: ${err.message}`)));
     // Settled already when the proxy answered or the socket failed: a later reject is a no-op.
     socket.once("close", () => {
-      clearTimeout(deadline);
+      signal?.removeEventListener("abort", abandon);
       reject(new Error("CONNECT tunnel closed by the proxy without a response"));
     });
   });

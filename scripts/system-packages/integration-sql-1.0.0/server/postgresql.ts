@@ -32,8 +32,8 @@ const OPEN_TIMEOUT_MS = 15_000;
 /** Past the server's own limit: only a server that does not apply it gets here. */
 const TIMEOUT_GRACE_MS = 2_000;
 const GOODBYE_TIMEOUT_MS = 2_000;
-/** What a call may receive: 500 rows of long values would otherwise fill the runner's memory. */
-export const MAX_RECEIVED_BYTES = 16 * 1024 * 1024;
+/** What a call may receive: MAX_SESSIONS of them fit in the runner's memory (256 MiB). */
+export const MAX_RECEIVED_BYTES = 4 * 1024 * 1024;
 
 export interface PgConfig {
   host: string;
@@ -52,8 +52,8 @@ export interface PgResult {
   columns: string[];
   /** At most MAX_ROWS + 1 rows: the last one only tells that there are more. */
   rows: unknown[][];
-  /** What the account may do beyond reading; empty for a read-only account. */
-  writePrivileges: string[];
+  /** What the account may do beyond reading, as "DELETE, INSERT"; empty for a read-only account. */
+  writePrivileges: string;
 }
 
 /** The tool will not run this: the agent, or whoever set the connection up, has something to change. */
@@ -90,12 +90,15 @@ function pastComments(text: string): string {
  * they reach past the statement: they stop other sessions of the account, take
  * locks the application may wait on, leave something no rollback takes back (a
  * replication message, a background worker, a changed index), change the
- * session's settings, which a pooler may hand to the next client, or run a statement held in a string, where a
- * refused name would not be seen. Matched as words anywhere in the text,
- * strings included: PostgreSQL also calls them as `(x).name`.
+ * session's settings, which a pooler may hand to the next client, or run a
+ * statement held in a string, where a refused name would not be seen: PostGIS's
+ * `ST_FindExtent` and pgRouting's functions are such. Matched as words anywhere
+ * in the text, strings included: PostgreSQL also calls them as `(x).name`.
+ * The list knows no other function that does so: there, the account's rights
+ * are what holds.
  */
 const REFUSED_FUNCTIONS_RE =
-  /(?<![\w$])(?:pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|pg_logical_emit_message|autoprewarm_\w+|brin_(?:de)?summarize_\w+|gin_clean_pending_list|set_config|setseed|isn_weak|query_to_xml\w*|xpath_table|ts_stat|ts_rewrite|crosstab\w*|connectby|run_command_on_\w+|master_run_on_worker)(?![\w$])/i;
+  /(?<![\w$])(?:pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|pg_logical_emit_message|autoprewarm_\w+|brin_(?:de)?summarize_\w+|gin_clean_pending_list|set_config|setseed|isn_weak|query_to_xml\w*|xpath_table|ts_stat|ts_rewrite|crosstab\w*|connectby|run_command_on_\w+|master_run_on_worker|st_find_?extent|_?pgr_\w+)(?![\w$])/i;
 
 /**
  * EXPLAIN ANALYZE runs what it explains, and a read-only transaction lets it
@@ -109,7 +112,8 @@ const NOT_EXPLAINED_RE =
  * or as it is for SHOW and EXPLAIN, which no cursor takes. Refuses the rest.
  */
 export function readKind(sql: string): "cursor" | "direct" {
-  const refused = REFUSED_FUNCTIONS_RE.exec(sql);
+  // A Turkish database in a single-byte encoding reads `İ` as `i` in a name.
+  const refused = REFUSED_FUNCTIONS_RE.exec(sql.replaceAll("İ", "i"));
   if (refused) {
     throw new Refusal(
       `${refused[0]} is refused, wherever it appears in the text: it acts past the statement (other sessions, locks, the session's settings, an effect no rollback undoes) or runs a statement held in a string`,
@@ -143,29 +147,39 @@ const OUTSIDE_EXTENSIONS = ["dblink", "pg_background", "pg_cron", "http", "aws_s
 
 /**
  * Attributes and rights are read on every role the account can become by SET
- * ROLE. Run with `search_path = pg_catalog`, so no object of the database
- * stands in for the system's.
+ * ROLE, the one it logged in with included: `ALTER ROLE … SET role` starts its
+ * sessions as another. Run with `search_path = pg_catalog`, so no object of the
+ * database stands in for the system's. `granted`: the server's functions that
+ * only a superuser runs until someone grants them (`pg_read_file`,
+ * `lo_export`…). `writes` reads the grants themselves, in one pass over the
+ * tables: asking `has_table_privilege` for each role takes seconds on a large
+ * schema.
  */
-const ACCOUNT_QUERY = `WITH reach AS (SELECT * FROM pg_roles WHERE pg_has_role(current_user, oid, 'MEMBER'))
+const ACCOUNT_QUERY = `WITH reach AS (SELECT * FROM pg_roles
+  WHERE pg_has_role(session_user, oid, 'MEMBER') OR pg_has_role(current_user, oid, 'MEMBER'))
 SELECT current_setting('server_version') AS version,
   current_setting('server_version_num')::int AS version_num,
   version() LIKE 'PostgreSQL %' AS genuine,
   current_setting('transaction_read_only') = 'on' AS read_only,
   (SELECT bool_or(rolsuper) FROM reach) AS superuser,
   (SELECT bool_or(rolreplication) FROM reach) AS replication,
-  ARRAY(SELECT rolname::text FROM reach WHERE starts_with(rolname::text, 'pg_')
-        AND rolname NOT IN ('pg_database_owner', 'pg_use_reserved_connections') ORDER BY 1) AS predefined,
-  ARRAY(SELECT e.extname::text FROM pg_extension e WHERE e.extname IN (${OUTSIDE_EXTENSIONS.map((e) => `'${e}'`).join(", ")})
+  (SELECT string_agg(rolname, ', ' ORDER BY rolname) FROM reach WHERE starts_with(rolname::text, 'pg_')
+        AND rolname NOT IN ('pg_database_owner', 'pg_use_reserved_connections')) AS predefined,
+  (SELECT string_agg(i.objoid::regprocedure::text, ', ') FROM pg_init_privs i
+        WHERE i.classoid = 'pg_proc'::regclass AND i.privtype = 'i'
+          AND EXISTS (SELECT 1 FROM reach r WHERE has_function_privilege(r.oid, i.objoid, 'EXECUTE'))) AS granted,
+  (SELECT string_agg(e.extname, ', ' ORDER BY e.extname) FROM pg_extension e WHERE e.extname IN (${OUTSIDE_EXTENSIONS.map((e) => `'${e}'`).join(", ")})
         AND EXISTS (SELECT 1 FROM pg_depend d CROSS JOIN reach r
           WHERE d.classid = 'pg_proc'::regclass AND d.refclassid = 'pg_extension'::regclass
             AND d.refobjid = e.oid AND d.deptype = 'e'
-            AND has_function_privilege(r.oid, d.objid, 'EXECUTE')) ORDER BY 1) AS extensions,
-  ARRAY(SELECT p FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS p
-        WHERE EXISTS (SELECT 1 FROM reach r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname <> 'information_schema'
-            AND NOT starts_with(n.nspname::text, 'pg_')
-            AND CASE WHEN p IN ('INSERT', 'UPDATE') THEN has_any_column_privilege(r.oid, c.oid, p)
-                     ELSE has_table_privilege(r.oid, c.oid, p) END)) AS writes`;
+            AND has_function_privilege(r.oid, d.objid, 'EXECUTE'))) AS extensions,
+  (SELECT string_agg(DISTINCT a.privilege_type, ', ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_attribute t ON t.attrelid = c.oid AND t.attacl IS NOT NULL
+        CROSS JOIN aclexplode(coalesce(c.relacl, acldefault('r', c.relowner)) || coalesce(t.attacl, '{}')) a
+        WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname <> 'information_schema'
+          AND NOT starts_with(n.nspname::text, 'pg_')
+          AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+          AND (a.grantee = 0 OR a.grantee IN (SELECT oid FROM reach))) AS writes`;
 
 interface Account {
   version: string;
@@ -174,9 +188,11 @@ interface Account {
   read_only: boolean;
   superuser: boolean | null;
   replication: boolean | null;
-  predefined: string[];
-  extensions: string[];
-  writes: string[];
+  /** Names, separated by commas; null for none. */
+  predefined: string | null;
+  granted: string | null;
+  extensions: string | null;
+  writes: string | null;
 }
 
 const ADVICE =
@@ -192,25 +208,28 @@ export function accountRefusal(a: Account): string | null {
   if (a.superuser !== false || a.replication !== false) {
     return `this database account is, or can become, a superuser or a replication account. ${ADVICE}`;
   }
-  if (a.predefined.length > 0) {
-    return `this database account is a member of ${a.predefined.join(", ")}, which reaches past the database. ${ADVICE}`;
+  if (a.predefined) {
+    return `this database account is a member of ${a.predefined}, which reaches past the database. ${ADVICE}`;
   }
-  if (a.extensions.length > 0) {
-    return `this database account can run the functions of ${a.extensions.join(", ")}, which act outside the read-only transaction. Revoke EXECUTE on them from PUBLIC and from the account's roles`;
+  if (a.granted) {
+    return `this database account can run ${a.granted}, which PostgreSQL keeps for administrators. Revoke EXECUTE on it from PUBLIC and from the account's roles`;
+  }
+  if (a.extensions) {
+    return `this database account can run the functions of ${a.extensions}, which act outside the read-only transaction. Revoke EXECUTE on them from PUBLIC and from the account's roles`;
   }
   return null;
 }
 
 // ────────────────────────────── the session ───────────────────────────
 
-/** bool, the integers a JSON number holds exactly, floats, bytea, and arrays of text and integers. */
-const PARSED_TYPES = new Set([16, 17, 21, 23, 26, 700, 701, 1000, 1005, 1007, 1009, 1015]);
+/** bool, bytea, the integers a JSON number holds exactly, and floats. */
+const PARSED_TYPES = new Set([16, 17, 21, 23, 26, 700, 701]);
 const asText = (value: string) => value;
 
 /**
  * Every other type stays the server's own text: a bigint, a numeric or a
- * number inside JSON keeps all its digits, and a date is never read in the
- * runner's time zone.
+ * number inside JSON keeps all its digits, a date is never read in the runner's
+ * time zone, and an array takes the memory of its text, not twenty times that.
  */
 const types = {
   getTypeParser(oid: number, format?: "text" | "binary") {
@@ -282,7 +301,11 @@ export async function runRead(cfg: PgConfig, sql: string, signal?: AbortSignal):
     setTimeout(() => stopped.reject(new Error(message)), ms);
   // True once the call was stopped: its session may still be busy.
   let hungUp = false;
-  stopped.promise.catch(() => (hungUp = true));
+  const dialling = new AbortController();
+  stopped.promise.catch(() => {
+    hungUp = true;
+    dialling.abort();
+  });
   const orStopped = <T>(work: Promise<T>) => {
     work.catch(() => {});
     return Promise.race([work, stopped.promise]);
@@ -299,8 +322,8 @@ export async function runRead(cfg: PgConfig, sql: string, signal?: AbortSignal):
     let account: Account;
     try {
       const tunnel = await orStopped(
-        dial(cfg.proxyUrl, cfg.host, cfg.port, { timeoutMs: OPEN_TIMEOUT_MS }).then((opened) => {
-          // One that opens after the call ended is closed, not leaked.
+        dial(cfg.proxyUrl, cfg.host, cfg.port, dialling.signal).then((opened) => {
+          // One that opened as the call ended is closed, not leaked.
           if (hungUp) opened.socket.destroy();
           socket = opened.socket;
           return opened;
@@ -362,7 +385,7 @@ export async function runRead(cfg: PgConfig, sql: string, signal?: AbortSignal):
       version: account.version,
       columns: fields.map((f) => f.name),
       rows: rows.slice(0, MAX_ROWS + 1),
-      writePrivileges: account.writes,
+      writePrivileges: account.writes ?? "",
     };
   } finally {
     // A session nothing stopped says goodbye, which a pooler and the server's log prefer.

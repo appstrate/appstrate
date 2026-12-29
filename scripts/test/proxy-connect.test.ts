@@ -26,7 +26,7 @@ describe("proxy-connect.ts", () => {
     }
   });
 
-  it("gives up on a proxy still silent at the deadline", async () => {
+  it("hangs up on a silent proxy when the caller gives up", async () => {
     const closed = Promise.withResolvers<void>();
     proxy = createServer((socket) => {
       socket.resume();
@@ -34,7 +34,8 @@ describe("proxy-connect.ts", () => {
     });
     await new Promise<void>((resolve) => proxy!.listen(0, "127.0.0.1", resolve));
     const { port } = proxy.address() as AddressInfo;
-    const dialled = dial(`http://127.0.0.1:${port}`, "db.example.com", 5432, { timeoutMs: 100 });
+    const signal = AbortSignal.timeout(100);
+    const dialled = dial(`http://127.0.0.1:${port}`, "db.example.com", 5432, signal);
     expect(await dialled.catch((err: Error) => err.message)).toBe(
       "CONNECT tunnel closed by the proxy without a response",
     );
