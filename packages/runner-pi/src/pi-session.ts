@@ -62,6 +62,32 @@ function temperatureExtension(temperature: number | undefined): ExtensionFactory
   ];
 }
 
+/**
+ * Give each call of a message an id of its own before Pi runs it: some models repeat one, and Pi
+ * names a call's end and its result by that id alone. A provider reads the `call_id` of Pi's
+ * `call_id|item_id`, so that part is what must differ.
+ */
+const distinctCallIds: ExtensionFactory = (pi) => {
+  pi.on("message_end", ({ message }) => {
+    if (message.role !== "assistant") return;
+    // An id left empty names no call either.
+    const taken = new Set([""]);
+    let renamed = false;
+    const content = message.content.map((part) => {
+      if (part.type !== "toolCall") return part;
+      const id = part.id.split("|", 1)[0]!;
+      if (!taken.has(id)) {
+        taken.add(id);
+        return part;
+      }
+      renamed = true;
+      // Nine letters and digits: the one form Mistral takes, and every other provider does.
+      return { ...part, id: crypto.randomUUID().replaceAll("-", "").slice(0, 9) };
+    });
+    return renamed ? { message: { ...message, content } } : undefined;
+  });
+};
+
 type SessionSdk = Pick<
   PiCodingAgentSdk,
   | "calculateContextTokens"
@@ -181,6 +207,8 @@ export async function createPiSession<S = PiAgentSession>(
       agentDir,
       systemPrompt: options.systemPrompt,
       extensionFactories: [
+        // First: the other handlers of a message read the ids its calls run under.
+        distinctCallIds,
         ...options.extensionFactories,
         ...(options.toolBudget ? [contextReportExtension(options.toolBudget, model, sdk)] : []),
         ...temperatureExtension(options.temperature),
