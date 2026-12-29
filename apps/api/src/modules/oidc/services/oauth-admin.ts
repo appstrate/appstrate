@@ -108,8 +108,7 @@ export function invalidScopesIn(
 }
 
 /**
- * Reject any requested scope a client at `level` cannot register: outside the
- * OIDC vocabulary, or, for a space-level client, outside the end-user half of it.
+ * Reject any requested scope a client at `level` cannot register ({@link invalidScopesIn}).
  *
  * `undefined` / empty in — nothing to validate, the caller's own default
  * applies.
@@ -121,9 +120,7 @@ function assertValidScopes(scopes: readonly string[] | undefined, level: OAuthCl
   throw new OAuthAdminValidationError(
     "scopes",
     `OIDC: scopes rejected at service boundary for a ${level}-level client: ${invalid.join(", ")}. ` +
-      `A space-level client may only register scopes an end-user token can carry; every ` +
-      `other level may register what an API key can hold, except oauth-clients:*. ` +
-      `GET /api/oauth/scopes?level=${level === "space" ? "space" : "org"} lists them.`,
+      `GET /api/oauth/scopes?level=${level === "space" ? "space" : "org"} lists those it may register.`,
   );
 }
 
@@ -617,21 +614,6 @@ export async function getClientOwningOrg(clientId: string): Promise<string | nul
  * and returns the platform client regardless of how many satellites are
  * declared in the env.
  */
-/**
- * Snapshot all first-party (`skip_consent = true`) clientIds at boot. Fed to
- * `oauthProvider({ cachedTrustedClients })` so the plugin's hot-path skips a
- * DB lookup on each authorize call. The cache is a static snapshot — clients
- * promoted to first-party post-boot fall back to the regular DB lookup until
- * the next restart, which is fine: `skipConsent` flips are operationally rare.
- */
-export async function listFirstPartyClientIds(): Promise<string[]> {
-  const rows = await db
-    .select({ clientId: oauthClient.clientId })
-    .from(oauthClient)
-    .where(eq(oauthClient.skipConsent, true));
-  return rows.map((r) => r.clientId);
-}
-
 export async function getInstanceClientId(): Promise<string | null> {
   const [row] = await db
     .select({ clientId: oauthClient.clientId })
