@@ -10,6 +10,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
+import type { RunPageState } from "../hooks/use-run-page-href.ts";
 import { runRest, studioPath } from "../lib/addresses.ts";
 import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
@@ -122,11 +123,6 @@ export function runPage(container: () => HTMLElement) {
       for (const id of this.ids) watched.delete(id);
     }
   }
-  class SilentResizeObserver {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
 
   let put: ReturnType<typeof spyOn>;
   let stream: Shown["stream"];
@@ -138,16 +134,12 @@ export function runPage(container: () => HTMLElement) {
   const real = {
     fetch: globalThis.fetch,
     IntersectionObserver: globalThis.IntersectionObserver,
-    ResizeObserver: globalThis.ResizeObserver,
-    CSS: globalThis.CSS,
   };
   beforeAll(() => {
     orgSlugStore.setState({ ids: { acme: "org_1" } });
     authStore.setState({ user: { id: "usr_me", email: "me@acme.test", emailVerified: true } });
     Object.assign(globalThis, {
       IntersectionObserver: FakeIntersectionObserver,
-      ResizeObserver: SilentResizeObserver,
-      CSS: { escape: (text: string) => text },
     });
   });
   afterAll(() => {
@@ -349,7 +341,8 @@ export function runPage(container: () => HTMLElement) {
       comeNear,
       address: () => address,
       /** To an address, or `-1`: Back. */
-      go: (to: string | -1) => act(async () => void go(to as string)),
+      go: (to: string | -1, state?: RunPageState) =>
+        act(async () => void go(to as string, { state })),
       /** Follows the first link that says `words`. */
       follow: (words: string) =>
         act(async () => {

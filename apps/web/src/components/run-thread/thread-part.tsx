@@ -35,11 +35,9 @@ import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
 import type { VersionStep } from "@appstrate/ui/transcript/version-step";
 import { VersionSwitch } from "@appstrate/ui/transcript/version-switch";
-import type { components } from "../../api/client";
 import { useFiles } from "../../hooks/use-files";
 import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
-import { usePackageDetail } from "../../hooks/use-packages";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
@@ -47,12 +45,10 @@ import { isModifiedPress } from "../../lib/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { shownRunNumber } from "../../lib/run-title";
-import { transcriptOutput } from "../../lib/run-transcript-facts";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-scroll";
 import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
-import { StructuredOutputBody } from "../run-detail/run-results-view";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
 import { RunDuration } from "../run-duration";
@@ -92,6 +88,8 @@ export interface PartPanel {
   page: RunPanelPage | null;
   /** Opens a page of the run there, which selects it; absent when its page does not open. */
   onOpen: ((page: RunPanelPage) => void) | undefined;
+  /** Opens the run's Results there, which selects it; absent when its page does not open. */
+  onOpenResults: (() => void) | undefined;
 }
 
 /**
@@ -177,6 +175,8 @@ export function ThreadPart({
   const given = answers && reading === "loading" && entries.length === 0 ? undefined : read;
   // Just launched under the one it continues, it has nothing to hold a place for.
   const holdsPlace = first || work.ended;
+  // Its agent names no field for words: nothing is to come on the person's side.
+  const wordless = row.message_field === null && !row.package_ephemeral && !answers;
 
   const externalTool = useExternalToolFacts(run, {
     turns: following ?? [],
@@ -198,7 +198,7 @@ export function ThreadPart({
     />
   );
   const { onOpen, page } = panel;
-  const openAction = onOpen && ((id: string) => onOpen({ kind: "action", id }));
+  const openAction = onOpen && ((id: string) => onOpen({ kind: "line", id }));
   const openFile: OpenFile | undefined = onOpen && ((file) => onOpen({ kind: "file", file }));
   const slots: TranscriptSlots = {
     text: (item) => <MessageText item={item} />,
@@ -206,12 +206,13 @@ export function ThreadPart({
       <ToolCallLine
         {...props}
         onOpen={openAction && (() => openAction(props.item.id))}
-        current={page?.kind === "action" && page.id === props.item.id}
+        current={page?.kind === "line" && page.id === props.item.id}
       />
     ),
     question,
     run: (props) => <SubRunBlock props={props} onOpenFile={openFile} />,
     breakout: (item) => <CallCard item={item} spaceId={row.spaceId} />,
+    onOpenOutput: panel.onOpenResults,
   };
   const asksInWork = blocks.some(
     (block) => block.kind === "tool" && block.question && block.state !== "error",
@@ -244,7 +245,6 @@ export function ThreadPart({
             answer={openingAnswer(work.items)}
             files={files}
             saysRefusal={first}
-            onOpenInput={onOpen && (() => onOpen({ kind: "input" }))}
             onOpenFile={openFile}
           />
         ) : !read && query.error ? (
@@ -254,7 +254,7 @@ export function ThreadPart({
             retry={() => void query.refetch()}
           />
         ) : (
-          holdsPlace && <UserTurnSkeleton width="w-2/5" />
+          holdsPlace && !wordless && <UserTurnSkeleton width="w-2/5" />
         )}
         {turn.choices.length > 1 && (
           <div id={threadVersionsId(row.id)}>
@@ -280,7 +280,7 @@ export function ThreadPart({
               failure={(partial) => (
                 <TranscriptReadError
                   error={work.reading.error}
-                  onRetry={work.reading.retry}
+                  retry={work.reading.retry}
                   retrying={work.reading.retrying}
                   partial={partial}
                   compact
@@ -305,7 +305,6 @@ export function ThreadPart({
         </AgentTurnBody>
         {outcome && (
           <div className="mt-3 flex flex-col gap-3 empty:hidden">
-            <PartOutput run={outcome} entries={entries} />
             {outcome.file_counts.output > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <MessageFiles
@@ -431,30 +430,6 @@ function PartSignature({ run, items }: { run: EnrichedRun; items: readonly Trans
       )}
     </>
   );
-}
-
-/** The structured output, as the run's Results tab shows it. */
-function PartOutput({
-  run,
-  entries,
-}: {
-  run: EnrichedRun;
-  entries: readonly PublicTranscriptEntry[];
-}) {
-  const result = run.result as components["schemas"]["Run"]["result"];
-  const output =
-    transcriptOutput(entries) ?? (result?.output as Record<string, unknown> | null | undefined);
-  const shown = !!output && Object.keys(output).length > 0;
-  const inline = run.package_ephemeral;
-  const { data: agent } = usePackageDetail(
-    "agent",
-    shown && !inline ? (run.packageId ?? undefined) : undefined,
-  );
-  if (!shown) return null;
-  const schema = inline
-    ? (run.inline_manifest?.output as { schema?: unknown } | undefined)?.schema
-    : agent?.output?.schema;
-  return <StructuredOutputBody output={output} schema={schema} />;
 }
 
 /** Why the run did not answer; `null` when it did, or may still. */

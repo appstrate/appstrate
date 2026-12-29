@@ -25,8 +25,7 @@ const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { createChatSessionInvalidator } = await import("../../hooks/use-global-run-sync.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { ConversationFileRow } = await import("./conversation-file-row.tsx");
+const { testSpace } = await import("../../test/space-context.ts");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
 const { useReplyFiles } = await import("./use-conversation-lists.ts");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
@@ -273,15 +272,6 @@ describe("a file's line", () => {
     expect((await open()).text()).not.toContain("Atelier");
     unmount();
     expect((await open({ spaces: ["spc_a", "spc_b"] })).text()).toContain("Atelier");
-  });
-
-  it("leaves the agent out where the page is the agent's", () => {
-    const html = renderInSpace(
-      <ConversationFileRow file={produced("a.md")} named={false} onSelect={() => {}} />,
-      { queryClient: memberSpaceClient([]), spanning: false },
-    );
-    expect(html).toContain(formatDateField(now, "date"));
-    expect(html).not.toContain("Rédacteur");
   });
 });
 

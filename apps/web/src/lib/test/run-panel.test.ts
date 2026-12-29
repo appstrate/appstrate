@@ -39,7 +39,7 @@ describe("the tab of an address", () => {
   });
 });
 
-const ACTION: RunPanelPage = { kind: "action", id: "a" };
+const CALL: RunPanelPage = { kind: "line", id: "a" };
 const LINE: RunPanelPage = { kind: "line", id: "l" };
 
 describe("the panel as a page opens", () => {
@@ -53,6 +53,12 @@ describe("the panel as a page opens", () => {
   ])("tab named %p, docked %p, left open %p: %p", (named, docked, remembered, open) => {
     const at = { entry: "e1", runId: "r1", named, docked, remembered };
     expect(initialRunPanel(at).open).toBe(open);
+  });
+
+  it("is on the page of the line it was led to", () => {
+    const at = { entry: "e1", runId: "r1", named: true, docked: true, remembered: true };
+    expect(shownPage(initialRunPanel(at).pages)).toBeNull();
+    expect(shownPage(initialRunPanel({ ...at, line: "l" }).pages)).toEqual(LINE);
   });
 });
 
@@ -70,7 +76,7 @@ describe("the panel of a run's page", () => {
     ...{ entry: "e2", runId: "r2", named: false, docked: true },
     ...over,
   });
-  const show = (runId: string): RunPanelAction => ({ type: "show-page", runId, page: ACTION });
+  const show = (runId: string): RunPanelAction => ({ type: "show-page", runId, page: CALL });
   const over = { pages: [{ page: LINE }] };
 
   it.each<[string, RunPanelState, RunPanelAction[], object]>([
@@ -81,21 +87,27 @@ describe("the panel of a run's page", () => {
       [{ type: "close" }],
       { open: false, enlarged: false },
     ],
-    ["a page opens it", state({ open: false }), [show("r1")], { open: true, page: ACTION }],
+    ["a page opens it", state({ open: false }), [show("r1")], { open: true, page: CALL }],
     [
       "a page of its own stacks",
       state(over),
-      [{ type: "open-page", page: ACTION }, { type: "back" }],
+      [{ type: "open-page", page: CALL }, { type: "back" }],
+      { page: LINE },
+    ],
+    [
+      "a page turned into another keeps its way back",
+      state(over),
+      [{ type: "open-page", page: CALL }, { type: "turn-page", page: CALL }, { type: "back" }],
       { page: LINE },
     ],
     ["the last back shows the tab", state(over), [{ type: "back" }], { page: null }],
     ["a page of another run waits for it", state(), [show("r2")], { runId: "r1", page: null }],
-    ["and is there with it", state(), [show("r2"), arrive()], { runId: "r2", page: ACTION }],
+    ["and is there with it", state(), [show("r2"), arrive()], { runId: "r2", page: CALL }],
     [
       "on a phone too",
       state({ open: false }),
       [show("r2"), arrive({ docked: false })],
-      { open: true, page: ACTION },
+      { open: true, page: CALL },
     ],
     ["but not on a third one", state(), [show("r2"), arrive({ runId: "r3" })], { page: null }],
     ["another run drops the pages", state(over), [arrive()], { open: true, page: null }],
@@ -104,6 +116,12 @@ describe("the panel of a run's page", () => {
       state({ enlarged: true }),
       [arrive()],
       { enlarged: true },
+    ],
+    [
+      "a way to a line shows its page, over no other",
+      state({ pages: [{ page: CALL }, { page: CALL }] }),
+      [arrive({ runId: "r1", named: true, line: "l" }), { type: "back" }],
+      { page: null },
     ],
     ["another run leaves it closed", state({ open: false }), [arrive()], { open: false }],
     [

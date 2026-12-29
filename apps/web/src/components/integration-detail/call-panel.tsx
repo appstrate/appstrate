@@ -7,7 +7,7 @@ import { Link, useSearchParams } from "react-router";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { useIntegrationCall, type IntegrationCall } from "../../hooks/use-integration-usage";
-import { useRunPageLink, useTraceLink } from "../../hooks/use-run-page-href";
+import { IN_PLACE, useRunPageLink, useTraceLink } from "../../hooks/use-run-page-href";
 import { useCallAction } from "../../hooks/use-run-transcript";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { toolText } from "../../lib/integration-calls";
@@ -70,7 +70,7 @@ export function RunLink({ call }: { call: IntegrationCall }) {
   const href = run && ((action?.state === "read" && lineOf(run, action.item)) || pageOf(run));
   if (!href) return null;
   return (
-    <Button variant="outline" size="sm" render={<Link to={href} />}>
+    <Button variant="outline" size="sm" render={<Link to={href} state={IN_PLACE} />}>
       <ArrowUpRight />
       {t("integration.usage.call.viewInRun")}
     </Button>

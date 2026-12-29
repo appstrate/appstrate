@@ -9,7 +9,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { formatDuration } from "@appstrate/core/format";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { transcriptBlocks, transcriptItems } from "../src/transcript/transcript-rows.ts";
-import { InputLine } from "../src/transcript/turn.tsx";
 import { turnClock } from "../src/transcript/turn-clock.ts";
 import {
   ACTION_BAR_CLASS,
@@ -170,20 +169,5 @@ describe("TurnModel", () => {
     expect(announced(html)).toEqual(["Answered by Sonnet"]);
     const alone = renderToStaticMarkup(<TurnModel model="Sonnet" sentence="s" />);
     expect(alone).toContain('<span aria-hidden="true">Sonnet</span>');
-  });
-});
-
-describe("InputLine", () => {
-  it("is a button on a line as tall as an activity's", () => {
-    const html = renderToStaticMarkup(<InputLine label="Input · 2 fields" onOpen={() => {}} />);
-    expect(classOf(html)).toContain("h-10");
-    expect(classOf(html)).toContain("desktop-pointer:h-8");
-    expect(html).toMatch(/<button[^>]*type="button"[^>]*>.*Input · 2 fields/);
-  });
-
-  it("is plain words where its values open nowhere", () => {
-    const html = renderToStaticMarkup(<InputLine label="Input · 2 fields" />);
-    expect(html).toContain("Input · 2 fields");
-    expect(html).not.toContain("<button");
   });
 });

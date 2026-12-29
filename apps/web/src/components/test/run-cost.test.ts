@@ -99,7 +99,7 @@ describe("cost readout wiring", () => {
   it("the live metric patch carries the provenance with the number", () => {
     // Patching `cost` alone would leave a running unpriced run showing the
     // stale status — i.e. a confident $0.0000 for its whole duration.
-    const source = read("../../pages/run-detail.tsx");
+    const source = read("../run-detail/use-run-view.ts");
     expect(source).toContain("cost: metric.costSoFar");
     expect(source).toContain("cost_pricing_status: metric.costPricingStatus");
   });

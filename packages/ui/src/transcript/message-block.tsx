@@ -44,26 +44,39 @@ export function PartView({ part }: { part: Exclude<UserPart, { type: "text" }> }
   }
 }
 
-/** A text in the thread, after an icon on the column's edge. */
-function TextBlock({
+/**
+ * A text in the thread, after an icon on the column's edge. The icon is centred on the text's first
+ * line, whatever its height: it follows an empty character on the same baseline.
+ */
+export function TextBlock({
   icon: Icon,
   iconClassName = "text-muted-foreground",
+  className,
   children,
 }: {
   icon: LucideIcon;
-  iconClassName?: string;
+  iconClassName?: string | undefined;
+  className?: string | undefined;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 gap-2 py-2 text-sm">
-      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", iconClassName)} />
+    <div
+      className={cn(
+        "desktop-pointer:text-sm flex min-w-0 items-baseline gap-2 py-2 text-base",
+        className,
+      )}
+    >
+      <span aria-hidden className={cn("flex shrink-0 items-center select-none", iconClassName)}>
+        {"\u200b"}
+        <Icon className="size-4" />
+      </span>
       {children}
     </div>
   );
 }
 
 /** What is said, under who speaks for a screen reader. */
-function Said({ label, children }: { label: string; children: ReactNode }) {
+export function Said({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="sr-only">{label}</span>

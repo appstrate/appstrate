@@ -15,8 +15,8 @@ import {
   RocketIcon,
   type LucideIcon,
 } from "lucide-react";
-import { cn } from "../cn.ts";
-import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
+import { ActivityChevron, ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
+import { Said, TextBlock } from "./message-block.tsx";
 import { stepText, type StepItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
@@ -34,39 +34,59 @@ const STEP_ICONS: Record<string, LucideIcon> = {
   child_run_alert: BellRingIcon,
 };
 
-/** The steps whose detail is one or more sentences to read whole, not cut at the line's end. */
-const WRAPPED_STEPS: ReadonlySet<string> = new Set(["deadline", "warning"]);
-
 /** A system step on its line: its label, what it says, in the colour of its level. */
-export function StepRow({ item }: { item: StepItem }) {
+export function StepRow({
+  item,
+  onOpen,
+}: {
+  item: StepItem;
+  /** What it says opens elsewhere: the line is a button calling it. */
+  onOpen?: (() => void) | undefined;
+}) {
   const { t } = useTranscriptText();
+  const { type, level } = item.step;
   const { label, detail } = stepText(item.step, t);
-  const level = item.step.level;
-  const wrapped = WRAPPED_STEPS.has(item.step.type);
   const Icon =
-    STEP_ICONS[item.step.type] ??
+    STEP_ICONS[type] ??
     (level === "error" ? CircleAlertIcon : level === "warn" ? AlertTriangleIcon : InfoIcon);
-  return (
-    <ActivityLine
-      lead={<Icon aria-hidden />}
-      className={cn(
-        // As tall as its sentence, never less than a line.
-        wrapped && "desktop-pointer:h-auto desktop-pointer:min-h-8 h-auto min-h-10 py-1",
-        level === "error" && "text-destructive",
-        level === "warn" && "text-amber-600 dark:text-amber-500",
-      )}
-    >
+  const tone =
+    level === "error"
+      ? "text-destructive"
+      : level === "warn"
+        ? "text-amber-600 dark:text-amber-500"
+        : "text-muted-foreground";
+  // Sentences, read whole. A warning's says that it is one; a deadline's may be what the agent was told.
+  if (detail && (type === "warning" || type === "deadline")) {
+    const text = <p className="break-words whitespace-pre-line">{detail}</p>;
+    return (
+      <TextBlock icon={Icon} className={tone} iconClassName={tone}>
+        {type === "warning" ? (
+          <Said label={label}>{text}</Said>
+        ) : (
+          <div className="min-w-0">
+            <p className="font-medium">{label}</p>
+            {text}
+          </div>
+        )}
+      </TextBlock>
+    );
+  }
+  const said = (
+    <>
       <ActivityLabel className={detail && "shrink-0"}>{label}</ActivityLabel>
-      {detail ? (
-        <span
-          className={cn(
-            "min-w-0 text-xs",
-            wrapped ? "break-words whitespace-pre-line" : "truncate",
-          )}
-        >
-          {detail}
-        </span>
-      ) : null}
+      {detail ? <span className="min-w-0 truncate text-xs">{detail}</span> : null}
+    </>
+  );
+  return (
+    <ActivityLine lead={<Icon aria-hidden />} className={tone}>
+      {onOpen ? (
+        <ActivityTrigger onClick={onOpen}>
+          {said}
+          <ActivityChevron />
+        </ActivityTrigger>
+      ) : (
+        said
+      )}
     </ActivityLine>
   );
 }

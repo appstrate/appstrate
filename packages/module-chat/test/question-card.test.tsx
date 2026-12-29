@@ -567,6 +567,10 @@ describe("didSomethingSince", () => {
     expect(didSomethingSince(turn("trn_2", assistantEntry("11", "x")), "trn_2")).toBe(false);
     expect(didSomethingSince(turn("trn_2", ...call("search", {}, true)), "trn_2")).toBe(false);
     expect(didSomethingSince(turn("trn_2", ...call("x", { is_error: true })), "trn_2")).toBe(false);
+    const shownAs = (method: string) =>
+      turn("trn_2", ...call("invoke_operation", { presentation: { call: "operation", method } }));
+    expect(didSomethingSince(shownAs("GET"), "trn_2")).toBe(false);
+    expect(didSomethingSince(shownAs("POST"), "trn_2")).toBe(true);
     const question = assistantEntry("11", [questionPart("c1", FORMAT)]);
     expect(didSomethingSince(turn("trn_2", question), "trn_2")).toBe(false);
   });

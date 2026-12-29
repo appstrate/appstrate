@@ -2,33 +2,35 @@
 
 /**
  * The Agents tab and its pages as their reader works them: mounted for real over a fake API, for
- * what a static render cannot reach, the branches unfolded, the pages opened, an agent's transcript,
- * the tab kept while counts move. What each line and each section says is in
- * `conversation-panel.test.tsx`.
+ * what a static render cannot reach, the branches unfolded, the pages opened, an agent's tabs, the
+ * tab kept while counts move. What each line and each page says is in `conversation-panel.test.tsx`.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useEffect, useReducer, useState, type ReactNode } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import {
+  elementsOf,
+  installPlainDocument,
+} from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
-installSpaStorage();
+installSpaStorage({
+  matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+});
 
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const mounted = await import("../../test/mount-node.tsx");
+const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
+const { mountPanel } = await import("../../test/mount-panel.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { continuing, makeRun, makeRunsSummary, makeSubRuns } =
   await import("../../test/run-fixture.ts");
-const { inPanel } = await import("../../test/panel-frame.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
-const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
-const { shownPage } = await import("../../components/side-panel/stacked-page.ts");
+const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { setSessionAwaitingCreation } = await import("@appstrate/module-chat/session-creation");
 const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer } =
@@ -38,14 +40,12 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat", "common", "agents"]);
 
-const CALLS = i18n.t("chat:context.agents.calls");
-
 const agentRun = (over: Partial<EnrichedRun>) =>
   makeRun({ spaceId: "spc_a", root_run_id: null, origin_run_id: null, sub_runs: null, ...over });
 
 const CALL: PublicTranscriptEntry = {
   id: "1",
-  turn_id: "trn_1",
+  turn_id: "run_a",
   kind: "message",
   role: "assistant",
   parts: [{ type: "tool_call", id: "call_1", name: "read_page", arguments: {} }],
@@ -56,7 +56,8 @@ type Query = Record<string, unknown>;
 /** What the API answers: the runs launched, those below them, a transcript, the files produced. */
 let api: {
   runs: EnrichedRun[];
-  tree?: EnrichedRun[];
+  /** Null unread. */
+  tree?: EnrichedRun[] | null;
   /** The conversation's agents of every level: as many as it launched by default, null unread. */
   total?: number | null;
   /** Those a search or a filter keeps. */
@@ -75,17 +76,17 @@ const pageOf = (rows: { id: string }[], { startingAfter, limit }: Query) => {
 
 let get: ReturnType<typeof spyOn>;
 const realFetch = globalThis.fetch;
-let unmount = () => {};
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
+const { mount, unmount, spies } = inAcme(container);
 beforeEach(() => {
   // The transcript's stream stays open, silent.
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
   const answer = async (path: string, query: Query, id: string | undefined) => {
     if (path === "/api/runs/{id}/transcript") return api.transcript ? api.transcript() : page([]);
-    if (path === "/api/orgs/{orgId}/files") return pageOf(api.files ?? [], query);
+    if (path === "/api/orgs/{orgId}/files" || path === "/api/files") {
+      return pageOf(api.files ?? [], query);
+    }
     if (path === "/api/orgs/{orgId}/runs") {
+      if (query.root_run_id && api.tree === null) throw new Error("boom");
       if (query.root_run_id) return list(api.tree ?? []);
       return pageOf(query.chat_session_id ? api.runs : await api.matching!(query), query);
     }
@@ -94,9 +95,11 @@ beforeEach(() => {
       if (total === null) throw new Error("boom");
       return makeRunsSummary({ total });
     }
-    if (path === "/api/orgs/{orgId}/runs/{id}") {
+    if (path === "/api/orgs/{orgId}/runs/{id}" || path === "/api/runs/{id}") {
       return [...api.runs, ...(api.tree ?? [])].find((run) => run.id === id);
     }
+    if (path === "/api/files/{id}") return api.files?.find((file) => file.id === id);
+    if (path === "/api/packages/agents/{scope}/{name}") return { id: "@acme/reporter" };
     return list([]);
   };
   get = spyOn(client, "GET").mockImplementation((async (
@@ -106,13 +109,9 @@ beforeEach(() => {
     data: await answer(path, params.query ?? {}, params.path?.id),
     response: new Response(),
   })) as never);
+  spies.push(get);
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  get.mockRestore();
-  globalThis.fetch = realFetch;
-});
+afterEach(() => void (globalThis.fetch = realFetch));
 
 /** The queries the runs of the organization were asked with, what is not set left out. */
 const asked = () =>
@@ -123,174 +122,156 @@ const asked = () =>
       return JSON.parse(JSON.stringify(params.query)) as Query;
     });
 
-/** Mounts `node`, answered: what it draws, and what the reader does with it. */
-async function mountNode(node: ReactNode) {
-  const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read"])];
-  const tab = await mounted.mountNode(container(), inPanel(node), spaces);
-  unmount = tab.unmount;
-  const settled = async () => {
-    for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
-      await act(() => Bun.sleep(1));
-      idle = tab.queryClient.isFetching() ? 0 : idle + 1;
-    }
-  };
-  await settled();
+/** Mounts `node`, answered. */
+async function mountNode(node: ReactNode, ids = ["spc_a"]) {
+  const grants = ["chat:read", "runs:read", "files:read", "agents:read"];
+  const spaces = ids.map((id) => testSpace(id, grants));
+  const tab = await mountPanel(mount, node, spaces);
   return {
     ...tab,
-    settled,
     waits: () => tab.elements().some(({ attributes }) => attributes.get("aria-busy") === "true"),
-    /** Types in the search field, and lets it pause. */
-    search: async (value: string) => {
-      await tab.type(value);
-      await act(() => Bun.sleep(320));
-      await settled();
-    },
     /** The agents' lines, by name. */
     lines: () =>
       tab
         .buttons()
         .filter(({ attributes }) => attributes.has("aria-describedby"))
-        .map(mounted.nameOf),
-    press: async (label: string) => {
-      await tab.press(label);
-      await settled();
-    },
+        .map(nameOf),
   };
 }
 
-/** The tab, or the page of the agent open over it. */
+/** The panel on its Agents tab, or on the page of one opened from it. */
 function Panel({ agent }: { agent?: string }) {
   const [state, dispatch] = useReducer(
     conversationSidebarReducer,
-    agent
-      ? conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-          type: "open-page",
-          page: { kind: "agent", id: agent },
-        })
-      : INITIAL_CONVERSATION_SIDEBAR_STATE,
+    [
+      { type: "select-tab", tab: "agents" } as const,
+      ...(agent ? [{ type: "open-page", page: { kind: "agent", id: agent } } as const] : []),
+    ].reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE),
   );
-  const page = shownPage(state.pages);
-  if (page?.kind !== "agent") {
-    return <ConversationAgents conversationId="chs_1" dispatch={dispatch} />;
-  }
-  return (
-    <ConversationAgentPage
-      key={page.id}
-      id={page.id}
-      nav={{
-        label: state.pages[state.pages.length - 1]?.back ?? "Agents",
-        onClick: () => dispatch({ type: "back" }),
-      }}
-      missing={false}
-      onShowInThread={() => {}}
-      dispatch={dispatch}
-    />
-  );
+  return <ConversationContext conversationId="chs_1" state={state} dispatch={dispatch} />;
 }
 
-describe("an agent's calls", () => {
+describe("an agent's page", () => {
+  const PARTS = ["read_page", "note_page", "send_page"].map((name, i) => ({
+    type: "tool_call" as const,
+    id: `call_${i}`,
+    name,
+    arguments: {},
+  }));
   const open = async (over: Partial<EnrichedRun>, transcript?: (typeof api)["transcript"]) => {
-    api = {
-      runs: [agentRun({ id: "run_a", file_counts: { input: 0, output: 0 }, ...over })],
-      transcript,
-    };
+    api = { runs: [agentRun({ id: "run_a", ...over })], transcript };
     return mountNode(<Panel agent="run_a" />);
   };
+  type Tab = Awaited<ReturnType<typeof open>>;
+  const items = (tab: Tab) =>
+    tab.elements().flatMap(({ attributes }) => attributes.get("data-item-id") ?? []);
+  const current = (tab: Tab) =>
+    tab
+      .elements()
+      .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"))
+      .map(({ attributes }) => attributes.get("data-item-id"));
 
-  it("go while the agent does, the one without an answer in progress, and were cut once it is over", async () => {
-    const shimmering = (tab: Awaited<ReturnType<typeof open>>) =>
-      tab.elements().filter((node) => node.attributes.get("class")?.includes("shimmer-text"));
-    const running = await open({ status: "running" }, () => page([CALL]));
-    expect(running.text()).toContain(CALLS);
-    expect(shimmering(running)).toHaveLength(1);
-    unmount();
-    expect(shimmering(await open({ status: "failed" }, () => page([CALL])))).toHaveLength(0);
+  it("reads a call of its Trace on a page over it, and starts afresh each time its tab opens", async () => {
+    const tab = await open({}, () => page([{ ...CALL, parts: PARTS }]));
+    await tab.press("Trace");
+    expect(items(tab)).toEqual(["tool:call_0", "tool:call_1", "tool:call_2"]);
+    await tab.press("read_page");
+    expect(tab.text()).toContain("@acme/reporter #42");
+    await tab.press("Appel suivant");
+    expect(tab.text()).toContain("note_page");
+    expect(tab.names()).toContain("Retour : @acme/reporter #42");
+    await tab.press("Retour");
+    // As it was left, on the call read last.
+    expect(current(tab)).toEqual(["tool:call_1"]);
+    await tab.press("Vue d’ensemble");
+    await tab.press("Trace");
+    expect(current(tab)).toEqual([]);
   });
 
-  it("name the one of an external tool, whose result is none of them", async () => {
-    const [part] = CALL.parts;
-    const answer = { type: "tool_call_response", id: "c_0", name: "pick_color", response: "Bleu" };
-    const asks = { ...CALL, parts: [{ ...part, client: true }] };
-    const opening = { ...CALL, id: "0", role: "tool", parts: [{ ...answer, is_error: false }] };
-    const tab = await open({ status: "success" }, () =>
-      page([opening, asks] as PublicTranscriptEntry[]),
+  it("leads from a count to its Trace on that filter, from its output to the call's page", async () => {
+    const output = { type: "tool_call" as const, id: "call_o", name: "output", arguments: {} };
+    const recorded: PublicTranscriptEntry[] = [
+      { ...CALL, parts: [PARTS[0]!, output] },
+      {
+        ...{ id: "2", turn_id: "run_a", kind: "step", type: "output", level: "info" },
+        data: { output: { total: 42 } },
+      },
+      {
+        ...{ id: "3", turn_id: "run_a", kind: "message", role: "tool" },
+        parts: [{ type: "tool_call_response", id: "call_o", response: "ok", is_error: false }],
+      },
+    ];
+    const tab = await open({ file_counts: { input: 0, output: 0 } }, () => page(recorded));
+    await tab.press("Appels d’outils");
+    expect(items(tab)).toEqual(["tool:call_0", "tool:call_o"]);
+    await tab.press("Résultats");
+    await tab.press("Voir le JSON");
+    await tab.press("Retour : @acme/reporter #42");
+    // The Trace is under it, on its line.
+    expect(current(tab)).toEqual(["tool:call_o"]);
+  });
+
+  it("is read in its own space, whichever the reader is in", async () => {
+    api = { runs: [agentRun({ id: "run_a", spaceId: "spc_b" })] };
+    const tab = await mountNode(<Panel agent="run_a" />, ["spc_a", "spc_b"]);
+    await tab.press("Résultats");
+    const calls = get.mock.calls as unknown as [string, { params: { header?: object } }][];
+    const spaces = calls.flatMap(([, { params }]) =>
+      params.header && "X-Space-Id" in params.header ? [params.header["X-Space-Id"]] : [],
     );
-    expect(tab.text()).toContain(`${CALLS}1`);
-    expect(tab.text()).toContain("Outil externe");
-    expect(tab.text()).not.toContain("pick_color");
+    expect(calls.map(([path]) => path)).toContain("/api/runs/{id}/transcript");
+    expect(calls.map(([path]) => path)).toContain("/api/files");
+    expect(new Set(spaces)).toEqual(new Set(["spc_b"]));
   });
 
-  it("are the first five, then all of them in place", async () => {
-    const parts = Array.from({ length: 7 }, (_, i) => ({
-      type: "tool_call" as const,
-      id: `call_${i}`,
-      name: `read_page_${i}`,
-      arguments: {},
-    }));
-    const tab = await open({}, () => page([{ ...CALL, parts }]));
-    const shown = () => parts.filter(({ name }) => tab.text().includes(name)).length;
-    expect(tab.text()).toContain(`${CALLS}7`);
-    expect(shown()).toBe(5);
-    await tab.press("Voir les 7 appels");
-    expect(shown()).toBe(7);
-    expect(tab.text()).not.toContain("Voir les 7 appels");
-  });
-
-  it("are followed live only while it goes", async () => {
+  it("goes while the agent does: its call without an answer in progress, then cut", async () => {
     const streams: string[] = [];
     globalThis.fetch = ((url: string) => {
       streams.push(url);
       return new Promise(() => {});
     }) as unknown as typeof fetch;
-    const followed = () => streams.filter((url) => url.includes("/realtime/transcript"));
-    await open({ status: "success" }, () => page([CALL]));
-    expect(followed()).toEqual([]);
-    unmount();
-    await open({ status: "running" }, () => page([CALL]));
-    expect(followed()).toHaveLength(1);
-  });
-
-  it("are left unsaid when it made none, or its transcript is gone", async () => {
-    for (const transcript of [() => page([]), () => null]) {
-      const text = (await open({}, transcript)).text();
-      expect(text).toContain("@acme/reporter #42");
-      expect(text).not.toContain(CALLS);
+    const traced = async (status: EnrichedRun["status"]) => {
+      const tab = await open({ status }, () => page([CALL]));
+      await tab.press("Trace");
+      const shimmers = tab
+        .elements()
+        .filter(({ attributes }) => attributes.get("class")?.includes("shimmer-text"));
+      const followed = streams.splice(0).filter((url) => url.includes("/realtime/transcript"));
+      const drawn = [items(tab).length, shimmers.length, followed.length];
       unmount();
-    }
+      return drawn;
+    };
+    expect(await traced("running")).toEqual([1, 1, 1]);
+    expect(await traced("failed")).toEqual([1, 0, 0]);
   });
 
-  it("say a failed read", async () => {
-    const tab = await open({}, () => {
-      throw Object.assign(new Error("refused"), { status: 403 });
-    });
-    expect(tab.text()).toContain(CALLS);
-    expect(tab.text()).toContain(i18n.t("common:btn.retry"));
-  });
-});
-
-describe("an agent's files", () => {
-  it("are those it produced, never one it was given", async () => {
+  it("opens a file it produced over its results, never one it was given", async () => {
+    const produced = fileFixture({ name: "rapport.md", runId: "run_a" });
     api = {
-      runs: [agentRun({ id: "run_a" })],
+      runs: [agentRun({ id: "run_a", file_counts: { input: 1, output: 2 } })],
       files: [
-        fileFixture({ name: "rapport.md", runId: "run_a" }),
+        { ...produced, capabilities: { ...produced.capabilities, preview: true } },
+        fileFixture({ name: "annexe.md", runId: "run_a" }),
         fileFixture({ name: "source.csv", runId: "run_0" }),
       ],
     };
-    const text = (await mountNode(<Panel agent="run_a" />)).text();
-    expect(text).toContain("Fichiers1");
-    expect(text).toContain("rapport.md");
-    expect(text).not.toContain("source.csv");
+    const tab = await mountNode(<Panel agent="run_a" />);
+    await tab.press("Résultats");
+    expect(tab.text()).toContain("rapport.md");
+    expect(tab.text()).not.toContain("source.csv");
+    await tab.follow("rapport.md");
+    expect(tab.text()).not.toContain("annexe.md");
+    await tab.press("Retour : @acme/reporter #42");
+    expect(tab.text()).toContain("annexe.md");
   });
 
-  it("are all within reach, a page at a time", async () => {
+  it("holds all its files, a page at a time", async () => {
     const files = Array.from({ length: 130 }, (_, i) =>
       fileFixture({ name: `fiche-${i}.md`, runId: "run_a" }),
     );
     api = { runs: [agentRun({ id: "run_a", file_counts: { input: 0, output: 130 } })], files };
     const tab = await mountNode(<Panel agent="run_a" />);
-    expect(tab.text()).toContain("Fichiers130");
-    expect(tab.text()).toContain("100 chargés sur 130");
+    await tab.press("Résultats");
     expect(tab.text()).not.toContain("fiche-129.md");
     await tab.press(i18n.t("common:pagination.loadMore"));
     expect(tab.text()).toContain("fiche-129.md");
@@ -320,10 +301,19 @@ describe("a branch of the Agents tab", () => {
     tree: below,
   });
   const UNFOLD = "Afficher les sous-agents de ";
+  /** The runs below the agent whose page is open, by the link of their row. */
+  const rows = (tab: Awaited<ReturnType<typeof mountNode>>) =>
+    tab
+      .elements()
+      .filter(({ attributes }) => attributes.get("data-column") === "agent")
+      .flatMap((cell) => elementsOf(cell))
+      .filter(({ tagName, attributes }) => tagName === "A" && !attributes.has("aria-hidden"))
+      .map(({ attributes }) => attributes.get("href")!.split("/").pop());
 
-  it("unfolds five sub-agents under its line, then leads to the page that lists them all", async () => {
+  it("unfolds five sub-agents under its line, those that go or failed first, then leads to the page of them all", async () => {
+    const status = { c: "failed", f: "running" } as Record<string, EnrichedRun["status"]>;
     const ids = ["a", "b", "c", "d", "e", "f", "g"];
-    api = branch(ids.map((id) => child(id)));
+    api = branch(ids.map((id) => child(id, { status: status[id] ?? "success" })));
     const tab = await mountNode(<Panel />);
     const treeReads = () => asked().filter((query) => "root_run_id" in query).length;
     expect(treeReads()).toBe(0);
@@ -332,10 +322,20 @@ describe("a branch of the Agents tab", () => {
     await tab.press(`${UNFOLD}lead`);
     expect(tab.lines()).toEqual(["lead #42"]);
     await tab.press(`${UNFOLD}lead`);
-    expect(tab.lines()).toEqual(["lead #42", ...ids.slice(0, 5)]);
+    expect(tab.lines()).toEqual(["lead #42", "f", "c", "a", "b", "d"]);
     await tab.press("Voir les 7 sous-agents");
-    expect(tab.lines()).toEqual(ids);
-    expect(tab.text()).toContain("Sous-agents7");
+    expect(rows(tab)).toEqual(ids);
+  });
+
+  it("says that they could not be read, with a way to try again", async () => {
+    const below = [child("a")];
+    api = { ...branch(below), tree: null };
+    const tab = await mountNode(<Panel />);
+    await tab.press(`${UNFOLD}lead`);
+    expect(tab.text()).toContain(i18n.t("chat:context.agents.subAgentsError"));
+    api.tree = below;
+    await tab.press(i18n.t("common:btn.retry"));
+    expect(tab.lines()).toEqual(["lead #42", "a"]);
   });
 
   it("leads to no page when its first level is whole, whatever is below it", async () => {
@@ -352,12 +352,12 @@ describe("a branch of the Agents tab", () => {
     const ids = Array.from({ length: 48 }, (_, i) => `commune_${i + 10}`);
     api = branch(ids.map((id) => child(id)));
     const tab = await mountNode(<Panel agent="lead" />);
-    expect(tab.lines()).toEqual(ids);
+    expect(rows(tab)).toEqual(ids);
     expect(asked().filter((query) => "root_run_id" in query)).toHaveLength(1);
-    const single = (get.mock.calls as unknown[][]).filter(
-      ([path]) => path === "/api/orgs/{orgId}/runs/{id}",
-    );
-    expect(single).toHaveLength(1);
+    const read = (get.mock.calls as unknown as [string, { params: { path: { id: string } } }][])
+      .filter(([path]) => path.endsWith("/runs/{id}"))
+      .map(([, { params }]) => params.path.id);
+    expect(new Set(read)).toEqual(new Set(["lead"]));
   });
 
   it("opens a sub-agent of any level on its own page, whose way back names the agent it came from", async () => {
@@ -370,11 +370,11 @@ describe("a branch of the Agents tab", () => {
     await tab.press(`${UNFOLD}a`);
     expect(tab.lines()).toEqual(["lead #42", "a", "b"]);
     await tab.press("a");
-    expect(tab.lines()).toEqual(["b"]);
-    await tab.press("b");
+    expect(rows(tab)).toEqual(["b"]);
+    await tab.follow("b");
     expect(tab.text()).toContain("page introuvable");
     await tab.press("Retour : a");
-    expect(tab.lines()).toEqual(["b"]);
+    expect(rows(tab)).toEqual(["b"]);
     await tab.press("Retour : Agents");
     expect(tab.lines()).toContain("lead #42");
   });
@@ -425,7 +425,7 @@ describe("an agent that continues another run", () => {
       api = { runs: [{ ...next, ...over }] };
       const tab = await mountNode(<Panel />);
       expect(tab.text()).toContain(words);
-      expect(tab.buttons().map(mounted.nameOf).join()).not.toContain("Poursuit");
+      expect(tab.names().join()).not.toContain("Poursuit");
     });
   }
 });
@@ -500,7 +500,7 @@ describe("a large list of agents", () => {
     const tab = await mountNode(<Panel />);
     const answered = async (runs: EnrichedRun[]) => {
       await act(async () => answer(runs));
-      await tab.settled();
+      await tab.settle();
     };
     await tab.search("run");
     expect(tab.lines()).toHaveLength(11);
@@ -528,7 +528,7 @@ describe("a large list of agents", () => {
     api.runs = [lead({ status: "success" }), ...launched(10)];
     const queryKey = ["get", "/api/orgs/{orgId}/runs"];
     await act(() => tab.queryClient.invalidateQueries({ queryKey }));
-    await tab.settled();
+    await tab.settle();
     expect(tab.text()).not.toContain("en cours ·");
     expect(tab.lines().slice(0, 2)).toEqual(["lead", "commune"]);
   });
@@ -546,7 +546,7 @@ describe("a large list of agents", () => {
     const tab = await mountNode(<Shown />);
     await tab.press(failed);
     await act(async () => show("chs_2"));
-    await tab.settled();
+    await tab.settle();
     expect(asked().slice(2)).toEqual([{ ...LAUNCHES, chat_session_id: "chs_2" }]);
     expect(tab.lines()).toHaveLength(11);
   });
@@ -587,7 +587,7 @@ describe("the tab the panel opened on", () => {
     api = { runs: [agentRun({})], files };
     const queryKey = ["get", "/api/orgs/{orgId}/runs/summary"];
     await act(() => tab.queryClient.invalidateQueries({ queryKey }));
-    await tab.settled();
+    await tab.settle();
     expect(tab.text()).toBe("filesRouvrir");
     await tab.press("Rouvrir");
     expect(tab.text()).toBe("agentsRouvrir");
@@ -602,7 +602,7 @@ describe("the tab the panel opened on", () => {
     setSessionAwaitingCreation("chs_2", true);
     act(() => show("chs_2"));
     act(() => setSessionAwaitingCreation("chs_2", false));
-    await tab.settled();
+    await tab.settle();
     expect(tab.text()).toBe("conversation");
     act(() => show("chs_1"));
     expect(tab.text()).toBe("agents");

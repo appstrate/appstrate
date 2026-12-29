@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * `src/ui/tool-presentation.ts` (how a call is named, in the thread and the context panel),
- * and what the panel counts as a lookup (`conversation-tools.ts`, `isPanelLookup`).
- */
+/** How a call is named, in the thread and the context panel. */
 
 import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlayIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { showCall, subjectIconSrc } from "@appstrate/ui/transcript/tool-presentation";
-import { isPanelLookup } from "../src/ui/conversation-tools.ts";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -321,31 +317,6 @@ describe("showCall — any other tool", () => {
         t,
       ),
     ).toMatchObject({ idText: "crm" });
-  });
-});
-
-describe("isPanelLookup", () => {
-  const presented = (method: string): ToolPresentation => ({ call: "operation", method });
-
-  it("is a call stamped a lookup that has not failed", () => {
-    for (const standing of ["running", "success"] as const) {
-      expect(isPanelLookup(true, undefined, standing)).toBe(true);
-    }
-    expect(isPanelLookup(true, undefined, "error")).toBe(false);
-  });
-
-  it("is a call presented as a read (GET, HEAD), unless it failed", () => {
-    expect(isPanelLookup(false, presented("GET"), "success")).toBe(true);
-    expect(isPanelLookup(false, presented("head"), "success")).toBe(true);
-    expect(isPanelLookup(false, presented("GET"), "error")).toBe(false);
-    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      expect(isPanelLookup(false, presented(method), "success")).toBe(false);
-    }
-  });
-
-  it("is never an unstamped call presented without a read", () => {
-    expect(isPanelLookup(false, undefined, "success")).toBe(false);
-    expect(isPanelLookup(false, presented("POST"), "success")).toBe(false);
   });
 });
 

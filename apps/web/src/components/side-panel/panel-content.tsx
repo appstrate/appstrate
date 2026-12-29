@@ -62,22 +62,20 @@ export function PanelContent<T extends string, P>({
   children,
   pages,
   pageKey,
-  pageName,
   renderPage,
   onBack,
 }: {
   /** Names the tab list for screen readers. */
   label: string;
   tabs: readonly PanelTab<T>[];
-  /** Null while the tab to show is not known: `children` stands for it. */
+  /** Null while the tab to show is not known, one of the first: `children` stands for it. */
   tab: T | null;
   onTabChange: (tab: T) => void;
   children: ReactNode;
   /** An entry stays the same object as long as it is the same opening. */
   pages: readonly StackedPage<P>[];
+  /** The same for two pages: one turns into the other, its band as it was. */
   pageKey: (page: P) => string;
-  /** The name of a page others stand over without a `back` of their own. */
-  pageName?: (page: P) => string | undefined;
   renderPage: (page: P, at: { nav: PanelNav; shown: boolean }) => ReactNode;
   onBack: () => void;
 }) {
@@ -85,11 +83,7 @@ export function PanelContent<T extends string, P>({
   const layers = useRef<HTMLDivElement>(null);
   const { enlarged, onEnlargedChange } = usePanelFrame();
   usePageFocus(layers, pages, tab, !!onEnlargedChange && !enlarged);
-  const tabLabel = (shownTab ?? tabs[tabs.length - 1]!).label;
-  const under = (index: number) => {
-    const below = pages[index - 1];
-    return pages[index]?.back ?? (below && pageName?.(below.page)) ?? tabLabel;
-  };
+  const tabLabel = (shownTab ?? tabs[0]!).label;
 
   return (
     // `isolate`: what sticks inside stays under the panel's edge.
@@ -108,12 +102,12 @@ export function PanelContent<T extends string, P>({
           )}
         </Tabs>
       </Activity>
-      {pages.map(({ page }, index) => {
+      {pages.map(({ page, back = tabLabel }, index) => {
         const shown = index === pages.length - 1;
         return (
           <Activity key={`${index}:${pageKey(page)}`} mode={shown ? "visible" : "hidden"}>
             <div className={LAYER_CLASS}>
-              {renderPage(page, { nav: { label: under(index), onClick: onBack }, shown })}
+              {renderPage(page, { nav: { label: back, onClick: onBack }, shown })}
             </div>
           </Activity>
         );

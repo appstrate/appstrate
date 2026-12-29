@@ -91,7 +91,7 @@ const CALLERS = [
   },
   {
     // The Trace's JSON export: the run's transcript entries, serialised by the page.
-    file: "../run-detail/run-trace.tsx",
+    file: "../run-detail/trace-view.tsx",
     from: '"../../lib/blob-download"',
     calls: ["triggerBlobDownload(json, filename)"],
   },

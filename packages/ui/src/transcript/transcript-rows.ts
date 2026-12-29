@@ -80,6 +80,8 @@ export interface MessageItem {
   role: "system" | "user" | "assistant";
   parts: readonly UserPart[];
   live: boolean;
+  /** The person's assistant received it, in a conversation: named so, not as an agent. */
+  toAssistant?: true;
 }
 
 export interface ReasoningItem {
@@ -98,9 +100,12 @@ export interface ReasoningItem {
  */
 export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
+/** The id of the line of call `callId`. */
+export const toolItemId = (callId: string): string => `tool:${callId}`;
+
 export interface ToolCallItem {
   kind: "tool";
-  /** `tool:<call id>`. */
+  /** {@link toolItemId}. */
   id: string;
   entryId: string;
   /** The tool message holding its response. */
@@ -297,7 +302,7 @@ export function transcriptItems(
     const presentation = answered?.part.presentation ?? call.presentation;
     return {
       kind: "tool",
-      id: `tool:${call.id}`,
+      id: toolItemId(call.id),
       entryId,
       responseEntryId: answered?.entryId ?? null,
       callId: call.id,
@@ -441,7 +446,7 @@ export function transcriptItems(
           if (part.name === LOG_CALL || part.name === QUESTION_CALL) break;
           preparing ??= {
             kind: "preparing",
-            id: part.id ? `tool:${part.id}` : id,
+            id: part.id ? toolItemId(part.id) : id,
             entryId: null,
             count: 0,
           };

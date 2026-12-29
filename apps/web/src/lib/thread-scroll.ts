@@ -102,16 +102,29 @@ export function createThreadScroll() {
     }
   };
 
+  /** How far down what they see the reader has the whole of `el`: `null` when they do not. */
+  const heightInView = (el: Element | null) => {
+    if (!el || !scroller) return null;
+    const at = top(el);
+    return at >= 0 && at + el.getBoundingClientRect().height <= scroller.clientHeight ? at : null;
+  };
+
   /** The line of run `runId` is on screen: the reader has the run before them. */
   const inView = (runId: string) => {
     const line = byId(threadLineId(runId))();
     return !!line && top(line) >= 0 && top(line) < scroller!.clientHeight;
   };
 
-  /** The link that led here went away with the focus, or is about to (`fromLink`): `el` takes it. */
+  /**
+   * What led here went away with the focus: `el` takes it. `fromLink`: from the link that is about to
+   * go, or from the head of a panel (its tab, its page's way back), which has it for want of a line.
+   */
   const takeFocus = (el: Element | null, fromLink = false) => {
     const active = document.activeElement;
-    if (active === document.body || (fromLink && active?.tagName === "A")) {
+    if (
+      active === document.body ||
+      (fromLink && active?.matches("a, [role=tab], [data-panel-back]"))
+    ) {
       (el as HTMLElement | null)?.focus({ preventScroll: true });
     }
   };
@@ -186,9 +199,9 @@ export function createThreadScroll() {
       };
     },
     /**
-     * Stands on the line a link names (`itemId`), else at the `start` of the run opened, when it is
-     * another the reader did not pick in the thread: its head only when it is out of view. A run
-     * followed to its end is followed to the question it stops on.
+     * Stands on the line a link names (`itemId`), where it is when they have it in view, else at the
+     * `start` of the run opened, when it is another the reader did not pick in the thread: its head
+     * only when it is out of view. A run followed to its end is followed to the question it stops on.
      */
     open(runId: string, itemId: string | null, start: ThreadStart) {
       const before = opened;
@@ -200,9 +213,18 @@ export function createThreadScroll() {
         !!before && (picked === runId || ((start === "head" || start === "top") && inView(runId)));
       if (itemId !== null) {
         if (another || before?.itemId !== itemId) {
-          const line = `[data-item-id="${CSS.escape(itemId)}"]`;
-          place({ find: () => scroller?.querySelector(line) ?? null, at: "center" });
-          named = true;
+          const selector = `[data-item-id="${CSS.escape(itemId)}"]`;
+          const find = () => scroller?.querySelector(selector) ?? null;
+          if (!another) settle();
+          const line = find();
+          const at = another ? null : heightInView(line);
+          // Nothing moves for who pressed it, nor for who follows the end and has it in view.
+          if (!another && line && (stand === "end" ? at !== null : stand.find() === line)) {
+            takeFocus(line, true);
+          } else {
+            place({ find, at: at ?? "center" });
+            named = true;
+          }
         }
       } else if (another ? !version && !seen : stops) place(standOf(start, runId));
       settle();

@@ -16,7 +16,7 @@ export function ShowInThreadAction({ onShowInThread }: { onShowInThread: () => v
   );
 }
 
-/** What that action says once it found no line in the thread, first in the page's body. */
+/** What that action says once it found no line in the thread, under the page's title. */
 export function NotInThreadNote({ label }: { label: string }) {
   return (
     <p role="status" className="text-muted-foreground px-4 pt-3 text-xs">

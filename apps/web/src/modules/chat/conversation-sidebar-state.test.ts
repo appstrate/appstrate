@@ -8,7 +8,10 @@ import {
   conversationSidebarReducer,
   firstTab,
   heldLocalUrl,
+  lineOver,
   readContextTab,
+  shownReply,
+  threadItemPage,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type PanelPage,
@@ -21,8 +24,8 @@ const after = (
 
 const agent = (id: string): PanelPage => ({ kind: "agent", id });
 const file = (id: string): PanelPage => ({ kind: "file", file: { id, name: `${id}.md` } });
-const call = (id: string): PanelPage => ({ kind: "call", id });
-const CALLS: PanelPage = { kind: "calls" };
+/** A line of the Trace of run `runId`, of the conversation's own by default. */
+const line = (id: string, runId: string | null = null): PanelPage => ({ kind: "line", runId, id });
 const show = (page: PanelPage): ConversationSidebarAction => ({ type: "show-page", page });
 const open = (page: PanelPage, back?: string): ConversationSidebarAction => ({
   type: "open-page",
@@ -33,7 +36,7 @@ const pagesOf = ({ pages }: ConversationSidebarState) => pages.map(({ page }) =>
 
 describe("the context panel's state", () => {
   it("opens on a chosen tab, every page closed", () => {
-    const state = after([show(agent("a")), { type: "select-tab", tab: "files" }]);
+    const state = after([show(line("c")), { type: "select-tab", tab: "files" }]);
     expect(state).toEqual({
       ...INITIAL_CONVERSATION_SIDEBAR_STATE,
       open: true,
@@ -65,6 +68,7 @@ describe("the context panel's state", () => {
       [agent("a"), "agents"],
       [file("f"), "files"],
       [{ kind: "access" }, "conversation"],
+      [line("c"), "trace"],
     ] as const) {
       const state = after([show(agent("z")), open(agent("y")), show(page)]);
       expect(state).toMatchObject({ open: true, activeTab: tab });
@@ -72,11 +76,30 @@ describe("the context panel's state", () => {
     }
   });
 
-  it("shows a call of the thread over the list of calls", () => {
-    const state = after([show(call("c"))]);
-    expect(state.activeTab).toBe("conversation");
-    expect(pagesOf(state)).toEqual([CALLS, call("c")]);
-    expect(shownPage(after([{ type: "back" }], state).pages)).toEqual(CALLS);
+  it("turns a page into another, the way back as it was, over the Trace of its run", () => {
+    const state = after([open(agent("a")), open(line("c", "a"), "Agent A")]);
+    const turned = after([{ type: "turn-page", page: line("d", "a") }], state);
+    expect(turned.pages.slice(1)).toEqual([{ page: line("d", "a"), back: "Agent A" }]);
+    expect([lineOver(turned, "a"), lineOver(turned, null)]).toEqual(["d", null]);
+    expect(lineOver(after([{ type: "back" }], turned), "a")).toBeNull();
+  });
+
+  it("opens the Trace on a reply, afresh each time, which is the one shown while its tab is", () => {
+    const asked: ConversationSidebarAction = { type: "open-trace", reply: "msg_2" };
+    const state = after([show(agent("a")), asked]);
+    expect(state).toMatchObject({ open: true, activeTab: "trace", pages: [] });
+    expect(shownReply(state)).toBe("msg_2");
+    expect(after([asked], state).reply!.opening).not.toBe(state.reply!.opening);
+    // Over a page of the Trace, it still is.
+    expect(shownReply(after([open(line("c"))], state))).toBe("msg_2");
+    for (const action of [
+      { type: "close" },
+      { type: "select-tab", tab: "trace" },
+      { type: "conversation-change" },
+      show(line("c")),
+    ] as const) {
+      expect(shownReply(after([action], state))).toBeNull();
+    }
   });
 
   it("keeps its pages while it slides out, and opens again on the tab", () => {
@@ -102,7 +125,8 @@ describe("the context panel's state", () => {
     expect(enlarged).toMatchObject({ open: true, enlarged: true });
     const kept: ConversationSidebarAction[] = [
       { type: "select-tab", tab: "files" },
-      show(call("c")),
+      { type: "open-trace", reply: "msg_1" },
+      show(line("c")),
       open(agent("a")),
       { type: "back" },
     ];
@@ -126,7 +150,7 @@ describe("the context panel's state", () => {
   });
 
   it("leaves the panel as it is when the thread holds the line looked for", () => {
-    const state = after([show(call("c")), { type: "close" }]);
+    const state = after([show(line("c")), { type: "close" }]);
     const item = { kind: "call", id: "c" } as const;
     expect(after([{ type: "revealed", item, found: true }], state)).toEqual(state);
   });
@@ -150,7 +174,7 @@ describe("the context panel's state", () => {
       show(file("f")),
       { type: "revealed", item: { kind: "call", id: "c" }, found: false },
     ]);
-    expect(pagesOf(missed)).toEqual([CALLS, call("c")]);
+    expect(pagesOf(missed)).toEqual([threadItemPage({ kind: "call", id: "c" })]);
     expect(missed).toMatchObject({ open: true, revealMissed: true });
   });
 
@@ -190,11 +214,12 @@ describe("the tab the panel opens on", () => {
         { id: "agents", count: agents },
         { id: "files", count: files },
         { id: "conversation", count: undefined },
+        { id: "trace", count: undefined },
       ],
       true,
     );
 
-  it("is the first that holds something, else Conversation", () => {
+  it("is the first that holds something, else Info", () => {
     expect(first(2, 3)).toBe("agents");
     expect(first(0, 3)).toBe("files");
     expect(first(0, 0)).toBe("conversation");

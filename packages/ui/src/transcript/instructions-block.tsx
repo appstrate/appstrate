@@ -22,11 +22,12 @@ export function InstructionsBlock({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranscriptText();
+  const received = item.toAssistant ? "transcript.role.toAssistant" : "transcript.role.user";
   const texts = item.parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
   return (
     <FoldedLine
       lead={<ScrollTextIcon aria-hidden />}
-      label={t(item.role === "system" ? "transcript.system.label" : "transcript.role.user")}
+      label={t(item.role === "system" ? "transcript.system.label" : received)}
       open={open}
       onOpenChange={onOpenChange}
       className="flex flex-col gap-2 text-sm"

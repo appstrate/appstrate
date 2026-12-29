@@ -75,7 +75,13 @@ export function ShellBreadcrumb() {
                 /
               </BreadcrumbSeparator>
             )}
-            <BreadcrumbItem className={cn("min-w-0", i < entries.length - 1 && "max-md:hidden")}>
+            <BreadcrumbItem
+              className={cn(
+                "min-w-0",
+                // The parents give way first: where you are keeps its name until they have none left.
+                i < entries.length - 1 && "shrink-[999999] max-md:hidden",
+              )}
+            >
               {crumb.slot ? (
                 <span ref={registerTrailSlot} className="flex min-w-0" />
               ) : crumb.href ? (

@@ -3,20 +3,21 @@
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
-import {
-  entryLink,
-  lineOf,
-  parseTraceFilter,
-  transcriptExport,
-  transcriptIsWhole,
-} from "../run-trace";
+import { addressedCall, entryLink, lineOf, traceOpening, transcriptExport } from "../run-trace";
 
-describe("parseTraceFilter", () => {
+describe("traceOpening", () => {
   it("reads a filter the Trace offers, nothing else", () => {
-    expect(parseTraceFilter("errors")).toBe("errors");
-    expect(parseTraceFilter("messages")).toBe("messages");
-    expect(parseTraceFilter("loud")).toBeUndefined();
-    expect(parseTraceFilter(null)).toBeUndefined();
+    expect(traceOpening("?traceFilter=errors").filter).toBe("errors");
+    expect(traceOpening("?traceFilter=messages").filter).toBe("messages");
+    expect(traceOpening("?traceFilter=loud").filter).toBeUndefined();
+    expect(traceOpening("").filter).toBeUndefined();
+  });
+
+  it("reads a line, which no filter hides", () => {
+    expect(traceOpening("?entry=3&action=call_1&traceFilter=errors")).toEqual({
+      entryId: "3",
+      callId: "call_1",
+    });
   });
 });
 
@@ -32,9 +33,10 @@ describe("transcriptExport", () => {
         data: { message: "x" },
       },
     ];
-    const { filename, json } = transcriptExport("run_1", entries);
-    expect(filename).toBe("run-run_1-transcript.json");
-    expect(JSON.parse(json)).toEqual({ runId: "run_1", entries });
+    expect(transcriptExport("run_1", entries)).toEqual({
+      filename: "run-run_1-transcript.json",
+      content: { runId: "run_1", entries },
+    });
   });
 });
 
@@ -59,6 +61,14 @@ describe("lineOf", () => {
   });
 });
 
+describe("addressedCall", () => {
+  it("is the line of the call an address names, none for another entry", () => {
+    const link = entryLink("/run", "42", "call_a|fc&b");
+    expect(addressedCall(new URL(link, "http://localhost").search)).toBe("tool:call_a|fc&b");
+    expect(addressedCall("?entry=42")).toBeUndefined();
+  });
+});
+
 describe("entryLink", () => {
   const RUN = "/o/acme/s/spc_a/runs/run_1";
 
@@ -69,14 +79,5 @@ describe("entryLink", () => {
   it("names which of the entry's actions, whatever its id holds", () => {
     const link = entryLink(RUN, "42", "call_a|fc&b");
     expect(link).toBe(`${RUN}?entry=42&action=call_a%7Cfc%26b#trace`);
-  });
-});
-
-describe("transcriptIsWhole", () => {
-  it("hands the transcript out only once read whole, never while loading, failed or retrying", () => {
-    expect(transcriptIsWhole("ready")).toBe(true);
-    expect(transcriptIsWhole("loading")).toBe(false);
-    expect(transcriptIsWhole("error")).toBe(false);
-    expect(transcriptIsWhole("missing")).toBe(false);
   });
 });

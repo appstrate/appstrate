@@ -18,14 +18,17 @@ installSpaStorage({
   matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
 });
 
-const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
+const { DropdownMenuCheckboxItem, DropdownMenuItem } =
+  await import("@appstrate/ui/components/dropdown-menu");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { continuing } = await import("../../../test/run-fixture.ts");
+const { ApiError } = await import("../../../api/errors.ts");
 const { message, runPage, said } = await import("../../../test/run-page.tsx");
-const { nameOf } = await import("../../../test/mount-node.tsx");
+const { nameOf, within } = await import("../../../test/mount-node.tsx");
 const { findElement } = await import("../../../test/testid-walker.tsx");
 const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
+const { ThreadScroller } = await import("../../run-thread/thread-scroller.tsx");
 const { RunActionDetail } = await import("../run-action-detail.tsx");
 const { JsonView } = await import("@appstrate/ui/transcript/json-view");
 
@@ -64,28 +67,11 @@ const TRANSCRIPT = [
 
 /** What is drawn in the side panel, pressed and read there: the Journal beside it draws the same run. */
 const inPanel = (page: Awaited<ReturnType<typeof view>>) => {
-  const elements = () =>
-    elementsOf(page.elements().find(({ attributes }) => attributes.get("id") === "run-panel")!);
-  const buttons = () => elements().filter(({ tagName }) => tagName === "BUTTON");
-  return {
-    ...page,
-    elements,
-    buttons,
-    names: () => buttons().map(nameOf),
-    said: () => elements().find(({ attributes }) => attributes.get("role") === "log")!.textContent,
-    text: () => elements()[0]!.textContent,
-    press: (label: string) =>
-      act(async () => {
-        const button = buttons().find((each) => nameOf(each).startsWith(label))!;
-        const nativeEvent = { preventDefault() {}, stopPropagation() {} };
-        propsOf(button).onClick({ ...nativeEvent, nativeEvent, currentTarget: button });
-      }),
-    type: (value: string) =>
-      page.type(
-        value,
-        elements().find(({ tagName }) => tagName === "INPUT"),
-      ),
-  };
+  const panel = within(() =>
+    page.elements().find(({ attributes }) => attributes.get("id") === "run-panel")!,
+  );
+  const log = () => panel.elements().find(({ attributes }) => attributes.get("role") === "log")!;
+  return { ...page, ...panel, said: () => log().textContent };
 };
 /** The Trace of `run_1`, at `search`. */
 const trace = async (
@@ -145,27 +131,32 @@ describe("a run's Trace", () => {
     expect(marked(page)).toEqual([]);
   });
 
-  it("unfolds every line but the runs it launched, then folds them all", async () => {
+  it("unfolds every text, neither a call nor a run it launched, then folds them all", async () => {
     const page = await trace();
     expect(unfolded(page)).toEqual([RECEIVED]);
     await page.press("Tout déplier");
     await page.settle();
-    expect(unfolded(page)).toEqual([INSTRUCTIONS, RECEIVED, REASONING, "crm__find"]);
-    for (const read of ["Tu es un agent.", REASONED, ANSWERED]) expect(page.said()).toContain(read);
+    expect(unfolded(page)).toEqual([INSTRUCTIONS, RECEIVED, REASONING]);
+    for (const read of ["Tu es un agent.", REASONED]) expect(page.said()).toContain(read);
+    expect(page.said()).not.toContain(ANSWERED);
     expect(page.reads).not.toContain("transcript run_c");
     await page.press("Tout replier");
     expect(unfolded(page)).toEqual([]);
     expect(page.said()).toContain("Fini.");
+    // With no text among them, there is nothing to unfold.
+    const calls = await trace("?traceFilter=tools");
+    const all = calls.buttons().find((button) => nameOf(button) === "Tout déplier")!;
+    expect(all.attributes.has("disabled")).toBe(true);
   });
 
   it("keeps what the reader opened or closed until all are unfolded again", async () => {
     const page = await trace();
     await page.press("Tout déplier");
     await page.press(INSTRUCTIONS);
-    expect(unfolded(page)).toEqual([RECEIVED, REASONING, "crm__find"]);
+    expect(unfolded(page)).toEqual([RECEIVED, REASONING]);
     await page.press("Tout replier");
     await page.press("Tout déplier");
-    expect(unfolded(page)).toHaveLength(4);
+    expect(unfolded(page)).toHaveLength(3);
   });
 
   it("starts with the input it was launched with, whatever field the agent names", async () => {
@@ -226,33 +217,70 @@ describe("a run's Trace", () => {
       "Ce run n’a encore rien écrit.",
     );
   });
+
+  it("says that it could not be read, and reads it again", async () => {
+    let answers = false;
+    const page = inPanel(
+      await view([message(1, null, { input: null })], {
+        rest: "#trace",
+        transcripts: {
+          run_1: () => {
+            if (!answers) throw new ApiError("forbidden", "no", 403);
+            return { object: "list", data: TRANSCRIPT, hasMore: false };
+          },
+        },
+      }),
+    );
+    expect(lines(page)).toEqual([]);
+    expect(page.said()).toContain("Une erreur est survenue.");
+    // Its copy and its export wait for all of it.
+    const copy = () =>
+      findElement<ComponentProps<typeof DropdownMenuItem>>(
+        page.propsOf(PageActionsMenu)[0]!.children,
+        (el) => el.type === DropdownMenuItem,
+      )!.props;
+    expect(copy().disabled).toBe(true);
+    answers = true;
+    await page.press(i18n.t("common:btn.retry"));
+    await page.settle();
+    expect(lines(page)).toHaveLength(8);
+    expect(copy().disabled).toBe(false);
+  });
 });
 
 describe("a search of the Trace", () => {
-  it("opens the lines found by what they hold, unless their reader closes them", async () => {
+  it("opens the texts found by what they hold, unless their reader closes them", async () => {
     const page = await trace();
-    await page.type("Quarante");
-    expect(lines(page)).toEqual(["tool:c1"]);
-    expect(page.said()).toContain(ANSWERED);
-    await page.press("crm__find");
+    await page.type("Au tri");
+    expect(lines(page)).toHaveLength(1);
+    expect(page.said()).toContain(REASONED);
+    await page.press(REASONING);
     expect(unfolded(page)).toEqual([]);
     await page.type("");
     expect(lines(page)).toHaveLength(8);
     // Closed before, it is found again all the same.
+    await page.type("au tri");
+    expect(unfolded(page)).toEqual([REASONING]);
+  });
+
+  it("says of a call that what it holds is what was found, and leaves it to its page", async () => {
+    const page = await trace();
     await page.type("quarante");
-    expect(unfolded(page)).toEqual(["crm__find"]);
+    expect(lines(page)).toEqual(["tool:c1"]);
+    expect(page.said()).toContain("dans le contenu");
+    expect(page.said()).not.toContain(ANSWERED);
     // One found by its name says it already.
-    const named = await trace();
-    await named.type("crm__find");
-    expect(named.said()).not.toContain(ANSWERED);
+    await page.type("crm__find");
+    expect(lines(page)).toEqual(["tool:c1"]);
+    expect(page.said()).not.toContain("dans le contenu");
   });
 
   it("opens what it finds once all lines were folded too", async () => {
     const page = await trace();
     await page.press("Tout déplier");
     await page.press("Tout replier");
-    await page.type("quarante");
-    expect(unfolded(page)).toEqual(["crm__find"]);
+    await page.type("au tri");
+    expect(unfolded(page)).toEqual([REASONING]);
     await page.press("Tout déplier");
     await page.press("Tout replier");
     expect(unfolded(page)).toEqual([]);
@@ -285,33 +313,86 @@ describe("a search of the Trace", () => {
 });
 
 describe("the line an address names", () => {
-  it("is marked and unfolded, with no panel over it", async () => {
-    const page = await trace("?entry=5&action=c1");
-    expect(marked(page)).toEqual(["tool:c1"]);
-    expect(page.said()).toContain(ANSWERED);
+  it("is marked, its text unfolded", async () => {
+    const page = await trace("?entry=4");
+    expect(marked(page)).toEqual([lines(page)[3]]);
+    expect(page.said()).toContain(REASONED);
     expect(detailed(page)).toBe(false);
     await page.press("Tout déplier");
     await page.press("Tout replier");
     expect(unfolded(page)).toEqual([]);
+  });
+
+  it("is that of a call under its page, which opens", async () => {
     // Named by its response too.
-    expect(marked(await trace("?entry=6&action=c1"))).toEqual(["tool:c1"]);
+    for (const entry of [5, 6]) {
+      const page = await trace(`?entry=${entry}&action=c1`);
+      expect(detailed(page)).toBe(true);
+      expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
+      await page.press("Retour : Trace");
+      expect(detailed(page)).toBe(false);
+      expect(marked(page)).toEqual(["tool:c1"]);
+    }
+    const gone = await trace("?entry=5&action=gone");
+    expect(gone.text()).toContain("Cette entrée n’est pas dans la Trace");
+    await gone.press("Retour : Trace");
+    expect(lines(gone)).toHaveLength(8);
+  });
+
+  it("waits on its page for the transcript, says that it could not be read, and reads it again", async () => {
+    let answer = () => {};
+    let answers = false;
+    const page = inPanel(
+      await view([message(1, null, { input: null })], {
+        rest: "?entry=5&action=c1#trace",
+        held: { run_1: new Promise<void>((resolve) => (answer = resolve)) },
+        transcripts: {
+          run_1: () => {
+            if (!answers) throw new ApiError("forbidden", "no", 403);
+            return { object: "list", data: TRANSCRIPT, hasMore: false };
+          },
+        },
+      }),
+    );
+    expect(detailed(page)).toBe(true);
+    expect(page.text()).not.toContain("n’est pas dans la Trace");
+    await act(async () => answer());
+    await page.settle();
+    expect(page.text()).toContain("Une erreur est survenue.");
+    answers = true;
+    await page.press(i18n.t("common:btn.retry"));
+    await page.settle();
+    expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
+  });
+
+  it("is that of a call alone when it is read already where the link is", async () => {
+    const page = await trace();
+    await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1?entry=5&action=c1#trace", {
+      inPlace: true,
+    });
+    expect(detailed(page)).toBe(false);
+    expect(marked(page)).toEqual(["tool:c1"]);
   });
 
   it("is that of a run it launched, opened", async () => {
     const page = await trace("?entry=7&action=c2");
+    // Its page is that of the call: the run's work is under the line.
+    expect(detailed(page)).toBe(true);
+    await page.press("Retour : Trace");
+    await page.settle();
     expect(marked(page)).toEqual(["tool:c2"]);
     expect(page.said()).toContain(LAUNCHED);
   });
 
   it("is hidden by no filter, and follows the address", async () => {
     const page = await trace("?entry=5&action=c1&traceFilter=errors");
+    await page.press("Retour : Trace");
     expect(marked(page)).toEqual(["tool:c1"]);
     const at = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
     await page.type("Fini");
     await page.go(`${at}?entry=4#trace`);
     expect(marked(page)).toHaveLength(1);
     expect(page.said()).toContain(REASONED);
-    expect(page.said()).not.toContain(ANSWERED);
     await page.go(`${at}?entry=gone#trace`);
     expect(marked(page)).toEqual([]);
     expect(lines(page)).toHaveLength(8);
@@ -323,7 +404,7 @@ describe("the detail of a line", () => {
     const page = await trace();
     const link = () =>
       page.propsOf(CopyButton).find((props) => "getValue" in props && props.getValue)!.getValue!();
-    await detailOf(page, "tool:c1");
+    await page.press("crm__find");
     expect(detailed(page)).toBe(true);
     expect(page.text()).toContain("crm__findRun #1");
     expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
@@ -338,6 +419,80 @@ describe("the detail of a line", () => {
       expect.objectContaining({ id: "10", role: "assistant" }),
     );
     expect(link()).toMatch(/\/runs\/run_1\?entry=10#trace$/);
+    // A text leads to no call.
+    expect(page.names()).not.toContain("Appel suivant");
+  });
+
+  const CALLS = [
+    called("1", "c1", "crm__find", { q: "affaires" }),
+    said("Je note.", "2"),
+    called("3", "c2", "crm__note", { text: "à rappeler" }),
+    called("4", "c3", "crm__find", { q: "clients" }),
+  ];
+  const shownCall = (page: Page) => page.propsOf(RunActionDetail)[0]!.action.callId;
+  const at = (page: Page) =>
+    page
+      .elements()
+      .flatMap(({ attributes }) => attributes.get("aria-label")?.match(/^Appel \d.*/)?.[0] ?? []);
+
+  it("goes from a call to the next, the last one read marked on the way back", async () => {
+    const page = await trace("", {}, CALLS);
+    const brought = () => page.propsOf(ThreadScroller).find(({ inPanel }) => inPanel)!.itemId;
+    await page.press("crm__note");
+    expect(brought()).toBe("tool:c2");
+    expect([shownCall(page), ...at(page)]).toEqual(["c2", "Appel 2 sur 3"]);
+    await page.press("Appel suivant");
+    expect([shownCall(page), ...at(page)]).toEqual(["c3", "Appel 3 sur 3"]);
+    // There is none after it.
+    await page.press("Appel suivant");
+    expect(shownCall(page)).toBe("c3");
+    await page.press("Appel précédent");
+    await page.press("Appel précédent");
+    expect([shownCall(page), ...at(page)]).toEqual(["c1", "Appel 1 sur 3"]);
+    expect(brought()).toBe("tool:c1");
+    await page.press("Retour : Trace");
+    expect(detailed(page)).toBe(false);
+    expect(marked(page)).toEqual(["tool:c1"]);
+  });
+
+  it("says that a call goes until it is answered", async () => {
+    const facts = async (status: EnrichedRun["status"]) => {
+      const page = await trace("", { status }, CALLS);
+      await page.press("crm__note");
+      return page.text();
+    };
+    expect(await facts("running")).toContain("Run #1 · en cours");
+    expect(await facts("success")).not.toContain("en cours");
+  });
+
+  it("copies the address of an answer given to the run before, by its entry alone", async () => {
+    const answer = {
+      ...said("", "3"),
+      role: "tool",
+      parts: [
+        { type: "tool_call_response", id: "c0", name: "quote", response: "42", is_error: false },
+      ],
+    };
+    const page = await trace("", {}, [answer, said("Fini.", "4")]);
+    await detailOf(page, "client_result:c0");
+    const [copied] = page
+      .propsOf(CopyButton)
+      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
+    expect(copied).toMatch(/\/runs\/run_1\?entry=3#trace$/);
+  });
+
+  it("goes through the calls a search kept alone, and nowhere from the only one", async () => {
+    const page = await trace("", {}, CALLS);
+    await page.type("crm__find");
+    await page.press("crm__find");
+    expect(at(page)).toEqual(["Appel 1 sur 2"]);
+    await page.press("Appel suivant");
+    expect(shownCall(page)).toBe("c3");
+    await page.press("Retour : Trace");
+    await page.type("rappeler");
+    await page.press("crm__note");
+    expect(at(page)).toEqual([]);
+    expect(page.names()).not.toContain("Appel suivant");
   });
 });
 

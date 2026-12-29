@@ -211,7 +211,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   accessible name says them, and it carries the unread dot of the Runs entry it hides, that of an
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
-  - Then the trail (the last segment alone on a phone), the page's controls and, from `md` up, the
+  - Then the trail (the last segment alone on a phone; where it lacks room, the parents are cut
+    first), the page's controls and, from `md` up, the
     notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
@@ -955,14 +956,19 @@ picks a model uses this component.
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
     question muted over what was answered, and who gave it. The input of an agent that names no such
-    field is one line, « Entrée · 3 champs » (`InputLine`), that opens its values. One past its
+    field is not there: its Trace has it, and the run opens on the agent's side. A message past its
     retention is said in words in its place; one the reader's role does not show, once, on the first
     part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
-    chat, the output, the files, and a failure as an `Alert` where the answer would be, said once. These come
+    chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
-  - An action, that line or a file opens as a page of the side panel; one of another run selects
-    that run. « Voir dans la Trace » leads from an action to its line there.
+  - A structured output is one line, « Sortie enregistrée », and nothing of what it holds: it opens the
+    Results, where its fields are read on one column at every width (`StructuredOutput`), a dash for
+    one returned empty. « Voir le JSON », under them, leads to the call that recorded it: its page,
+    over the Trace.
+  - An action or a file opens as a page of the side panel; one of another run selects that run, as
+    the line of its output does. An action's page is that of its line in the Trace, which « Voir dans
+    la Trace » leads to.
   - A run it launched leads with its agent's tile and keeps the files it published under its line, folded
     or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
@@ -1009,15 +1015,30 @@ picks a model uses this component.
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
   platform wrote to the agent and the system's steps included. What it was launched with comes
   before them: the run it continues (`PreviousRunLine`), a link to that run's Trace, then its input,
-  values as the overview draws them (`InputFold`, `RunInput`), whether or not the agent names a
+  values as the overview draws them (`FoldedLine`, `RunInput`), whether or not the agent names a
   message field; a search or a filter leaves it out, and finds it in the message received. What the
   model was given, the system instructions and that message, is verbatim, in the box of a tool's
   values (`JsonView`), which scrolls past 320 px; what the agent wrote is in `TRACE_PROSE_CLASS`,
-  its titles at the text's size. The toolbar: search, « Type », « Tout déplier », copy, export. The
-  message received opens unfolded; the rest, the input it holds included, at a click; a search reads
-  what is folded too, and unfolds what it finds there. A count of the overview opens it on its
-  filter, and the address of a line (`entryLink`) on that line, marked and unfolded. « Détails », at
-  the end of a line, exists there alone: it opens that line as a page.
+  its titles at the text's size. The toolbar: search, « Type », « Tout déplier », copy, export.
+  - **A text unfolds under its line, a call opens as a page of the panel**, at every width, so that the
+    list stays a list. The message received opens unfolded, the other texts, the input included, at a
+    click; « Tout déplier » acts on the texts alone. A call that launched a run keeps the run's work
+    under its line, and an external tool's call its frame.
+  - The page of a call has arrows and its place among the calls, « 9 / 31 » (`CallSteps`): all those of
+    the run, or those a search or a filter kept. An arrow with nowhere to go is `aria-disabled`, so
+    that it keeps the focus. Back in the Trace, the line of the last call read is marked, and brought
+    into view when it is not. Opened from the Journal, from the thread of a chat or from a Trace, it is
+    one page (`LinePage`).
+  - The chat's is the same component (`TraceView`, `run-detail/trace-view.tsx`), a heading over each
+    reply (§13 « Context panel »).
+  - A search reads what is folded and what the calls hold: it unfolds the text it finds, and says « dans
+    le contenu » on the line of a call.
+  - A count of the overview opens it on its filter. The address of a line (`entryLink`) marks it: a text
+    is unfolded, a call has its page over the Trace. From where that call is read already (« Voir dans la
+    Trace », « Voir dans le run »), the link leads to its line alone (`IN_PLACE`).
+  - « Détails », at the end of the lines that do not open as a page, opens the entry as it is stored.
+    Under a mouse it lies over the line's end, so that it takes no width from the text; on touch it is
+    always there.
 
 ### Model configurations
 
@@ -1271,8 +1292,7 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   page of their side panel: the call's facts, then the action's arguments and response; the calls of
   an action that made several are under it, a line each. In « Appels » a click on a row always opens
   it (`?call=`), whatever made the call, and « Voir dans le run » leads to the run's Trace, open on
-  the action (`?entry=&action=`). In the Journal and the chat the action's line opens it; in the
-  Trace, the button at the end of that line, any other line opening its raw entry.
+  the action (`?entry=&action=`). In the Journal, the chat and the Trace, the action's line opens it.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 
@@ -1545,15 +1565,20 @@ The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it ca
 
 What one shows of a thread, the other shows, but for this list:
 
-| Difference                                                                               | Where          | Why                                                                                               |
-| ---------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
-| « sous-run » / « sous-agent »                                                            | Journal / chat | Each page's own word                                                                              |
-| The line « Run #58, status, duration », in an exchange of several runs                   | Journal        | A thread there is made of runs                                                                    |
-| An agent's answer in a frame                                                             | Chat           | In a run, the parent agent reads it, not the person                                               |
-| The line saying what the conversation waits for, under the last reply                    | Chat           | A run does not end before its sub-runs                                                            |
-| The cards that take the conversation up again: a connection to make, a settings proposal | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
-| « Épingler » on a skill read                                                             | Chat           | A skill is pinned to a conversation                                                               |
-| « Supprimer » on a memory written                                                        | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
+| Difference                                                                                  | Where          | Why                                                                                               |
+| ------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
+| « sous-run » / « sous-agent »                                                               | Journal / chat | Each page's own word                                                                              |
+| The line « Run #58, status, duration », in an exchange of several runs                      | Journal        | A thread there is made of runs                                                                    |
+| An agent's answer in a frame                                                                | Chat           | In a run, the parent agent reads it, not the person                                               |
+| The line saying what the conversation waits for, under the last reply                       | Chat           | A run does not end before its sub-runs                                                            |
+| The cards that take the conversation up again: a connection to make, a settings proposal    | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
+| « Épingler » on a skill read                                                                | Chat           | A skill is pinned to a conversation                                                               |
+| The tint of the action whose page is open                                                   | Journal        | The page beside it holds several runs; the chat's panel leads back with « Voir dans le fil »      |
+| The way to the Trace: « Trace » under a reply, the panel's tab                              | Chat / Journal | The chat's Trace holds every reply, a run's its own                                               |
+| In the Trace, a launched run on one line that opens its page, in place of its work under it | Chat           | The panel has a page for each agent                                                               |
+| In the Trace, the message received folded                                                   | Chat           | The heading of the reply quotes it already                                                        |
+| In the Trace, the system instructions                                                       | Journal        | A message's run records none                                                                      |
+| « Supprimer » on a memory written                                                           | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
 
 ### The thread
 
@@ -1600,8 +1625,9 @@ as it counts or leaves. The clock is the turn's, not the step's: an entry carrie
 Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
 from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
 only status region: the loader when it stands there, else nothing to see; assistive tech hears the
-step in progress there, wherever the loader is. Settled, the row holds the model that answered and
-« Copier ». So the end of a turn moves nothing.
+step in progress there, wherever the loader is. Settled, the row holds the model that answered,
+« Copier » and « Trace », which opens the panel's Trace on that reply and is tinted while it is open
+there (`useReplyTrace`). So the end of a turn moves nothing.
 
 When the assistant goes on by itself, on ended agents or on the answer to a change it proposed, the
 two replies read as one. The row of the first stays, at its height, and says why (« Reprise ·
@@ -1618,7 +1644,8 @@ the group's trigger, that opens its page of the context panel, its raw input / o
 
 A failed call is marked, not told: no red border or lead icon, no message under its line, and a
 small red cross (`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; only
-what ends the turn stays red. An error or a warning of the platform is a line of its own; its
+what ends the turn stays red. An error or a warning of the platform is a line of its own, a warning's
+sentence whole and at the size of the text, its icon on the first line (`TextBlock`); its
 routine steps are in the run's Trace alone. The turn's own failure is the message's error, never a
 step. The panel locates a call or a run back in the thread (« Voir dans le fil »,
 `revealThreadItem`): a call's group opens and its line is ringed. What needs the reader stays in
@@ -1727,7 +1754,8 @@ turn runs. The composer sends all along.
 A page's side panel is one component (`components/side-panel/`): the page brings its tabs, its pages
 and its state, never a frame of its own.
 
-- **Docked** (`SidePanel`, from `lg` up): at the right of the window, its whole height, on `bg-card`
+- **Docked** (`SidePanel`, where the window has room for the sidebar, the page and the panel,
+  `PANEL_DOCKS`; else it is the sheet of a phone): at the right of the window, its whole height, on `bg-card`
   behind a `border-l`, no radius, no shadow, no margin. The shell's header and the page stand in what
   it leaves. Closed, it takes no room; docked or a sheet, its content is drawn until it has slid out
   and is then gone: a closed panel reads nothing.
@@ -1762,22 +1790,24 @@ of the run's page and of the chat's, follows it without a reload.
 The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address: « Vue d’ensemble »
 (no hash), « Résultats » (`#results`), « Trace » (`#trace`, `?entry=`). It opens as the reader last
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
-without changing that choice, and once it has slid out the address names none. Its pages are an action, a line of
-the Trace, the input, a file. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn
-from the first frame when it will be open, with the blocks of the tab it opens on.
+without changing that choice, and once it has slid out the address names none. Its pages are a line
+of the Trace and a file; the address of a call opens its page, unless the link asks for its
+line alone (`RunPageState`). The page of a line turns into that of another (`turn-page`): the band stays,
+with the focus. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first
+frame when it will be open, with the blocks of the tab it opens on.
 
-The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has three tabs, each named by
-its text and followed by how many it holds: Agents (and how many of them go), Files, Conversation.
-Nobody having chosen, it opens on the first that holds something; what happens while it is open never
-moves the reader to another tab. Its pages are an agent of any level, a file, the assistant's calls,
-one call, the reader's access. What the thread opens (a call, a run, a file) is the same page, over
-its own tab. « Voir dans le fil » is for what the thread draws: a call, an agent the conversation
+The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has four tabs, each named by
+its text: Agents (how many, and how many of them go) and Files (how many), then « Infos » and
+« Trace ». Nobody having chosen, it opens on the first that holds something; what happens while it is
+open never moves the reader to another tab. Its pages are an agent of any level, a file, a line of a
+Trace, the reader's access. What the thread opens (a call, a run, a file) is the same page, over
+its own tab. « Voir dans le fil » is for what the thread draws: a call of the assistant, an agent it
 launched itself. Going to another conversation ends the enlargement: its thread is what is asked for.
 
 On a line the chevron (`UnfoldLead`) only ever unfolds, the rest of the line only ever opens its
 page. Agents (`conversation-agents-tab.tsx`) lists the runs the conversation launched, five
-sub-agents under a line once unfolded, then a link to its page, which lists them all: those that go,
-those that failed, the others. A line's facts say what matters at its stage: what failed, is over
+sub-agents under a line once unfolded, those that go, those that failed, then the others, and a link
+to its page, which lists them all in the order they were launched. A line's facts say what matters at its stage: what failed, is over
 and is left while its sub-agents go, its duration and its tree's cost once done, its failure in red.
 A line is its name and its facts, one line of text each, cut at the end: what matters least comes
 last. Its space is the tile alone, which its page names. Files (`conversation-files-tab.tsx`) says
@@ -1789,21 +1819,28 @@ at the top, asked of the server, and groups by date with the conversation list's
 (Agents puts those that go in a group before them). A search or a filter over Agents is a flat list
 of every level, each sub-agent naming its parent.
 
-Conversation (`conversation-overview.tsx`) is what the conversation is: how full its context is and
-how often its history was summed up, its model and tokens, its integrations, then a line to the page
-of the assistant's calls and one to the reader's access, then its details. The calls page
-(`assistant-calls-page.tsx`) lists the calls as the open chat holds them, the turn in flight
-included, else as stored (`@appstrate/module-chat/conversation-tools`, `live-conversation`), by
-turn, the latest first, lookups behind a filter, each drawn with the thread's own step line
-(`CallLine`, `@appstrate/ui/transcript/call-step`) and named as its card names it
-(`tool-presentation.ts`); its last line counts the agents' own calls and leads to Agents. A call's
-page shows its detail (`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) and the
-agent it launched; its band leads to its line in the thread, and to the one in the Trace of the run
-that made it (« Voir dans la Trace ») for a reader who has an assistant. An unsaved conversation has
-the access alone.
+An agent's page (`conversation-agent-page.tsx`) is its run's: under its title, the three tabs of a
+run's page, drawn by the same component (`RunTab`, `run-detail/run-tab.tsx`) in the agent's own space
+(`ReadSpaceProvider`). It opens on the Overview; a sub-agent of its tree, a line of its Trace and a
+file open as pages over it.
 
-The panel's width is one for every tab and page, from 300 px to 60% of what is beside the sidebar,
-remembered per browser for each user of the panel (`createPanelWidth`): by default 400 px in the chat
+« Infos » (`conversation-overview.tsx`) is what the conversation is: how full its context is and
+how often its history was summed up, its model and tokens, its integrations, its cost, then a line to
+the page of the reader's access, then its details. An unsaved conversation has the access alone.
+
+« Trace » (`conversation-trace-tab.tsx`) is a run's Trace for the whole conversation: each message of
+the chat is a run of the person's assistant, so its lines stand under a heading, « Réponse 2 », what
+was asked, how long it took, in the order of the thread, a rule between two. They are read as the open
+chat holds them, the turn in flight included, else as stored
+(`@appstrate/module-chat/conversation-trace`, `live-conversation`). It opens on the reply whose
+« Trace » was pressed, else on the last one, at its end while that one is written. An agent the assistant launched is one line, its calls and its
+duration, which opens the agent's page: its own lines are in its own Trace. The page of a call is that
+of a run's (`LinePage`, `run-detail/line-page.tsx`), its reply and its date for facts, « Voir dans le
+fil » in its band and the agent it launched under its title; its arrows go through every reply.
+
+The panel's width is one for every tab and page, from 360 px, which holds the tabs of a run and of the
+chat, to 60% of what is beside the sidebar, 480 px of it left to the page (`PAGE_WIDTH`) while the
+panel is wider than its narrowest, remembered per browser for each user of the panel (`createPanelWidth`): by default 400 px in the chat
 and 440 px on a run's page, or 45% of what is beside the sidebar where that is less. Every such width, the sidebar's included, is a `createPanelWidthStore`
 (`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one
 resize handle for a panel's edge: `edge="left"` for a panel that grows leftward (a side panel),

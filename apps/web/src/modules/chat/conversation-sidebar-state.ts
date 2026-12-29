@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
+import { toolItemId } from "@appstrate/ui/transcript/rows";
 import type { PanelFile } from "../../components/side-panel/file-page";
-import { shownPage, type StackedPage } from "../../components/side-panel/stacked-page";
+import { shownPage, turnedTo, type StackedPage } from "../../components/side-panel/stacked-page";
 
-const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation"] as const;
+const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation", "trace"] as const;
 
 export type ConversationSidebarTab = (typeof CONVERSATION_SIDEBAR_TABS)[number];
 
@@ -34,9 +35,11 @@ export type PanelPage =
   /** A run, of any level. */
   | { kind: "agent"; id: string }
   | { kind: "file"; file: PanelFile }
-  /** The assistant's calls. */
-  | { kind: "calls" }
-  | { kind: "call"; id: string }
+  /**
+   * A line of the Trace of run `runId`, or of the conversation's own (null). A call leads to the
+   * others, or to those of `among` alone.
+   */
+  | { kind: "line"; runId: string | null; id: string; among?: readonly string[] | undefined }
   | { kind: "access" };
 
 export interface ConversationSidebarState {
@@ -49,6 +52,8 @@ export interface ConversationSidebarState {
   pages: readonly StackedPage<PanelPage>[];
   /** "See in the thread" looked for the shown page's item in the thread and did not find it. */
   revealMissed: boolean;
+  /** The reply whose Trace was asked for, and how many were since the panel holds one. */
+  reply: { id: string; opening: number } | null;
 }
 
 export type ConversationSidebarAction =
@@ -60,6 +65,10 @@ export type ConversationSidebarAction =
   | ({ type: "open-page" } & StackedPage<PanelPage>)
   /** From the thread: over its own tab. */
   | { type: "show-page"; page: PanelPage }
+  /** In the place of the page shown. */
+  | { type: "turn-page"; page: PanelPage }
+  /** The conversation's Trace, on the reply of message `reply`. */
+  | { type: "open-trace"; reply: string }
   | { type: "back" }
   | { type: "revealed"; item: ThreadItem; found: boolean }
   | { type: "conversation-change" };
@@ -70,6 +79,7 @@ export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
   activeTab: null,
   pages: [],
   revealMissed: false,
+  reply: null,
 };
 
 /** No page open: the tab shows. */
@@ -78,14 +88,13 @@ const ON_TAB = { pages: [], revealMissed: false } as const;
 const TAB_OF: Record<PanelPage["kind"], ConversationSidebarTab> = {
   agent: "agents",
   file: "files",
-  calls: "conversation",
-  call: "conversation",
+  line: "trace",
   access: "conversation",
 };
 
 /**
- * The tab the panel opens on when nobody chose: the first that holds something, else Conversation,
- * which an unsaved conversation has alone. Null while a `count` that decides is not known
+ * The tab the panel opens on when nobody chose: the first that holds something, else Info, which
+ * an unsaved conversation has alone. Null while a `count` that decides is not known
  * (undefined; null: it could not be read, and decides nothing).
  */
 export function firstTab(
@@ -103,17 +112,28 @@ export function firstTab(
 
 /** The page of something the thread draws. */
 export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
-  return { kind: kind === "run" ? "agent" : "call", id };
+  return kind === "run" ? { kind: "agent", id } : { kind: "line", runId: null, id: toolItemId(id) };
 }
 
-/** The panel open on `page` alone, a call over the list of calls. */
+/** The line whose page shows, of the Trace of run `runId`, or of the conversation's own (null). */
+export function lineOver({ pages }: ConversationSidebarState, runId: string | null): string | null {
+  const page = shownPage(pages);
+  return page?.kind === "line" && page.runId === runId ? page.id : null;
+}
+
+/** The reply the panel shows the Trace of, opened from under it. */
+export const shownReply = (state: ConversationSidebarState): string | null =>
+  state.open && state.activeTab === "trace" ? (state.reply?.id ?? null) : null;
+
+/** The panel open on `page` alone. */
 function showPage(state: ConversationSidebarState, page: PanelPage): ConversationSidebarState {
   return {
     ...state,
     open: true,
     activeTab: TAB_OF[page.kind],
-    pages: page.kind === "call" ? [{ page: { kind: "calls" } }, { page }] : [{ page }],
+    pages: [{ page }],
     revealMissed: false,
+    reply: null,
   };
 }
 
@@ -134,12 +154,22 @@ export function conversationSidebarReducer(
     case "enlarge":
       return { ...state, enlarged: action.enlarged };
     case "select-tab":
-      return { ...state, ...ON_TAB, open: true, activeTab: action.tab };
+      return { ...state, ...ON_TAB, reply: null, open: true, activeTab: action.tab };
     case "open-page":
       return {
         ...state,
         pages: [...state.pages, { page: action.page, back: action.back }],
         revealMissed: false,
+      };
+    case "turn-page":
+      return { ...state, pages: turnedTo(state.pages, action.page), revealMissed: false };
+    case "open-trace":
+      return {
+        ...state,
+        ...ON_TAB,
+        open: true,
+        activeTab: "trace",
+        reply: { id: action.reply, opening: (state.reply?.opening ?? 0) + 1 },
       };
     case "show-page":
       return showPage(state, action.page);
@@ -149,7 +179,8 @@ export function conversationSidebarReducer(
       if (action.found) return { ...state, revealMissed: false };
       const page = threadItemPage(action.item);
       const shown = shownPage(state.pages);
-      const same = shown?.kind === page.kind && "id" in shown && shown.id === action.item.id;
+      const same =
+        shown?.kind === page.kind && "id" in shown && "id" in page && shown.id === page.id;
       return {
         ...(same ? { ...state, open: true } : showPage(state, page)),
         revealMissed: true,
@@ -157,7 +188,7 @@ export function conversationSidebarReducer(
     }
     case "conversation-change":
       // The thread is what was asked for: the panel no longer covers it.
-      return { ...state, ...ON_TAB, enlarged: false };
+      return { ...state, ...ON_TAB, reply: null, enlarged: false };
   }
 }
 

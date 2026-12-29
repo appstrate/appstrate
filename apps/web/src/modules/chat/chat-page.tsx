@@ -23,6 +23,7 @@ import {
   type AttachTarget,
   type OpenFile,
   type OpenThreadItem,
+  type ReplyTrace,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
 import { useActiveSessionRead } from "@appstrate/module-chat/unread";
@@ -47,6 +48,7 @@ import {
   conversationSidebarReducer,
   heldLocalUrl,
   readContextTab,
+  shownReply,
   threadItemPage,
   type ConversationSidebarTab,
 } from "./conversation-sidebar-state";
@@ -222,6 +224,14 @@ export function ChatModulePage() {
     (item) => dispatchSidebar({ type: "show-page", page: threadItemPage(item) }),
     [],
   );
+  const tracedReply = shownReply(sidebarState);
+  const replyTrace = useMemo<ReplyTrace>(
+    () => ({
+      shown: tracedReply,
+      open: (reply) => dispatchSidebar({ type: "open-trace", reply }),
+    }),
+    [tracedReply],
+  );
   // A picked file's object URL lives while the panel holds it. The panel starts empty, so
   // Strict Mode's replay of the first run has nothing to revoke.
   const localUrl = heldLocalUrl(sidebarState);
@@ -317,6 +327,7 @@ export function ChatModulePage() {
               composerBand={runningAgents}
               onOpenFile={presentFile}
               onOpenThreadItem={presentThreadItem}
+              replyTrace={replyTrace}
               useFileImageSrc={useFileImageSrc}
               useConversationFiles={useReplyFiles}
               uploadFile={uploadFile}

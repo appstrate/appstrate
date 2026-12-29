@@ -142,10 +142,16 @@ export function ActivityLabel({
 /**
  * What a line names precisely (an operation, a path, an id), in monospace after its label. In a
  * narrow line it gives way first: its shrink factor leaves its label less than a layout unit to
- * lose, so the label keeps its last letters until the id has no room left.
+ * lose, so the label keeps its last letters until the id has no room left. A path is cut at its
+ * start: its end tells it from the others.
  */
-export function ActivityId({ children }: { children: React.ReactNode }) {
-  return <code className="min-w-0 shrink-[999999] truncate text-xs">{children}</code>;
+export function ActivityId({ children }: { children: string }) {
+  const path = /^\S*\/\S*$/.test(children);
+  return (
+    <code className={cn("min-w-0 shrink-[999999] truncate text-xs", path && "[direction:rtl]")}>
+      {path ? <bdi dir="ltr">{children}</bdi> : children}
+    </code>
+  );
 }
 
 /**

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowLeftIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
@@ -25,10 +25,13 @@ export interface PanelNav {
 export function PanelPage({
   nav,
   actions,
+  subject,
   children,
 }: {
   nav: PanelNav;
   actions?: ReactNode;
+  /** What the page is of, when it turns: another one starts afresh, at its top. */
+  subject?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation("common");
@@ -47,7 +50,9 @@ export function PanelPage({
           <span className="truncate">{nav.label}</span>
         </Button>
       </PanelBand>
-      <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+      <div key={subject} className="min-h-0 flex-1 overflow-auto">
+        {children}
+      </div>
     </>
   );
 }
@@ -70,29 +75,5 @@ export function PanelPageTitle({
         {children ? <div className="text-muted-foreground text-xs">{children}</div> : null}
       </div>
     </div>
-  );
-}
-
-/** A section of a page. Its lines run edge to edge: text alone brings its own `px-4` and width. */
-export function PanelPageSection({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count?: number | undefined;
-  children: ReactNode;
-}) {
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-1">
-      <h3 id={headingId} className="text-muted-foreground px-4 text-xs font-medium">
-        {title}
-        {count === undefined ? null : (
-          <span className="ml-1.5 font-normal tabular-nums">{count}</span>
-        )}
-      </h3>
-      {children}
-    </section>
   );
 }

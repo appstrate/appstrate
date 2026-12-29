@@ -106,6 +106,13 @@ class PlainDocument {
 export type Drawn = HTMLElement &
   Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
 
+/** No layout: no size ever changes. */
+class SilentResizeObserver {
+  observe = noop;
+  unobserve = noop;
+  disconnect = noop;
+}
+
 /** Every element under `at`. */
 export function elementsOf(at: HTMLElement): Drawn[] {
   return [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
@@ -150,6 +157,8 @@ export function installPlainDocument(): () => HTMLElement {
     const installed = {
       ...browser,
       window: { ...window, ...browser },
+      ResizeObserver: SilentResizeObserver,
+      CSS: { escape: (text: string) => text },
       IS_REACT_ACT_ENVIRONMENT: true,
       // `getAnimations` answers the application's own reads: Base UI's wait for more of a browser.
       BASE_UI_ANIMATIONS_DISABLED: true,

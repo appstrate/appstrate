@@ -911,6 +911,11 @@ describe("filters, search, counts, text", () => {
     ).toEqual({ label: "transcript.step.compaction" });
   });
 
+  it("says that an output was recorded, and nothing of what it holds", () => {
+    const output = step("9", "output", "info", { output: { message: "a", total: 42 } });
+    expect(stepText(output as StepItem["step"], t)).toEqual({ label: "transcript.step.output" });
+  });
+
   it("words the warnings it knows, whatever message they hold", () => {
     const warning = (data: Record<string, unknown>) =>
       stepText(step("9", "warning", "warn", data) as StepItem["step"], t).detail;

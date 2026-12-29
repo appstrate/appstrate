@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Dispatch } from "react";
+import { useState, type Dispatch } from "react";
 import { useTranslation } from "react-i18next";
 import { revealThreadItem } from "@appstrate/module-chat/reveal-tool-call";
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import { Spinner } from "@appstrate/ui/components/spinner";
+import {
+  createTranscriptHolder,
+  TranscriptHolderContext,
+} from "@appstrate/ui/transcript/use-transcript";
 import { FilePage } from "../../components/side-panel/file-page";
 import { PanelContent } from "../../components/side-panel/panel-content";
 import { usePanelFrame } from "../../components/side-panel/panel-frame";
@@ -13,18 +17,19 @@ import type { PanelNav } from "../../components/side-panel/panel-page";
 import { createPanelWidth } from "../../components/side-panel/panel-width";
 import { SidePanel } from "../../components/side-panel/side-panel";
 import { SidePanelToggle } from "../../components/side-panel/side-panel-toggle";
-import { AssistantCallPage } from "./assistant-call-page";
-import { AssistantCallsPage } from "./assistant-calls-page";
 import { ConversationAccessPage } from "./conversation-access-page";
-import { ConversationAgentPage } from "./conversation-agent-page";
+import { ConversationAgentLinePage, ConversationAgentPage } from "./conversation-agent-page";
 import { AgentsSkeleton, ConversationAgents } from "./conversation-agents-tab";
 import { ConversationFiles } from "./conversation-files-tab";
+import { ConversationLinePage } from "./conversation-line-page";
 import { ConversationOverview } from "./conversation-overview";
-import type {
-  ConversationSidebarAction,
-  ConversationSidebarState,
-  PanelPage as Page,
+import {
+  lineOver,
+  type ConversationSidebarAction,
+  type ConversationSidebarState,
+  type PanelPage as Page,
 } from "./conversation-sidebar-state";
+import { ConversationTrace } from "./conversation-trace-tab";
 import { useConversationTabs } from "./use-conversation-tabs";
 
 const CONVERSATION_CONTEXT_PANEL_ID = "conversation-context-panel";
@@ -74,6 +79,7 @@ function OpenPage({
   nav,
   missing,
   conversationId,
+  state,
   dispatch,
   onShowInThread,
 }: {
@@ -83,7 +89,7 @@ function OpenPage({
   missing: boolean;
   /** "See in the thread": bring a call's or an agent's line into view. */
   onShowInThread: (item: ThreadItem) => void;
-} & Pick<ConversationContextProps, "conversationId" | "dispatch">) {
+} & ConversationContextProps) {
   switch (page.kind) {
     case "agent":
       return (
@@ -92,40 +98,60 @@ function OpenPage({
           nav={nav}
           missing={missing}
           onShowInThread={() => onShowInThread({ kind: "run", id: page.id })}
+          over={lineOver(state, page.id)}
           dispatch={dispatch}
         />
       );
     case "file":
       return <FilePage file={page.file} nav={nav} />;
-    case "calls":
-      return <AssistantCallsPage conversationId={conversationId} nav={nav} dispatch={dispatch} />;
-    case "call":
-      return (
-        <AssistantCallPage
+    case "line": {
+      const { runId, id, among } = page;
+      const line = {
+        id,
+        among,
+        nav,
+        onTurn: (next: string) => dispatch({ type: "turn-page", page: { ...page, id: next } }),
+      };
+      return runId === null ? (
+        <ConversationLinePage
+          {...line}
           conversationId={conversationId}
-          callId={page.id}
-          nav={nav}
           missing={missing}
-          onShowInThread={() => onShowInThread({ kind: "call", id: page.id })}
-          dispatch={dispatch}
+          onShowInThread={onShowInThread}
+          onOpenAgent={(agent, back) =>
+            dispatch({ type: "open-page", page: { kind: "agent", id: agent }, back })
+          }
         />
+      ) : (
+        <ConversationAgentLinePage {...line} runId={runId} />
       );
+    }
     case "access":
       return <ConversationAccessPage conversationId={conversationId} nav={nav} />;
   }
 }
 
+/** The lines of a Trace turn from one to the next. */
 function pageKey(page: Page): string {
-  const file = page.kind === "file" ? page.file : null;
-  const shown = file ? ("local" in file ? file.url : file.id) : "id" in page ? page.id : "";
-  return `${page.kind}:${shown}`;
+  switch (page.kind) {
+    case "agent":
+      return `agent:${page.id}`;
+    case "file":
+      return `file:${"local" in page.file ? page.file.url : page.file.id}`;
+    case "line":
+      return `line:${page.runId}`;
+    case "access":
+      return page.kind;
+  }
 }
 
-/** What the panel holds, docked or in the phone's sheet: its three tabs, and the pages over them. */
+/** What the panel holds, docked or in the phone's sheet: its tabs, and the pages over them. */
 export function ConversationContext({ conversationId, state, dispatch }: ConversationContextProps) {
   const { t } = useTranslation(["chat", "agents"]);
   const { tabs, tab, going } = useConversationTabs(state.activeTab, conversationId);
   const frame = usePanelFrame();
+  // An agent's page and those of its lines read its transcript once.
+  const [transcripts] = useState(createTranscriptHolder);
   const showInThread = (item: ThreadItem) =>
     frame.reachPage(() =>
       // Missed, the panel opens again on the call or the agent to say so.
@@ -134,47 +160,51 @@ export function ConversationContext({ conversationId, state, dispatch }: Convers
   const tabProps = { conversationId, dispatch };
 
   return (
-    <PanelContent
-      label={t("context.label")}
-      tabs={tabs.map(({ id, label, count }) => ({
-        id,
-        label,
-        count,
-        note:
-          id === "agents" && going > 0 ? (
-            <span className="text-primary flex items-center gap-1 font-normal tabular-nums">
-              <Spinner className="size-3.5" />
-              <span aria-hidden="true">{going}</span>
-              <span className="sr-only">{t("agents:runs.subRunsActive", { count: going })}</span>
-            </span>
-          ) : null,
-      }))}
-      tab={tab?.id ?? null}
-      onTabChange={(next) => dispatch({ type: "select-tab", tab: next })}
-      pages={state.pages}
-      pageKey={pageKey}
-      pageName={(page) => (page.kind === "calls" ? t("context.calls.title") : undefined)}
-      onBack={() => dispatch({ type: "back" })}
-      renderPage={(page, { nav, shown }) => (
-        <OpenPage
-          page={page}
-          nav={nav}
-          missing={state.revealMissed && shown}
-          onShowInThread={showInThread}
-          {...tabProps}
-        />
-      )}
-    >
-      {tab === null ? (
-        <AgentsSkeleton />
-      ) : tab.id === "agents" ? (
-        <ConversationAgents {...tabProps} />
-      ) : tab.id === "files" ? (
-        <ConversationFiles {...tabProps} />
-      ) : (
-        <ConversationOverview {...tabProps} />
-      )}
-    </PanelContent>
+    <TranscriptHolderContext value={transcripts}>
+      <PanelContent
+        label={t("context.label")}
+        tabs={tabs.map(({ id, label, count }) => ({
+          id,
+          label,
+          count,
+          note:
+            id === "agents" && going > 0 ? (
+              <span className="text-primary flex items-center gap-1 font-normal tabular-nums">
+                <Spinner className="size-3.5" />
+                <span aria-hidden="true">{going}</span>
+                <span className="sr-only">{t("agents:runs.subRunsActive", { count: going })}</span>
+              </span>
+            ) : null,
+        }))}
+        tab={tab?.id ?? null}
+        onTabChange={(next) => dispatch({ type: "select-tab", tab: next })}
+        pages={state.pages}
+        pageKey={pageKey}
+        onBack={() => dispatch({ type: "back" })}
+        renderPage={(page, { nav, shown }) => (
+          <OpenPage
+            page={page}
+            nav={nav}
+            missing={state.revealMissed && shown}
+            onShowInThread={showInThread}
+            state={state}
+            {...tabProps}
+          />
+        )}
+      >
+        {tab === null ? (
+          <AgentsSkeleton />
+        ) : tab.id === "agents" ? (
+          <ConversationAgents {...tabProps} />
+        ) : tab.id === "files" ? (
+          <ConversationFiles {...tabProps} />
+        ) : tab.id === "trace" ? (
+          <ConversationTrace state={state} {...tabProps} />
+        ) : (
+          <ConversationOverview {...tabProps} />
+        )}
+      </PanelContent>
+    </TranscriptHolderContext>
   );
 }
 

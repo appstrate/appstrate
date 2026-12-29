@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { runRest } from "../lib/addresses";
 import { tabHash, type RunPanelTab } from "../lib/run-panel";
 import { entryLink } from "../lib/run-trace";
@@ -14,11 +14,16 @@ type RunPageTarget = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 /** The tab the side panel of a run's page shows; `null` while it is closed, and on any other page. */
 export const ShownRunTabContext = createContext<RunPanelTab | null>(null);
 
-/** What a navigation to a run's page tells it of the run before it is read. */
+/** What a navigation to a run's page tells it beside its address. */
 export interface RunPageState {
-  /** The `conversationKey` of its exchange. */
-  exchange: string;
+  /** The `conversationKey` of its exchange, before the run is read. */
+  exchange?: string;
+  /** To a call of its Trace: its line there, not its page. */
+  inPlace?: true;
 }
+
+/** From where the call is read already: what matters is what stands around it. */
+export const IN_PLACE: RunPageState = { inPlace: true };
 
 /**
  * A run's page, entering its space when it is not the working one: none when the run has no
@@ -42,16 +47,15 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
   return useRunPageLink()(run);
 }
 
-/** An action of a run, on its line of the run's Trace: none until it is stored. */
-export function useTraceLink(): (
-  run: RunPageTarget,
-  action: Pick<ToolCallItem, "entryId" | "callId">,
-) => string | undefined {
+/** A line of a run in the run's Trace: its page, or the line with {@link IN_PLACE}. None until it is stored. */
+export function useTraceLink(): (run: RunPageTarget, line: TranscriptItem) => string | undefined {
   const runPage = useRunPageLink();
   return useCallback(
-    (run, { entryId, callId }) => {
+    (run, line) => {
+      const { entryId } = line;
       const page = entryId && runPage(run, "overview");
-      return page ? entryLink(page, entryId, callId) : undefined;
+      if (!page) return undefined;
+      return entryLink(page, entryId, line.kind === "tool" ? line.callId : undefined);
     },
     [runPage],
   );

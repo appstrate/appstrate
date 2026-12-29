@@ -100,15 +100,24 @@ test("a call opens in a panel, then as its line in the run's Trace", async ({
   await panel.getByRole("link", { name: "Voir dans le run" }).click();
   const action = new RegExp(`/runs/${RUN_ID}\\?entry=12&action=${ACTION_ID}#trace$`);
   await expect(page).toHaveURL(action);
-  // The line itself, marked and unfolded, with no panel over it.
+  // Its line, marked among the others: what the call holds was read where the link is.
   const line = page.locator("[data-item-id][aria-current]");
-  await expect(line).toContainText("gagné");
-  await expect(line).toContainText("42 affaires");
+  await expect(line).toContainText("list_deals");
   await expect(panel).toHaveCount(0);
-
-  await line.getByRole("button", { name: "Détails", exact: true }).click();
   const details = page.getByRole("complementary", { name: "Détails du run" });
+  await expect(details).not.toContainText("42 affaires");
+
+  await line.getByRole("button", { name: "list_deals" }).click();
+  await expect(details).toContainText("gagné");
+  await expect(details).toContainText("42 affaires");
   await expect(details).toContainText("Compte ventes");
   await details.getByRole("button", { name: "Copier le lien" }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(action);
+  const link = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(link).toMatch(action);
+
+  // The link copied leads whoever gets it to the page of the call, over its line.
+  await page.goto(await link());
+  await expect(details).toContainText("42 affaires");
+  await details.getByRole("button", { name: "Retour : Trace" }).click();
+  await expect(line).toBeInViewport();
 });

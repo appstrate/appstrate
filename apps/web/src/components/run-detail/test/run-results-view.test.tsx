@@ -16,7 +16,7 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import type { FileDto } from "../../../hooks/use-files.ts";
 import { fileFixture } from "../../../test/render.tsx";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
-import { makeRun } from "../../../test/run-fixture.ts";
+import { makeRun, makeRunView } from "../../../test/run-fixture.ts";
 import { RunResultsContent } from "../run-results-view.tsx";
 
 // The working space, where the reader is a Lecteur: the refusal names that role.
@@ -45,19 +45,13 @@ function results(
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
+    packageId: "@inline/reporter",
     file_counts: { input: 0, output: extra.producedCount ?? files.length },
     final_message: extra.finalMessage ?? null,
   });
   return renderInSpace(
     <RunResultsContent
-      run={run}
-      packageId="@inline/reporter"
-      output={null}
-      hasRunMemory={false}
-      isRunning={false}
-      handedOver={extra.handedOver ?? false}
-      outputLoading={false}
-      memoryLoading={false}
+      view={makeRunView(run, { handedOver: extra.handedOver ?? false })}
       onOpenFile={() => {}}
       files={files}
       hasMore={extra.hasMore ?? false}

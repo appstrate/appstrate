@@ -7,7 +7,7 @@ import {
   useRunTranscript,
   type RunTranscriptPageReader,
 } from "@appstrate/ui/transcript/run-transcript";
-import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { handsOverCalls, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { TranscriptText } from "@appstrate/ui/transcript/transcript-text";
 import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
@@ -17,6 +17,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
+import { isInFlight } from "../lib/run-timeline";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
@@ -71,6 +72,20 @@ export function useRunTranscriptIn(
     onStreamRejected: endPreviewIfRefused,
     over: isTerminalRunStatus(run?.status),
   });
+}
+
+/** The lines of `run`'s transcript, what is being written (`live`) after what is recorded. */
+export function useRunItems(
+  run: Parameters<typeof handsOverCalls>[0] & Pick<EnrichedRun, "status">,
+  entries: TranscriptReading["entries"],
+  live: TranscriptReading["live"],
+) {
+  const running = isInFlight(run);
+  const handsOver = handsOverCalls(run);
+  return useMemo(
+    () => transcriptItems(entries, live, { running, handsOver }),
+    [entries, live, running, handsOver],
+  );
 }
 
 /** Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to read. */

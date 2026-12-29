@@ -5,12 +5,12 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 import { Sheet, SheetContent, SheetTitle } from "@appstrate/ui/components/sheet";
-import { LG_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
+import { useMediaQuery } from "../../hooks/use-media-query";
 import { usePageCovered } from "../../hooks/use-page-covered";
 import { PanelResizeHandle } from "../panel-resize";
 import { ShellPanel } from "../shell-header-slots";
 import { PanelFrameProvider, sidePanelToggleId } from "./panel-frame";
-import { usePanelWidth, type PanelWidth } from "./panel-width";
+import { PANEL_DOCKS, usePanelWidth, type PanelWidth } from "./panel-width";
 
 interface SidePanelProps {
   /** The panel's DOM id, which its header button names too (`SidePanelToggle`). */
@@ -37,12 +37,13 @@ const toggleOf = (id: string) => document.getElementById(sidePanelToggleId(id));
 const lost = (focused: Element | null) => !focused || focused === document.body;
 
 /**
- * A page's side panel. From `lg` up it is docked at the right of the window, beside the page and the
- * shell's header, resized from its left edge, and enlarged over the whole page; below, it is a sheet.
+ * A page's side panel. Where the window has room for both ({@link PANEL_DOCKS}) it is docked at the
+ * right, beside the page and the shell's header, resized from its left edge, and enlarged over the
+ * whole page; else it is a sheet.
  * Either draws its content until it has slid out, and nothing after: what is closed reads nothing.
  */
 export function SidePanel(props: SidePanelProps) {
-  return useMediaQuery(LG_AND_UP) ? <DockedPanel {...props} /> : <PanelSheet {...props} />;
+  return useMediaQuery(PANEL_DOCKS) ? <DockedPanel {...props} /> : <PanelSheet {...props} />;
 }
 
 function DockedPanel({ onEnlargedChange, onClose, subject, ...props }: SidePanelProps) {

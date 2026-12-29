@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useReducer } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
-import { LG_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
+import { useMediaQuery } from "../../hooks/use-media-query";
+import type { RunPageState } from "../../hooks/use-run-page-href";
+import { addressedCall } from "../../lib/run-trace";
 import {
   initialRunPanel,
   namedTab,
@@ -13,7 +16,18 @@ import {
   type RunPanelState,
   type RunPanelTab,
 } from "../../lib/run-panel";
-import type { StoredPanelFile } from "../side-panel/file-page";
+import type { PanelTab } from "../side-panel/panel-content";
+import { PANEL_DOCKS } from "../side-panel/panel-width";
+
+/** A run's three tabs, by their names: its page's, and an agent's of the chat. */
+export function useRunTabs(): PanelTab<RunPanelTab>[] {
+  const { t } = useTranslation("agents");
+  return [
+    { id: "overview", label: t("run.tabOverview") },
+    { id: "results", label: t("run.tabResults") },
+    { id: "trace", label: t("run.tabTrace") },
+  ];
+}
 
 /** The reader's last choice on a docked panel. */
 const panelOpenStore = createLocalStore(LOCAL_STORAGE_KEYS.runPanelOpen, flagCodec(true));
@@ -28,12 +42,14 @@ let shown: RunPanelState | null = null;
 export function useRunPanel(runId: string) {
   const location = useLocation();
   const navigate = useNavigate();
-  const docked = useMediaQuery(LG_AND_UP);
+  const docked = useMediaQuery(PANEL_DOCKS);
   const { pathname, search, hash, key } = location;
   // A hash typed in the address bar changes the address alone: every such entry has the same key.
   const entry = key + search + hash;
   const tab = namedTab(location);
-  const arrival = { entry, runId, named: tab !== null, docked };
+  const inPlace = (location.state as RunPageState | null)?.inPlace;
+  const line = tab === "trace" && !inPlace ? addressedCall(search) : undefined;
+  const arrival = { entry, runId, named: tab !== null, line, docked };
   const [state, dispatch] = useReducer(runPanelReducer, null, () =>
     shown?.entry === entry
       ? shown
@@ -78,9 +94,6 @@ export function useRunPanel(runId: string) {
     onOpen: choose("open"),
     onClose: choose("close"),
     onClosed,
-    /** From inside the panel, over what it shows. */
-    openFile: (file: StoredPanelFile) =>
-      dispatch({ type: "open-page", page: { kind: "file", file } }),
   };
 }
 

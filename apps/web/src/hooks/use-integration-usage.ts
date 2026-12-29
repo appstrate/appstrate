@@ -134,14 +134,17 @@ export function useIntegrationCall(packageId: string, id: number | null) {
   return scope.spanning ? across : here;
 }
 
-/** The calls an action of a run made, newest first, for a reader who configures integrations there. */
+/**
+ * The calls an action of a run made, newest first, for a reader who configures integrations there;
+ * `spaceId` null while it is not known, and they wait for it.
+ */
 export function useActionCalls(
-  run: { id: string; spaceId: string },
+  run: { id: string; spaceId: string | null },
   toolCallId: string,
   /** Its calls are recorded one by one as it runs: they are read once it has ended. */
   answered: boolean,
 ) {
-  const { header, enabled } = useSpaceReadScope("integrations:configure", run.spaceId);
+  const { header, enabled } = useSpaceReadScope("integrations:configure", run.spaceId ?? undefined);
   return $api.useQuery(
     "get",
     "/api/integrations/calls",
@@ -151,7 +154,7 @@ export function useActionCalls(
         query: { runId: run.id, tool_call_id: toolCallId, limit: ACTION_CALLS_MAX },
       },
     },
-    { enabled: enabled && answered },
+    { enabled: enabled && run.spaceId !== null && answered },
   );
 }
 

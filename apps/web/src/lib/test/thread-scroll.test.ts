@@ -60,20 +60,23 @@ const partOf = (id: string) =>
       }
     : null;
 
+const drawnLine = (id: string, line: (typeof entries)[string]) => ({
+  ...elementAt(
+    () => offsetOf(line.part) + line.at,
+    () => line.height,
+    () => entries[id] === line,
+  ),
+  focus: () => {
+    focused = `line ${id}`;
+  },
+});
+/** One element per line drawn. */
+const drawnLines = new WeakMap<object, ReturnType<typeof drawnLine>>();
 const entryOf = (id: string) => {
   const line = entries[id];
-  return line
-    ? {
-        ...elementAt(
-          () => offsetOf(line.part) + line.at,
-          () => line.height,
-          () => entries[id] === line,
-        ),
-        focus: () => {
-          focused = `line ${id}`;
-        },
-      }
-    : null;
+  if (!line) return null;
+  if (!drawnLines.has(line)) drawnLines.set(line, drawnLine(id, line));
+  return drawnLines.get(line)!;
 };
 
 /** What holds the parts, as tall as they are unless room is made under them. */
@@ -114,7 +117,10 @@ beforeAll(() => {
     document: {
       body: "body",
       get activeElement() {
-        return focused === "link" ? { tagName: "A" } : focused || "body";
+        const lends = { link: "a,", tab: "[role=tab]", back: "[data-panel-back]" }[focused];
+        return focused
+          ? { matches: (selector: string) => !!lends && selector.includes(lends) }
+          : "body";
       },
       // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
       getElementById: (elementId: string) =>
@@ -181,7 +187,7 @@ const scrollTo = (top: number) => {
 };
 /** A press on a fold, or on a line that is none (`expanded: null`). */
 const press = (el: ReturnType<typeof elementAt>, expanded: "true" | "false" | null) => {
-  const pressed = Object.assign(Object.create(el) as typeof el, { getAttribute: () => expanded });
+  const pressed = Object.assign(el, { getAttribute: () => expanded });
   const closest = (selector: string) =>
     expanded !== null || selector.includes("[data-item-id]") ? pressed : null;
   listeners.get("click")!({ target: { closest } });
@@ -436,6 +442,57 @@ describe("a thread opened on an entry", () => {
       entries = line;
       resized();
       expect(focused).toBe(before);
+    }
+  });
+
+  it("leaves it where it is when the reader has it in view already", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = {
+      "7": { part: "b", at: 1000, height: 100 },
+      "8": { part: "b", at: 1150, height: 20 },
+      "9": { part: "b", at: 1300, height: 20 },
+    };
+    scroll.open("b", "7", "end");
+    expect(scrollTop).toBe(1800);
+    scroll.open("b", "8", "end");
+    expect(scrollTop).toBe(1800);
+    // Past the end of what is seen.
+    scroll.open("b", "9", "end");
+    expect(scrollTop).toBe(2060);
+  });
+
+  it("goes on following the end while the line it is on is in view, and leaves it for one that is not", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = {
+      "7": { part: "b", at: 1900, height: 20 },
+      "8": { part: "b", at: 1000, height: 20 },
+    };
+    scroll.open("b", null, "end");
+    scroll.open("b", "7", "end");
+    grow("b", 2100);
+    expect(scrollTop).toBe(2600);
+    scroll.open("b", "8", "end");
+    grow("b", 2200);
+    expect(scrollTop).toBe(1760);
+  });
+
+  it("does not move for the line the reader pressed", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = { "7": { part: "b", at: 990, height: 40 } };
+    scroll.open("b", null, "head");
+    scrollTo(2000);
+    press(entryOf("7")!, null);
+    scroll.open("b", "7", "head");
+    expect(scrollTop).toBe(2000);
+  });
+
+  it("gives it the focus the head of its panel has for want of a line", () => {
+    for (const head of ["tab", "back"]) {
+      const scroll = attached({ a: 1000, b: 2000 });
+      entries = { "7": { part: "b", at: 1000, height: 100 } };
+      focused = head;
+      scroll.open("b", "7", "end");
+      expect(focused).toBe("line 7");
     }
   });
 

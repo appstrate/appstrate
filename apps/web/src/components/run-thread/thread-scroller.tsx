@@ -3,6 +3,7 @@
 import {
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -47,7 +48,8 @@ export function ThreadScroller({
     if (element) open();
   }, [element, runId, itemId, start]);
 
-  const content = <TranscriptScrollContext value={{ element }}>{children}</TranscriptScrollContext>;
+  const scroller = useMemo(() => ({ element }), [element]);
+  const content = <TranscriptScrollContext value={scroller}>{children}</TranscriptScrollContext>;
   return (
     <div className="relative min-h-0 flex-1">
       {/* What it draws comes and goes as it scrolls: a live region would announce it as new. */}

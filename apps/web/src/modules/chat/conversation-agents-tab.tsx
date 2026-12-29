@@ -7,7 +7,7 @@ import { cn } from "@appstrate/ui/cn";
 import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { AgentLine } from "../../components/agent-line";
+import { AgentLine, type AgentNames } from "../../components/agent-line";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -18,12 +18,12 @@ import { UnfoldLead } from "../../components/unfold-lead";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { runsBelow, useRunTree, type TreeRun } from "../../hooks/use-run-tree";
 import { AGENT_LINE_CLASS, agentGoes, agentLinePadding } from "../../lib/agent-line";
+import { toggleValue } from "../../lib/toggle-value";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { LARGE_LIST, PanelGroups, PanelListFooter, PanelListToolbar } from "./panel-list-toolbar";
 import {
   readShown,
   useConversationAgent,
-  useConversationAgentLines,
   useConversationAgentNames,
   useConversationRuns,
   useConversationRunsSummary,
@@ -39,9 +39,13 @@ const HEAD_CLASS =
 const UNFOLDED_LINES = 5;
 
 /** What every line of a list of agents is drawn with. */
-type AgentLines = ReturnType<typeof useConversationAgentLines> & {
+interface AgentLines {
+  names: AgentNames;
+  /** Whose sub-agents show. Held by the list: a line that changes group keeps its own. */
+  isUnfolded: (runId: string) => boolean;
+  onToggle: (runId: string) => void;
   onOpen: (run: Pick<TreeRun, "id">) => void;
-};
+}
 
 /** An agent's line, over its first sub-agents once unfolded. */
 function AgentBranch({
@@ -78,7 +82,7 @@ function AgentBranch({
       />
       {open && run.sub_runs ? (
         <div role="group" aria-label={t("context.agents.subAgentsOf", { agent })}>
-          <SubAgents of={run} level={level + 1} limit={UNFOLDED_LINES} lines={lines} />
+          <SubAgents of={run} level={level + 1} lines={lines} />
         </div>
       ) : null}
     </>
@@ -89,17 +93,15 @@ const subAgentRank = (run: TreeRun) => (agentGoes(run) ? 0 : isFailedRunStatus(r
 
 /**
  * The agents an agent launched itself: those that go, then those that failed, then the others, each
- * in launch order. Past `limit`, a link to its page, which lists them all.
+ * in launch order. Past {@link UNFOLDED_LINES}, a link to its page, which lists them all.
  */
-export function SubAgents({
+function SubAgents({
   of: parent,
-  level = 0,
-  limit = Infinity,
+  level,
   lines,
 }: {
   of: TreeRun;
-  level?: number;
-  limit?: number;
+  level: number;
   lines: AgentLines;
 }) {
   const { t } = useTranslation("chat");
@@ -110,14 +112,13 @@ export function SubAgents({
     isUnfolded: () => false,
   });
   const agents = rows.map(({ run }) => run).sort((a, b) => subAgentRank(a) - subAgentRank(b));
-  const gutter = level > 0 || agents.some((run) => run.sub_runs);
   return (
     <>
-      {agents.slice(0, limit).map((run) => (
-        <AgentBranch key={run.id} run={run} level={level} gutter={gutter} lines={lines} />
+      {agents.slice(0, UNFOLDED_LINES).map((run) => (
+        <AgentBranch key={run.id} run={run} level={level} gutter lines={lines} />
       ))}
-      {agents.length > limit ? (
-        <div className={cn("flex items-center gap-1.5 pb-1", agentLinePadding(gutter))}>
+      {agents.length > UNFOLDED_LINES ? (
+        <div className={cn("flex items-center gap-1.5 pb-1", agentLinePadding(true))}>
           <span className="flex shrink-0">
             <UnfoldLead level={level} />
           </span>
@@ -133,7 +134,7 @@ export function SubAgents({
       ) : null}
       {loading > 0 ? (
         <Waiting>
-          <AgentLinesSkeleton count={loading} level={level} gutter={gutter} />
+          <AgentLinesSkeleton count={loading} level={level} gutter />
         </Waiting>
       ) : null}
       {failure ? (
@@ -324,8 +325,11 @@ function SavedConversationAgents({
   // Without its toolbar, nothing would show or undo a search.
   const asked = large ? { search: typed && settled, filter } : EVERY_LAUNCH;
   const read = useConversationRuns(conversationId, asked);
+  const [unfolded, setUnfolded] = useState<string[]>([]);
   const lines: AgentLines = {
-    ...useConversationAgentLines(),
+    names: useConversationAgentNames(),
+    isUnfolded: (runId) => unfolded.includes(runId),
+    onToggle: (runId) => setUnfolded((current) => toggleValue(current, runId)),
     onOpen: ({ id }) => dispatch({ type: "open-page", page: { kind: "agent", id } }),
   };
   const shown = readShown(read.query);

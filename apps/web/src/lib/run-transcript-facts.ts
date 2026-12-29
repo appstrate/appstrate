@@ -12,6 +12,7 @@ import {
 } from "@appstrate/core/transcript";
 import { platformToolName } from "@appstrate/core/integration";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
 
 /**
  * One assistant message with usage, in order. `contextTokens` is the prompt the provider saw
@@ -71,6 +72,15 @@ export function transcriptOutput(
     if (output) return output;
   }
   return null;
+}
+
+/** The call that recorded {@link transcriptOutput}. */
+export function transcriptOutputCall(items: readonly TranscriptItem[]): ToolCallItem | undefined {
+  const calls = items.filter(
+    (item): item is ToolCallItem =>
+      item.kind === "tool" && item.name === "output" && !item.client && item.state === "success",
+  );
+  return calls[calls.length - 1];
 }
 
 const NATIVE_LAUNCH = platformToolName("start_run");

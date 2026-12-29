@@ -2,7 +2,7 @@
 
 /** A page's side panel, docked in the shell or in a sheet: its room, its sizes, its band and its focus. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { act, Profiler, useState, type ReactNode } from "react";
 import {
   elementsOf,
@@ -59,16 +59,8 @@ beforeEach(() => {
   focused = null;
   moving = [];
 });
-const { ResizeObserver } = globalThis;
-afterAll(() => void Object.assign(globalThis, { ResizeObserver }));
 beforeAll(() => {
   const { document } = globalThis;
-  Object.assign(globalThis, {
-    ResizeObserver: class {
-      observe() {}
-      disconnect() {}
-    },
-  });
   Object.defineProperty(document, "activeElement", {
     configurable: true,
     get: () => (focused && root.contains(focused) && !inert(focused) ? focused : null),
@@ -161,13 +153,14 @@ function Page() {
 interface ContentOf {
   pages?: object[];
   onBack?: () => void;
+  onTurn?: () => void;
   children?: ReactNode;
 }
 
 const NO_PAGES: object[] = [];
 const noop = () => {};
 
-function Content({ pages = NO_PAGES, onBack = noop, children }: ContentOf) {
+function Content({ pages = NO_PAGES, onBack = noop, onTurn = noop, children }: ContentOf) {
   const frame = usePanelFrame();
   return (
     <>
@@ -182,7 +175,7 @@ function Content({ pages = NO_PAGES, onBack = noop, children }: ContentOf) {
         pages={pages as { page: string }[]}
         pageKey={String}
         renderPage={(_, { nav }) => (
-          <PanelPage nav={nav}>
+          <PanelPage nav={nav} actions={<button onClick={onTurn}>Page suivante</button>}>
             <button onClick={onBack}>Voir dans un onglet</button>
           </PanelPage>
         )}
@@ -259,7 +252,12 @@ function Journal() {
         subject="Run #36"
         width={width}
       >
-        <Content key={run} pages={pages} onBack={() => setPages(NO_PAGES)}>
+        <Content
+          key={run}
+          pages={pages}
+          onBack={() => setPages(NO_PAGES)}
+          onTurn={() => setPages([{ page: "page" }])}
+        >
           <button onClick={() => setRun(run + 1)}>Run suivant</button>
         </Content>
       </SidePanel>
@@ -425,18 +423,26 @@ describe("docked", () => {
 
 describe("its width", () => {
   it("leaves the larger share of a narrow row to the page, from its first frame", async () => {
-    row.clientWidth = 768;
+    row.clientWidth = 900;
     const page = await mount(true);
-    expect(page.widthOf(page.panel())).toBe("345.6px");
-    expect(page.widthOf(page.room())).toBe("345.6px");
+    expect(page.widthOf(page.panel())).toBe("405px");
+    expect(page.widthOf(page.room())).toBe("405px");
   });
 
-  it("is the one a person chose, which may pass that share", async () => {
-    row.clientWidth = 768;
-    act(() => width.store.getState().commit(420));
-    const page = await mount(true);
-    expect(page.widthOf(page.panel())).toBe("420px");
-  });
+  it.each([
+    [900, 415, "415px"],
+    [2000, 1900, "1200px"],
+    [900, 1900, "420px"],
+    [800, 1900, "360px"],
+  ])(
+    "is the one a person chose past that share, the page left its room: in %p, %p is %p",
+    async (rowWidth, chosen, expected) => {
+      row.clientWidth = rowWidth;
+      act(() => width.store.getState().commit(chosen));
+      const page = await mount(true);
+      expect(page.widthOf(page.panel())).toBe(expected);
+    },
+  );
 });
 
 describe("a page", () => {
@@ -457,6 +463,16 @@ describe("a page", () => {
     expect(nameOf(focused!)).toBe("Retour : Un");
     await page.press("Retour : Un");
     expect(nameOf(focused!)).toBe("Mémoire");
+  });
+
+  it("leaves the focus on the control that turns it, and gives it to the tab after that", async () => {
+    const page = await mount(true, <Journal />);
+    await page.press("Mémoire");
+    await page.press("Page suivante");
+    expect(nameOf(focused!)).toBe("Page suivante");
+    // What opened the first page is not what the last one is about.
+    await page.press("Retour : Un");
+    expect(nameOf(focused!)).toBe("Un3");
   });
 
   it("leaves the focus to the tab one of its links leads to", async () => {

@@ -2,8 +2,8 @@
 
 /**
  * The context panel: its tabs, the pages over them, and what the Agents tab and an agent's page
- * say. What its reader opens and folds is in `conversation-agents-tab.test.tsx`; the Conversation
- * tab, in `conversation-overview.test.tsx`.
+ * say. What its reader opens and folds is in `conversation-agents-tab.test.tsx`; the Info
+ * tab, in `conversation-overview.test.tsx`; the Trace, in `conversation-trace-tab.test.tsx`.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -27,7 +27,7 @@ const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
 const { AgentLineOf, ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
-const { runTreeQuery } = await import("../../hooks/use-run-tree.ts");
+const { runKeys } = await import("../../lib/query-keys.ts");
 const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer } =
   await import("./conversation-sidebar-state.ts");
 const { ChatTransportProvider } = await import("@appstrate/module-chat/ui");
@@ -50,7 +50,14 @@ const noop = () => {};
 
 const NAV = { label: "Agents", onClick: noop };
 /** An agent's page's props past its agent. */
-const PAGE_PROPS = { nav: NAV, missing: false, onShowInThread: noop, dispatch: noop };
+const PAGE_PROPS = {
+  conversationId: "chs_1",
+  nav: NAV,
+  missing: false,
+  onShowInThread: noop,
+  over: null,
+  dispatch: noop,
+};
 
 const orgPath = { orgId: "org_1" };
 const runsKey: QueryKey = [
@@ -169,22 +176,28 @@ describe("the panel's tabs", () => {
     expect(tabsOf(html)).toEqual([
       { text: "Agents21455 en cours", selected: true },
       { text: "Fichiers340", selected: false },
-      { text: "Conversation", selected: false },
+      { text: "Infos", selected: false },
+      { text: "Trace", selected: false },
     ]);
     const idle = panel([OPEN], counts({ total: 0 }, 2));
-    expect(tabsOf(idle).map(({ text }) => text)).toEqual(["Agents0", "Fichiers2", "Conversation"]);
+    expect(tabsOf(idle).map(({ text }) => text)).toEqual([
+      "Agents0",
+      "Fichiers2",
+      "Infos",
+      "Trace",
+    ]);
   });
 
-  it("open on the first that holds something, else on Conversation", () => {
+  it("open on the first that holds something, else on Info", () => {
     expect(selected(panel([OPEN], counts({ total: 0 }, 2)))).toEqual(["Fichiers2"]);
-    expect(selected(panel([OPEN], counts({ total: 0 }, 0)))).toEqual(["Conversation"]);
-    expect(selected(panel([OPEN], [], null))).toEqual(["Conversation"]);
+    expect(selected(panel([OPEN], counts({ total: 0 }, 0)))).toEqual(["Infos"]);
+    expect(selected(panel([OPEN], [], null))).toEqual(["Infos"]);
   });
 
   it("select none while that is not known, over lines on their way and without a count", () => {
     const html = panel([OPEN]);
     expect(tabsOf(html)).toEqual(
-      ["Agents", "Fichiers", "Conversation"].map((text) => ({ text, selected: false })),
+      ["Agents", "Fichiers", "Infos", "Trace"].map((text) => ({ text, selected: false })),
     );
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain('role="tabpanel"');
@@ -206,7 +219,8 @@ describe("the panel's tabs", () => {
     );
     expect(tabsOf(html)).toEqual([
       { text: "Fichiers2", selected: true },
-      { text: "Conversation", selected: false },
+      { text: "Infos", selected: false },
+      { text: "Trace", selected: false },
     ]);
   });
 });
@@ -215,21 +229,22 @@ describe("a page over the tabs", () => {
   const wayBack = (html: string) => html.match(/aria-label="(Retour[^"]*)"/)?.[1];
   const agentPage = { kind: "agent", id: "run_1" } as const;
 
-  it("names what is under it: the tab, the page it was opened from, or the calls", () => {
+  it("names what is under it: the tab, or the page it was opened from", () => {
     expect(wayBack(panel([{ type: "show-page", page: agentPage }]))).toBe("Retour : Agents");
+    // Opened while the tab to show is not known.
+    expect(wayBack(panel([OPEN, { type: "open-page", page: agentPage }]))).toBe("Retour : Agents");
     const over: Action[] = [
       { type: "select-tab", tab: "agents" },
       { type: "open-page", page: agentPage },
       { type: "open-page", page: { kind: "agent", id: "run_2" }, back: "reporter #42" },
     ];
     expect(wayBack(panel(over))).toBe("Retour : reporter #42");
-    expect(wayBack(panel([{ type: "show-page", page: { kind: "call", id: "call_1" } }]))).toBe(
-      `Retour : ${i18n.t("chat:context.calls.title")}`,
-    );
+    const call = { kind: "line", runId: null, id: "tool:call_1" } as const;
+    expect(wayBack(panel([{ type: "show-page", page: call }]))).toBe("Retour : Trace");
   });
 
   it("covers the tabs", () => {
-    expect(panel([{ type: "show-page", page: agentPage }])).not.toContain('role="tab"');
+    expect(tabsOf(panel([{ type: "show-page", page: agentPage }]))).toEqual([]);
   });
 
   it("draws a file in its own header", () => {
@@ -374,35 +389,24 @@ describe("the Agents tab", () => {
 describe("an agent's page", () => {
   function agentPage(
     run: Partial<EnrichedRun>,
-    { tree, missing = false, permissions = [] as string[] }: PageOptions = {},
+    { missing = false, permissions = [] as string[] }: PageOptions = {},
   ): string {
     const queryClient = memberSpaceClient([
       testSpace("spc_a", ["chat:read", "runs:read", "files:read", ...permissions]),
     ]);
     const row = agentRun(run);
     queryClient.setQueryData(runKey(row.id), row);
-    if (tree) queryClient.setQueryData(runTreeQuery("org_1", row.id).queryKey, tree as never);
+    // As its tabs read it, in its space.
+    queryClient.setQueryData(runKeys.detail("org_1", "spc_a", row.id), row);
     return render(
       <ConversationAgentPage id={row.id} {...PAGE_PROPS} missing={missing} />,
       queryClient,
     );
   }
   interface PageOptions {
-    tree?: unknown[];
     missing?: boolean;
     permissions?: string[];
   }
-  const child = (id: string, over: Partial<EnrichedRun> = {}) =>
-    agentRun({
-      id,
-      agent_name: id,
-      packageId: `@acme/${id}`,
-      origin_run_id: "run_1",
-      root_run_id: "run_1",
-      package_ephemeral: true,
-      ...over,
-    });
-
   it("says how the agent ended, and its own part of its tree's cost", () => {
     const sub_runs = makeSubRuns({ cost: 0.3, cost_pricing_status: "priced" });
     expect(sentenceOf(agentPage({ sub_runs }))).toContain(
@@ -428,7 +432,7 @@ describe("an agent's page", () => {
   });
 
   it("leads to the thread and to its run, under the way back", () => {
-    const html = agentPage({});
+    const html = agentPage({ origin_chat_session_id: "chs_1" });
     expect(html).toContain(`aria-label="${i18n.t("chat:context.showInThread")}"`);
     expect(html).toMatch(
       /<a[^>]*aria-label="Ouvrir la page"[^>]*href="[^"]*\/runs\/run_1"|<a[^>]*href="[^"]*\/runs\/run_1"[^>]*aria-label="Ouvrir la page"/,
@@ -437,7 +441,7 @@ describe("an agent's page", () => {
   });
 
   it("has no line in the thread for an agent another one launched", () => {
-    const html = agentPage({ origin_run_id: "run_0", root_run_id: "run_0" });
+    const html = agentPage({ origin_run_id: "run_0", root_run_id: "trn_0" });
     expect(html).not.toContain(i18n.t("chat:context.showInThread"));
   });
 
@@ -449,63 +453,26 @@ describe("an agent's page", () => {
     expect(said("cancelled")).toBe(false);
   });
 
-  it("lists its files before its sub-agents, however many these are", () => {
+  it("holds the three tabs of its run's page, on the overview", () => {
+    const html = agentPage({});
+    expect(tabsOf(html)).toEqual([
+      { text: "Vue d’ensemble", selected: true },
+      { text: "Résultats", selected: false },
+      { text: "Trace", selected: false },
+    ]);
+    expect(html).toContain("data-run-snapshot");
+  });
+
+  it("holds the place of its tab until its run is read, and says a read that failed", () => {
     const queryClient = memberSpaceClient(spaces);
-    const run = agentRun({ sub_runs: makeSubRuns({ total: 48 }), result: { output: { n: 3 } } });
-    queryClient.setQueryData(runKey(run.id), run);
-    queryClient.setQueryData(
-      [
-        "get",
-        "/api/orgs/{orgId}/files",
-        "paged",
-        {
-          params: {
-            path: orgPath,
-            query: { runId: run.id, purpose: "agent_output", limit: 100 },
-          },
-        },
-      ],
-      paged([fileFixture({ name: "rapport.md", runId: run.id })]),
-    );
-    const html = render(<ConversationAgentPage id={run.id} {...PAGE_PROPS} />, queryClient);
-    expect(headings(html)).toEqual(["Résultat", "Fichiers", "Sous-agents", "Outils"]);
-  });
-
-  it("draws its result, and no section it has nothing for", () => {
-    const html = agentPage({ result: { output: { total: 3 } } });
-    expect(headings(html)).toContain("Résultat");
-    // Its calls are on their way until its transcript answers.
-    expect(headings(agentPage({ result: { output: {} } }))).toEqual(["Outils"]);
-  });
-
-  it("lists all its sub-agents: those that go, those that failed, the others as launched", () => {
-    const tree = [
-      child("a"),
-      child("b", { status: "failed" }),
-      child("c"),
-      child("d", { status: "running" }),
-      child("e", { sub_runs: makeSubRuns({ active: 1 }) }),
-      child("f"),
-      child("g"),
-    ].map((run, i) => ({ ...run, started_at: `2026-07-01T10:0${i}:00.000Z` }));
-    const html = agentPage({ sub_runs: makeSubRuns({ total: 8 }) }, { tree });
-    expect(linesOf(html).map(({ name }) => name)).toEqual(["d", "e", "b", "a", "c", "f", "g"]);
-    expect(textOf(html)).toContain("\nSous-agents\n8\n");
-    expect(html).not.toContain("Voir les");
-  });
-
-  it("holds the sub-agents' lines while their tree loads, and says a read that failed", () => {
-    const run = agentRun({ sub_runs: makeSubRuns() });
-    expect(agentPage(run)).toContain('role="status"');
-
-    const queryClient = memberSpaceClient(spaces);
-    // A failed read is not tried again on mount.
     queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
-    queryClient.setQueryData(runKey("run_1"), run);
-    failRead(queryClient, runTreeQuery("org_1", "run_1").queryKey);
-    const failed = render(<ConversationAgentPage id="run_1" {...PAGE_PROPS} />, queryClient);
-    expect(failed).toContain(i18n.t("chat:context.agents.subAgentsError"));
-    expect(failed).toContain(i18n.t("common:btn.retry"));
+    queryClient.setQueryData(runKey("run_1"), agentRun());
+    const page = () => render(<ConversationAgentPage id="run_1" {...PAGE_PROPS} />, queryClient);
+    expect(page()).toContain('role="status"');
+    expect(page()).not.toContain("data-run-snapshot");
+    failRead(queryClient, runKeys.detail("org_1", "spc_a", "run_1"));
+    expect(page()).toContain(i18n.t("common:error.generic"));
+    expect(tabsOf(page())).toHaveLength(3);
   });
 
   it("draws the row its list holds until its own read answers, without what that row lacks", () => {
