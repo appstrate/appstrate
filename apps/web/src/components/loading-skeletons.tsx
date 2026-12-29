@@ -40,7 +40,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { AgentTurn, THREAD_WIDTH_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
+import { AgentTurn, THREAD_COLUMN_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
 import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
@@ -76,6 +76,7 @@ import { ShellPageHeading } from "./shell-page-heading";
 import { PageHeading } from "./page-header";
 import { CONTENT_TAB_RULE } from "./detail-tabs";
 import { SpaceSettingsHeading } from "./space-name";
+import { SpaceReadersNote } from "./space-readers";
 import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
 import { ACROSS_SPACES, packageKeys } from "../lib/query-keys";
 import { useIsAssistant } from "../hooks/use-library";
@@ -342,9 +343,7 @@ function MemoryTabBlocks() {
  */
 export function ThreadColumn({ children }: { children: ReactNode }) {
   return (
-    <div className={cn("mx-auto flex flex-col gap-8 px-4 pt-4 pb-14", THREAD_WIDTH_CLASS)}>
-      {children}
-    </div>
+    <div className={cn("flex flex-col gap-8 pt-4 pb-14", THREAD_COLUMN_CLASS)}>{children}</div>
   );
 }
 
@@ -1603,6 +1602,43 @@ export function ChatConversationSkeleton({ panelOpen }: { panelOpen?: boolean })
         }
       />
     </>
+  );
+}
+
+/**
+ * A conversation with an agent in the chat, below its own header, while its runs are read: its last
+ * one and, for who may launch its agent (`deleted`: no one), the box to go on with it.
+ */
+export function AgentConversationSkeleton({
+  spaceId,
+  deleted,
+}: {
+  spaceId: string;
+  deleted: boolean;
+}) {
+  const box = usePermissions().can("agents:run") && !deleted;
+  return (
+    <Waiting className="flex min-h-0 flex-1 flex-col">
+      {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
+      <div className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
+        <ThreadColumn>
+          <ThreadPartSkeleton />
+        </ThreadColumn>
+      </div>
+      {box && (
+        <div className={cn("pb-4", THREAD_COLUMN_CLASS)}>
+          <div className="border-border bg-card flex flex-col gap-2 rounded-lg border p-2">
+            <div className="min-h-14 px-2 py-2">
+              <SkeletonLine className="w-40 text-sm" />
+            </div>
+            <div className="desktop-pointer:min-h-9 flex min-h-12 items-center justify-end">
+              <Skeleton className="h-10 w-20 rounded-md sm:h-9" />
+            </div>
+          </div>
+          <SpaceReadersNote spaceId={spaceId} />
+        </div>
+      )}
+    </Waiting>
   );
 }
 

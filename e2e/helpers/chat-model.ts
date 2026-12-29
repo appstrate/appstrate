@@ -50,7 +50,9 @@ export async function withLocalChatModel<T>(
     for await (const chunk of req) chunks.push(chunk);
     const answer = reply(JSON.parse(Buffer.concat(chunks).toString()) as ChatCompletionBody);
     if (answer instanceof Response) {
-      res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(await answer.text());
+      res.writeHead(answer.status, Object.fromEntries(answer.headers));
+      for await (const chunk of answer.body ?? []) res.write(chunk);
+      res.end();
       return;
     }
     res

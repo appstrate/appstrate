@@ -116,8 +116,8 @@ class PlainDocument {
 export type Drawn = HTMLElement &
   Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
 
-/** No layout: no size ever changes. */
-class SilentResizeObserver {
+/** No layout: no size ever changes, and nothing drawn moves another. */
+class SilentObserver {
   observe = noop;
   unobserve = noop;
   disconnect = noop;
@@ -173,7 +173,8 @@ export function installPlainDocument(): () => HTMLElement {
     const installed = {
       ...browser,
       window: { ...window, ...browser },
-      ResizeObserver: SilentResizeObserver,
+      ResizeObserver: SilentObserver,
+      MutationObserver: SilentObserver,
       CSS: { escape: (text: string) => text },
       IS_REACT_ACT_ENVIRONMENT: true,
       // `getAnimations` answers the application's own reads: Base UI's wait for more of a browser.

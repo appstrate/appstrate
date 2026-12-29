@@ -35,12 +35,12 @@ describe("useConversationScope", () => {
     expect(outcomes({ id: "chs_1", spaceIds: ["spc_a"], space: "spc_a" })).toContain("show");
   });
 
-  it("holds one opened cold in a space until its spaces are read", () => {
+  it("holds one opened cold until it is read, whatever the scope", () => {
     expect(outcomes({ id: "chs_1", spaceIds: undefined, space: "spc_a" })).toEqual(["pending"]);
+    expect(outcomes({ id: "chs_1", spaceIds: undefined, space: "all" })).toEqual(["pending"]);
   });
 
-  it("does not hold one under « Tous les espaces », nor one the server does not hold", () => {
-    expect(outcomes({ id: "chs_1", spaceIds: undefined, space: "all" })).toEqual(["show"]);
+  it("does not hold one the server does not hold", () => {
     expect(outcomes({ id: "chs_1", spaceIds: null, space: "spc_a" })).toEqual(["show"]);
   });
 

@@ -399,6 +399,8 @@
   "skills.pinnedCount_one": "{{count}} épinglée",
   "skills.pinnedCount_other": "{{count}} épinglées",
   "welcome.readOnly": "Choisissez une conversation dans la liste pour la relire.",
+  "agentConversation.openInRuns": "Ouvrir dans Runs",
+  "agentConversation.unlist": "Retirer de la liste",
   "threads.new": "Nouvelle conversation",
   "threads.delete.title": "Supprimer cette conversation ?",
   "threads.delete.description": "« {{title}} », ses messages et ses fichiers seront définitivement supprimés. Un fichier encore utilisé par un run est conservé.",

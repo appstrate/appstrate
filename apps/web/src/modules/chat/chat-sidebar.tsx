@@ -14,6 +14,8 @@ import {
 } from "@appstrate/module-chat/ui";
 import { chatConversationOf } from "../../lib/addresses";
 import { useAddress, useChatPath } from "../../hooks/use-scope";
+import { AgentConversationMenu } from "./agent-conversation-menu";
+import { useAgentConversationName } from "./use-agent-conversation-name";
 import { renderSpaces } from "./render-spaces";
 import { contextTabState, type ConversationSidebarTab } from "./conversation-sidebar-state";
 import { useConversationContextViews } from "./use-conversation-tabs";
@@ -41,6 +43,7 @@ export function ChatSidebar() {
     [navigate, chatPath],
   );
   const contextViews = useConversationContextViews(openContext);
+  const nameOf = useAgentConversationName();
 
   return (
     <ChatTransportProvider value={transport ?? null}>
@@ -51,6 +54,7 @@ export function ChatSidebar() {
           can={can}
           renderSpaces={renderSpaces}
           contextViews={contextViews}
+          agentConversations={{ nameOf, Menu: AgentConversationMenu }}
         />
       </SelectConversationProvider>
     </ChatTransportProvider>

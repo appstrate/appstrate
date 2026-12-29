@@ -62,6 +62,7 @@ function runBlock(
 
 function conversation(id: string, title: string, unread: boolean): SessionSummary {
   return {
+    object: "chat_session",
     id,
     title,
     unread,
@@ -111,6 +112,7 @@ function renderConversationList(qc: QueryClient, can: (permission: string) => bo
             t={(key) => key}
             can={can}
             renderSpaces={() => null}
+            agentConversations={{ nameOf: ({ id }) => id, Menu: ({ children }) => children }}
           />
         </ChatTransportProvider>
       </SidebarProvider>,

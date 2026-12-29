@@ -183,7 +183,8 @@ An exchange its person goes on with from the dashboard has a name: a row of `cha
 
 ### A conversation in the Journal
 
-The web app draws a conversation from the reads above, in the Journal of each of its runs
+The web app draws a conversation from the reads above, in the Journal of each of its runs, and in the chat
+once it is named ([CHAT.md](CHAT.md#drawn-by-the-web-app-not-by-the-module))
 (`apps/web/src/components/run-thread/`): the whole branch that run is on, opened on it. What was drawn
 stays while the reader moves along the conversation (`RunThread`), and a run is drawn the same whether
 the page is its own or not: what the platform wrote to the agent and its routine steps are in the Trace

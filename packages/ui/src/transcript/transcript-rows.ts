@@ -78,11 +78,19 @@ type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
 export type UserPart = Extract<MessageEntry, { role: "user" }>["parts"][number];
 export type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
 
+/** What an assistant's message holds. */
+interface OfMessage {
+  /** The key its message streamed under: what is drawn of it is the same once it is stored. */
+  message?: string | undefined;
+  /** How many texts of its message come before it. */
+  texts?: number;
+}
+
 /**
  * A text the model wrote, a run of consecutive text parts; or what the run was given to read, drawn
  * as one line (`instructions-block.tsx`).
  */
-export interface MessageItem {
+export interface MessageItem extends OfMessage {
   kind: "message";
   id: string;
   /** The stored entry; `null` while the model writes it. */
@@ -92,14 +100,6 @@ export interface MessageItem {
   live: boolean;
   /** The person's assistant received it, in a conversation: named so, not as an agent. */
   toAssistant?: true;
-}
-
-/** An item an activity may start on. */
-interface OfMessage {
-  /** The key its message streamed under: what is drawn of it keeps its id once it is stored. */
-  message?: string | undefined;
-  /** How many texts of its message come before it. */
-  texts?: number;
 }
 
 export interface ReasoningItem extends OfMessage {
@@ -488,6 +488,8 @@ export function transcriptItems(
                 kind: "message",
                 id: partItemId(entry.id, index),
                 entryId: entry.id,
+                message: entry.message,
+                texts,
                 role: "assistant",
                 parts,
                 live: false,
@@ -560,16 +562,17 @@ export function transcriptItems(
       switch (part.type) {
         case "text":
           if (!part.content) continue;
-          // Several in a row are one text once stored.
-          if (!inText) texts += 1;
           items.push({
             kind: "message",
             id,
             entryId: null,
+            // Several in a row are one text once stored: the first's.
+            ...(!inText && { message: message.message, texts }),
             role: "assistant",
             parts: [{ type: "text", content: part.content }],
             live: true,
           });
+          if (!inText) texts += 1;
           break;
         case "reasoning":
           items.push({
@@ -691,6 +694,12 @@ export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBl
   }
   return blocks;
 }
+
+/** What a block is while it is written as once it is stored, where its id changes. */
+export const blockKey = (block: TranscriptBlock): string =>
+  block.kind === "message" && block.message !== undefined
+    ? `text:${block.message}:${block.texts}`
+    : block.id;
 
 /** The items a block holds: itself for an item. */
 function blockItems(block: TranscriptBlock): readonly TranscriptItem[] {

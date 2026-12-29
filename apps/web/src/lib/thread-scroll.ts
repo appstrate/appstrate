@@ -238,8 +238,15 @@ export function createThreadScroll() {
       const observer = new ResizeObserver(settle);
       observer.observe(element);
       for (const child of element.children) observer.observe(child);
+      // Drawn shorter then as tall in one step, the column resizes for no one, and the browser pulled
+      // the offset back.
+      const redrawn = new MutationObserver(() => {
+        if (!touched) settle();
+      });
+      redrawn.observe(element, { childList: true, subtree: true });
       return () => {
         observer.disconnect();
+        redrawn.disconnect();
         element.removeEventListener("scroll", onScroll);
         element.removeEventListener("click", onClick);
         for (const name of GESTURES) element.removeEventListener(name, onGesture);
@@ -250,15 +257,16 @@ export function createThreadScroll() {
      * Stands on the line a link names (`itemId`), where it is when they have it in view, else at the
      * `start` of the run opened, when it is another the reader did not pick in the thread: under
      * the top of the screen only when its line is out of view. A run followed to its end is followed to
-     * the question it stops on.
+     * the question it stops on. `follows`: the run opened is the one the thread ends on, and one that
+     * comes after it moves nothing.
      */
-    open(runId: string, itemId: string | null, start: ThreadStart) {
+    open(runId: string, itemId: string | null, start: ThreadStart, follows = false) {
       const before = opened;
       opened = { runId, itemId, start };
       const another = before?.runId !== runId;
       const version = another && asked?.in() ? asked : null;
       const stops = start === "question" && before?.start !== "question" && stand === "end";
-      const seen = !!before && (picked === runId || (start === "run" && inView(runId)));
+      const seen = !!before && (follows || picked === runId || (start === "run" && inView(runId)));
       if (itemId !== null) {
         if (another || before?.itemId !== itemId) {
           const selector = `[data-item-id="${CSS.escape(itemId)}"]`;

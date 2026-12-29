@@ -7,24 +7,33 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ComponentProps } from "react";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { ChatConversationList } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
-import { sessionsQueryKey, type SessionsCache, type SessionSummary } from "../src/ui/sessions.ts";
+import {
+  sessionsQueryKey,
+  type ListedConversation,
+  type SessionsCache,
+  type SessionSummary,
+} from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { sessionRow } from "./test-host.ts";
+import { agentConversations, namedRow, sessionRow } from "./test-host.ts";
 
-const sessions = [
+const sessions: ListedConversation[] = [
   sessionRow({ id: "chs_1", spaceId: null, space_ids: ["spc_a"] }),
   sessionRow({ id: "chs_2", spaceId: null, space_ids: ["spc_a", "spc_b"] }),
   sessionRow({ id: "chs_3", spaceId: null, space_ids: [] }),
 ];
 
 /** The list under `filter` (`null`: « Tous les espaces »), seeded with `rows`, for a writer or a reader. */
-function render(filter: string | null, { write = true, rows = sessions } = {}): string {
+function render(
+  filter: string | null,
+  { write = true, rows = sessions, conversations = agentConversations } = {},
+): string {
   const transport = transportOf(() => ({ "X-Org-Id": "org_1" }), filter);
   const qc = new QueryClient();
   qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", filter), {
@@ -38,6 +47,7 @@ function render(filter: string | null, { write = true, rows = sessions } = {}): 
           <ChatTransportProvider value={transport}>
             <ChatConversationList
               activeId={null}
+              agentConversations={conversations}
               t={(key) => key}
               can={(permission) => write || permission !== "chat:write"}
               renderSpaces={(ids, options) => (
@@ -63,7 +73,7 @@ const MODES = [
 
 describe("a conversation row's status", () => {
   const status = (over: Partial<SessionSummary>) => {
-    const html = render(null, { rows: [{ ...sessions[0]!, ...over }] });
+    const html = render(null, { rows: [sessionRow(over)] });
     return (["generating", "unread"] as const)
       .filter((key) => html.includes(`aria-label="threads.${key}"`))
       .map(String)
@@ -100,3 +110,60 @@ for (const [who, write] of [
     });
   });
 }
+
+describe("the row of a conversation with an agent", () => {
+  const html = render(null, {
+    rows: [
+      sessionRow({ title: "Budget" }),
+      namedRow({ spaceId: "spc_b", unread: true }),
+      namedRow({ id: "chs_10", title: null, runNumber: 12, generating: true }),
+      namedRow({
+        id: "chs_11",
+        title: "Orpheline",
+        agent: { packageId: null, display_name: null, icon: null, color: null },
+      }),
+    ],
+  });
+  const [assistant, named, unnamed, orphan] = html.split('data-sidebar="menu-item"').slice(-4) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  it("stands among those with the assistant, in the order served", () => {
+    expect(assistant).toContain("Budget");
+    expect(named).toContain("Contrat Dupont");
+    expect(unnamed).toContain("run 12");
+    expect(orphan).toContain("Orpheline");
+  });
+
+  it("leads with its agent's tile, which one with the assistant has not", () => {
+    expect(named).toContain("bg-identity-");
+    expect(orphan).toContain("lucide-bot");
+    expect(assistant).not.toMatch(/bg-identity-|lucide-bot/);
+  });
+
+  it("closes with the tile of its space, then its state", () => {
+    expect(named).toContain('data-spaces="spc_b" data-tiles-only=""');
+    expect(named).toContain('aria-label="threads.unread"');
+    expect(unnamed).toContain('aria-label="threads.generating"');
+    expect(orphan).not.toMatch(/threads\.(unread|generating)/);
+  });
+
+  it("has its host's « … », for a reader of the chat too", () => {
+    const Menu = ({ conversation, active }: ComponentProps<typeof agentConversations.Menu>) => (
+      <b data-menu-of={conversation.id} data-active={active} />
+    );
+    for (const write of [true, false]) {
+      const list = render(null, {
+        write,
+        rows: [sessionRow(), namedRow()],
+        conversations: { ...agentConversations, Menu },
+      });
+      expect(list.match(/data-menu-of="[^"]*" data-active="false"/g)).toEqual([
+        'data-menu-of="chs_9" data-active="false"',
+      ]);
+    }
+  });
+});

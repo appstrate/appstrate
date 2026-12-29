@@ -120,12 +120,13 @@ describe("chatScopeOutcome", () => {
     expect(outcome(["spc_b"], "spc_a", true)).toBe("toAll");
   });
 
-  it("waits for the spaces of one opened cold in a space", () => {
+  it("waits for one opened cold, whose kind is unknown wherever it is", () => {
     expect(outcome(undefined, "spc_a", false)).toBe("pending");
+    expect(outcome(undefined, "all", false)).toBe("pending");
   });
 
-  it("does not wait under « Tous les espaces », nor for one the page started or showed here", () => {
-    expect(outcome(undefined, "all", false)).toBe("show");
+  it("does not wait for one the page started or showed here", () => {
+    expect(outcome(undefined, "all", true)).toBe("show");
     expect(outcome(undefined, "spc_a", true)).toBe("show");
   });
 

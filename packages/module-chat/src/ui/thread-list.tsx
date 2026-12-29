@@ -36,6 +36,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
+import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { Button } from "@appstrate/ui/components/button";
@@ -78,6 +79,7 @@ import {
 import {
   useChatTransport,
   useSelectConversation,
+  type AgentConversations,
   type ChatCan,
   type ChatTranslate,
   type ConversationContextViews,
@@ -89,6 +91,8 @@ import {
   dropSessionFromLists,
   orgSessionsQueryKey,
   sessionQueryKey,
+  spacesOfConversation,
+  type ListedConversation,
   type SessionSummary,
 } from "./sessions.ts";
 import {
@@ -141,10 +145,11 @@ function useDebouncedTerm(input: string, delay: number): string {
  * only row that survives the icon rail, where the conversations themselves
  * cannot be shown.
  *
- * Every row is one line, for a writer as for a reader: the title, then one block
- * on the right — the tiles of the spaces the conversation touched (their names in
- * `title`, and in the row's « … »), then its status when it has one (generating,
- * unread); the « … » takes the whole block's place on hover.
+ * Every row is one line, for a writer as for a reader: the title (after its agent's
+ * icon, for a conversation with one), then one block on the right — the tiles of the
+ * spaces the conversation touched (their names in `title`, and in the row's « … »),
+ * then its status when it has one (generating, unread); the « … » takes the whole
+ * block's place on hover.
  * The date is the group's (« Aujourd'hui », …), not the row's.
  *
  * A conversation whose reply arrived while the user was elsewhere reads as
@@ -160,6 +165,7 @@ export function ChatConversationList({
   can,
   renderSpaces,
   contextViews,
+  agentConversations,
 }: {
   activeId: string | null;
   t: ChatTranslate;
@@ -168,6 +174,7 @@ export function ChatConversationList({
   renderSpaces: RenderSpaces;
   /** The host's context panel, which a row's « … » opens the conversation on. */
   contextViews?: ConversationContextViews;
+  agentConversations: AgentConversations;
 }) {
   const select = useSelectConversation();
   const [input, setInput] = useState("");
@@ -201,7 +208,7 @@ export function ChatConversationList({
   // Gone once the field shows: it carries its own magnifier.
   const showSearchToggle = showSearch && !searchOpen;
 
-  const row = (s: SessionSummary) => (
+  const row = (s: ListedConversation) => (
     <ConversationRow
       key={s.id}
       session={s}
@@ -211,6 +218,7 @@ export function ChatConversationList({
       canWrite={canWrite}
       renderSpaces={renderSpaces}
       contextViews={contextViews}
+      agentConversations={agentConversations}
     />
   );
   return (
@@ -402,16 +410,41 @@ function ConversationRow({
   canWrite,
   renderSpaces,
   contextViews,
+  agentConversations,
 }: {
-  session: SessionSummary;
+  session: ListedConversation;
   active: boolean;
   unread: boolean;
   t: ChatTranslate;
   canWrite: boolean;
   renderSpaces: RenderSpaces;
   contextViews?: ConversationContextViews;
+  agentConversations: AgentConversations;
 }) {
   const select = useSelectConversation();
+  const agent = session.object === "named_conversation" ? session.agent : null;
+  const title =
+    session.object === "named_conversation"
+      ? agentConversations.nameOf(session)
+      : (session.title ?? t("threads.new"));
+  const spaceIds = spacesOfConversation(session);
+  const activeRuns = session.object === "chat_session" ? session.active_runs : 0;
+  // One « … », the same items on every format: always there and a thumb's size on touch, revealed by
+  // hover or focus under a mouse.
+  const trigger = (
+    <button
+      type="button"
+      aria-label={t(
+        agent || hasConversationActions(canWrite, contextViews)
+          ? "threads.actions.openFor"
+          : "threads.actions.spacesFor",
+        { title },
+      )}
+      className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:top-1 desktop-pointer:right-2 desktop-pointer:size-6 desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100 desktop-pointer:hover:bg-sidebar-border desktop-pointer:hover:text-sidebar-foreground absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md transition-opacity"
+    >
+      <EllipsisIcon className="desktop-pointer:size-3.5 size-5" />
+    </button>
+  );
 
   return (
     <SidebarMenuItem>
@@ -429,13 +462,23 @@ function ConversationRow({
         )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
+          {agent && (
+            <AgentIcon
+              agent={
+                agent.packageId === null ? undefined : { ...agent, packageId: agent.packageId }
+              }
+              // The name beside it says which.
+              label=""
+              className="desktop-pointer:size-4 size-5"
+            />
+          )}
           <span
             className={cn(
               "block min-w-0 flex-1 truncate text-left leading-4 max-md:text-base max-md:leading-5",
               unread && "font-semibold",
             )}
           >
-            {session.title ?? t("threads.new")}
+            {title}
           </span>
           {/* The right side, one block: the tiles of the spaces it touched, then its status when
               it has one (generating, else the agents that go; unread). Under a mouse the « … » takes the place of the whole
@@ -445,9 +488,9 @@ function ConversationRow({
             data-testid="chat-session-trailing"
             className="desktop-pointer:min-w-6 desktop-pointer:group-hover/menu-item:opacity-0 desktop-pointer:group-focus-within/menu-item:opacity-0 desktop-pointer:group-has-[[data-popup-open]]/menu-item:opacity-0 flex shrink-0 items-center justify-end gap-2 transition-opacity"
           >
-            {session.space_ids.length > 0 && (
+            {spaceIds.length > 0 && (
               <span data-testid="chat-session-space-tiles" className="flex items-center">
-                {renderSpaces(session.space_ids, { tilesOnly: true })}
+                {renderSpaces(spaceIds, { tilesOnly: true })}
               </span>
             )}
             {session.generating ? (
@@ -458,16 +501,16 @@ function ConversationRow({
               />
             ) : (
               <>
-                {session.active_runs > 0 && (
+                {activeRuns > 0 && (
                   <span
                     data-testid="chat-session-agents"
                     role="img"
                     className="text-primary flex items-center gap-0.5 text-xs font-medium tabular-nums"
-                    aria-label={t("agentsBand.running", { count: session.active_runs })}
-                    title={t("agentsBand.running", { count: session.active_runs })}
+                    aria-label={t("agentsBand.running", { count: activeRuns })}
+                    title={t("agentsBand.running", { count: activeRuns })}
                   >
                     <LayersIcon aria-hidden className="size-3.5" />
-                    {session.active_runs}
+                    {activeRuns}
                   </span>
                 )}
                 {unread && (
@@ -483,31 +526,22 @@ function ConversationRow({
           </span>
         </span>
       </SidebarMenuButton>
-      {/* One « … », the same items on every format: always there and a thumb's size on touch,
-          revealed by hover or focus under a mouse. A reader's holds the context views alone. */}
-      <ConversationActionsMenu
-        session={session}
-        active={active}
-        t={t}
-        canWrite={canWrite}
-        renderSpaces={renderSpaces}
-        contextViews={contextViews}
-      >
-        <button
-          type="button"
-          aria-label={t(
-            hasConversationActions(canWrite, contextViews)
-              ? "threads.actions.openFor"
-              : "threads.actions.spacesFor",
-            {
-              title: session.title ?? t("threads.new"),
-            },
-          )}
-          className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:top-1 desktop-pointer:right-2 desktop-pointer:size-6 desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100 desktop-pointer:hover:bg-sidebar-border desktop-pointer:hover:text-sidebar-foreground absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md transition-opacity"
+      {session.object === "named_conversation" ? (
+        <agentConversations.Menu conversation={session} active={active}>
+          {trigger}
+        </agentConversations.Menu>
+      ) : (
+        <ConversationActionsMenu
+          session={session}
+          active={active}
+          t={t}
+          canWrite={canWrite}
+          renderSpaces={renderSpaces}
+          contextViews={contextViews}
         >
-          <EllipsisIcon className="desktop-pointer:size-3.5 size-5" />
-        </button>
-      </ConversationActionsMenu>
+          {trigger}
+        </ConversationActionsMenu>
+      )}
     </SidebarMenuItem>
   );
 }

@@ -17,7 +17,7 @@ export type SidebarTipId = (typeof SIDEBAR_TIPS)[number];
 export interface SidebarTipFacts {
   /** The caller's own connections in the organization. */
   connections: number | undefined;
-  /** The person's chat conversations, a page of at most one: whether there is any. */
+  /** The person's conversations with the assistant, among the first ones of the chat list. */
   conversations: number | undefined;
   /** The agents of the working space. */
   agents: number | undefined;

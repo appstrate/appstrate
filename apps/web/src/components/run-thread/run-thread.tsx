@@ -2,7 +2,6 @@
 
 import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
@@ -17,34 +16,38 @@ import { ThreadPart, type ChooseVersion, type PartPanel } from "./thread-part";
 import { ThreadScroller } from "./thread-scroller";
 import type { Thread } from "./use-thread";
 
-/** The page's side panel, as its Journal follows it and opens it. */
+/** The page's side panel, as the thread follows it and opens it. Its openers are `undefined` for a run it cannot show. */
 export interface JournalPanel {
+  /** The run it shows. */
+  runId: string;
   /** The tab it shows; `null` while it is closed. */
   tab: RunPanelTab | null;
-  /** The page it shows over it, of the run selected. */
+  /** The page it shows over it, of that run. */
   page: RunPanelPage | null;
-  /** Selects `run`, when another is, and opens `page`, which is of it. */
-  onOpen: (run: MessageRun, page: RunPanelPage) => void;
-  /** Selects `run` the same way, and opens a tab; `undefined` when it has no page. */
+  /** Shows `run` there, and opens a page of it. */
+  onOpen: (run: MessageRun) => ((page: RunPanelPage) => void) | undefined;
+  /** Shows `run` the same way, and opens a tab. */
   onOpenTab: (run: MessageRun, tab: RunPanelTab) => (() => void) | undefined;
 }
 
 /**
- * The runs of `thread`, opened on the one `selected`. Their transcripts are drawn as far as they are
- * near the screen, and its scroll alone moves it.
+ * The runs of `thread`, opened on the one `selected`, each under its line, or on its end when none is.
+ * Their transcripts are drawn as far as they are near the screen, and its scroll alone moves it.
  */
 export function RunThread({
   thread,
   selected,
   panel,
+  onVersion,
 }: {
   thread: Thread;
-  /** By its id. */
-  selected: string;
+  /** By its id: the run whose page this is. None in the chat, which has no run of its own. */
+  selected?: string;
   panel: JournalPanel;
+  /** Shows the branch of `run`, another version of a message; `undefined` when it cannot. */
+  onVersion: (run: MessageRun) => (() => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
-  const navigate = useNavigate();
   const runPage = useRunPageLink();
   const words = useTranscriptWords("runs");
   const [scroll] = useState(createThreadScroll);
@@ -61,18 +64,17 @@ export function RunThread({
   );
 
   const { runs, loading, failure, known, turns, last, single } = thread;
-  const { spaceId, status, answered } = turns.find(
-    ({ message }) => message.id === selected,
-  )!.message;
+  const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
+  const { spaceId, status, answered } = opened;
   const refused = turns.find(({ message }) => withheld.includes(message.id))?.message.id;
   const host = useNestedRunHost(spaceId, undefined);
 
   const choose: ChooseVersion = (from, to, step) => {
     const version = runs.find(({ id }) => id === to);
-    const href = version && runPage(version);
-    if (!href) return;
+    const show = version && onVersion(version);
+    if (!show) return;
     scroll.hold(from, to, step);
-    void navigate(href, { replace: true });
+    show();
   };
 
   let content: ReactNode;
@@ -85,24 +87,25 @@ export function RunThread({
           const { message } = turn;
           const { id } = message;
           const current = id === selected;
-          const href = runPage(message);
           const pick = () => {
             if (!current) scroll.pick(id);
           };
+          const openPage = panel.onOpen(message);
           const openResults = panel.onOpenTab(message, "results");
+          const shown = id === panel.runId;
           const part: PartPanel = {
-            href,
-            traceHref: runPage(message, "trace"),
+            href: selected && runPage(message),
+            traceHref: selected && runPage(message, "trace"),
+            onOpenTrace: selected ? undefined : panel.onOpenTab(message, "trace"),
             onPick: pick,
-            tab: current ? panel.tab : null,
-            page: current ? panel.page : null,
+            tab: shown ? panel.tab : null,
+            page: shown ? panel.page : null,
             onOpen:
-              current || href
-                ? (page) => {
-                    pick();
-                    panel.onOpen(message, page);
-                  }
-                : undefined,
+              openPage &&
+              ((page) => {
+                pick();
+                openPage(page);
+              }),
             onOpenResults:
               openResults &&
               (() => {
@@ -117,7 +120,7 @@ export function RunThread({
               answers={!turn.gap && turns[index - 1]?.message.status === "input_required"}
               first={index === 0}
               current={current}
-              single={single}
+              lined={!!selected && !single}
               panel={part}
               last={message === last}
               saysRefusal={id === refused}
@@ -138,10 +141,11 @@ export function RunThread({
 
   return (
     <ThreadScroller
-      runId={selected}
+      runId={opened.id}
       scroll={scroll}
       itemId={null}
-      start={waits ? "question" : goes ? "end" : "run"}
+      start={waits ? "question" : goes || !selected ? "end" : "run"}
+      follows={!selected}
       grows={waits || !isTerminalRunStatus(last.status)}
     >
       <TranscriptTextContext value={words}>

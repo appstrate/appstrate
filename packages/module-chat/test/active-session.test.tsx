@@ -13,12 +13,13 @@ import { useActiveSession, useActiveSessionRead } from "../src/ui/use-sessions.t
 import {
   sessionQueryKey,
   sessionsQueryKey,
+  type ListedConversation,
   type SessionHistory,
   type SessionsCache,
   type SessionSummary,
 } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { sessionRow } from "./test-host.ts";
+import { namedRow, sessionRow } from "./test-host.ts";
 
 const row = sessionRow({
   generating: false,
@@ -37,7 +38,7 @@ const detail: SessionHistory = {
   cost: null,
   cost_pricing_status: null,
 };
-const list = (rows: SessionSummary[]): SessionsCache => ({
+const list = (rows: ListedConversation[]): SessionsCache => ({
   pages: [{ data: rows, hasMore: false }],
   pageParams: [undefined],
 });
@@ -122,5 +123,16 @@ describe("the open conversation's read outcome", () => {
     const read = activeRead(qc);
     expect(read?.session).toBeUndefined();
     expect(read?.error).toBe(failure);
+  });
+
+  it("is of either kind: one with an agent is no conversation of the assistant's", () => {
+    const named = namedRow({ id: "chs_1" });
+    for (const listed of [true, false]) {
+      const qc = new QueryClient();
+      qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list(listed ? [named] : []));
+      qc.setQueryData(sessionQueryKey("org_1", "chs_1"), named);
+      expect(activeRead(qc)).toEqual({ session: named, error: null });
+      expect(activeRow(qc)).toBeUndefined();
+    }
   });
 });

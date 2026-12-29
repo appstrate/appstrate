@@ -69,7 +69,11 @@ export function DetailBar<T extends string = string>({
   icon?: ReactNode;
   /** The page's one `<h1>`, which closes the trail. */
   title: string;
-  /** A name before the title, cut first, and alone in a narrow header. The browser's tab keeps the title alone. */
+  /**
+   * A name before the title, cut before it. In a narrow header it stands alone, without its title,
+   * the page's ancestors, `badge` nor `spaces`: the page says them too. The browser's tab keeps the
+   * title alone.
+   */
   titleLead?: string;
   /** Where the title leads, when the page shows one state of what it names (a published version). */
   titleHref?: string;
@@ -100,12 +104,13 @@ export function DetailBar<T extends string = string>({
         <h1
           aria-current="page"
           title={titleLead ? `${titleLead} · ${title}` : title}
+          data-title-lead={titleLead ? "" : undefined}
           className={cn(TITLE_CLASS, titleLead && "flex")}
         >
           {titleLead ? (
             <>
               <span className="min-w-0 truncate">{titleLead}</span>
-              <span className="max-w-full shrink-0 truncate whitespace-pre max-md:sr-only @max-xl/bar:sr-only">
+              <span className="max-w-full shrink-0 truncate whitespace-pre @max-3xl/bar:sr-only">
                 {` · ${title}`}
               </span>
             </>
@@ -117,8 +122,10 @@ export function DetailBar<T extends string = string>({
             title
           )}
         </h1>
-        {badge}
-        {barSpaces}
+        <div className={cn("contents", titleLead && "@max-3xl/bar:hidden")}>
+          {badge}
+          {barSpaces}
+        </div>
       </ShellTrailContent>
       {(actions || panelToggle) && (
         <BarActions>

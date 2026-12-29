@@ -86,7 +86,7 @@ export const testSpace = (
   id: string,
   permissions: string[],
   name = NAMES[id] ?? id,
-  { studio = true }: { studio?: boolean } = {},
+  { studio = true, personal = false }: { studio?: boolean; personal?: boolean } = {},
 ) => ({
   id,
   object: "space",
@@ -94,7 +94,7 @@ export const testSpace = (
   access: "member",
   permissions,
   shows_studio: studio,
-  personal: false,
+  personal,
   isDefault: id === "spc_a",
   name,
   icon: null,

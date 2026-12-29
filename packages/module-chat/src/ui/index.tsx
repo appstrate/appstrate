@@ -70,7 +70,13 @@ export { ChatTransportProvider, SelectConversationProvider } from "./runtime-con
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
 import { fetchModelsEnvelope, selectChatModels, type OrgModelOption } from "./models-data.ts";
-import { markSessionRead, mintSessionId, patchSession, sessionQuery } from "./sessions.ts";
+import {
+  assistantOnly,
+  markSessionRead,
+  mintSessionId,
+  patchSession,
+  sessionQuery,
+} from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
 import { conversationGate } from "./conversation-gate.ts";
@@ -567,7 +573,7 @@ const Conversation = memo(function Conversation({
           transport={transport}
           isPersisted={persistedAtMount}
           transcript={transcript}
-          versions={history.data?.versions ?? NO_VERSIONS}
+          versions={assistantOnly(history.data)?.versions ?? NO_VERSIONS}
           onCreated={onCreated}
           composerTools={tools}
           turnSkills={conversationSkills}

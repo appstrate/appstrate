@@ -75,10 +75,12 @@ export type ChooseVersion = (from: string, to: string, step: VersionStep) => voi
 
 /** The page's side panel, for one part of the thread. */
 export interface PartPanel {
-  /** The run's page on the tab the panel shows; none when it does not open. */
+  /** The run's page on the tab the panel shows; none when it does not open, or when none is selected. */
   href: string | undefined;
   /** The same, on its Trace. */
   traceHref: string | undefined;
+  /** Opens its Trace there, where its page is not what is opened. */
+  onOpenTrace: (() => void) | undefined;
   /** One of those links opens it here. */
   onPick: () => void;
   /** What the panel shows of this run: a tab, and a page over it. */
@@ -91,7 +93,7 @@ export interface PartPanel {
 }
 
 /**
- * One run of a thread: its line when the exchange holds others, what the person gave it, what the agent
+ * One run of a thread: its line, what the person gave it, what the agent
  * did and said, what came of it, then the row under the reply. It is read once it comes near the screen;
  * until then its line, off the exchange's rows, is drawn over skeletons. The one selected is drawn as
  * any other.
@@ -101,7 +103,7 @@ export function ThreadPart({
   answers,
   first,
   current,
-  single,
+  lined,
   panel,
   last,
   saysRefusal,
@@ -116,8 +118,11 @@ export function ThreadPart({
   first: boolean;
   /** It is the one selected: marked, and read live. */
   current: boolean;
-  /** It is the only one of its exchange: the page's header and panel say all its line would. */
-  single: boolean;
+  /**
+   * It has its line. Not alone of its exchange on its own page, whose header and panel say all of it,
+   * nor in the chat, which reads as one conversation.
+   */
+  lined: boolean;
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
@@ -132,7 +137,8 @@ export function ThreadPart({
   const { message: row, gap } = turn;
   const ref = useRef<HTMLElement>(null);
   const scroller = useContext(TranscriptScrollContext)?.element ?? null;
-  const near = useNearScreen(ref, scroller, current);
+  // What the thread opens on is read at once.
+  const near = useNearScreen(ref, scroller, current || (last && !lined));
   const query = useRun(near ? row.id : undefined, { onceSettled: !current && !last });
   // A list's row may stand in for the run, without what was asked.
   const read = query.isPlaceholderData ? undefined : query.data;
@@ -236,7 +242,7 @@ export function ThreadPart({
       aria-current={current || undefined}
       className={cn(
         "relative isolate flex flex-col gap-1 outline-none",
-        current && !single && SELECTED_CLASS,
+        current && lined && SELECTED_CLASS,
       )}
     >
       {gap && (
@@ -244,7 +250,7 @@ export function ThreadPart({
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
-      {!single && <PartRunLine run={run} current={current} panel={panel} />}
+      {lined && <PartRunLine run={run} current={current} panel={panel} />}
       <UserTurn className="empty:hidden">
         {given ? (
           <PersonSide
@@ -404,7 +410,7 @@ function PartSignature({
   panel: PartPanel;
 }) {
   const { t } = useTranslation(["chat", "agents"]);
-  const { traceHref, tab, page } = panel;
+  const { traceHref, onOpenTrace, tab, page } = panel;
   const number = shownRunNumber(run);
   const { model_label: model, model_connection_label: connection } = run;
   const said = items
@@ -419,7 +425,7 @@ function PartSignature({
       {model && <TurnModel model={model} connection={connection} sentence={sentence} />}
       <div className={ACTION_BAR_CLASS}>
         {said && <CopyButton value={said} />}
-        {traceHref && (
+        {(traceHref || onOpenTrace) && (
           <TraceButton
             current={tab === "trace" && (!page || page.kind === "line")}
             aria-label={
@@ -427,7 +433,8 @@ function PartSignature({
                 ? undefined
                 : `${t("context.tabs.trace")} · ${t("agents:run.breadcrumb", { number })}`
             }
-            render={<Link {...pageLink(run, panel)} to={traceHref} />}
+            onClick={onOpenTrace}
+            render={traceHref ? <Link {...pageLink(run, panel)} to={traceHref} /> : undefined}
           />
         )}
       </div>

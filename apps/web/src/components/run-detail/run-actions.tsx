@@ -9,6 +9,7 @@ import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
+import { useCanReach } from "../../hooks/use-can-reach";
 import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
 import { turnReplayRefusal } from "../../lib/run-turns";
@@ -47,6 +48,9 @@ export function RunActions({
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
   const chat = useChatPath();
+  const canReach = useCanReach();
+  // The API gives the id to its person alone.
+  const inChat = run.conversation?.id && chat(run.conversation.id);
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = canReadAgent && !gaveAnswer(run);
 
@@ -72,6 +76,7 @@ export function RunActions({
   return (
     <>
       <RunHeaderActions
+        chatHref={inChat && canReach(inChat) ? inChat : undefined}
         conversationHref={run.message_session_id ? chat(run.message_session_id, "all") : undefined}
         onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}

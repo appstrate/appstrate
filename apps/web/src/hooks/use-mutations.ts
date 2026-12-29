@@ -16,7 +16,13 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
-import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
+import {
+  chatConversationOf,
+  isSpaceId,
+  readAddress,
+  runRest,
+  type SpaceId,
+} from "../lib/addresses";
 import { conversationKey } from "../lib/run-conversation";
 import { namedTab } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
@@ -47,6 +53,7 @@ import {
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
+import type { MessageRun } from "./use-run-conversation";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
@@ -343,10 +350,10 @@ export function useRenameConversation() {
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
- * Opens the page of the run just launched, on the tab its panel shows, in place of the one it
- * continues, unless the reader left the page they sent it from (`sentFrom`, its path). Its page
- * starts from what the launch answered, nothing on screen waits for it: whether a message may
- * follow is said as of the run it continues.
+ * Shows the run just launched under the one it continues, from what the launch answered, nothing on
+ * screen waiting for it: whether a message may follow is said as of the run it continues. From a
+ * run's page (`sentFrom`, its path) its own opens in place of that one, on the tab its panel shows,
+ * unless the reader left it; a conversation of the chat keeps its address.
  */
 function useOpenNextRun() {
   const qc = useQueryClient();
@@ -361,9 +368,14 @@ function useOpenNextRun() {
       ...launched,
       can_message: continued?.can_message,
     });
+    qc.setQueryData<MessageRun[]>(
+      runConversationKeys.of(orgId, exchange),
+      (runs) => runs && [launched, ...runs.filter(({ id }) => id !== launched.id)],
+    );
     // Read live: the reader may have changed tab, or page, while the launch was on its way.
     const href = pageHref(launched, namedTab(window.location) ?? "overview");
-    if (href && window.location.pathname === sentFrom) {
+    const inChat = chatConversationOf(readAddress(sentFrom)) !== null;
+    if (href && !inChat && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen
       // waits for it, told that it is of its exchange.
       navigate(href, {

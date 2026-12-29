@@ -26,8 +26,9 @@ export function conversationInScope(spaceIds: readonly string[], space: StudioSp
 export type ChatScopeOutcome = "show" | "pending" | "notFound" | "toAll";
 
 /**
- * `spaceIds` is `undefined` while unread, `null` when the server holds none. Out of scope, one the
- * page already showed here follows to « Tous les espaces », never turning not-found under the eyes.
+ * `spaceIds` is `undefined` while the conversation is unread, `null` when the server holds none. Out
+ * of scope, one the page already showed here follows to « Tous les espaces », never turning not-found
+ * under the eyes.
  */
 export function chatScopeOutcome({
   spaceIds,
@@ -39,7 +40,7 @@ export function chatScopeOutcome({
   seenInScope: boolean;
 }): ChatScopeOutcome {
   if (spaceIds === null) return "show";
-  if (spaceIds === undefined) return space === ALL_SPACES || seenInScope ? "show" : "pending";
+  if (spaceIds === undefined) return seenInScope ? "show" : "pending";
   if (conversationInScope(spaceIds, space)) return "show";
   return seenInScope ? "toAll" : "notFound";
 }

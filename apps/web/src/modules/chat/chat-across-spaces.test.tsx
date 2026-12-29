@@ -85,6 +85,7 @@ describe("the chat's list", () => {
 
 /** A conversation row as the list endpoint returns it. */
 const row = (id: string, title: string, spaceIds: string[]) => ({
+  object: "chat_session",
   id,
   title,
   unread: false,
@@ -113,7 +114,8 @@ function conversationPage(
     overview: boolean;
     permissions?: string[];
     listed?: ReturnType<typeof row>[];
-    detail?: ReturnType<typeof row>;
+    /** `null`: the server holds none of the reader's. */
+    detail?: ReturnType<typeof row> | null;
     /** The conversation's own read failed with it. */
     detailError?: Error;
   },
@@ -134,7 +136,7 @@ function conversationPage(
       pages: [{ data: listed, hasMore: false }],
       pageParams: [undefined],
     });
-    if (detail) {
+    if (detail !== undefined) {
       queryClient.setQueryData(sessionQueryKey("org_1", id), detail);
     }
     if (detailError) {
@@ -200,13 +202,15 @@ describe("a conversation and the address's scope", () => {
     }
   });
 
-  it("holds a conversation opened cold in a space on its skeleton until its spaces are read", () => {
-    const { html, trails, threadMounted } = conversationPage("chs_4", { overview: false });
-    expect(html).toContain("Chargement...");
-    expect(html).not.toContain(NOT_FOUND);
-    // The trail stands meanwhile, the conversation not named yet.
-    expect(trails[trails.length - 1]?.slice(0, 2)).toEqual(["Chat", null]);
-    expect(threadMounted).toBe(false);
+  it("holds a conversation opened cold on its skeleton until it is read, whatever the scope", () => {
+    for (const overview of [false, true]) {
+      const { html, trails, threadMounted } = conversationPage("chs_4", { overview });
+      expect(html).toContain("Chargement...");
+      expect(html).not.toContain(NOT_FOUND);
+      // The trail stands meanwhile, the conversation not named yet.
+      expect(trails[trails.length - 1]?.slice(0, 2)).toEqual(["Chat", null]);
+      expect(threadMounted).toBe(false);
+    }
   });
 
   it("answers a failed read of its spaces with the resource error, not the thread", () => {
@@ -218,10 +222,12 @@ describe("a conversation and the address's scope", () => {
     expect(threadMounted).toBe(false);
   });
 
-  it("opens the thread under « Tous les espaces » before its spaces are read", () => {
-    const { html, threadMounted } = conversationPage("chs_4", { overview: true });
-    expect(html).not.toContain(NOT_FOUND);
-    expect(threadMounted).toBe(true);
+  it("says a conversation that is unknown, or a colleague's, is not found, and offers no box", () => {
+    for (const overview of [false, true]) {
+      const { html } = conversationPage("chs_4", { overview, detail: null });
+      expect(html).toContain("Conversation introuvable");
+      expect(html).not.toContain("<textarea");
+    }
   });
 
   it("opens a new conversation in a space at once", () => {

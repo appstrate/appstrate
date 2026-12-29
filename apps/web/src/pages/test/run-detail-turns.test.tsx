@@ -76,11 +76,11 @@ describe("the title of a run's page", () => {
   it("shows the name alone in a narrow header", async () => {
     const title = await titleOf({ conversation: makeConversation({ title: "Contrat Dupont" }) });
     const [name, number] = [...title.childNodes] as unknown as Drawn[];
-    const narrow = ["max-md:sr-only", "@max-xl/bar:sr-only"];
+    const narrow = "@max-3xl/bar:sr-only";
     const classesOf = (part: Drawn) => part.attributes.get("class")!.split(" ");
     expect(number!.textContent).toBe(" · Run #2");
-    expect(classesOf(number!)).toEqual(expect.arrayContaining(narrow));
-    expect(classesOf(name!).filter((each) => narrow.includes(each))).toEqual([]);
+    expect(classesOf(number!)).toContain(narrow);
+    expect(classesOf(name!)).not.toContain(narrow);
   });
 
   it("is the run's number alone while the conversation has none", async () => {

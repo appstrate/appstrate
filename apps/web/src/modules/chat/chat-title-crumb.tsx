@@ -6,7 +6,7 @@
  * for Studio's pages. Renaming lives in the conversation's « … » menu. Published by the chat page,
  * mounted on every format (the list is not: a phone's drawer unmounts it while closed).
  *
- * The name is the open conversation's server row (`useActiveSession`): a conversation belongs to
+ * The name is the open conversation's server row (`useActiveSessionRead`): a conversation belongs to
  * the organization, so one opened from outside the list's space filter keeps its name. The spaces
  * it touched are not part of the trail: the conversation's « … » names them.
  *
@@ -17,11 +17,12 @@
 import { useIsFetching } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ChatTransport } from "@appstrate/module-chat/ui";
-import { useActiveSession, useSessions } from "@appstrate/module-chat/unread";
+import { useActiveSessionRead, useSessions } from "@appstrate/module-chat/unread";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useBreadcrumb } from "@/stores/breadcrumb-store";
 import { ShellTrailContent } from "@/components/shell-breadcrumb";
 import { chatTrailEntries } from "./chat-crumb-title";
+import { useAgentConversationName } from "./use-agent-conversation-name";
 
 export function ChatTitleCrumb({
   conversationId,
@@ -32,7 +33,12 @@ export function ChatTitleCrumb({
 }) {
   const { t } = useTranslation(["chat", "common"]);
   const { isLoading } = useSessions(transport);
-  const row = useActiveSession(transport, conversationId ?? "", conversationId !== null);
+  const { session: row } = useActiveSessionRead(
+    transport,
+    conversationId ?? "",
+    conversationId !== null,
+  );
+  const nameOf = useAgentConversationName();
   // The conversation's own read, made when the list lacks its row.
   const reading =
     useIsFetching({
@@ -42,7 +48,11 @@ export function ChatTitleCrumb({
         { params: { path: { id: conversationId } } },
       ],
     }) > 0;
-  const title = row ? (row.title ?? t("threads.new")) : null;
+  const title = !row
+    ? null
+    : row.object === "named_conversation"
+      ? nameOf(row)
+      : (row.title ?? t("threads.new"));
   const loading = conversationId !== null && !row && (isLoading || reading);
 
   useBreadcrumb(chatTrailEntries(t("common:products.chat"), title, loading));

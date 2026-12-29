@@ -110,6 +110,27 @@ describe("SidebarTips", () => {
     expect(cards(true)).toEqual([]);
   });
 
+  it("speaks of the assistant to who has conversations with agents alone", () => {
+    const config = window.__APP_CONFIG__;
+    window.__APP_CONFIG__ = { ...config, features: { ...config.features, chat: true } };
+    const cards = (...kinds: string[]) =>
+      stack(
+        tips(["chat:read", "chat:write", "mcp:read", "agents:write"], {
+          seed: (queryClient) =>
+            queryClient.setQueryData(
+              ["get", "/api/orgs/{orgId}/chat/sessions", { params: { path: { orgId: "org_1" } } }],
+              { object: "list", data: kinds.map((object) => ({ object })), hasMore: false },
+            ),
+        }),
+      );
+    try {
+      expect(cards("named_conversation")).toContain("chat:0");
+      expect(cards("named_conversation", "chat_session")).not.toContain("chat:0");
+    } finally {
+      window.__APP_CONFIG__ = config;
+    }
+  });
+
   it("leaves out a card the person dismissed", () => {
     storage.setItem("appstrate:web:sidebarTips:u_dismissed", JSON.stringify(["connect"]));
     expect(

@@ -26,7 +26,11 @@ import {
   type ReplyTrace,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
-import { useActiveSessionRead } from "@appstrate/module-chat/unread";
+import {
+  spacesOfConversation,
+  useActiveSessionRead,
+  type NamedConversation,
+} from "@appstrate/module-chat/unread";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
 import { useInAppLinks } from "../../hooks/use-in-app-links";
@@ -55,6 +59,7 @@ import {
 import { useConversationContextViews } from "./use-conversation-tabs";
 import { ConversationContextToggle, ConversationSidebar } from "./conversation-sidebar";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
+import { AgentConversation } from "./agent-conversation";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { RunningAgentsBand } from "./running-agents-band";
 import { ProposalCard } from "./proposal-card";
@@ -136,18 +141,25 @@ export function ChatModulePage() {
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
   const translate = useChatTranslate();
-  const { t, i18n } = useTranslation("common");
+  // A conversation with an agent draws its runs' words: one still to load would suspend the page.
+  const { t, i18n } = useTranslation(["common", "agents", "settings"]);
   // A conversation outside the address's scope is not found, unless it left it while open: it then
   // follows to « Tous les espaces » (`useConversationScope`).
   const space = useStudioSpace();
-  const { session: conversation, error: conversationError } = useActiveSessionRead(
+  const { session, error: conversationError } = useActiveSessionRead(
     transport,
     conversationId ?? "",
     !!conversationId,
   );
+  // One taken off the list while it is open is read by itself: until it is, it is what it was.
+  const [heldNamed, setHeldNamed] = useState<NamedConversation | null>(null);
+  if (session?.object === "named_conversation" && session !== heldNamed) setHeldNamed(session);
+  const conversation =
+    session === undefined && heldNamed && heldNamed.id === conversationId ? heldNamed : session;
+  const withAssistant = conversation?.object === "chat_session" ? conversation : null;
   // The agents it launched outlive its turns: what says they go stands on the composer. Memoised,
   // as the thread is (`ChatPageProps.composerBand`).
-  const activeRuns = conversation?.active_runs ?? 0;
+  const activeRuns = withAssistant?.active_runs ?? 0;
   const runningAgents = useMemo(
     () =>
       conversationId && activeRuns > 0 ? (
@@ -160,10 +172,11 @@ export function ChatModulePage() {
       ) : null,
     [conversationId, activeRuns],
   );
-  // Until its spaces are read, a conversation opened cold in a space waits above the thread.
+  // Until it is read, a conversation opened cold waits above the thread: its spaces say whether it is
+  // in scope, and its kind what to draw.
   const { outcome: scopeOutcome, markStarted } = useConversationScope(
     conversationId,
-    conversation === null ? null : conversation?.space_ids,
+    conversation && spacesOfConversation(conversation),
     space,
   );
   useEffect(() => {
@@ -276,7 +289,7 @@ export function ChatModulePage() {
       </>
     );
   }
-  // Until the conversation's spaces are read, its trail and the panel a row opened it with stand.
+  // Until the conversation is read, its trail and the panel a row opened it with stand.
   const pending = scopeOutcome === "pending";
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
@@ -286,6 +299,16 @@ export function ChatModulePage() {
   // the thread scrolls internally and the composer stays pinned at the bottom.
   // The open conversation's « … » and the context panel's button sit in the shell's header, and the
   // panel beside the page, portaled there for the page's lifetime.
+  if (conversation?.object === "named_conversation") {
+    return (
+      <SelectConversationProvider value={onConversationChange}>
+        <div className="contents" onClick={followLink}>
+          <ChatTitleCrumb conversationId={conversation.id} transport={transport} />
+          <AgentConversation key={conversation.id} conversation={conversation} />
+        </div>
+      </SelectConversationProvider>
+    );
+  }
   return (
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange}>
@@ -310,7 +333,7 @@ export function ChatModulePage() {
           <ConversationSidebar
             conversationId={conversationId ?? null}
             title={
-              conversation ? (conversation.title ?? translate("threads.new")) : t("products.chat")
+              withAssistant ? (withAssistant.title ?? translate("threads.new")) : t("products.chat")
             }
             state={sidebarState}
             dispatch={dispatchSidebar}

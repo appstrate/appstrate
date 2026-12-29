@@ -15,6 +15,7 @@ import {
 let heights: Record<string, number> = {};
 let listeners = new Map<string, (event: object) => void>();
 let resized = () => {};
+let redrawn = () => {};
 let scrollTop = 0;
 /** How far down the screen the thread starts: the header above it. */
 let header = 0;
@@ -128,7 +129,7 @@ const card = {
   removeEventListener: (name: string) => listeners.delete(name),
 };
 
-const saved = ["document", "ResizeObserver", "CSS"].map(
+const saved = ["document", "ResizeObserver", "MutationObserver", "CSS"].map(
   (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
 );
 beforeAll(() => {
@@ -164,6 +165,13 @@ beforeAll(() => {
     ResizeObserver: class {
       constructor(report: () => void) {
         resized = report;
+      }
+      observe() {}
+      disconnect() {}
+    },
+    MutationObserver: class {
+      constructor(report: () => void) {
+        redrawn = report;
       }
       observe() {}
       disconnect() {}
@@ -304,6 +312,23 @@ describe("a thread the browser pulls back, its content shorter for a moment", ()
     }
   });
 
+  it("keeps its place where the content is as tall again before anything measures it", () => {
+    for (const [start, place] of [
+      ["end", 1500],
+      ["head", 1000],
+    ] as const) {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, start);
+      heights.b = 100;
+      card.scrollTop = scrollTop;
+      heights.b = 1000;
+      redrawn();
+      listeners.get("scroll")!({});
+      expect(scrollTop).toBe(place);
+      expect(scroll.isFollowing()).toBe(start === "end");
+    }
+  });
+
   it("does not fight its reader, whose scroll measures what it reaches", () => {
     const scroll = attached({ a: 1000, b: 1000 });
     scroll.open("b", null, "end");
@@ -312,6 +337,12 @@ describe("a thread the browser pulls back, its content shorter for a moment", ()
     scrollTo(900);
     expect(scrollTop).toBe(900);
     expect(scroll.isFollowing()).toBe(false);
+
+    scroll.open("a", null, "end");
+    listeners.get("wheel")!({});
+    card.scrollTop = 700;
+    redrawn();
+    expect(scrollTop).toBe(700);
   });
 });
 

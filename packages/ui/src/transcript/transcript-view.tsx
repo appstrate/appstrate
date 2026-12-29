@@ -11,7 +11,7 @@ import * as React from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import { blockRenderer, type BlockRendering } from "./transcript-blocks.tsx";
-import { blockHoldsItem, type TranscriptBlock } from "./transcript-rows.ts";
+import { blockHoldsItem, blockKey, type TranscriptBlock } from "./transcript-rows.ts";
 import { TranscriptScrollContext } from "./transcript-scroll.ts";
 
 export function TranscriptBlocks({
@@ -86,8 +86,8 @@ function WindowedBlocks({
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
     count: blocks.length,
-    // A measured height belongs to its block, not its position: folding moves blocks.
-    getItemKey: (index) => blocks[index]!.id,
+    // A measured height belongs to its block, not its position: a filter moves blocks.
+    getItemKey: (index) => blockKey(blocks[index]!),
     getScrollElement: () => scroller,
     estimateSize: () => 40,
     overscan: 10,
@@ -109,7 +109,7 @@ function WindowedBlocks({
           const block = blocks[row.index]!;
           return (
             <div
-              key={block.id}
+              key={row.key}
               data-index={row.index}
               ref={virtualizer.measureElement}
               className="absolute top-0 left-0 w-full"

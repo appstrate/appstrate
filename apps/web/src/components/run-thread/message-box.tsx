@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/component
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { cn } from "@appstrate/ui/cn";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useSendMessage } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
@@ -28,6 +28,7 @@ import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
+import { SpaceReadersNote } from "../space-readers";
 import { AttachButton, MessageAttachments } from "./message-attachments";
 import { useAttach, useSettings } from "./message-fields";
 import { useMessageDraft } from "./thread-drafts";
@@ -152,7 +153,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
     experimental_defaultFormStateBehavior: { emptyObjectFields: "skipEmptyDefaults" },
   } as const;
   return (
-    <div className={cn("mx-auto px-4 pb-4", THREAD_WIDTH_CLASS)}>
+    <div className={cn("pb-4", THREAD_COLUMN_CLASS)}>
       <form
         data-testid="exchange-message"
         noValidate
@@ -294,6 +295,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           {error && !launcher.isPending && !launcher.refusal ? errorMessage(error) : null}
         </FieldError>
       </form>
+      <SpaceReadersNote spaceId={last.spaceId} />
       {/* Outside the form: what its own forms submit would send the message. */}
       {last.packageId && <RunLaunchRecovery launcher={launcher} packageId={last.packageId} />}
     </div>

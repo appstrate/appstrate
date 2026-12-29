@@ -3,17 +3,18 @@
 /** A run's page mounted for real over a fake API that holds one exchange, for the tests of its Journal. */
 
 import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
-import { act, Suspense } from "react";
+import { act, Suspense, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
+import type { NamedConversation } from "@appstrate/module-chat/unread";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
-import { runRest, studioPath } from "../lib/addresses.ts";
+import { chatRest, runRest, studioPath } from "../lib/addresses.ts";
 import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
@@ -108,12 +109,44 @@ interface Shown {
   post?: (path: string, init: Posted) => unknown;
   /** What marking a run read changes on the server. */
   onRead?: () => void;
+  /** Opened in the chat instead: the conversations its reader has, the first one on screen. */
+  chat?: NamedConversation[];
+  /** Those that left the chat's list, which their own address still opens. */
+  unlisted?: string[];
+  /** The conversation's own read is answered once this settles. */
+  chatHeld?: Promise<unknown>;
+  /** What else is said of the space `spc_a`. */
+  spaces?: Parameters<typeof testSpace>[3];
 }
+
+/** The exchange `run_1` opened as a conversation of its reader's, its run `n` the last they sent. */
+export const named = (n: number, over: Partial<NamedConversation> = {}): NamedConversation => ({
+  object: "named_conversation",
+  id: "chs_1",
+  title: "Contrat Dupont",
+  agent: {
+    packageId: "@acme/reporter",
+    display_name: "Rapport trimestriel",
+    icon: null,
+    color: null,
+  },
+  spaceId: "spc_a",
+  runId: `run_${n}`,
+  runNumber: n,
+  generating: false,
+  unread: false,
+  createdAt: "2026-12-01T09:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+  ...over,
+});
 
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
 
-/** Called once per file, at its head, with what `installPlainDocument` returned. */
-export function runPage(container: () => HTMLElement) {
+/**
+ * Called once per file, at its head, with what `installPlainDocument` returned; `chatPage` for the
+ * files that open the chat.
+ */
+export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
   /** What the observed parts come near the screen by, by run. */
   const watched = new Map<string, () => void>();
   class FakeIntersectionObserver {
@@ -158,15 +191,16 @@ export function runPage(container: () => HTMLElement) {
   });
   beforeEach(() => {
     streams.length = 0;
-    globalThis.fetch = ((input: string | Request) => {
+    globalThis.fetch = (async (input: string | Request) => {
       const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
       const { pathname, searchParams } = url;
       if (pathname.endsWith("/realtime/transcript")) {
         streams.push(searchParams.get("runId")!);
-        if (stream) return Promise.resolve(stream());
+        if (stream) return stream();
       }
-      const answer = ofChat(url);
-      if (answer) return Promise.resolve(Response.json(answer));
+      const answer = await ofChat(url);
+      if (answer instanceof Error) return new Response(null, { status: 404 });
+      if (answer) return Response.json(answer);
       return new Promise(() => {});
     }) as unknown as typeof fetch;
     put = spyOn(client, "PUT").mockImplementation((async () => {
@@ -190,16 +224,26 @@ export function runPage(container: () => HTMLElement) {
     const { permissions = MEMBER, space = "spc_a", rest = "", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
-    ofChat = ({ pathname, searchParams }) => {
+    ofChat = async ({ pathname, searchParams }) => {
       if (pathname === "/api/orgs/org_1/chat/commands") {
         const spaceId = searchParams.get("spaceId");
         reads.push(`commands ${spaceId}`);
         return { skills: [], agents: shown.commands?.(spaceId) ?? [] };
       }
-      const id = /^\/api\/orgs\/org_1\/chat\/sessions\/(\w+)$/.exec(pathname)?.[1];
+      if (shown.chat && pathname === "/api/orgs/org_1/chat/sessions") {
+        const listed = shown.chat.filter(({ id }) => !shown.unlisted?.includes(id));
+        return { object: "list", data: listed, hasMore: false };
+      }
+      const [, id, rest] =
+        /^\/api\/orgs\/org_1\/chat\/sessions\/(\w+)(\/.*)?$/.exec(pathname) ?? [];
       if (!id) return undefined;
-      reads.push(`conversation ${id}`);
+      reads.push(`conversation ${id}${rest ?? ""}`);
+      if (shown.chat) {
+        await shown.chatHeld;
+        return shown.chat.find((one) => one.id === id) ?? new Error("not found");
+      }
       return {
+        object: "chat_session",
         id,
         spaceId: shown.limitedTo ?? null,
         restricted: shown.limitedTo !== undefined,
@@ -323,13 +367,20 @@ export function runPage(container: () => HTMLElement) {
                 path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
                 element={<RunDetailPage />}
               />
+              <Route path="/o/:org/s/:space/chat/:conversationId?" element={chatPage} />
             </Routes>
           </Suspense>
           <HeaderSlotOutlet slot="panel" />
         </ShellFrameProvider>
       </TooltipProvider>,
-      [testSpace("spc_a", permissions), testSpace("spc_b", shown.elsewhere ?? permissions)],
-      studioPath({ org: "acme", space }, runRest("@acme/reporter", at)) + rest,
+      [
+        testSpace("spc_a", permissions, undefined, shown.spaces),
+        testSpace("spc_b", shown.elsewhere ?? permissions),
+      ],
+      studioPath(
+        { org: "acme", space },
+        shown.chat ? chatRest(shown.chat[0]?.id ?? "chs_1") : runRest("@acme/reporter", at),
+      ) + rest,
     );
     leave = () => {
       mounted.unmount();

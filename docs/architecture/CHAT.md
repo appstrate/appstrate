@@ -52,6 +52,14 @@ A conversation is not a run, though each of its messages is one. The two share t
 - **Taken off the list** (`PATCH /api/conversations/{id}` with `listed: false`), it still opens, and opening it puts nothing back. The next reply does.
 - **What tells the list**: `chat_session_update`, for its person alone, at a reply, at the end of one of their runs, when they read a run of it, and when it is renamed, taken off the list or deleted. Marking every run read sends one, naming any of the conversations read: the list is read again whole. A run they start in it by another way than the dashboard is no reply: only its `run_update` tells it, with its `conversationId`.
 
+### Drawn by the web app, not by the module
+
+The chat page of the web app hosts the module's screen, and draws a named conversation itself (`apps/web/src/modules/chat/agent-conversation.tsx`), with the thread, the box and the panel of a run's page ([RUN_TREES.md](RUN_TREES.md#a-conversation-in-the-journal)). The module holds the list and nothing of a thread of runs.
+
+- **The kind is read before anything is drawn**: off the row the list holds, else off `GET …/chat/sessions/{id}`. Nothing of the assistant's is mounted or asked for until then, since every other route answers a named id with a `404`.
+- **The thread stands on `runId`**, the last run its person sent, and follows it: a message sent moves it, never the address.
+- **It opens on its end**, and marks read what the page of that run does (`useReadShownRun`).
+
 ## A message is a run
 
 A run with `message_session_id` is a message of that conversation: a run of the author's assistant, with its own status, cost, transcript and files. `isChatMessage` (`apps/api/src/services/chat-messages/is-chat-message.ts`) is the one test, as a loaded row and as SQL.

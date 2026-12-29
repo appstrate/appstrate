@@ -129,6 +129,7 @@ describe("a turn starting, in the open filter's list", () => {
       now: NOW,
     });
     expect(next!.pages[0]!.data[0]).toEqual({
+      object: "chat_session",
       id: "new",
       title: null,
       unread: false,
@@ -146,8 +147,8 @@ describe("a turn starting, in the open filter's list", () => {
         id: "new",
         created: { originSpaceId: null, restricted: false, model: NO_MODEL_CHOICE },
         now: NOW,
-      })!.pages[0]!.data[0]!.space_ids,
-    ).toEqual([]);
+      })!.pages[0]!.data[0]!,
+    ).toMatchObject({ space_ids: [] });
   });
 
   it("leaves out an existing conversation the filter does not list", () => {

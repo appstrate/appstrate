@@ -17,18 +17,27 @@ import { useSessionAwaitingCreation } from "./session-creation.ts";
 import { keysetPaging } from "@appstrate/ui/keyset-paging";
 import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
 import {
+  assistantOnly,
   fetchSessionsPage,
   flattenSessions,
   sessionQuery,
   sessionsQueryKey,
   sessionsSearchQueryKey,
+  type ListedConversation,
   type SessionsCache,
   type SessionSummary,
 } from "./sessions.ts";
 
 // Re-exported for the app shell: the SSE dispatcher invalidates this PREFIX on
 // `chat_session_update` frames, and `"./unread"` is the shell's single import surface into the chat UI.
-export { orgSessionsQueryKey, SESSIONS_QUERY_KEY } from "./sessions.ts";
+export {
+  orgSessionsQueryKey,
+  SESSIONS_QUERY_KEY,
+  spacesOfConversation,
+  type ListedConversation,
+  type NamedConversation,
+} from "./sessions.ts";
+export { useSelectConversation } from "./runtime-context.ts";
 
 /** Reconciliation-only refetch — SSE is the primary freshness signal. */
 export const SAFETY_NET_REFETCH_MS = 60_000;
@@ -83,19 +92,22 @@ export function useSessions(transport?: ChatTransport, q = "") {
   const current = transport ?? contextTransport;
   const project = usePendingSessionLimits(current?.orgId);
   const select = useCallback(
-    (cache: SessionsCache) => flattenSessions(cache).map(project),
+    (cache: SessionsCache) =>
+      flattenSessions(cache).map((row) => (row.object === "chat_session" ? project(row) : row)),
     [project],
   );
   return useInfiniteQuery({ ...sessionsQuery(current, true, q), select });
 }
 
 /**
- * One conversation by id, whatever the list's filter (`null`: none): the same cache entry as the
- * chat page's history, so the shell's title, spaces and info read what the thread holds.
+ * One conversation with the assistant by id, whatever the list's filter (`null`: none): the same
+ * cache entry as the chat page's history, so the shell's title, spaces and info read what the thread
+ * holds. One with an agent reads as none.
  */
 export function useSessionDetail(id: string | null, transport?: ChatTransport) {
   const contextTransport = useChatTransport();
-  return useSessionDetailQuery(transport ?? contextTransport, id);
+  const { data, ...query } = useSessionDetailQuery(transport ?? contextTransport, id);
+  return { ...query, data: data && assistantOnly(data) };
 }
 
 function useSessionDetailQuery(transport: ChatTransport | undefined | null, id: string | null) {
@@ -105,13 +117,13 @@ function useSessionDetailQuery(transport: ChatTransport | undefined | null, id: 
   return useQuery({
     ...sessionQuery(transport, id),
     enabled: !awaitingCreation,
-    select: (row) => row && project(row),
+    select: (row) => (row?.object === "chat_session" ? project(row) : row),
   });
 }
 
 /**
- * The server's view of the open conversation `id`: its row in the filtered list, else the
- * conversation itself, which opens in place whatever the filter. One not yet created
+ * The server's view of the open conversation `id`, one with the assistant: its row in the filtered
+ * list, else the conversation itself, which opens in place whatever the filter. One not yet created
  * (`persisted` false) has only the list's local row.
  */
 export function useActiveSession(
@@ -119,18 +131,18 @@ export function useActiveSession(
   id: string,
   persisted: boolean,
 ): SessionSummary | undefined {
-  return useActiveSessionRead(transport, id, persisted).session ?? undefined;
+  return assistantOnly(useActiveSessionRead(transport, id, persisted).session) ?? undefined;
 }
 
 /**
- * {@link useActiveSession} with the read's outcome: `session` is `null` once the server answered
- * it holds no such conversation, `undefined` while unknown.
+ * {@link useActiveSession} of either kind, with the read's outcome: `session` is `null` once the
+ * server answered it holds no such conversation, `undefined` while unknown.
  */
 export function useActiveSessionRead(
   transport: ChatTransport | undefined,
   id: string,
   persisted: boolean,
-): { session: SessionSummary | null | undefined; error: Error | null } {
+): { session: ListedConversation | null | undefined; error: Error | null } {
   const listed = useSessions(transport).data?.find((s) => s.id === id);
   // The detail is only fetched when the list does not hold the row (filtered out, not loaded).
   const detail = useSessionDetailQuery(transport, persisted && !listed ? id : null);
@@ -139,7 +151,8 @@ export function useActiveSessionRead(
 }
 
 /**
- * Count of conversations with an unread reply, for the app-shell nav badge.
+ * Count of conversations with an unread reply of the assistant, for the app-shell nav badge. An
+ * agent's is a run, which the Runs badge counts.
  * `unread` is server-computed per session; this shares the sessions query (same
  * key → one request) with the in-chat list, so the badge and the sidebar dots
  * stay consistent (loaded pages only: an unread reply bumps its session to the head).
@@ -154,18 +167,20 @@ export function useChatUnreadCount(
   // The badge is mounted on every page, including before a space is picked.
   const { data } = useInfiniteQuery(sessionsQuery(transport, enabled));
   return useMemo(
-    () => (data ?? []).filter((s) => s.unread && s.id !== activeId).length,
+    () =>
+      (data ?? []).filter((s) => s.object === "chat_session" && s.unread && s.id !== activeId)
+        .length,
     [data, activeId],
   );
 }
 
 /**
- * Whether the caller has any conversation of their own — the same query as the
+ * Whether the caller has any conversation, with the assistant or an agent — the same query as the
  * unread badge, so it costs no request. Undefined until it answers; a failed read is no.
  */
 export function useHasChatSessions(transport?: ChatTransport, enabled = true): boolean | undefined {
   const { data, isError } = useInfiniteQuery(sessionsQuery(transport, enabled));
   // A failed read answers "none": undecided would hold the caller's placeholder forever.
   if (isError) return false;
-  return data === undefined ? undefined : data.length > 0;
+  return data && data.length > 0;
 }

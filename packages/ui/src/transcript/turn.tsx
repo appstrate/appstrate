@@ -12,6 +12,9 @@ import { cn } from "../cn.ts";
 /** The column a thread is read in. */
 export const THREAD_WIDTH_CLASS = "w-full max-w-2xl";
 
+/** The column that holds it with its side margins, which add to that width. */
+export const THREAD_COLUMN_CLASS = "mx-auto w-full max-w-[44rem] px-4";
+
 /** The person's side: their files ({@link UserTurnFiles}), then their words ({@link UserBubble}). */
 export function UserTurn({ className, ...props }: React.ComponentProps<"div">) {
   return (

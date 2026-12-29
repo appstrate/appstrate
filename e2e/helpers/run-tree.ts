@@ -76,6 +76,8 @@ export function conversationRuns(
     spaceId: shared.spaceId,
   }));
   const conversation = {
+    id: null,
+    title: null,
     total: rows.length,
     active: rows.filter(({ status }) => status === "running").length,
     failed: rows.filter(({ status }) => status === "failed").length,

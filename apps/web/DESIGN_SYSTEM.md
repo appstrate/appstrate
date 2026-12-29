@@ -397,11 +397,13 @@ leads back to the sheet.
     on the agent's crumb (`useAgentCrumb`, `agent` of a `BreadcrumbEntry`): « Agents / [tile] Veille /
     Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
   - A conversation's name stands before the title of its runs (`titleLead`: « Contrat Dupont · Run
-    #12 »), cut before it. In a narrow header the name shows alone; the number is on the run's line in
-    the Journal and in the `title` of the `<h1>`. The name is what one person wrote: never in the
+    #12 »), cut before it. In a header under 768 px the name shows alone, without the number, the
+    ancestors, the status nor the space: the run's line in the Journal says the number and the status,
+    the panel the agent. The way to the chat gives up its words first, under 1152 px. The name is what one person wrote: never in the
     browser's tab, nor in a toast.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
-    none; the header narrow, their tiles alone (`BAR_SPACE`). A row's page (a run, a schedule, a file)
+    none; they are cut before the title, down to their tiles, which stand alone once the header is
+    narrow (`BAR_SPACE`). A row's page (a run, a schedule, a file)
     says the space it reads in there by itself.
   - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
@@ -1036,6 +1038,9 @@ picks a model uses this component.
       without a value stands in the box. An agent that asks for its message alone has neither button.
     - Its last row is as tall with its buttons as without: they come once the agent is read.
     - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings.
+    - Under it, in a shared space, « Lisible dans l'espace X » (`SpaceReadersNote`), whose icon stands in
+      the header too (`SpaceReadersIcon`): the space's members may read what is written. Nothing in a
+      personal space.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
@@ -1594,6 +1599,12 @@ holds the schedules alone. Which lists show the assistant: `docs/architecture/AS
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
 
+The list holds the conversations with the assistant and those with agents, in one order. An agent's row
+has the agent's icon before its name, then the space's tile and its state, on one line. Its « … » menu
+(`agent-conversation-menu.tsx`) is « Renommer », « Ouvrir dans Runs » and « Retirer de la liste »: nothing
+of an agent is deleted from there. Only the assistant's conversations count in the badge of **Chat**: a
+run left unread is counted by **Runs**.
+
 ### The Journal and the chat
 
 What one shows of a thread, the other shows, but for this list:
@@ -1613,6 +1624,19 @@ What one shows of a thread, the other shows, but for this list:
 | In the Trace, a launched run on a line that opens the agent's page, its work not under it | Chat           | The panel has a page for each agent                                                               |
 | In the Trace, the system instructions                                                     | Journal        | A message's run records none                                                                      |
 | « Supprimer » on a memory written                                                         | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
+
+A conversation with an agent is one thread in two places: the chat page draws it
+(`modules/chat/agent-conversation.tsx`) with the run page's own thread, box and panel, so none of the
+« Chat » lines above holds for it. The place alone changes this:
+
+|                               | In the chat                                              | On the run page                                                         |
+| ----------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                |
+| Sidebar                       | The list of conversations                                | The Studio's                                                            |
+| Opens on                      | Its end, on the branch of the last run its person sent   | The run of the address, on a tint                                       |
+| « Run #58, status, duration » | No                                                       | Yes, once the exchange holds several runs                               |
+| « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                              |
+| The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat », for its person, once the conversation is named |
 
 ### The thread
 

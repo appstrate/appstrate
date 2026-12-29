@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A space named on the bar: its tile alone once the header is narrow. */
+/** A space named on the bar: cut before the title, its tile alone once the header is narrow. */
 export const BAR_SPACE = {
-  className: "text-muted-foreground max-w-48 shrink-0",
+  className: "text-muted-foreground max-w-48 min-w-5 shrink-[999999]",
   labelClassName: "@max-3xl/bar:sr-only",
 } as const;
 
