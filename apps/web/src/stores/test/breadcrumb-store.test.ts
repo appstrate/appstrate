@@ -44,6 +44,17 @@ describe("breadcrumb layer", () => {
     expect(breadcrumbStore.getState().entries[0]!.slot).toBe(true);
   });
 
+  it("republishes an agent whose tile is read after its name", () => {
+    publish("run", [{ label: "Veille", agent: { id: "@acme/veille" } }]);
+    const read = { id: "@acme/veille", icon: "lucide:telescope" };
+    publish("run", [{ label: "Veille", agent: read }]);
+    const before = breadcrumbStore.getState();
+    expect(before.entries[0]!.agent).toEqual(read);
+
+    publish("run", [{ label: "Veille", agent: { ...read } }]);
+    expect(breadcrumbStore.getState()).toBe(before);
+  });
+
   it("leaves the store untouched when nothing changed", () => {
     publish("runs", [{ label: "Runs", href: "/o/acme/s/all/runs" }]);
     const before = breadcrumbStore.getState();

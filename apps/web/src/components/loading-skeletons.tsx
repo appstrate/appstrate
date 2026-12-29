@@ -76,8 +76,9 @@ import { PageHeading } from "./page-header";
 import { CONTENT_TAB_RULE } from "./detail-tabs";
 import { SpaceSettingsHeading } from "./space-name";
 import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
-import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
+import { ACROSS_SPACES, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
+import { useAgentCrumb, useListedAgent } from "../hooks/use-agent-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
 import { ItemListSkeleton } from "./item-list";
 import {
@@ -427,20 +428,16 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  if (!packageId) return undefined;
-  const cached = <Row extends { id: string }>(...keys: (readonly unknown[])[]) =>
-    keys.flatMap((key) => qc.getQueryData<Row[]>(key) ?? []).find((row) => row.id === packageId);
-  if (type === "agent") {
-    return cached<{ id: string; display_name?: string }>(
-      agentsKeys.list(orgId, spaceId),
-      agentsKeys.list(orgId, ACROSS_SPACES),
-    )?.display_name;
-  }
+  const agent = useListedAgent(packageId);
+  if (type === "agent") return agent?.display_name;
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
-  return cached<{ id: string; name?: string }>(
-    packageKeys.list(segment, orgId, spaceId),
-    packageKeys.list(segment, orgId, ACROSS_SPACES),
-  )?.name;
+  return [spaceId, ACROSS_SPACES]
+    .flatMap(
+      (space) =>
+        qc.getQueryData<{ id: string; name?: string }[]>(packageKeys.list(segment, orgId, space)) ??
+        [],
+    )
+    .find((row) => row.id === packageId)?.name;
 }
 
 const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 4, skill: 1 };
@@ -506,22 +503,28 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
 }
 
 /**
- * A run's page, under its agent (an inline run, which has no agent page, under the runs list): its
+ * A run's page, under its agent (an inline run, which has no agent page, under the runs list; a
+ * sub-run is told apart only once read): its
  * Journal, on a run of no exchange, beside the page's own `panel`, open or closed as the page will have it.
  */
 export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
   const { t } = useTranslation("agents");
   const { scope, name } = useParams();
-  const listCrumb = usePackageListCrumb("agent", `${scope}/${name}`);
+  const packageId = `${scope}/${name}`;
+  const listCrumb = usePackageListCrumb("agent", packageId);
+  const agentCrumb = useAgentCrumb(packageId, useListedAgent(packageId), true);
   const studio = useStudioPath();
   const inline = scope === "@inline";
   const mayRerun = usePermissions().can("agents:run") && !inline;
   return (
     <div data-page-fill className="flex min-h-80 flex-1 flex-col">
       <DetailBarSkeleton
-        trail={inline ? [{ label: t("runs.title"), href: studio("runs") }] : [listCrumb]}
+        trail={
+          inline ? [{ label: t("runs.title"), href: studio("runs") }] : [listCrumb, agentCrumb]
+        }
         tabCount={0}
         titleWidth="w-20"
+        tile={inline}
         actions={Number(mayRerun)}
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}

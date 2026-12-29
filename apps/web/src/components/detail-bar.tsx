@@ -60,7 +60,10 @@ export function DetailBar<T extends string = string>({
   panelToggle,
   tabs,
 }: {
-  /** The identity tile, left of the title: 28 px. */
+  /**
+   * The identity tile of what the title names, left of it: 28 px. A run's title names its number,
+   * so its agent's tile is on the agent's crumb instead (`trail`).
+   */
   icon?: ReactNode;
   /** The page's one `<h1>`, which closes the trail. */
   title: string;
@@ -121,6 +124,7 @@ export function DetailBar<T extends string = string>({
 export function DetailBarSkeleton({
   title,
   titleWidth = "w-44",
+  tile = true,
   trail,
   tabCount = 4,
   spaces = false,
@@ -131,6 +135,8 @@ export function DetailBarSkeleton({
   title?: string;
   /** The width class of a title not known yet. */
   titleWidth?: string;
+  /** The bar draws a tile before its title (`DetailBar`'s `icon`). */
+  tile?: boolean;
   trail?: readonly BreadcrumbEntry[];
   tabCount?: number;
   /** The bar names its resource's spaces (`DetailBar`'s `spaces`), read with it: a block stands for them. */
@@ -153,7 +159,7 @@ export function DetailBarSkeleton({
   return (
     <>
       <ShellTrailContent>
-        <Skeleton className="size-7 shrink-0 rounded-md" />
+        {tile && <Skeleton className="size-7 shrink-0 rounded-md" />}
         {title ? (
           <h1 className={TITLE_CLASS}>{title}</h1>
         ) : (

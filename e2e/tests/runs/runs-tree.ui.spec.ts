@@ -279,6 +279,15 @@ test("a run's header is one row, as tall as the sidebar's organization row, what
       const toggle = header.getByRole("button", { name: "Afficher les détails du run" });
       if (width <= 1024) await expect(toggle).toBeInViewport({ ratio: 1 });
       expect(await heightOf(header)).toBe(56);
+      // The tile is the agent's: on its crumb, which keeps it alone where there is no room for its
+      // name, and before the title of a sub-run, which names it.
+      const agent = header.getByRole("link", { name: "@acme/veille", exact: true });
+      if (id === "veille") {
+        await expect(agent).toBeInViewport({ ratio: 1 });
+        if (width === 390) expect((await agent.boundingBox())!.width).toBe(28);
+      } else await expect(agent).toHaveCount(0);
+      const title = header.getByRole("heading", { level: 1 }).locator("..");
+      await expect(title.locator(":scope > [aria-hidden]")).toHaveCount(id === "veille" ? 0 : 1);
       if (width >= 768)
         expect(await heightOf(page.locator('[data-sidebar="header"]').first())).toBe(56);
       // Nothing of it runs past its box.

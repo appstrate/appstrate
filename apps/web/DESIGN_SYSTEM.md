@@ -212,8 +212,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
   - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
-    under 576 px; where it lacks room, the parents are cut first, never below 32 px), the page's
-    controls and, from `md` up, the notification bell.
+    under 576 px, after the tile of a run's agent; where it lacks room, the parents are cut first,
+    never below 32 px), the page's controls and, from `md` up, the notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
     44 px on touch.
@@ -389,10 +389,13 @@ leads back to the sheet.
   - A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page
     with `ContentTabBar`.
 - **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon` (28 px: `PackageIcon`,
-  or `BAR_TILE_CLASS` for what is no package), the `title`, one pill in `badge` (a run's status, a
+  or `BAR_TILE_CLASS` for what is no package) of what the title names, the `title`, one pill in `badge` (a run's status, a
   sheet's version, a state other than « active in its home space »), the page's ancestors in `trail`,
   the `tabs`, and in `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
   a thin rule between them and the bell, so a caller passes siblings and never wraps them.
+  - A tile stands before the name it draws. The title of a run is its number, so its agent's tile is
+    on the agent's crumb (`useAgentCrumb`, `agent` of a `BreadcrumbEntry`): « Agents / [tile] Veille /
+    Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
     none; the header narrow, their tiles alone (`BAR_SPACE`). A row's page (a run, a schedule, a file)
     says the space it reads in there by itself.
