@@ -64,7 +64,7 @@ Three records answer "who did what":
 
 - **Run records.** Every run stores its organization, space, the key, member, end-user or schedule that launched it, and the model it used. See [Runs](/features/runs).
 - **Structured logs.** Authentication decisions, permission denials and every `Appstrate-User` impersonation are emitted as JSON log lines.
-- **Audit table.** State-changing operations (organization, space, member, key, webhook, package and connection changes) are appended to an `audit_events` table with actor, resource, before and after values, IP and request id. Writes are best effort so that an audit failure never blocks a change. The table is not exposed through the API, so export it from the database or forward the logs for retention and tamper-evidence.
+- **Audit table.** State-changing operations (organization, space, member, key, webhook, package and connection changes) are appended to an `audit_events` table with actor, resource, before and after values, IP and request id. A change made through an OAuth client names the person as the actor, and the client in `after.oauthClientId`. Writes are best effort so that an audit failure never blocks a change. The table is not exposed through the API, so export it from the database or forward the logs for retention and tamper-evidence.
 
 ## Mapping your product
 

@@ -10,6 +10,7 @@ import { describe, it, expect } from "bun:test";
 import type { Context } from "hono";
 import type { AppEnv } from "../../src/types/index.ts";
 import {
+  apiKeyCeiling,
   ceilingAllows,
   effectivePermissions,
   orgPermissions,
@@ -17,9 +18,9 @@ import {
   toScopeCeiling,
   validateScopes,
   API_KEY_ALLOWED_SCOPES,
+  END_USER_ALLOWED_SCOPES,
   type Permission,
 } from "../../src/lib/permissions.ts";
-import { OIDC_ALLOWED_SCOPES } from "../../src/modules/oidc/auth/scopes.ts";
 import { resolveSpaceRole, spacePermissions } from "../../src/lib/space-role.ts";
 import { canGrantSpaceRole } from "../../src/lib/space-role-policy.ts";
 
@@ -177,7 +178,7 @@ describe("orgPermissions", () => {
 
   it("keeps connect out of every delegate vocabulary: API keys and end-user OIDC", () => {
     expect(API_KEY_ALLOWED_SCOPES.has("model-provider-credentials:connect")).toBe(false);
-    expect(OIDC_ALLOWED_SCOPES.has("model-provider-credentials:connect")).toBe(false);
+    expect(END_USER_ALLOWED_SCOPES.has("model-provider-credentials:connect")).toBe(false);
   });
 });
 
@@ -644,6 +645,39 @@ describe("API_KEY_ALLOWED_SCOPES", () => {
     for (const perm of moduleOwned) {
       expect(API_KEY_ALLOWED_SCOPES.has(perm as never)).toBe(false);
     }
+  });
+});
+
+describe("apiKeyCeiling", () => {
+  it("is the key's scopes for a member", () => {
+    expect([...apiKeyCeiling(["agents:write", "schedules:read"], "user")].sort()).toEqual([
+      "agents:write",
+      "schedules:read",
+    ]);
+  });
+
+  it("keeps, for an end-user, only what an end-user can hold", () => {
+    expect([...apiKeyCeiling(API_KEY_ALLOWED_SCOPES, "end_user")].sort()).toEqual(
+      [...END_USER_ALLOWED_SCOPES].sort(),
+    );
+    expect(apiKeyCeiling(["agents:write", "schedules:read"], "end_user").size).toBe(0);
+  });
+
+  it("adds nothing the key does not hold", () => {
+    expect([...apiKeyCeiling(["runs:read"], "end_user")]).toEqual(["runs:read"]);
+  });
+
+  it("leaves an end-user the narrower permission a dropped one implies", () => {
+    expect([...apiKeyCeiling(["runs:read-all"], "end_user")]).toEqual(["runs:read"]);
+    expect([...apiKeyCeiling(["credential-proxy:call"], "end_user")]).toEqual([
+      "credential-proxy:call-own",
+    ]);
+  });
+});
+
+describe("END_USER_ALLOWED_SCOPES", () => {
+  it("is a subset of what an API key can hold", () => {
+    expect([...END_USER_ALLOWED_SCOPES].filter((s) => !API_KEY_ALLOWED_SCOPES.has(s))).toEqual([]);
   });
 });
 

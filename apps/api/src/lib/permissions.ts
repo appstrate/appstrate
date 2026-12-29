@@ -26,7 +26,7 @@
  *   - `orgPermissions(role)` — org-level entries, by role
  *   - `presetPermissions(preset)` — space-level entries, by space-role preset
  *   - `getApiKeyAllowedScopes()` — when `apiKeyGrantable: true`
- *   - `getModuleEndUserAllowedScopes()` — when `endUserGrantable: true`
+ *   - `getEndUserAllowedScopes()` — when `endUserGrantable: true`
  *
  * Removing a module from `MODULES` leaves zero footprint: no dead scope
  * strings in the role sets, no dead entries in the API-key allowlist.
@@ -64,6 +64,7 @@ import {
   getModuleRoleScopes,
   getModulePresetScopes,
   getModuleApiKeyScopes,
+  getModuleEndUserAllowedScopes,
   withImpliedPermissions,
 } from "@appstrate/core/permissions";
 
@@ -276,8 +277,10 @@ export function presetsStrictlyStrongerThan(preset: SpaceRolePreset): SpaceRoleP
 // ---------------------------------------------------------------------------
 
 /**
- * Core permissions that can be granted to API keys. Session-only
- * operations (org management, personal profiles, etc.) are excluded.
+ * Core permissions that can be granted to API keys, and requested by the OAuth
+ * clients that act for a member (`modules/oidc/auth/scopes.ts` derives its
+ * vocabulary from this list). Session-only operations (org management,
+ * personal profiles, etc.) are excluded.
  *
  * Module-contributed API-key scopes (webhooks, oauth-clients, billing, …)
  * are merged in at runtime — callers that need the full set should use
@@ -344,6 +347,30 @@ export const API_KEY_ALLOWED_SCOPES: ReadonlySet<Permission> = new Set<Permissio
   "llm-proxy:call",
 ]);
 
+/**
+ * The core permissions a credential acting for an END-USER can carry, whatever it is: an end-user
+ * OAuth token, or an API key sending `Appstrate-User`. A subset of {@link API_KEY_ALLOWED_SCOPES}.
+ *
+ * An end-user is not a member: it holds what its own runs, files and connections need, plus the
+ * catalogs an embedding app shows. Authoring, administration and every space-wide read stay out.
+ */
+export const END_USER_ALLOWED_SCOPES: ReadonlySet<Permission> = new Set<Permission>([
+  "agents:read",
+  "agents:run",
+  "runs:read",
+  "runs:cancel",
+  // What a run published: narrowed per row to the end-user's own runs, like `runs:read`.
+  "files:read",
+  "integrations:read",
+  "integrations:connect",
+  "integrations:disconnect",
+  "skills:read",
+  "models:read",
+  // Its own connections, never one a member shared: that is `credential-proxy:call`.
+  "credential-proxy:call-own",
+  "llm-proxy:call",
+]);
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -353,6 +380,11 @@ export function getApiKeyAllowedScopes(): ReadonlySet<string> {
   const moduleAllowed = getModuleApiKeyScopes();
   if (moduleAllowed.size === 0) return API_KEY_ALLOWED_SCOPES;
   return new Set<string>([...API_KEY_ALLOWED_SCOPES, ...moduleAllowed]);
+}
+
+/** Merged view of what a credential acting for an end-user can carry (core + modules opted in). */
+export function getEndUserAllowedScopes(): ReadonlySet<string> {
+  return new Set<string>([...END_USER_ALLOWED_SCOPES, ...getModuleEndUserAllowedScopes()]);
 }
 
 /**
@@ -524,16 +556,18 @@ export function toScopeCeiling(scopes: Iterable<string>): ReadonlySet<string> {
 }
 
 /**
- * {@link toScopeCeiling} of an API key, by the kind of actor it acts for. No end-user holds
- * `runs:read-all`, the space-wide read: a key naming one keeps the `runs:read` it implies.
+ * {@link toScopeCeiling} of an API key, by the kind of actor it acts for. Acting for an end-user it
+ * keeps what an end-user may hold ({@link getEndUserAllowedScopes}). The implications close first,
+ * so a key naming `runs:read-all` or `credential-proxy:call` keeps the narrower permission it implies.
  */
 export function apiKeyCeiling(
   scopes: Iterable<string>,
   actorType: Actor["type"],
 ): ReadonlySet<string> {
-  const ceiling = withImpliedPermissions(scopes);
-  if (actorType === "end_user") ceiling.delete("runs:read-all");
-  return ceiling;
+  const ceiling = toScopeCeiling(scopes);
+  if (actorType !== "end_user") return ceiling;
+  const allowed = getEndUserAllowedScopes();
+  return new Set([...ceiling].filter((scope) => allowed.has(scope)));
 }
 
 /**

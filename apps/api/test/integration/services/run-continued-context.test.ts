@@ -24,7 +24,13 @@ import { authHeaders, createTestContext, type TestContext } from "../../helpers/
 import { db, truncateAll } from "../../helpers/db.ts";
 import { withEnv } from "../../helpers/env.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { hang, runEnded, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
+import {
+  hang,
+  openAnswer,
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+} from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
   seedOrgModel,
@@ -219,20 +225,14 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     expect(res.ok, await res.text()).toBe(true);
   };
 
-  /** The answer up to its frame that holds `last`, then silence until the caller goes away. */
-  function cutAfter(last: string, answer: WireAnswer, signal: AbortSignal): Response {
-    const full = wireResponse(format, answer);
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        const text = await full.text();
-        const at = text.indexOf(last);
-        const frameEnd = /(?:\r?\n){2}/.exec(text.slice(at))!;
-        const end = at + frameEnd.index + frameEnd[0].length;
-        controller.enqueue(new TextEncoder().encode(text.slice(0, end)));
-        signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
-      },
-    });
-    return new Response(body, { headers: full.headers });
+  /** The answer up to its frame that holds `last`, then silence. */
+  async function cutAfter(last: string, answer: WireAnswer): Promise<Response> {
+    const text = await wireResponse(format, answer).text();
+    const at = text.indexOf(last);
+    const frameEnd = /(?:\r?\n){2}/.exec(text.slice(at))!;
+    const { response, write } = openAnswer();
+    write(text.slice(0, at + frameEnd.index + frameEnd[0].length));
+    return response;
   }
 
   const upload = (text: string) => seedUpload(ctx, { name: "facts.txt", text });
@@ -497,14 +497,14 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
 
     it("cancelled while the model was writing: its text is kept, its call is not", async () => {
       const writing = Promise.withResolvers<void>();
-      serve(({ step, signal }) => {
+      serve(({ step }) => {
         if (step > 1) return { text: "Again." };
         setTimeout(writing.resolve, 50);
-        return cutAfter(
-          "June had",
-          { reasoning: "Unfinished thought.", text: "June had", calls: [call("c1", log, {})] },
-          signal,
-        );
+        return cutAfter("June had", {
+          reasoning: "Unfinished thought.",
+          text: "June had",
+          calls: [call("c1", log, {})],
+        });
       });
       const first = await brokenTurn("How much in June?", async (id) => {
         await writing.promise;

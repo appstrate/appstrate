@@ -66,6 +66,7 @@ describe("a tool whose query fails", () => {
         },
         authorizeBundle: async () => {},
         placeRootAs: async () => null,
+        recordAudit: async () => {},
       },
       { validatesPackages: true, importsPackages: true, composes: false },
     );

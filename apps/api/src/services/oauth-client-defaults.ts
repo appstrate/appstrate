@@ -8,6 +8,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationOauthClients, spacePackages, spaces } from "@appstrate/db/schema";
+import type { DbOrTx } from "../lib/db-helpers.ts";
 import { resolveSystemClientForAuth } from "./integration-client-registry.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 
@@ -51,12 +52,13 @@ export async function resolveSpaceDefaults(
   orgId: string,
   packageIds: readonly string[],
   spaceIds: readonly string[],
+  executor: DbOrTx = db,
 ): Promise<
   (spaceId: string, packageId: string, authKey: string) => { id: string; available: boolean } | null
 > {
   if (packageIds.length === 0 || spaceIds.length === 0) return () => null;
   const [reaching, choices] = await Promise.all([
-    db
+    executor
       .select({
         id: integrationOauthClients.id,
         isDefault: integrationOauthClients.isDefault,
@@ -80,7 +82,7 @@ export async function resolveSpaceDefaults(
         ),
       )
       .orderBy(asc(integrationOauthClients.createdAt), asc(integrationOauthClients.id)),
-    db
+    executor
       .select({
         spaceId: spacePackages.spaceId,
         packageId: spacePackages.packageId,

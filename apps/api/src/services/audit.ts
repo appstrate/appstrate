@@ -23,6 +23,7 @@ import { auditEvents } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
 import type { AppEnv } from "../types/index.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { getOAuthClientId } from "../lib/actor.ts";
 import { getClientIpFromRequest } from "../lib/client-ip.ts";
 import { viewAsAudit } from "../lib/view-as.ts";
 
@@ -160,7 +161,8 @@ export function drainAudits(timeoutMs: number): Promise<{ pending: number; drain
  *
  * The actor is who authenticated. Whom they stood for goes into `after`: the
  * persona of a role preview as `viewAs`, the end-user an API key acts for
- * (`Appstrate-User`) as `endUserId`.
+ * (`Appstrate-User`) as `endUserId`. So does the OAuth client that acted for
+ * them, as `oauthClientId`.
  */
 export async function recordAuditFromContext(
   c: Context<AppEnv>,
@@ -203,6 +205,8 @@ export async function recordAuditsFromContext(
 
   const persona = c.get("viewAs");
   if (persona) stoodFor = { viewAs: viewAsAudit(persona) };
+  const oauthClientId = getOAuthClientId(c);
+  if (oauthClientId) stoodFor = { ...stoodFor, oauthClientId };
   const requestSpaceId = c.get("space")?.id ?? c.get("spaceId") ?? null;
   const meta = requestAuditMeta(c);
   await recordAudit(

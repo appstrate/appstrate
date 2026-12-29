@@ -13,7 +13,7 @@
  *
  *   - a **refresh credential** object (self-renewing — for short-lived tokens
  *     like Google's 1h access tokens, so the weekly cron keeps coverage):
- *       {"@appstrate/google-calendar":{"refresh_token":"...","client_id":"...",
+ *       {"@appstrate/google-calendar-mcp":{"refresh_token":"...","client_id":"...",
  *         "client_secret":"...","token_endpoint":"https://oauth2.googleapis.com/token"}}
  *     A fresh access token is minted per run via `grant_type=refresh_token`.
  *     `client_secret` + `token_endpoint_auth_method` are required for

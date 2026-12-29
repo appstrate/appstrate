@@ -134,6 +134,7 @@ export const propsOf = (node: Drawn) =>
  */
 export function installPlainDocument(): () => HTMLElement {
   const doc = new PlainDocument();
+  const frames: ReturnType<typeof setTimeout>[] = [];
   // What Base UI asks of a browser before it touches an element.
   const browser = {
     document: doc,
@@ -146,7 +147,11 @@ export function installPlainDocument(): () => HTMLElement {
       animationDuration: "0s",
       transitionDuration: "0s",
     }),
-    requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    requestAnimationFrame: (run: () => void) => {
+      const frame = setTimeout(run, 0);
+      frames.push(frame);
+      return frame;
+    },
     getSelection: () => null,
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
     addEventListener: noop,
@@ -172,6 +177,8 @@ export function installPlainDocument(): () => HTMLElement {
   afterAll(async () => {
     // What React had posted as the last test ended still reads `window`.
     await new Promise(setImmediate);
+    // A document that is gone draws nothing: a focus Base UI left for the next frame reads `Element`.
+    for (const frame of frames) clearTimeout(frame);
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);

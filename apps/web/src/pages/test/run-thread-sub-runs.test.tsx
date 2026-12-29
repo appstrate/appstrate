@@ -337,6 +337,7 @@ describe("the runs a run launched, in its Journal", () => {
     const preview = { ...report, capabilities: { ...report.capabilities, preview: true } };
     const page = await view([parent], { ...withFiles, files: [preview] });
     await page.press("Ouvrir: rapport.csv");
+    await page.settle();
     const [panel] = page.propsOf(SidePanel);
     expect(panel!.open).toBe(true);
     expect((panel!.children as { props: object }).props).toMatchObject({

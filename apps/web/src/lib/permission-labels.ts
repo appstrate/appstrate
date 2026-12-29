@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { TFunction } from "i18next";
+
 /**
  * Readable names for permission strings; one with no translation (a module's)
  * shows as itself. Keys use a dot where the wire uses a colon: `:` is i18next's
  * namespace separator.
  */
 type Translate = (key: string) => string;
+
+/** The wording of a `ScopeMultiSelect` whose entries are called permissions, not scopes. */
+export function permissionPickerLabels(t: TFunction) {
+  return {
+    all: t("roles.allPermissions"),
+    none: t("roles.permissionsPlaceholder"),
+    count: (count: number) => t("roles.selectedPermissions", { count }),
+    search: t("roles.searchPermissions"),
+    empty: t("roles.noMatchingPermissions"),
+  };
+}
 
 function translated(t: Translate, key: string, fallback: string): string {
   const value = t(key);

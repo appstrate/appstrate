@@ -163,6 +163,7 @@ function makeTools(
     fileAccess: async () => ({ grants: [] }),
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
+    recordAudit: async () => {},
     requestId: "req_test",
     followRunTranscript: () => () => {},
   });
