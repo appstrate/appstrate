@@ -208,6 +208,11 @@ export const PUBLISHED_CATALOGS: Record<string, PublishedCatalog> = {
       why: "listed by the server and missing from the page",
     },
   },
+  "@appstrate/fathom-mcp": {
+    kind: "pages",
+    urls: ["https://developers.fathom.ai/mcp-docs/tools.md"],
+    names: (page) => all(page, /^\| `(\w+)`\s*\|/gm),
+  },
   // Neither page names every meta tool.
   "@appstrate/composio-mcp": {
     kind: "pages",

@@ -273,7 +273,7 @@ describe("published catalogs", () => {
     expect(names("@appstrate/airtable-mcp", page)).toEqual(["delete_automation"]);
   });
 
-  it("reads the tools tables of Stripe, in any language, and of Vapi", () => {
+  it("reads the tools tables of Stripe, in any language, of Vapi and of Fathom", () => {
     const stripe = [
       "| Ressource | Outil | Description |",
       "| **[Atlas](https://docs.stripe.com/atlas.md)** (Aperçu) | `atlas_company_formation` | Prépare |",
@@ -286,6 +286,9 @@ describe("published catalogs", () => {
     ]);
     const vapi = "| Tool | Description |\n| `get_call`    | Use `list_calls` first |\n`load_skill`";
     expect(names("@appstrate/vapi-mcp", vapi)).toEqual(["get_call"]);
+    const fathom =
+      "| Tool | Description |\n| `find_person` | Look up someone | *Find Alex* |\n* Use `old_tool`";
+    expect(names("@appstrate/fathom-mcp", fathom)).toEqual(["find_person"]);
   });
 
   it("reads the tables of Notion, Canva and Composio, not the names in their text", () => {
