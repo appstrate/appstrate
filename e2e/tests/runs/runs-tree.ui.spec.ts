@@ -305,6 +305,8 @@ test("a run's panel keeps its text on one left edge and its sections edge to edg
   await stubRunTree(page, browserCtx.org.defaultSpaceId);
   await mockRunTranscript(page, "veille", []);
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+  // Only the page names the run: its skeleton draws a panel too, which goes as the page replaces it.
+  await expect(page.getByRole("heading", { level: 1, name: "Run #42" })).toBeVisible();
   const panel = page.getByRole("complementary", { name: "Détails du run" });
   const tab = (name: string) => panel.getByRole("tab", { name, exact: true });
   const tree = panel.getByRole("region", { name: "Arbre d’exécution" });
