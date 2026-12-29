@@ -36,7 +36,7 @@ export type PanelPage =
   | { kind: "agent"; id: string }
   | { kind: "file"; file: PanelFile }
   /**
-   * A line of the Trace of run `runId`, or of the conversation's own (null). A call leads to the
+   * A line of the Trace of run `runId`, or of the conversation's own (null). It leads to the
    * others, or to those of `among` alone.
    */
   | { kind: "line"; runId: string | null; id: string; among?: readonly string[] | undefined }

@@ -59,7 +59,6 @@ export function RunTab({
           over={trace.over}
           onOpenLine={onOpenLine}
           onOpenRun={onOpenRun}
-          onOpenFile={onOpenFile}
         />
       );
   }

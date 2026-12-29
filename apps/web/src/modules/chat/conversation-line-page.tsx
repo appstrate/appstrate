@@ -11,7 +11,7 @@ import { useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
 import { formatDateField } from "../../lib/format-date";
-import { callIds, callTitle } from "../../lib/run-trace";
+import { lineIds, lineTitle } from "../../lib/run-trace";
 import { AgentLineOf } from "./conversation-agents-tab";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import { useConversationReplies } from "./use-conversation-messages";
@@ -29,7 +29,7 @@ export function ConversationLinePage({
 }: {
   conversationId: string | null;
   id: string;
-  /** The calls it leads to; all of the conversation's by default. */
+  /** The lines it leads to; all of the conversation's by default. */
   among: readonly string[] | undefined;
   nav: PanelNav;
   /** "See in the thread" found no line for it. */
@@ -73,7 +73,7 @@ export function ConversationLinePage({
           />
         )
       }
-      turn={{ among: among ?? callIds(replies!.flatMap(({ items }) => items)), onTurn }}
+      turn={{ among: among ?? lineIds(replies!.flatMap(({ items }) => items)), onTurn }}
       entry={reply.entries.find((entry) => entry.id === item.entryId)}
       link={run && traceLink(run, item)}
     >
@@ -82,7 +82,7 @@ export function ConversationLinePage({
         <PanelSection title={t("context.trace.agent")} quiet flush>
           <AgentLineOf
             runId={launched}
-            onOpen={(agent) => onOpenAgent(agent.id, callTitle(call, words.t))}
+            onOpen={(agent) => onOpenAgent(agent.id, lineTitle(call, words.t))}
           />
         </PanelSection>
       ) : null}

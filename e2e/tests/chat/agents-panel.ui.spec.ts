@@ -148,7 +148,7 @@ test("a conversation read while the person is in the panel leaves them there", a
   await expect(tab).toBeFocused();
 });
 
-test("the Trace opens from under a reply, and a call of it leads to the next and to the thread", async ({
+test("the Trace opens from under a reply, its lines open as pages, and a call leads to the thread", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
@@ -162,7 +162,9 @@ test("the Trace opens from under a reply, and a call of it leads to the next and
   await expect(trace).toHaveAttribute("aria-current", "true");
   await expect(panel.getByRole("heading", { name: "Réponse 1" })).toBeVisible();
   const received = panel.getByRole("button", { name: "Message reçu par l’assistant" });
-  await expect(received).toHaveAttribute("aria-expanded", "false");
+  await received.click();
+  await expect(line("Retour : Trace")).toBeFocused();
+  await line("Retour : Trace").click();
 
   await panel.getByRole("button", { name: /read_page/ }).click();
   await expect(line("Retour : Trace")).toBeFocused();

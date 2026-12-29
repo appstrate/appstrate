@@ -389,19 +389,12 @@ export function ThreadSkeleton() {
   );
 }
 
-/** A run's Trace: its toolbar (unfold, then the actions menu), then its lines. */
+/** A run's Trace: its toolbar, with the actions menu, then its lines. */
 export function RunTraceSkeleton() {
   return (
     <Waiting>
       <div className="px-4 pt-4">
-        <ToolbarBlocks
-          action={
-            <div className="ml-auto flex items-center gap-2">
-              <Skeleton className="h-8 w-28 @max-xl/bar:w-8" />
-              <Skeleton className="h-8 w-24 @max-xl/bar:w-8" />
-            </div>
-          }
-        />
+        <ToolbarBlocks action={<Skeleton className="ml-auto h-8 w-24 @max-xl/bar:w-8" />} />
       </div>
       <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
         <ThreadAnswerSkeleton />

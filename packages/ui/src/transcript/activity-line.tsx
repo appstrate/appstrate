@@ -109,6 +109,23 @@ export function ActivityChevron() {
   );
 }
 
+/** What a line says; where it opens elsewhere (`onOpen`), a button with the chevron at its end. */
+export function ActivityOpening({
+  onOpen,
+  children,
+}: {
+  onOpen: (() => void) | undefined;
+  children: React.ReactNode;
+}) {
+  if (!onOpen) return children;
+  return (
+    <ActivityTrigger className="mr-auto" onClick={onOpen}>
+      {children}
+      <ActivityChevron />
+    </ActivityTrigger>
+  );
+}
+
 /**
  * The small red cross of a failed call, the only red its row keeps. Given a `label` it is an image
  * named by it; without one it is decorative, beside a text that already says the failure.

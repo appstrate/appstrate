@@ -10,6 +10,7 @@ import type { Locator } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import {
+  assistantText,
   mockRunTranscript,
   toolCallEntry,
   userEntry,
@@ -424,4 +425,115 @@ test("the launch record of a run is drawn in its Trace, neither in its Journal n
   await page.getByRole("tab", { name: "Trace" }).click();
   await expect(page.getByRole("button", { name: "Message reçu par l’agent" })).toBeVisible();
   await expect(record).toBeVisible();
+});
+
+/** « veille » launches `runId`, in two entries from `first`. */
+const launchOf = (runId: string, first: number, spaceId: string): TranscriptEntry[] => [
+  toolCallEntry(first, {
+    id: "c1",
+    name: "appstrate_platform__start_run",
+    arguments: { scope: "@acme", name: runId },
+  }),
+  {
+    id: String(first + 1),
+    turn_id: "trn_1",
+    kind: "step",
+    type: "run_launched",
+    level: "info",
+    data: { tool_call_id: "c1", runId, spaceId, packageId: `@acme/${runId}` },
+  },
+];
+
+test("a line of the Trace opens its page wherever it is pressed, but for what answers in it", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const spaceId = browserCtx.org.defaultSpaceId;
+  await stubRunTree(page, spaceId);
+  await mockRunTranscript(page, "recherche", [assistantText(1, "Trois offres trouvées.")]);
+  await mockRunTranscript(page, "veille", [
+    userEntry(1, "Compare les offres"),
+    {
+      ...assistantText(2, ""),
+      parts: [{ type: "reasoning", content: "Je cherche\n\nD’abord les prix." }],
+    },
+    ...launchOf("recherche", 3, spaceId),
+    assistantText(5, "Voici la comparaison, avec [la source](https://example.com/offres)."),
+  ]);
+  const { studio } = addressesOf(browserCtx.org);
+  await page.goto(`${studio(runRest("@acme/veille", "veille"))}#trace`);
+  const trace = page.getByRole("tabpanel", { name: "Trace" });
+  const line = (id: string) => trace.locator(`[data-item-id="${id}"]`);
+  const back = page.getByRole("button", { name: "Retour : Trace" });
+
+  // Past the words of a reasoning, on the empty end of its line.
+  const reasoning = line("2:0");
+  const { width, height } = (await reasoning.boundingBox())!;
+  await reasoning.click({ position: { x: width - 8, y: height / 2 } });
+  await expect(back).toBeFocused();
+  await expect(page.getByText("D’abord les prix.")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Ligne 2 sur 4" })).toBeVisible();
+  await back.click();
+  await expect(reasoning).toHaveAttribute("aria-current", "true");
+
+  // On a text: dragged over, it is only selected; its link leads where it says; pressed, it opens.
+  const text = line("5:0");
+  const words = text.getByText("Voici la comparaison");
+  const from = (await words.boundingBox())!;
+  await page.mouse.move(from.x + 1, from.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 90, from.y + 8, { steps: 4 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).toMatch(/^Voici/);
+  await expect(back).toHaveCount(0);
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await page.context().route("https://example.com/**", (route) => route.fulfill({ body: "ok" }));
+  const [opened] = await Promise.all([
+    page.context().waitForEvent("page"),
+    text.getByRole("link", { name: "la source" }).click(),
+  ]);
+  await opened.close();
+  await expect(back).toHaveCount(0);
+  await words.click({ position: { x: 12, y: 8 } });
+  await expect(back).toBeFocused();
+  await back.click();
+
+  // From the keyboard, by the one button it holds.
+  await line("1").getByRole("button").press("Enter");
+  await expect(page.getByText("Compare les offres").last()).toBeVisible();
+  await back.click();
+
+  // A launched run: its chevron unfolds it there, a line of its own work opens nothing over it.
+  const launched = line("tool:c1");
+  await launched.getByRole("button", { name: /^Afficher ce qu’a fait/ }).click();
+  await launched.getByText("Trois offres trouvées.").click();
+  await expect(back).toHaveCount(0);
+  await launched.getByRole("button", { name: /^Recherche web/ }).click();
+  await expect(back).toBeFocused();
+});
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 640 } });
+
+  test("in the Trace, the chevron of a launched run is wide enough to touch beside its name", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    const spaceId = browserCtx.org.defaultSpaceId;
+    await stubRunTree(page, spaceId);
+    await mockRunTranscript(page, "recherche", [assistantText(1, "Trois offres trouvées.")]);
+    await mockRunTranscript(page, "veille", launchOf("recherche", 1, spaceId));
+    const { studio } = addressesOf(browserCtx.org);
+    await page.goto(`${studio(runRest("@acme/veille", "veille"))}#trace`);
+
+    const launched = page.locator('[data-item-id="tool:c1"]');
+    const chevron = launched.getByRole("button", { name: /^Afficher ce qu’a fait/ });
+    await expect(chevron).toBeVisible();
+    // As high as any line of a transcript.
+    expect((await chevron.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    await chevron.tap();
+    await expect(launched.getByText("Trois offres trouvées.")).toBeVisible();
+    await launched.getByRole("button", { name: /^Recherche web/ }).tap();
+    await expect(page.getByRole("button", { name: "Retour : Trace" })).toBeVisible();
+  });
 });

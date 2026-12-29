@@ -51,7 +51,7 @@ export function tabAddress(
 
 /** A page over a tab, by the id of its line in the run's transcript or by its file. */
 export type RunPanelPage =
-  /** A call leads to the others, or to those of `among` alone. */
+  /** It leads to the others, or to those of `among` alone. */
   | { kind: "line"; id: string; among?: readonly string[] | undefined }
   | { kind: "file"; file: StoredPanelFile };
 

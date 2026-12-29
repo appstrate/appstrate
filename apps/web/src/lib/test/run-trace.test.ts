@@ -3,7 +3,14 @@
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
-import { addressedCall, entryLink, lineOf, traceOpening, transcriptExport } from "../run-trace";
+import {
+  addressedLine,
+  entryLink,
+  lineAt,
+  lineOf,
+  traceOpening,
+  transcriptExport,
+} from "../run-trace";
 
 describe("traceOpening", () => {
   it("reads a filter the Trace offers, nothing else", () => {
@@ -61,11 +68,23 @@ describe("lineOf", () => {
   });
 });
 
-describe("addressedCall", () => {
-  it("is the line of the call an address names, none for another entry", () => {
-    const link = entryLink("/run", "42", "call_a|fc&b");
-    expect(addressedCall(new URL(link, "http://localhost").search)).toBe("tool:call_a|fc&b");
-    expect(addressedCall("?entry=42")).toBeUndefined();
+describe("addressedLine", () => {
+  const items = [
+    { id: "7:0", entryId: "7" },
+    { id: "tool:a", entryId: "42" },
+  ] as TranscriptItem[];
+
+  it("is the call an address names, else the first line of its entry", () => {
+    const search = (link: string) => new URL(link, "http://localhost").search;
+    expect(addressedLine(search(entryLink("/run", "42", "call_a|fc&b")))).toBe("tool:call_a|fc&b");
+    expect(addressedLine(search(entryLink("/run", "7")))).toBe("7");
+    expect(addressedLine("?traceFilter=errors")).toBeUndefined();
+  });
+
+  it("is found by its own id or by its entry's", () => {
+    expect(lineAt(items, "tool:a")).toBe(items[1]);
+    expect(lineAt(items, "7")).toBe(items[0]);
+    expect(lineAt(items, "gone")).toBeUndefined();
   });
 });
 

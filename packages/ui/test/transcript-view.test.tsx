@@ -7,9 +7,10 @@ import type { ExternalToolFacts } from "../src/transcript/external-tool-block.ts
 import {
   transcriptBlocks,
   transcriptItems,
+  type MessageItem,
   type StepItem,
-  type TranscriptItem,
 } from "../src/transcript/transcript-rows.ts";
+import { InstructionsText } from "../src/transcript/instructions-block.tsx";
 import { StepRow } from "../src/transcript/step-row.tsx";
 import { TranscriptMarkdownContext } from "../src/transcript/transcript-markdown.ts";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
@@ -124,9 +125,8 @@ describe("TranscriptBlocks", () => {
   it("draws messages, a failed activity and an error, no routine step", () => {
     const html = render();
     expect(html).toContain("transcript.role.user");
-    // What the run was given to read is folded.
+    // What the run was given to read is named: its text is read elsewhere.
     expect(html).not.toContain("Summarize");
-    expect(render({ open: { "1": true } })).toContain("Summarize");
     expect(html).toContain("Done.");
     expect(html).toContain("tool.actions.done:1");
     expect(html).toContain("tool.reads.failed:1");
@@ -157,7 +157,11 @@ describe("TranscriptBlocks", () => {
       const parts = [{ ...part, questions: [{ question: "Quelle période ?" }], reply }];
       const said = { id: "1", turn_id: "trn_1", kind: "message", role: "user", parts } as const;
       const items = transcriptItems([said], [], { running: false });
-      return render({ blocks: transcriptBlocks(items), open: { "1": true } });
+      return renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en" }}>
+          <InstructionsText item={items[0] as MessageItem} />
+        </TranscriptTextContext>,
+      );
     };
     const answered = view({ answers: [{ choices: ["Mois"] }] });
     expect(answered).toContain("Quelle période ?");
@@ -273,15 +277,36 @@ describe("TranscriptBlocks", () => {
     });
   });
 
-  it("draws items given as blocks a line each, with their actions", () => {
-    const itemActions = (item: TranscriptItem) => <button>{`inspect ${item.id}`}</button>;
-    const html = render({ blocks: items, itemActions });
-    expect(html).toContain("hello");
-    expect(html).toContain("inspect 5");
-    expect(html).toContain("inspect tool:c1");
+  it("draws items that open elsewhere a line each, one button in each, nothing to unfold", () => {
+    const html = render({
+      blocks: items,
+      onOpenItem: () => {},
+      trailing: (item) => <i>{`end ${item.id}`}</i>,
+    });
+    const lines = html.split("data-item-id=").slice(1);
+    expect(lines).toHaveLength(items.length);
+    for (const line of lines) expect(line.split("<button")).toHaveLength(2);
+    expect(html).not.toContain("aria-expanded");
+    // A text read whole has no line to end.
+    expect(html.match(/end [^<]*/g)).toEqual(["end 1", "end tool:c1", "end 4", "end 5", "end 6"]);
   });
 
-  it("draws a run's system instructions as one folded line, opening to their text", () => {
+  it("opens nothing of what is still being written", () => {
+    const live = {
+      ...{ turn_id: "trn_1", message: "m", seq: 1 },
+      parts: [
+        { index: 0, type: "reasoning" as const, content: "Je cherche" },
+        { index: 1, type: "text" as const, content: "Voici" },
+      ],
+    };
+    const writing = transcriptItems([], [live], { running: true });
+    expect(writing).toHaveLength(2);
+    expect(render({ blocks: writing, onOpenItem: () => {}, open: {} })).not.toContain(
+      "cursor-pointer",
+    );
+  });
+
+  it("draws a run's system instructions as one line, and their text as it was sent", () => {
     const system: PublicTranscriptEntry = {
       id: "0",
       turn_id: "trn_1",
@@ -292,32 +317,19 @@ describe("TranscriptBlocks", () => {
         { type: "text", content: "## Tools\nNone." },
       ],
     };
-    const blocks = transcriptBlocks(transcriptItems([system, ...entries], [], { running: false }));
-    const view = (open: Record<string, boolean>, markdown?: (text: string) => React.ReactNode) => {
-      const log = (
-        <TranscriptBlocks blocks={blocks} open={open} onOpenChange={() => {}} running={false} />
-      );
-      return renderToStaticMarkup(
-        <TranscriptTextContext value={{ t, locale: "en" }}>
-          {markdown ? (
-            <TranscriptMarkdownContext value={markdown}>{log}</TranscriptMarkdownContext>
-          ) : (
-            log
-          )}
-        </TranscriptTextContext>,
-      );
-    };
-    expect(blocks[0]).toMatchObject({ kind: "message", role: "system" });
-    const folded = view({});
-    expect(folded).toContain("transcript.system.label");
-    expect(folded).toContain('aria-expanded="false"');
-    expect(folded).not.toContain("You are an agent.");
-    // As the model was sent it, its parts as one text, whatever the host draws an answer in.
-    const sent = view({ "0": true }, (text) => <div data-markdown="">{text}</div>);
-    expect(sent).toMatch(
-      /<pre [^>]*><span [^>]*><\/span>## System\nYou are an agent\.\n\n## Tools\nNone\.<\/pre>/,
+    const [item] = transcriptItems([system, ...entries], [], { running: false });
+    expect(item).toMatchObject({ kind: "message", role: "system" });
+    const line = render({ blocks: [item!] });
+    expect(line).toContain("transcript.system.label");
+    expect(line).not.toContain("You are an agent.");
+    // Its parts as one text, whatever the host draws an answer in.
+    const sent = renderToStaticMarkup(
+      <TranscriptMarkdownContext value={(text) => <div data-markdown="">{text}</div>}>
+        <InstructionsText item={item as MessageItem} />
+      </TranscriptMarkdownContext>,
     );
-    expect(sent).not.toContain('<div data-markdown="">## ');
+    expect(sent).toMatch(/>## System\nYou are an agent\.\n\n## Tools\nNone\.<\/pre>/);
+    expect(sent).not.toContain("data-markdown");
   });
 
   it("says after an activity's calls that the model thinks, names it by its first title", () => {

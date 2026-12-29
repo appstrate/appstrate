@@ -462,7 +462,7 @@ describe("the side panel of the page", () => {
     const chosen = remembered();
     expect(chosen).not.toBeNull();
     const page = await view(exchange(), { rest: "?entry=1#trace" });
-    expect(shows(page)).toEqual(["trace", null]);
+    expect(shows(page)).toEqual(["trace", "line"]);
     expect(remembered()).toBe(chosen);
     // Closed, nothing of the address would open it again.
     await panelOf(page)!.close();

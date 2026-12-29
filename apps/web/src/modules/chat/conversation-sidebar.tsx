@@ -123,7 +123,13 @@ function OpenPage({
           }
         />
       ) : (
-        <ConversationAgentLinePage {...line} runId={runId} />
+        <ConversationAgentLinePage
+          {...line}
+          runId={runId}
+          onOpenFile={(file) =>
+            dispatch({ type: "open-page", page: { kind: "file", file }, back: nav.label })
+          }
+        />
       );
     }
     case "access":

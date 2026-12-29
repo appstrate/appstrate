@@ -28,7 +28,7 @@ import { ConfirmModal } from "./confirm-modal";
 import { useColumnVisibility } from "../stores/column-visibility-store";
 import { useStudioScope, useCurrentOrgId } from "../hooks/use-scope";
 import { fileContextHeader, fileReaderPath, ownFileContext } from "../lib/file-link";
-import { plainPress } from "../lib/row-click";
+import { plainPress } from "@appstrate/ui/row-click";
 
 export function DocumentListPanel({
   documents,

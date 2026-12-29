@@ -153,7 +153,7 @@ async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
       panel
         .elements()
         .flatMap(
-          ({ attributes }) => attributes.get("aria-label")?.match(/^Appel (\d.*)$/)?.[1] ?? [],
+          ({ attributes }) => attributes.get("aria-label")?.match(/^Ligne (\d.*)$/)?.[1] ?? [],
         )[0],
     links: () =>
       panel.propsOf(CopyButton).flatMap((props) => ("getValue" in props ? props.getValue!() : [])),
@@ -174,11 +174,9 @@ describe("the Trace of a conversation", () => {
       `Réponse 1Fais un inventaire${formatDuration(1000)}`,
       `Réponse 2Refais-le${formatDuration(2000)}`,
     ]);
-    // What was asked is the first line of each, folded; its answer reads whole.
+    // What was asked is the first line of each, read on its page; its answer reads whole.
     expect(text.split(RECEIVED)).toHaveLength(3);
     expect(text).not.toContain("Fais\nun inventaire");
-    await panel.press(RECEIVED);
-    expect(panel.text()).toContain("Fais\nun inventaire");
     expect(panel.lines().filter((id) => id.startsWith("tool:"))).toEqual([
       "tool:a",
       "tool:b",
@@ -200,14 +198,17 @@ describe("the Trace of a conversation", () => {
     expect(headings()).toEqual(["Réponse 1", "Réponse 2"]);
   });
 
-  it("opens a call as a page, one leading to the next through every reply", async () => {
+  it("opens a line as a page, one leading to the next through every reply", async () => {
     const panel = await open(conversation(TURNS, [wrote(0), wrote(1)]));
-    await panel.press(i18n.t("chat:tool.name.invoke_operation"));
-    expect(panel.position()).toBe("1 sur 3");
+    const all = panel.lines();
+    await panel.press(RECEIVED);
+    expect(panel.text()).toContain("Fais\nun inventaire");
+    expect(panel.position()).toBe(`1 sur ${all.length}`);
     expect(panel.text()).toContain("Réponse 1");
-    await panel.press("Appel suivant");
-    await panel.press("Appel suivant");
-    expect(panel.position()).toBe("3 sur 3");
+    // A message is no call of the thread.
+    expect(panel.names()).not.toContain(i18n.t("chat:context.showInThread"));
+    for (let at = 0; at < all.indexOf("tool:c"); at += 1) await panel.press("Ligne suivante");
+    expect(panel.position()).toBe(`${all.indexOf("tool:c") + 1} sur ${all.length}`);
     expect(panel.text()).toContain("Réponse 2");
     await panel.press("Retour : Trace");
     const current = panel

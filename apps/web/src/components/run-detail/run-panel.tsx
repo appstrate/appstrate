@@ -46,6 +46,9 @@ export function RunSidePanel({
             run={run}
             title={title}
             overTrace={panel.tab === "trace"}
+            onOpenFile={(file) =>
+              panel.dispatch({ type: "open-page", page: { kind: "file", file } })
+            }
             onTurn={(id) => panel.dispatch({ type: "turn-page", page: { ...page, id } })}
           />
         )

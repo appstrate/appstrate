@@ -17,6 +17,7 @@ import { MissingLinePage, RunLinePage } from "../../components/run-detail/line-p
 import { useRunTabs } from "../../components/run-detail/use-run-panel";
 import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
+import type { OpenFile } from "../../components/side-panel/file-page";
 import { PanelPage, PanelPageTitle, type PanelNav } from "../../components/side-panel/panel-page";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { ReadSpaceProvider } from "../../hooks/read-space";
@@ -258,6 +259,7 @@ export function ConversationAgentLinePage({
   among: readonly string[] | undefined;
   nav: PanelNav;
   onTurn: (id: string) => void;
+  onOpenFile: OpenFile;
 }) {
   const { query, run } = useConversationAgent(runId);
   const { agentName } = useConversationAgentNames();

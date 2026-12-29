@@ -9,30 +9,41 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
+import { InstructionsText } from "@appstrate/ui/transcript/instructions-block";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
+import { MessageText } from "@appstrate/ui/transcript/message-block";
+import { ReasoningText } from "@appstrate/ui/transcript/reasoning-block";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
+import { TranscriptMarkdownContext } from "@appstrate/ui/transcript/transcript-markdown";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import { ReadSpaceProvider } from "../../hooks/read-space";
+import { useFiles } from "../../hooks/use-files";
 import { IN_PLACE, useTraceLink } from "../../hooks/use-run-page-href";
 import {
   useRunItems,
   useRunTranscriptIn,
   useTranscriptWords,
 } from "../../hooks/use-run-transcript";
+import { useRun } from "../../hooks/use-runs";
 import { formatDuration } from "../../lib/format-duration";
-import { callIds, callTitle } from "../../lib/run-trace";
+import { INPUT_LINE, inputCount, lineAt, lineIds, lineTitle } from "../../lib/run-trace";
 import { TextSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
+import type { OpenFile } from "../side-panel/file-page";
 import {
   PANEL_TEXT_CLASS,
   PanelPage,
   PanelPageTitle,
   type PanelNav,
 } from "../side-panel/panel-page";
+import { traceMarkdown } from "../transcript-markdown";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunActionDetail } from "./run-action-detail";
+import { RunInput } from "./run-input";
 
-/** « 9 / 31 »: from a call to the one before or after it. An arrow with nowhere to go keeps the focus. */
-function CallSteps({
+/** « 9 / 31 »: from a line to the one before or after it. An arrow with nowhere to go keeps the focus. */
+function LineSteps({
   ids,
   shown,
   onTurn,
@@ -56,19 +67,32 @@ function CallSteps({
   return (
     <div
       role="group"
-      aria-label={t("log.callPosition", { at: at + 1, total: ids.length })}
+      aria-label={t("log.linePosition", { at: at + 1, total: ids.length })}
       className="text-muted-foreground flex items-center text-xs"
     >
-      {step(ChevronLeftIcon, t("log.previousCall"), ids[at - 1])}
+      {step(ChevronLeftIcon, t("log.previousLine"), ids[at - 1])}
       <span className="px-1 whitespace-nowrap tabular-nums" aria-hidden>
         {at + 1} / {ids.length}
       </span>
-      {step(ChevronRightIcon, t("log.nextCall"), ids[at + 1])}
+      {step(ChevronRightIcon, t("log.nextLine"), ids[at + 1])}
     </div>
   );
 }
 
-/** A line of a transcript: an action, what it was given and answered, else what is stored of it. */
+/** What a line that is no call holds: its text as the model wrote it or was sent it, else its entry. */
+function LineContent({
+  item,
+  entry,
+}: {
+  item: TranscriptItem;
+  entry: PublicTranscriptEntry | undefined;
+}) {
+  if (item.kind === "reasoning") return <ReasoningText item={item} />;
+  if (item.kind !== "message") return entry && <JsonView value={entry} />;
+  return item.role === "assistant" ? <MessageText item={item} /> : <InstructionsText item={item} />;
+}
+
+/** A line of a transcript: an action, what it was given and answered, else {@link LineContent}. */
 export function LinePage({
   nav,
   item,
@@ -87,7 +111,7 @@ export function LinePage({
   /** What places it, before its duration; one still to be known is left out. */
   facts: readonly (string | null | undefined)[];
   actions?: ReactNode;
-  /** A call leads to the others of `among`. */
+  /** It leads to the others of `among`. */
   turn: { among: readonly string[]; onTurn: (id: string) => void };
   /** Copied from here. */
   entry?: PublicTranscriptEntry | undefined;
@@ -108,11 +132,11 @@ export function LinePage({
       actions={
         <>
           {actions}
-          {action && <CallSteps ids={turn.among} shown={item.id} onTurn={turn.onTurn} />}
+          <LineSteps ids={turn.among} shown={item.id} onTurn={turn.onTurn} />
         </>
       }
     >
-      <PanelPageTitle title={action ? callTitle(action, words.t) : t("log.inspectorTitle")}>
+      <PanelPageTitle title={lineTitle(item, words.t)}>
         {[...facts, action?.state === "running" ? t("common:status.running") : lasted]
           .filter(Boolean)
           .join(" · ")}
@@ -138,7 +162,11 @@ export function LinePage({
         {action ? (
           <RunActionDetail run={run} action={action} />
         ) : (
-          entry && <JsonView value={entry} />
+          <TranscriptTextContext value={words}>
+            <TranscriptMarkdownContext value={traceMarkdown}>
+              <LineContent item={item} entry={entry} />
+            </TranscriptMarkdownContext>
+          </TranscriptTextContext>
         )}
       </div>
     </PanelPage>
@@ -176,7 +204,35 @@ export function MissingLinePage({
   );
 }
 
-/** The page of line `id` of a run's transcript. Not `overTrace`, it leads to its line there. */
+/** What a run was launched with, field by field, read where its Trace has read it already. */
+function RunInputPage({
+  nav,
+  run: { id, spaceId },
+  title,
+  onOpenFile,
+}: {
+  nav: PanelNav;
+  run: Pick<EnrichedRun, "id" | "spaceId">;
+  title: string;
+  onOpenFile: OpenFile;
+}) {
+  const { t } = useTranslation("agents");
+  const { data: run } = useRun(id, { inSpace: spaceId });
+  const files = useFiles({ runId: id, limit: 100, enabled: !!run && run.file_counts.input > 0 });
+  if (!run) return <MissingLinePage nav={nav} waits failure={null} />;
+  return (
+    <PanelPage nav={nav}>
+      <PanelPageTitle title={t("run.thread.input", { count: inputCount(run) })}>
+        {title}
+      </PanelPageTitle>
+      <div className={cn(PANEL_TEXT_CLASS, "p-4")}>
+        <RunInput run={run} files={files} onOpenFile={onOpenFile} />
+      </div>
+    </PanelPage>
+  );
+}
+
+/** The page of line `id` of a run's Trace. Not `overTrace`, it leads to its line there. */
 export function RunLinePage({
   nav,
   run,
@@ -185,23 +241,32 @@ export function RunLinePage({
   among,
   overTrace,
   onTurn,
+  onOpenFile,
 }: {
   nav: PanelNav;
   run: Pick<EnrichedRun, "id" | "spaceId" | "packageId" | "status">;
   /** The run's own. */
   title: string;
   id: string;
-  /** The calls it leads to; all of the run's by default. */
+  /** The lines it leads to; all of the run's by default. */
   among: readonly string[] | undefined;
   overTrace: boolean;
   onTurn: (id: string) => void;
+  onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
   const trace = useTraceLink();
   const transcript = useRunTranscriptIn(run);
   const { entries, live, status } = transcript;
   const items = useRunItems(run, entries, live);
-  const item = items.find((each) => each.id === id);
+  if (id === INPUT_LINE) {
+    return (
+      <ReadSpaceProvider spaceId={run.spaceId}>
+        <RunInputPage nav={nav} run={run} title={title} onOpenFile={onOpenFile} />
+      </ReadSpaceProvider>
+    );
+  }
+  const item = lineAt(items, id);
   if (!item) {
     return (
       <MissingLinePage
@@ -228,7 +293,7 @@ export function RunLinePage({
           />
         )
       }
-      turn={{ among: among ?? callIds(items), onTurn }}
+      turn={{ among: among ?? lineIds(items), onTurn }}
       entry={entries.find((each) => each.id === item.entryId)}
       link={href}
     />
