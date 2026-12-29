@@ -89,7 +89,7 @@ Some servers answer a file as base64 inside their JSON, which the model cannot u
 | `mime_type` | The path of the file's media type                                         |
 | `name`      | The path of the file's name                                               |
 
-The base64 leaves the answer, whose other fields stay. With a workspace, the file is written under `resources/` and the model gets its path. Without one, the model reads a text file, and gets the type and size of any other. A file can weigh 10 MiB, where any other answer is limited to 2 MiB.
+The base64 leaves the answer, whose other fields stay. With a workspace, the file is written under `resources/` and the model gets its path. Without one, the model reads a text file, and gets the type and size of any other. A file can weigh 10 MiB, or 5 MiB when the server repeats its JSON in `structuredContent`, where any other answer is limited to 2 MiB.
 
 It applies to a `remote` source, in a run, a chat message and `appstrate run --local`. An application that calls the tool itself, outside a run, gets the server's answer unchanged.
 
