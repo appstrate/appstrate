@@ -67,7 +67,7 @@ const crumbClass = (crumb: BreadcrumbEntry) =>
   crumb.agent === undefined ? "truncate" : "flex min-w-0 items-center gap-2";
 
 /** An ancestor's name, after its tile when it is an agent; the tile alone in a narrow header. */
-function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry }) {
+export function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry }) {
   if (agent === undefined) return label;
   if (agent === null)
     return (

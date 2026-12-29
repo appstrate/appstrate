@@ -27,7 +27,7 @@ import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
-import { RunPanelFrame, RunPanelToggle } from "./run-detail/run-panel-frame";
+import { RunPanelFrame, RunPanelSubject, RunPanelToggle } from "./run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
 import { ThreadLine } from "./run-thread/thread-line";
 import { PANEL_TEXT_CLASS, PanelPage } from "./side-panel/panel-page";
@@ -537,7 +537,11 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
       </Waiting>
       <RunPanelFrame
         panel={panel}
-        subject={<SkeletonLine className="w-20" />}
+        subject={
+          <RunPanelSubject agent={agentCrumb}>
+            {!inline && <SkeletonLine className="w-20" />}
+          </RunPanelSubject>
+        }
         pages={panel.state.pages}
         renderPage={(_page, nav) => (
           <PanelPage nav={nav}>

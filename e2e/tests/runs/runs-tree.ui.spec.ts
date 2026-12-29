@@ -341,7 +341,7 @@ test("a run's panel keeps its text on one left edge and its sections edge to edg
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(960);
   await expectAligned(tab("Vue d’ensemble"));
   await panel.getByRole("button", { name: "Agrandir le panneau" }).click();
-  await expectAligned(panel.getByText("Run #42", { exact: true }));
+  await expectAligned(panel.getByTitle("@acme/veille", { exact: true }));
 });
 
 test("a launched run's line keeps its name and what it did in view, on a phone and in a wide column", async ({

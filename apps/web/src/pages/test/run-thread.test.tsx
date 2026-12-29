@@ -603,7 +603,12 @@ describe("the side panel of the page", () => {
     expect(page.address()).toBe("PUSH run_1#results");
     expect(shows(page)).toEqual(["results", null]);
     expect(page.propsOf(SidePanel)[0]!.subject).toMatchObject({
-      props: { children: [{ props: { children: "Run #1" } }, expect.anything()] },
+      props: {
+        children: [
+          { props: { agent: { label: "Rapport trimestriel" }, children: "Run #1" } },
+          expect.anything(),
+        ],
+      },
     });
     // The way to its Trace is the page's own run's too.
     await page.follow("Trace");

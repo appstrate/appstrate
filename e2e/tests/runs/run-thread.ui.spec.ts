@@ -336,8 +336,11 @@ test("the panel is left as its reader wants it, whatever an address opens, and c
   await page.goto(studio(runPage("variante") + "#trace"));
   await expect(panel(page).getByRole("log")).toContainText("Plus formel");
   await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
-  // Nothing of the page under it is within reach, and it says what it covers.
+  // Nothing of the page under it is within reach, and it says what it covers: the agent, the run.
   await expect(page.getByRole("main")).toHaveAttribute("inert", "");
+  const agent = panel(page).getByTitle("@acme/assistant", { exact: true });
+  await expect(agent).toBeVisible();
+  await expect(agent.locator(":scope > [aria-hidden]")).toBeVisible();
   await expect(panel(page).getByText("Run #53", { exact: true })).toBeVisible();
   await panel(page).getByRole("button", { name: "Réduire" }).click();
   await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");

@@ -4,22 +4,26 @@ import type { ReactNode } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { NO_PAGES } from "../../lib/run-panel";
 import { shownRunStatus } from "../../lib/shown-run-status";
+import type { BreadcrumbEntry } from "../../stores/breadcrumb-store";
 import { FilePage } from "../side-panel/file-page";
 import { RunStatusBadge } from "../status-badge";
 import { RunLinePage } from "./line-page";
-import { RunPanelFrame } from "./run-panel-frame";
+import { RunPanelFrame, RunPanelSubject } from "./run-panel-frame";
 import type { RunPanel } from "./use-run-panel";
 
 /** The side panel of a run's page: its shown tab (`children`) and the pages over it, of that run alone. */
 export function RunSidePanel({
   panel,
   run,
+  agent,
   title,
   children,
 }: {
   panel: RunPanel;
   run: EnrichedRun;
-  /** The page's own, for the enlarged panel that covers it. */
+  /** Its agent, as the header's trail names it. */
+  agent: BreadcrumbEntry;
+  /** Its number, or an inline run's name. */
   title: string;
   children: ReactNode;
 }) {
@@ -30,7 +34,7 @@ export function RunSidePanel({
       runId={run.id}
       subject={
         <>
-          <span className="truncate">{title}</span>
+          <RunPanelSubject agent={agent}>{!run.package_ephemeral && title}</RunPanelSubject>
           <RunStatusBadge status={shownRunStatus(run)} />
         </>
       }

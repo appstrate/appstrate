@@ -249,7 +249,12 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           },
         }}
       />
-      <RunSidePanel panel={panel} run={enrichedRun} title={title}>
+      <RunSidePanel
+        panel={panel}
+        run={enrichedRun}
+        agent={isInline ? { label: inlineName, agent: { id: packageId } } : agentCrumb}
+        title={title}
+      >
         <RunTab
           tab={panel.tab}
           view={view}
