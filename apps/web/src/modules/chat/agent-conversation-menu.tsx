@@ -44,7 +44,10 @@ export function AgentConversationMenu({
   const select = useSelectConversation();
   const [renaming, setRenaming] = useState(false);
   const rename = useRenameConversation();
-  const unlist = $api.useMutation("patch", "/api/conversations/{id}");
+  // On the mutation itself: the list may lose the row, and this menu with it, before the answer.
+  const unlist = $api.useMutation("patch", "/api/conversations/{id}", {
+    onSuccess: () => active && select?.(null),
+  });
   const params = { path: { id }, header: scopeHeader({ spaceId }) };
   return (
     <>
@@ -80,11 +83,7 @@ export function AgentConversationMenu({
               id: "unlist",
               label: t("agentConversation.unlist"),
               icon: ListX,
-              onSelect: () =>
-                unlist.mutate(
-                  { params, body: { listed: false } },
-                  { onSuccess: () => active && select?.(null) },
-                ),
+              onSelect: () => unlist.mutate({ params, body: { listed: false } }),
             }}
           />
         </DropdownMenuContent>

@@ -9,7 +9,12 @@
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
-import { getOrderedKeys, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
+import {
+  getOrderedKeys,
+  isMultipleFileField,
+  type JSONSchemaObject,
+  type SchemaWrapper,
+} from "@appstrate/core/form";
 import {
   missingRequiredFields,
   openFileFields,
@@ -138,6 +143,60 @@ export function messageFields(input: MessageInput, text: string) {
     asked: others.filter((key) => missing.includes(key)),
     settings: others.filter((key) => !missing.includes(key)),
   };
+}
+
+/**
+ * What was prepared of a message that the agent's input still takes, `fields` (all of it while they
+ * are not known): the agent may have changed since. An emptied setting is none.
+ */
+export function takenByInput<F extends { field: string }>(
+  fields: Pick<ReturnType<typeof messageFields>, "files" | "asked" | "settings"> | undefined,
+  { files, settings }: { files: readonly F[]; settings: Record<string, unknown> },
+): { files: readonly F[]; settings: Record<string, unknown> } {
+  const open = fields && [...fields.asked, ...fields.settings];
+  return {
+    files: fields ? files.filter(({ field }) => fields.files.includes(field)) : files,
+    settings: Object.fromEntries(
+      Object.entries(settings).filter(
+        ([key, value]) => value !== undefined && (!open || open.includes(key)),
+      ),
+    ),
+  };
+}
+
+/** What a message holds: `filled` is what the forms fill in by themselves, `settings` what the person set. */
+interface MessageContent {
+  message: string;
+  files: readonly { field: string; uri?: string | undefined }[];
+  filled: Record<string, unknown>;
+  settings: Record<string, unknown>;
+}
+
+/**
+ * The launch input of a message whose text goes to the field `text`: the fields `asked` with what
+ * fills them, the settings that differ from their value, the files that are up, and the text if any.
+ * Without `input`, which could not be read, the settings go as they are.
+ */
+export function messageValues(
+  input: MessageInput | undefined,
+  { text, asked }: { text: string; asked: readonly string[] },
+  { message, files, filled, settings }: MessageContent,
+): Record<string, unknown> {
+  const values: Record<string, unknown> = {
+    ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
+    ...(input ? changedInputValues(input, input, settings) : settings),
+  };
+  for (const { field, uri } of files) {
+    if (!uri) continue;
+    const property = input?.schema.properties[field];
+    values[field] =
+      property && isMultipleFileField(property)
+        ? [...((values[field] as string[] | undefined) ?? []), uri]
+        : uri;
+  }
+  const said = message.trim();
+  if (said) values[text] = said;
+  return values;
 }
 
 /** Compact rendering of a resolved value for read-only display; `undefined` = no layer supplies one. */

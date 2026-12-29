@@ -26,7 +26,7 @@ export interface DraftFile {
 interface MessageDraft {
   message: string;
   files: readonly DraftFile[];
-  /** The other fields the person set, by name; `undefined` for one they emptied. */
+  /** The other fields the person set, by name; `undefined` for one they are emptying. */
   settings: Readonly<Record<string, unknown>>;
 }
 
@@ -53,9 +53,11 @@ export const createThreadDrafts = () =>
     moved: false,
   }));
 
-/** Whether there is something to send: a refused file is not. */
-const writesMessage = ({ message, files, settings }: MessageDraft) =>
-  message.trim() !== "" || files.some(({ error }) => !error) || Object.keys(settings).length > 0;
+/** Whether there is something to send: a refused file is not, nor an emptied field. */
+export const writesMessage = ({ message, files, settings }: MessageDraft) =>
+  message.trim() !== "" ||
+  files.some(({ error }) => !error) ||
+  Object.values(settings).some((value) => value !== undefined);
 
 /** Held by the page for one exchange, whichever of its runs is shown. */
 export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadDrafts> | null>(
@@ -63,6 +65,9 @@ export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadD
 );
 
 const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
+
+/** The run the thread was last drawn to end on; `null` until its exchange is known. */
+export const useThreadEnd = () => useStore(useThreadDrafts(), (held) => held.end);
 
 export function useMessageDraft() {
   const drafts = useThreadDrafts();
@@ -78,7 +83,6 @@ export function useMessageDraft() {
     message,
     files,
     settings,
-    writes: writesMessage({ message, files, settings }),
     change,
     /** Once sent after the run `after`. */
     clear: (after: string) => drafts.setState({ ...NOTHING, sent: after, moved: false }),

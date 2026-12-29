@@ -5,9 +5,11 @@
  * that names no run. What differs from that page is listed in `DESIGN_SYSTEM.md`.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
 import type { NamedConversation } from "@appstrate/module-chat/unread";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -25,13 +27,17 @@ import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
 import { ExchangeScope } from "../../components/run-thread/exchange-scope";
 import { RunJournal } from "../../components/run-thread/run-journal";
+import { useThreadEnd } from "../../components/run-thread/thread-drafts";
 import { useThread } from "../../components/run-thread/use-thread";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { shownPage } from "../../components/side-panel/stacked-page";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { SpaceReadersIcon } from "../../components/space-readers";
+import { isUnreadable } from "../../api/errors";
 import { ReadSpaceProvider } from "../../hooks/read-space";
-import { useExchange, type MessageRun } from "../../hooks/use-run-conversation";
+import { refreshChatSession } from "../../hooks/use-global-run-sync";
+import { usePermissions } from "../../hooks/use-permissions";
+import { useExchange } from "../../hooks/use-run-conversation";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useReadShownRun } from "../../hooks/use-run-reads";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-run-transcript";
@@ -63,21 +69,30 @@ function OpenedConversation({ conversation }: { conversation: NamedConversation 
   const panel = useAgentConversationPanel();
   const query = useRun(openedOn);
   const run = query.isPlaceholderData ? undefined : query.data;
-  if (run) return <ConversationThread conversation={conversation} run={run} panel={panel} />;
-  const { spaceId, agent } = conversation;
+  const lastId = useThreadEnd() ?? openedOn;
+  // Its runs are out of reach, the space lost maybe: only a read of the conversation says it is too.
+  const { can, ready } = usePermissions();
+  const lost = isUnreadable(query.error) || (ready && !canReadRuns(can));
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (lost) refreshChatSession(qc, conversation.id);
+  }, [lost, qc, conversation.id]);
+  // One frame, whatever is read: a dialog its header opened stays.
   return (
-    <ConversationFrame
-      conversation={conversation}
-      last={{ id: openedOn, spaceId, packageId: agent.packageId }}
-      panel={panel}
-    >
-      {isQueryInFlight(query) || query.isPlaceholderData ? (
-        <AgentConversationSkeleton spaceId={spaceId} deleted={agent.packageId === null} />
+    <ConversationFrame conversation={conversation} lastId={lastId} panel={panel}>
+      {run ? (
+        <ConversationThread conversation={conversation} run={run} panel={panel} />
+      ) : isQueryInFlight(query) || query.isPlaceholderData ? (
+        <ThreadSkeleton conversation={conversation} />
       ) : (
         <ResourceErrorState error={query.error} />
       )}
     </ConversationFrame>
   );
+}
+
+function ThreadSkeleton({ conversation: { spaceId, agent } }: { conversation: NamedConversation }) {
+  return <AgentConversationSkeleton spaceId={spaceId} deleted={agent.packageId === null} />;
 }
 
 /** Opened on `run`, on its branch until another one is chosen. */
@@ -97,34 +112,26 @@ function ConversationThread({
   const { last } = thread;
   const { state, tab, openPage, openTab } = panel;
   const shownRunId = panel.pickedRunId ?? last.id;
+  if (exchange.loading) return <ThreadSkeleton conversation={conversation} />;
   return (
-    <ConversationFrame conversation={conversation} last={last} panel={panel}>
-      {exchange.loading ? (
-        <AgentConversationSkeleton
-          spaceId={conversation.spaceId}
-          deleted={conversation.agent.packageId === null}
-        />
-      ) : (
-        <>
-          <ReadLastRun key={last.id} runId={last.id} />
-          <RunJournal
-            thread={thread}
-            agentName={agentName(conversation.agent)}
-            onVersion={({ id }) =>
-              () =>
-                setOn(id)
-              }
-            panel={{
-              runId: shownRunId,
-              tab: state.open ? tab : null,
-              page: state.open && state.pagesOf === shownRunId ? shownPage(state.pages) : null,
-              onOpen: (opened) => (page) => openPage(opened.id, page),
-              onOpenTab: (opened, next) => () => openTab(opened.id, next),
-            }}
-          />
-        </>
-      )}
-    </ConversationFrame>
+    <>
+      <ReadLastRun key={last.id} runId={last.id} />
+      <RunJournal
+        thread={thread}
+        agentName={agentName(conversation.agent)}
+        onVersion={({ id }) =>
+          () =>
+            setOn(id)
+          }
+        panel={{
+          runId: shownRunId,
+          tab: state.open ? tab : null,
+          page: state.open && state.pagesOf === shownRunId ? shownPage(state.pages) : null,
+          onOpen: (opened) => (page) => openPage(opened.id, page),
+          onOpenTab: (opened, next) => () => openTab(opened.id, next),
+        }}
+      />
+    </>
   );
 }
 
@@ -140,25 +147,26 @@ function ReadLastRun({ runId }: { runId: string }) {
 /** The conversation's place in the shell: its header, and its side panel beside `children`. */
 function ConversationFrame({
   conversation,
-  last,
+  lastId,
   panel,
   children,
 }: {
   conversation: NamedConversation;
   /** The run its thread ends on. */
-  last: Pick<MessageRun, "id" | "spaceId" | "packageId">;
+  lastId: string;
   panel: AgentConversationPanel;
   children: ReactNode;
 }) {
   const { t } = useTranslation("chat");
-  const runHref = useRunPageLink()(last);
+  const { spaceId, agent } = conversation;
+  const runHref = useRunPageLink()({ id: lastId, spaceId, packageId: agent.packageId });
   const label = t("threads.actions.conversation");
   return (
     <>
       <ShellHeaderActions>
         {/* The « … » names the space too. */}
         <div className="contents @max-lg/bar:hidden">
-          <SpaceReadersIcon spaceId={conversation.spaceId} />
+          <SpaceReadersIcon spaceId={spaceId} />
         </div>
         {runHref && (
           <HeaderActionButton
@@ -190,7 +198,7 @@ function ConversationFrame({
       <ConversationPanel
         conversation={conversation}
         panel={panel}
-        runId={panel.pickedRunId ?? last.id}
+        runId={panel.pickedRunId ?? lastId}
       />
     </>
   );

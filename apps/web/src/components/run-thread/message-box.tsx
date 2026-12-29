@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useStore } from "zustand";
-import { isMultipleFileField } from "@appstrate/core/form";
 import { missingRequiredFields, rawTextField } from "@appstrate/core/input-resolution";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -20,7 +19,13 @@ import { useSendMessage } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
-import { changedInputValues, fieldTitle, launchInput, messageFields } from "../../lib/agent-input";
+import {
+  fieldTitle,
+  launchInput,
+  messageFields,
+  messageValues,
+  takenByInput,
+} from "../../lib/agent-input";
 import { isAtRest, isTalkedTo } from "../../lib/exchange-message";
 import { errorMessage } from "../../lib/mutation-error";
 import { pendingQuestion } from "../../lib/pending-question";
@@ -31,7 +36,7 @@ import { RunLaunchRecovery } from "../run-launch-recovery";
 import { SpaceReadersNote } from "../space-readers";
 import { AttachButton, MessageAttachments } from "./message-attachments";
 import { useAttach, useSettings } from "./message-fields";
-import { useMessageDraft } from "./thread-drafts";
+import { useMessageDraft, writesMessage } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 const NONE: string[] = [];
@@ -73,8 +78,10 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const fields = useMemo(() => input && messageFields(input, textField), [input, textField]);
 
   const pending = read ? pendingQuestion(read, viewerId) : null;
-  const { message, files, writes, change, clear } = useMessageDraft();
-  const { settings, filled, values, set } = useSettings(input);
+  const { message, change, clear, ...prepared } = useMessageDraft();
+  const { files, settings } = takenByInput(fields, prepared);
+  const writes = writesMessage({ message, files, settings });
+  const { filled, values, set, refill } = useSettings(input);
   const attach = useAttach(input);
   const [dropped, setDropped] = useState<File[] | null>(null);
   const [over, setOver] = useState(false);
@@ -87,20 +94,11 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const fileFields = fields?.files ?? NONE;
   const asked = fields?.asked ?? NONE;
   const changed = fields?.settings.filter((key) => key in settings).length ?? 0;
-  const text = message.trim();
-  const sent: Record<string, unknown> = {
-    ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
-    ...(input ? changedInputValues(input, input, settings) : settings),
-  };
-  for (const { field, uri } of files) {
-    if (!uri) continue;
-    const property = input?.schema.properties[field];
-    sent[field] =
-      property && isMultipleFileField(property)
-        ? [...((sent[field] as string[] | undefined) ?? []), uri]
-        : uri;
-  }
-  if (text) sent[textField] = text;
+  const sent = messageValues(
+    input,
+    { text: textField, asked },
+    { message, files, filled, settings },
+  );
 
   const takes = isAtRest(last) || pending === "answer";
   const ready = !!read?.can_message && known && takes && !agent.isPending;
@@ -165,6 +163,8 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           event.preventDefault();
           submit();
         }}
+        // Of its fields, and those of « Paramètres », which React has in it too.
+        onBlur={refill}
         onKeyDown={(event) => {
           const { target } = event;
           if (moved && event.key === "Enter" && (target as Element).tagName === "INPUT")
@@ -189,7 +189,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           if (take(Array.from(event.clipboardData.files))) event.preventDefault();
         }}
       >
-        <MessageAttachments input={input} fields={fileFields} disabled={launcher.isPending} />
+        <MessageAttachments input={input} fields={fields?.files} disabled={launcher.isPending} />
         <Textarea
           aria-label={t("run.message.label", { agent: agentName })}
           placeholder={

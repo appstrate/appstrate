@@ -33,6 +33,10 @@ const { ChatPage } = await import("@appstrate/module-chat/ui");
 const { makeConversation } = await import("../../test/run-fixture.ts");
 const { message, named, runPage } = await import("../../test/run-page.tsx");
 const { ChatModulePage } = await import("./chat-page.tsx");
+const { AgentConversationMenu } = await import("./agent-conversation-menu.tsx");
+const { SelectConversationProvider } = await import("@appstrate/module-chat/ui");
+const { mountNode } = await import("../../test/mount-node.tsx");
+const { testSpace } = await import("../../test/space-context.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -252,6 +256,75 @@ describe("the « … » of a conversation with an agent", () => {
   });
 });
 
+describe("the « … » of the open conversation, on its row", () => {
+  it("leaves for a new conversation although the list lost the row meanwhile", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const spy = spyOn(client, "PATCH").mockImplementation((async () => {
+      await promise;
+      return { data: undefined, response: new Response(null, { status: 204 }) };
+    }) as never);
+    try {
+      const picked: (string | null)[] = [];
+      const row = await mountNode(
+        container(),
+        <SelectConversationProvider value={(id) => void picked.push(id)}>
+          <AgentConversationMenu conversation={named(3)} active>
+            <button type="button" />
+          </AgentConversationMenu>
+        </SelectConversationProvider>,
+        [testSpace("spc_a", WRITER)],
+      );
+      const items = row
+        .propsOf(DropdownMenuContent)
+        .flatMap(({ children }) => Children.toArray(children)) as ReactElement<
+        Parameters<typeof MenuActionItem>[0]
+      >[];
+      await act(async () => {
+        items.find(({ props }) => props.action?.id === "unlist")!.props.action.onSelect!();
+      });
+      row.unmount();
+      expect(picked).toEqual([]);
+      resolve();
+      await Bun.sleep(5);
+      expect(picked).toEqual([null]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("a conversation its reader may no longer read", () => {
+  type Shown = NonNullable<Parameters<typeof view>[1]>;
+  it.each<[string, (page: Page, shown: Shown) => Promise<unknown>]>([
+    [
+      "its runs answer that they are not there",
+      (page, shown) =>
+        page.moves(() => {
+          shown.unread!.run_3 = new ApiError("not_found", "no", 404);
+        }),
+    ],
+    [
+      "the space of its runs is lost",
+      (page) =>
+        act(async () => {
+          page.queryClient.setQueriesData(
+            { queryKey: ["get", "/api/spaces"] },
+            (listing: object | undefined) => listing && { ...listing, data: [] },
+          );
+        }),
+    ],
+  ])("says so in its place, once %s", async (_when, lose) => {
+    const shown: Shown = { space: "all", chat: [named(3)], unread: {}, unlisted: ["chs_1"] };
+    const page = await chat(EXCHANGE, shown);
+    await page.type("Question 4", page.area());
+    shown.chat!.length = 0;
+    await lose(page, shown);
+    await page.settle();
+    expect(page.questions()).toEqual([]);
+    expect(page.text()).toContain("Conversation introuvable");
+  });
+});
+
 describe("a conversation whose agent is deleted", () => {
   it("opens, without a box nor a way to a page it no longer has", async () => {
     const runs = EXCHANGE.map((run) => ({ ...run, packageId: null, can_message: false }));
@@ -291,6 +364,19 @@ describe("while it is read", () => {
     const reader = await waiting({ permissions: WRITER.filter((one) => one !== "agents:run") });
     expect(reader.skeletons()).toBeGreaterThan(0);
     expect(reader.text()).not.toContain("Lisible dans l’espace");
+  });
+
+  it("keeps the dialog of its new name open when its thread comes", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const page = await chat(EXCHANGE, { held: { run_3: promise } });
+    await act(async () => {
+      menuOf(page).find(({ id }) => id === "rename")!.onSelect!();
+    });
+    expect(page.propsOf(RenameModal)[0]!.open).toBe(true);
+    await act(async () => resolve());
+    await page.settle();
+    expect(page.questions()).toHaveLength(3);
+    expect(page.propsOf(RenameModal)[0]!.open).toBe(true);
   });
 
   it("says when its last run cannot be read, its header and its way out in place", async () => {

@@ -23,6 +23,7 @@ afterEach(() => localStorage.clear());
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { packageKeys } = await import("../../lib/query-keys.ts");
 const { testSpace } = await import("../../test/space-context.ts");
 const { message, runPage } = await import("../../test/run-page.tsx");
 const { DropdownMenu, DropdownMenuContent } =
@@ -294,6 +295,31 @@ describe("the message box takes what the agent's input declares", () => {
     await set(page, { periode: "T2" });
     await page.submit();
     expect(page.sent[0]!.input).toEqual({ message: "Et là ?", periode: "T2" });
+  });
+
+  it("a setting emptied: not counted nor sent, its value back once its reader leaves the field", async () => {
+    for (const agent of [
+      input({ periode: { ...PERIOD, default: "T1" } }),
+      input({ periode: PERIOD }, { values: { periode: "T1" } }),
+    ]) {
+      const page = await opened(agent);
+      await page.type("Et là ?", text(page));
+      await set(page, { periode: "T2" });
+      await set(page, { periode: undefined });
+      expect(buttons(page)).toEqual(["Paramètres", "Envoyer"]);
+      // Another value may still be typed in its place.
+      expect(settingsOf(page)!.form.value.periode).toBeUndefined();
+      await act(async () => (propsOf(boxOf(page)) as unknown as { onBlur: () => void }).onBlur());
+      expect(settingsOf(page)!.form.value).toEqual({ periode: "T1" });
+      await page.submit();
+      expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    }
+  });
+
+  it("a setting emptied alone: nothing to send", async () => {
+    const page = await opened(input({ periode: { ...PERIOD, default: "T1" } }));
+    await set(page, { periode: undefined });
+    expect(sending(page)).toBe(false);
   });
 
   it("a required field without a value: in the box, empty at each message, named while it is", async () => {
@@ -643,6 +669,46 @@ describe("what the box holds", () => {
     await page.submit();
     expect(page.sent).toEqual([]);
     expect(page.byTestId("message-asked-fields")[0]!.textContent).toContain("format");
+  });
+});
+
+describe("what was prepared for a field the agent no longer takes", () => {
+  const BEFORE = input({ periode: { ...PERIOD, default: "T1" }, releve: STATEMENT });
+  /** The page, whose agent becomes `after` once `prepare` is done. */
+  const edited = async (after: object, prepare: (page: Page) => Promise<unknown>) => {
+    let agent: object = BEFORE;
+    const page = await opened(() => agent);
+    await prepare(page);
+    await page.settle();
+    agent = after;
+    await act(async () => page.queryClient.invalidateQueries({ queryKey: packageKeys.all }));
+    await page.settle();
+    return page;
+  };
+
+  it("a setting: is not sent, nor anything to send by itself", async () => {
+    const page = await edited(input({}), (at) => set(at, { periode: "T2" }));
+    expect(buttons(page)).toEqual(["Envoyer"]);
+    expect(sending(page)).toBe(false);
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+  });
+
+  it("a file: stays in sight, says it does not go, and may be removed", async () => {
+    const attached = (at: Page) => pick(at, "Relevé CSV", file("mars.csv"));
+    const page = await edited(input({}), attached);
+    expect(page.byTestId("message-file")[0]!.textContent).toContain(
+      "L’agent ne prend plus ce fichier : il ne sera pas envoyé.",
+    );
+    expect(sending(page)).toBe(false);
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+
+    const other = await edited(input({}), attached);
+    await other.press("Retirer mars.csv");
+    expect(files(other)).toEqual([]);
   });
 });
 

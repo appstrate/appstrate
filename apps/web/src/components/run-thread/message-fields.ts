@@ -27,7 +27,14 @@ export function useSettings(input: MessageInput | undefined) {
     const emptied = Object.fromEntries(Object.keys(values).map((key) => [key, undefined]));
     change(() => ({ settings: changedInputValues(input, start, { ...emptied, ...next }) }));
   };
-  return { settings, filled, values, set };
+  /** Gives an emptied field its value back: it is what a launch would use. */
+  const refill = () =>
+    change((held) => ({
+      settings: Object.fromEntries(
+        Object.entries(held.settings).filter(([, value]) => value !== undefined),
+      ),
+    }));
+  return { filled, values, set, refill };
 }
 
 export const limitsOf = (input: MessageInput, field: string) =>

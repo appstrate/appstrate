@@ -18,16 +18,21 @@ import { fieldTitle, type MessageInput } from "../../lib/agent-input";
 import { limitsOf } from "./message-fields";
 import { useMessageDraft, type DraftFile } from "./thread-drafts";
 
-/** The files of the message, by field: named when the agent has several. */
+/**
+ * The files of the message, by field: named when the agent has several. One whose field the agent no
+ * longer has stays, and says that it does not go.
+ */
 export function MessageAttachments({
   input,
   fields,
   disabled,
 }: {
   input: MessageInput | undefined;
-  fields: string[];
+  /** Those a file can go to; unknown until the agent is read. */
+  fields: string[] | undefined;
   disabled: boolean;
 }) {
+  const { t } = useTranslation("agents");
   const { files, change } = useMessageDraft();
   const labels = useSchemaFormLabels();
   if (files.length === 0) return null;
@@ -37,7 +42,7 @@ export function MessageAttachments({
   };
   return [...new Set(files.map(({ field }) => field))].map((field) => (
     <div key={field} className="flex flex-wrap items-center gap-2 px-2 pt-1">
-      {fields.length > 1 && (
+      {fields && fields.length > 1 && fields.includes(field) && (
         <span className="text-muted-foreground text-xs">{fieldTitle(input, field)}</span>
       )}
       {files
@@ -62,7 +67,10 @@ export function MessageAttachments({
                 />
               }
             />
-            <FieldError className="text-xs">{each.error}</FieldError>
+            <FieldError className="text-xs">
+              {each.error ??
+                (fields && !fields.includes(field) ? t("run.message.fileNotTaken") : null)}
+            </FieldError>
           </div>
         ))}
     </div>

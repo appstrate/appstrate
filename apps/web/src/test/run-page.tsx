@@ -199,7 +199,9 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         if (stream) return stream();
       }
       const answer = await ofChat(url);
-      if (answer instanceof Error) return new Response(null, { status: 404 });
+      if (answer instanceof ApiError) {
+        return Response.json({ code: answer.code, detail: answer.message }, { status: 404 });
+      }
       if (answer) return Response.json(answer);
       return new Promise(() => {});
     }) as unknown as typeof fetch;
@@ -240,7 +242,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       reads.push(`conversation ${id}${rest ?? ""}`);
       if (shown.chat) {
         await shown.chatHeld;
-        return shown.chat.find((one) => one.id === id) ?? new Error("not found");
+        return shown.chat.find((one) => one.id === id) ?? new ApiError("not_found", "gone", 404);
       }
       return {
         object: "chat_session",

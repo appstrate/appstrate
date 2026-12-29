@@ -89,7 +89,7 @@ function readContextChatSessionId(init: unknown): unknown {
  * than restarts one that holds no data yet (a conversation's detail on every mount): it is awaited
  * and followed by one read, never cancelled, never taken for the answer (`applyCacheEffects`).
  */
-function refreshChatSession(qc: QueryClient, sessionId: string | undefined) {
+export function refreshChatSession(qc: QueryClient, sessionId: string | undefined) {
   void applyCacheEffects(qc, [{ refresh: (key) => matchesChatSessionQuery(key, sessionId) }]);
 }
 
