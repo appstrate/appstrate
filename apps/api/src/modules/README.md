@@ -172,8 +172,8 @@ const tasksModule: AppstrateModule = {
       // Space-level: the rows carry a `space_id`, so space roles grant it.
       level: "space",
       presets: ["admin", "builder", "operator"],
-      apiKeyGrantable: true, // can be carried by API keys
-      endUserGrantable: true, // can be carried by end-user OIDC tokens
+      apiKeyGrantable: true, // can be carried by API keys and members' OAuth clients
+      endUserGrantable: true, // can be carried for an end-user (OIDC token, key + Appstrate-User)
     },
     {
       resource: "task-settings",
@@ -214,8 +214,8 @@ declare the same level.
 **At boot, the platform validates each contribution** (resource name format, no collision with a core resource or another module, action format, one level per resource, role/preset validity, read coherence: a preset granted an action on a resource that has a `read` action must be granted that `read` too, RBAC spec §3.5) and aggregates them into:
 
 - `orgPermissions(role)` / `presetPermissions(preset)` — module entries reach the org role or the space preset they listed.
-- `getApiKeyAllowedScopes()` — entries with `apiKeyGrantable: true` become grantable through API keys (filtered against the creator's role at issuance).
-- `getModuleEndUserAllowedScopes()` — entries with `endUserGrantable: true` are accepted on end-user OIDC JWTs (in addition to the built-in `OIDC_ALLOWED_SCOPES`). Defaults to `false` — admin / destructive surfaces stay closed to embedding apps.
+- `getApiKeyAllowedScopes()` — entries with `apiKeyGrantable: true` become grantable through API keys (filtered against the creator's role at issuance), and requestable by the OAuth clients that act for a member (capped by the member's live role). Which of them each kind of client may register is `modules/oidc/auth/scopes.ts`.
+- `getEndUserAllowedScopes()` — entries with `endUserGrantable: true` can be carried for an end-user, by its OIDC JWT or by an API key sending `Appstrate-User` (in addition to the core `END_USER_ALLOWED_SCOPES`), never by a client that registered itself. Defaults to `false` — admin / destructive surfaces stay closed to embedding apps.
 
 Disabling a module leaves **zero footprint**: the `declare module` augmentation widens types but contributes nothing at runtime (interface keys aren't iterated), and the runtime contribution is gone the moment `permissionsContribution()` stops being called. No dead scope strings in role sets, no dead entries in the API-key allowlist.
 

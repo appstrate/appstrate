@@ -629,9 +629,8 @@ export interface ModulePermissionsSnapshot {
   /** Module entries opted in via `apiKeyGrantable: true`. */
   apiKeyAllowed: ReadonlySet<string>;
   /**
-   * Module entries opted in via `endUserGrantable: true`. Read by the
-   * OIDC strategy (`apps/api/src/modules/oidc/auth/claims.ts`) to extend
-   * the built-in `OIDC_ALLOWED_SCOPES` filter for end-user tokens.
+   * Module entries opted in via `endUserGrantable: true`. apps/api unions this
+   * with its core end-user allowlist via `getEndUserAllowedScopes()`.
    */
   endUserAllowed: ReadonlySet<string>;
 }
@@ -696,9 +695,9 @@ export function getModuleApiKeyScopes(): ReadonlySet<string> {
 }
 
 /**
- * Module-contributed permissions safe to carry on an end-user OIDC
- * token. Read by `apps/api/src/modules/oidc/auth/claims.ts` to extend
- * the built-in `OIDC_ALLOWED_SCOPES` filter for end-user tokens.
+ * Module-contributed permissions a credential acting for an end-user can
+ * carry (its OIDC token, an API key sending `Appstrate-User`). apps/api
+ * unions this with its core end-user allowlist via `getEndUserAllowedScopes()`.
  *
  * Empty when no loaded module opts in via `endUserGrantable: true`.
  */

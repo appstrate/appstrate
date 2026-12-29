@@ -2002,7 +2002,7 @@ describe("files service + routes", () => {
     expect(list.data.map((d) => d.id)).toEqual([doc.id]);
   });
 
-  it("end-user (impersonated via API key) reads own docs, is blocked from others', and deletes own", async () => {
+  it("end-user (impersonated via API key) reads own docs, is blocked from others' and deletes none", async () => {
     const eu = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
     const euOther = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
     const euActor: Actor = { type: "end_user", id: eu.id };
@@ -2010,10 +2010,7 @@ describe("files service + routes", () => {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
-      // Reads take the family grant; the DELETE below is authorized by the
-      // file's creator capability, but that ownership right still travels only
-      // as far as the KEY's own scopes reach — hence `files:delete` here.
-      scopes: ["files:read", "files:delete"],
+      scopes: ["files:read", "files:delete", "runs:read-all"],
     });
     const euHeaders = {
       Authorization: `Bearer ${key.rawKey}`,
@@ -2049,28 +2046,19 @@ describe("files service + routes", () => {
     const foreign = await app.request(`/api/files/${otherOut.id}`, { headers: euHeaders });
     expect(foreign.status).toBe(404);
 
-    // A key WITHOUT `files:delete` does not reach the creator path, even
-    // impersonating the file's own end-user creator.
-    const readOnlyKey = await seedApiKey({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      scopes: ["files:read"],
-    });
-    const scopedDel = await app.request(`/api/files/${upload.id}`, {
-      method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${readOnlyKey.rawKey}`,
-        "X-Space-Id": ctx.defaultSpaceId,
-        "Appstrate-User": eu.id,
-      },
-    });
-    expect(scopedDel.status).toBe(403);
-
-    // The end-user can DELETE its own file (creator path, no permission grant).
-    const del = await app.request(`/api/files/${upload.id}`, {
+    // An end-user cannot hold `files:delete`, so neither the grant nor the creator path is open
+    // to a key acting for one, its own upload included.
+    const asEndUser = await app.request(`/api/files/${upload.id}`, {
       method: "DELETE",
       headers: euHeaders,
+    });
+    expect(asEndUser.status).toBe(403);
+
+    // The same key without the header manages the space's files.
+    const { "Appstrate-User": _endUser, ...keyHeaders } = euHeaders;
+    const del = await app.request(`/api/files/${upload.id}`, {
+      method: "DELETE",
+      headers: keyHeaders,
     });
     expect(del.status).toBe(204);
     const [gone] = await db.select().from(files).where(eq(files.id, upload.id));

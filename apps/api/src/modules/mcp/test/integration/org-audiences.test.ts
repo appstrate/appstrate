@@ -22,7 +22,6 @@ import { createTestContext } from "../../../../../test/helpers/auth.ts";
 import { seedSpace } from "../../../../../test/helpers/seed.ts";
 import { getMcpOrgResourceUri, getMcpSpaceResourceUri } from "../../../../lib/audiences.ts";
 import { logger } from "../../../../lib/logger.ts";
-import { stopPeriodicJobs } from "../../../../lib/periodic-job.ts";
 import { ensureMcpResourceMintable } from "../../oauth-resources.ts";
 import mcpModule from "../../index.ts";
 
@@ -70,7 +69,6 @@ describe("per-org MCP audience rows", () => {
   });
 
   it("registers the periodic reconcile with the process's jobs, once", async () => {
-    await stopPeriodicJobs(0);
     const info = spyOn(logger, "info").mockImplementation(() => {});
     try {
       const init = mcpModule.init as () => Promise<void>;

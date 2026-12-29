@@ -14,6 +14,12 @@ export function getActor(c: Context): Actor {
   return { type: "user", id: c.get("user").id };
 }
 
+/** The OAuth client whose access token made this request; `null` for any other credential. */
+export function getOAuthClientId(c: Context): string | null {
+  const clientId = (c.get("authExtra") as { clientId?: unknown } | undefined)?.clientId;
+  return typeof clientId === "string" ? clientId : null;
+}
+
 /**
  * Produces the `{userId, endUserId}` column pair for an INSERT. Both `runs`
  * and `integration_connections` use those exact column names, so callers can

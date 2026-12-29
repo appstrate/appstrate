@@ -50,6 +50,7 @@ import {
   groupPermissionsByResource,
   permissionLabel,
   permissionResourceLabel,
+  permissionPickerLabels,
 } from "../../lib/permission-labels";
 import { rolesPageDeeds } from "./rbac-deeds";
 import { errorMessage } from "../../lib/mutation-error";
@@ -489,13 +490,7 @@ function RoleFormModal({ role, onClose }: { role: RoleObject | null; onClose: ()
                 ? { label: t("roles.sessionOnly"), title: t("roles.sessionOnlyHelp") }
                 : null
             }
-            labels={{
-              all: t("roles.allPermissions"),
-              none: t("roles.permissionsPlaceholder"),
-              count: (count) => t("roles.selectedPermissions", { count }),
-              search: t("roles.searchPermissions"),
-              empty: t("roles.noMatchingPermissions"),
-            }}
+            labels={permissionPickerLabels(t)}
           />
         )}
         <UnavailablePermissions permissions={unavailable} />

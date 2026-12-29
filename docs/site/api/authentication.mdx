@@ -75,11 +75,11 @@ API keys are not revoked. An OAuth access token already issued as a JWT stays va
 
 The `oidc` module (in the default `MODULES` set) turns Appstrate into an OAuth 2.1 and OpenID Connect authorization server. It issues ES256-signed JWTs, accepted as `Authorization: Bearer ey...`. The kind of token depends on the level of the OAuth client that issued it:
 
-| Client level | Token represents                                                                                   | Context                                                                                                |
-| ------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `instance`   | A platform user acting as themselves (the `appstrate` CLI via device flow, first-party dashboards) | Send `X-Org-Id` (and `X-Space-Id` where needed) like a session                                         |
-| `org`        | A platform user, delegated to a third-party app                                                    | Bound to one organization. Permissions are the token's scopes intersected with the user's current role |
-| `space`      | One of **your end-users**, in one space                                                            | Bound to the space. Only a fixed allowlist of scopes can be granted                                    |
+| Client level | Token represents                                                                                   | Context                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `instance`   | A platform user acting as themselves (the `appstrate` CLI via device flow, first-party dashboards) | Send `X-Org-Id` (and `X-Space-Id` where needed) like a session                                               |
+| `org`        | A platform user, delegated to a third-party app                                                    | Bound to one organization. Permissions are the token's scopes intersected with the user's current role       |
+| `space`      | One of **your end-users**, in one space                                                            | Bound to the space. Only the scopes [an end-user can hold](/features/embedded-sign-in#scopes) can be granted |
 
 Endpoints:
 

@@ -246,6 +246,7 @@ describeRequiresS3("files storage parity — S3 presigned posture", () => {
       // Never reached: this test drives `resources/read`, not the bundle tools.
       authorizeBundle: async () => {},
       placeRootAs: async () => null,
+      recordAudit: async () => {},
       requestId: "req_test",
       followRunTranscript: () => () => {},
       dispatch: async () => new Response(null),

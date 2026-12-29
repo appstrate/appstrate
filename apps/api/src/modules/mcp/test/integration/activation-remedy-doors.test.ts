@@ -357,14 +357,18 @@ describe("the activation remedy, through every door", () => {
     });
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: vitrine });
     const pinned = { Authorization: `Bearer ${key.rawKey}`, "Content-Type": "application/json" };
-    for (const headers of [pinned, { ...pinned, "Appstrate-User": endUser.id }]) {
+    // The key does not reach the home for placement: the package is not found. An end-user cannot
+    // hold `integrations:install` at all.
+    for (const [headers, status] of [
+      [pinned, 404],
+      [{ ...pinned, "Appstrate-User": endUser.id }, 403],
+    ] as const) {
       const res = await app.request(`/api/spaces/${vitrine}/packages`, {
         method: "POST",
         headers,
         body: JSON.stringify({ packageId: INTEGRATION }),
       });
-      // Neither reaches the home for placement: the package is not found, never a 403.
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(status);
     }
     expect(await rowIn(vitrine, INTEGRATION)).toBeNull();
   });

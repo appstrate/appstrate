@@ -281,6 +281,7 @@ export interface McpToolContext {
   fileAccess: () => Promise<FileAccess>;
   authorizeBundle: Parameters<typeof buildPackageFileTools>[0]["authorizeBundle"];
   placeRootAs: Parameters<typeof buildPackageFileTools>[0]["placeRootAs"];
+  recordAudit: Parameters<typeof buildPackageFileTools>[0]["recordAudit"];
   /** The inbound request's id, for the problem bodies a tool builds itself. */
   requestId: string;
   /**
