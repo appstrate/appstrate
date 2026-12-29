@@ -296,7 +296,7 @@ describe("a message of the chat", () => {
     it("an organization without a model", async () => {
       const other = await createTestContext({ orgSlug: "modelless" });
       const refused = await problemOf(await chatOf(other).send(chat.newId(), "Bonjour"));
-      expect(refused).toMatchObject({ status: 400, code: "no_enabled_model" });
+      expect(refused).toMatchObject({ status: 409, code: "no_enabled_model" });
       expect(refused.detail).toContain("No enabled model is configured");
       await expectNothingWritten();
     });

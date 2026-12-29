@@ -17,7 +17,7 @@ import type { UsageRejection } from "@appstrate/core/module";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import { CHAT_USABLE_FAMILIES } from "@appstrate/shared-types/chat/chat-families";
 import type { LoopModelBinding } from "@appstrate/runner-pi/model-binding";
-import { ApiError, conflict, invalidRequest } from "../../lib/errors.ts";
+import { conflict, invalidRequest } from "../../lib/errors.ts";
 import { choosableModel } from "../assistant/settings.ts";
 import {
   clampToBackingLevel,
@@ -63,13 +63,11 @@ export function pickModel(models: readonly OrgModelInfo[], modelId?: string): Li
     );
   }
   if (modelId) throw invalidRequest(`Model "${modelId}" is not an enabled model on this instance.`);
-  // Its own code: the chat words it and links to the model settings.
-  throw new ApiError({
-    status: 400,
-    code: "no_enabled_model",
-    title: "No Enabled Model",
-    detail: "No enabled model is configured (Settings › Organization settings › Models).",
-  });
+  // A 409, not a 400: the chat words the code of a refusal the person can act on (`refusalCode`).
+  throw conflict(
+    "no_enabled_model",
+    "No enabled model is configured (Settings › Organization settings › Models).",
+  );
 }
 
 export interface PickedModel {

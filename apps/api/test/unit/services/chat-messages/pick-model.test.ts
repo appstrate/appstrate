@@ -73,7 +73,9 @@ describe("pickModel liveness", () => {
     );
   });
 
-  it("codes an organization without any model, so the chat can word it", () => {
-    expect(() => pickModel([])).toThrow(expect.objectContaining({ code: "no_enabled_model" }));
+  it("codes an organization without any model, or with none enabled, so the chat can word it", () => {
+    const refusal = expect.objectContaining({ status: 409, code: "no_enabled_model" });
+    expect(() => pickModel([])).toThrow(refusal);
+    expect(() => pickModel([model("preset_off", { enabled: false })])).toThrow(refusal);
   });
 });
