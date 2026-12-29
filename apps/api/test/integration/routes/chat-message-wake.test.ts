@@ -14,7 +14,6 @@ import type { AppstrateModule } from "@appstrate/core/module";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { toPublicTranscriptEntry, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
-import { stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import {
   _resetShutdownGateForTesting,
   beginShutdownDrain,
@@ -858,7 +857,6 @@ describe("the messages the platform opens", () => {
     it("are opened by that process as soon as it launches runs, however recent the end", async () => {
       const { requests } = script(() => "Vu.");
       const runId = await ended();
-      await stopPeriodicJobs(1_000);
       _resetRunCapacityReadyForTesting();
       try {
         startWakes();

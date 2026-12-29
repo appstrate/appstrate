@@ -5,10 +5,11 @@
  * the answers to its requests, and the launch and end of a run.
  */
 
-import { afterEach, beforeEach, expect } from "bun:test";
+import { afterEach, expect } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import { drainProxyMetering } from "../../src/services/llm-proxy/metering.ts";
 import { setDefaultModel } from "../../src/services/org-models.ts";
 import {
   completionResponse,
@@ -75,19 +76,47 @@ export async function setNativeModel(
 
 /**
  * Registers the hooks of a suite that scripts the model of its runs: once those of a test have
- * ended, the network is put back, then `restore` is called. Before the suite's own `beforeEach`,
- * when that one scripts a model.
+ * ended, so does what {@link openAnswer} left open, the network is put back, then `restore` is
+ * called. The network is the one of the call, whichever hook then scripts the model.
  */
 export function scriptedRuns(restore: () => void = () => {}): void {
-  let real: typeof fetch;
-  beforeEach(() => {
-    real = globalThis.fetch;
-  });
+  const real = globalThis.fetch;
   afterEach(async () => {
     await waitForRunPipelineSettled();
+    for (const end of openAnswers) end();
+    const { drained } = await drainProxyMetering(2_000);
     globalThis.fetch = real;
     restore();
+    expect(drained, "every streamed answer of the test ended").toBe(true);
   });
+}
+
+/** What ends each answer of {@link openAnswer} that is still open. */
+const openAnswers = new Set<() => void>();
+
+/**
+ * A streamed answer, written as its test goes and open until `end`, or until the test is over
+ * ({@link scriptedRuns}). Nothing else ends it: the llm-proxy reads an answer to its end to meter
+ * it, whoever stopped listening, and the signal of its request no longer fires once it answered.
+ */
+export function openAnswer() {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start: (opened) => {
+      controller = opened;
+    },
+    cancel: () => void openAnswers.delete(end),
+  });
+  const end = () => {
+    if (openAnswers.delete(end)) controller.close();
+  };
+  openAnswers.add(end);
+  return {
+    response: new Response(body, { headers: { "content-type": "text/event-stream" } }),
+    write: (text: string) => controller.enqueue(encoder.encode(text)),
+    end,
+  };
 }
 
 /** The first error the current script threw. */
