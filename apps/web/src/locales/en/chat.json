@@ -310,6 +310,8 @@
   "turn.error.modelCredentialRequired": "This model needs your personal key or subscription, and none serves it. Add it under My model keys, or resume it if it is suspended.",
   "turn.error.modelCredentialRequiredOrg": "This model is provided by the organization, and none of its connections serves it. Ask an administrator to set one up, or to resume the suspended one.",
   "turn.error.managePersonalModels": "Add my personal key",
+  "turn.error.noEnabledModel": "No model is available. Add a model or give access back to an existing one, then retry.",
+  "turn.error.noEnabledModelMember": "No model is available. Ask an organization administrator to make one available, then retry.",
   "model.answeredBy": "Answered by {{model}}",
   "model.failedWith": "Failed with {{model}}",
   "model.servedBy": "Connection: {{connection}}",

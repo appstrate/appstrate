@@ -36,7 +36,11 @@ import {
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { activeRunStatusValues, type ReportedRunStatus } from "@appstrate/core/run-status";
+import {
+  activeRunStatusValues,
+  QUESTION_LOST,
+  type ReportedRunStatus,
+} from "@appstrate/core/run-status";
 import { logger } from "../lib/logger.ts";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { rowValueErrorCode, type Tx } from "../lib/db-helpers.ts";
@@ -117,7 +121,8 @@ interface FinalizeRunInput {
   result: TerminalRunResult;
   /**
    * The entry closing the run's transcript, stored with its terminal status: a message's loop hands
-   * its own `turn_end`; one ended from outside gets the one its status says.
+   * its own `turn_end`; one ended from outside, or as its loop did not say, gets the one its status
+   * says.
    */
   closing?: TranscriptEntryBody;
 }
@@ -326,7 +331,9 @@ async function ingestInner(
  *        a. If "success": validate output against manifest schema (if
  *           declared) — failure overrides to "failed". Of an
  *           "input_required" run, only the output it gave: it owes none yet.
- *        b. If still "success" or "input_required": apply the "zero tokens"
+ *        b. If still "input_required": its question must be stored, or nobody
+ *           could answer it — overrides to "failed".
+ *        c. If still "success" or "input_required": apply the "zero tokens"
  *           rule (no LLM roundtrip ever happened) — overrides to "failed".
  *   4. Build the result payload (`{ output }`) in the
  *      platform shape; consumers of `runs.result` get the same structure
@@ -391,9 +398,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const outputSchema =
     effective?.status === "ok" ? readDeclaredOutputSchema(effective.manifest) : undefined;
 
-  // 3. Derive final status + error message. Pure computation — no DB writes
-  //    before the CAS so concurrent synthesis + the runner's own finalize
-  //    don't duplicate steps.
+  // 3. Derive final status + error message. No DB writes before the CAS, so
+  //    concurrent synthesis + the runner's own finalize don't duplicate steps.
   let status = result.status;
   let errorMessage: string | null = result.error?.message ?? null;
   let outputValidationErrors: string[] | null = null;
@@ -443,6 +449,13 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
           `finishing with all required fields (missing: ${missing}).`;
       outputValidationErrors = validation.errors;
     }
+  }
+
+  // The status is the loop's, but what is asked is read from the transcript alone.
+  const asked = status === "input_required" ? await questionOf(scope, run.id) : undefined;
+  if (status === "input_required" && !asked) {
+    status = "failed";
+    errorMessage = QUESTION_LOST;
   }
 
   // NOTE: terminal success/failure is the RUNNER's call, not the
@@ -589,10 +602,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
   if (status !== "cancelled") await awaitRunProxyMetering(run.id);
 
-  // Read while a failure still leaves the run open to be finalized again.
-  const asked =
-    status === "input_required" && !message ? await questionOf(scope, run.id) : undefined;
-
   const now = new Date();
   const packageEphemeral = isInlineShadowPackageId(run.packageId);
   // Wall-clock duration as the authoritative value. Runners (PiRunner,
@@ -681,7 +690,10 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         { runId: run.id, messageSessionId: run.messageSessionId },
         [
           ...(lost > 0 ? [eventsLostStep(lost)] : []),
-          ...(message ? [input.closing ?? cutMessageEnd(run, status)] : []),
+          // The loop's own entry says the status the loop gave.
+          ...(message
+            ? [(status === result.status && input.closing) || cutMessageEnd(run, status)]
+            : []),
           ...(outputValidationErrors && errorMessage
             ? [warningStep("output_validation", errorMessage, { errors: outputValidationErrors })]
             : []),
@@ -755,7 +767,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const broadcastExtra: Record<string, unknown> = {};
   if (errorMessage) broadcastExtra.error = errorMessage;
   if (resultToPersist && status === "success") broadcastExtra.result = resultToPersist;
-  if (asked) broadcastExtra.questions = asked.questions;
+  if (asked && status === "input_required" && !message) broadcastExtra.questions = asked.questions;
   const broadcastParams: RunStatusChangeParams = {
     ...terminalParams,
     ...(Object.keys(broadcastExtra).length > 0 ? { extra: broadcastExtra } : {}),

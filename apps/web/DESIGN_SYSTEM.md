@@ -1695,8 +1695,9 @@ composer. What asks and what is answered are drawn by `packages/ui`, for any pag
 (`question-form.tsx`) gives a reply and never sends it, `GivenAnswer` (`answer-lines.tsx`) reads the
 questions with their answers, never the text the model reads.
 
-A question the platform refused in the message that asked it was never asked: neither the thread nor
-the Journal draws it (`transcriptBlocks`), and both Traces keep its call, failed.
+A question the platform refused in the message that asked it, or whose message was cut, was never
+asked: neither the thread nor the Journal draws it (`transcriptBlocks`), and both Traces keep its
+call, failed or interrupted.
 
 The question of an agent the assistant launched is the same card, under the agent's line: its title
 names the agent, and a note above the buttons says that the agent wrote it, never to be answered with

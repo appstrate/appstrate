@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `PlanGrid` rendering tests — the storage entitlement shown next to credits.
+ * `PlanGrid` rendering tests — the credits of a plan, and the storage entitlement next to them.
  *
  * Same harness as `run-turns-detail.test.tsx`: no DOM, so the component is
  * rendered with `renderToStaticMarkup` and asserted on its HTML, through the
@@ -33,6 +33,22 @@ function render(plans: BillingPlanDetail[]): string {
     </I18nextProvider>,
   );
 }
+
+describe("PlanGrid credits", () => {
+  it("grants the free credits once, and a paid plan's every month", () => {
+    const free = render([
+      { id: "free", name: "Free", price: 0, credit_quota: 500, file_storage_bytes: GIB },
+    ]);
+    expect(free).toContain("500 crédits, offerts une fois");
+    expect(free).not.toContain("/ mois");
+
+    const paid = render([
+      { id: "pro", name: "Pro", price: 99, credit_quota: 800, file_storage_bytes: GIB },
+    ]);
+    expect(paid).toContain("800 crédits / mois");
+    expect(paid).not.toContain("offerts une fois");
+  });
+});
 
 describe("PlanGrid storage entitlement", () => {
   it("prices storage under the credits of every plan", () => {

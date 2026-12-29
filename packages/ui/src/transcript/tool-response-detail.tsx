@@ -57,6 +57,7 @@ export function ToolCallDetail({ item }: { item: ToolCallItem }) {
         title={t("tool.detail.metadata")}
         value={{
           tool_call_id: item.callId,
+          ...(item.launched ? { runId: item.launched.runId } : {}),
           ...(duration === undefined ? {} : { duration_ms: duration }),
         }}
       />

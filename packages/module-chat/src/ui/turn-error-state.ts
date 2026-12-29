@@ -66,6 +66,8 @@ const FIX = {
  * organization: a personal connection would serve nothing there, so the `personalModels` fix is
  * withdrawn altogether.
  * `otherwise`: what a reader lacking this fix's permissions is offered instead.
+ * `resendable`: the same message goes through once the fix is applied, so the link opens beside the
+ * conversation, which alone holds the refused message, and the retry stays.
  */
 interface Fixable {
   text: string;
@@ -73,6 +75,7 @@ interface Fixable {
   orgProvidedText?: string;
   fix: keyof typeof FIX;
   otherwise?: Fixable;
+  resendable?: true;
 }
 
 const DEAD_CREDENTIAL: Fixable = {
@@ -103,6 +106,12 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assista
       orgProvidedText: "turn.error.needsReconnectionMember",
       fix: "personalModels",
     },
+  },
+  no_enabled_model: {
+    text: "turn.error.noEnabledModel",
+    memberText: "turn.error.noEnabledModelMember",
+    fix: "models",
+    resendable: true,
   },
   org_deleting: { text: "turn.error.orgDeleting" },
   chat_turn_scope_changed: { text: "turn.error.scopeChanged" },
@@ -171,14 +180,14 @@ export interface TurnErrorState {
   text: string | IntegrationText;
   retryable: boolean;
   requestId: string | undefined;
-  /** `newTab`: a page outside the dashboard, which the conversation stays open beside. */
+  /** `newTab`: a page the conversation stays open beside. */
   action?: { label: string; href: string; newTab?: true };
   /** The assistant's page fixes it: the host's own link to it (`ChatHost.assistantSettings`). */
   assistantPage?: true;
 }
 
 function withFix(
-  { text, memberText, orgProvidedText, fix, otherwise }: Fixable,
+  { text, memberText, orgProvidedText, fix, otherwise, resendable }: Fixable,
   t: ChatTranslate,
   can: ChatCan,
   orgHref: ChatOrgHref,
@@ -195,7 +204,14 @@ function withFix(
     return {
       text: orgProvidedText ? t(orgProvidedText) : `${t(text)} ${t("turn.error.contactAdmin")}`,
     };
-  if (permitted) return { text: t(text), action: { label: t(label), href: orgHref(rest) } };
+  if (permitted) {
+    const action = {
+      label: t(label),
+      href: orgHref(rest),
+      ...(resendable && { newTab: resendable }),
+    };
+    return { text: t(text), action };
+  }
   return { text: memberText ? t(memberText) : `${t(text)} ${t("turn.error.contactAdmin")}` };
 }
 
@@ -293,7 +309,7 @@ export function refusalState(
   if (!refusal) return { text: sentenceOf(err, t), retryable: true, requestId };
   if (refusal.fix) {
     const fixed = withFix(refusal, t, can, orgHref, membersProvide);
-    return { ...fixed, retryable: false, requestId };
+    return { ...fixed, retryable: refusal.resendable === true, requestId };
   }
   const { text, assistantPage } = refusal;
   return {
