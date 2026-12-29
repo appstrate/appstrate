@@ -27,12 +27,23 @@
  */
 
 import type { ModelPayer } from "@appstrate/core/model-payer";
-import { describe, it, expect, beforeEach, afterEach, afterAll, spyOn, type Mock } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  afterAll,
+  setSystemTime,
+  spyOn,
+  type Mock,
+} from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, llmUsage, packages, transcriptEntries } from "@appstrate/db/schema";
 import { and } from "drizzle-orm";
 import { encrypt } from "@appstrate/connect";
+import { getEnv } from "@appstrate/env";
 import {
   sign,
   TRANSCRIPT_ENTRY_EVENT,
@@ -55,6 +66,7 @@ import {
   synthesiseFinalize,
 } from "../../../src/services/run-event-ingestion.ts";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { SINK_EVENT_RETRY_WAIT_MS } from "@appstrate/afps-runtime/sinks";
 import {
   scheduleRunMetricBroadcast,
   activeRunMetricThrottleCount,
@@ -422,7 +434,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // prefix land at the platform out of order and get buffered. When
   // some intermediate sequence's POST never won the fast-path CAS,
   // every later buffered event sat in the buffer until finalize's
-  // `drainBufferedEvents(allowGaps: true)`. The gap_fill branch called
+  // last `drainBufferedEvents`, which goes over the gaps. The gap_fill branch called
   // `persistEventAndAdvance(seq=56)` but the strict CAS predicate
   // `lastEventSequence = seq - 1` rejected it (`last` was still 32),
   // the buffer entry was removed regardless, and the row was silently
@@ -448,7 +460,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [mid] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(mid?.lastEventSequence).toBe(0);
 
-    // Finalize triggers drainBufferedEvents(allowGaps: true). Without the
+    // Finalize drains over the gaps. Without the
     // gap_fill CAS fix, every seq=2..11 buffered event would be removed
     // from the buffer with no dispatch — the transcript would hold none of
     // this batch.
@@ -542,6 +554,59 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(lost + stored.length).toBe(8);
   });
 
+  it("stores the later events over a gap its runner gave up on, while the run goes on", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    const start = Date.now();
+    const post = async (sequence: number, sinceStartMs: number) => {
+      const res = await postEvent(runId, {
+        ...buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(`#${sequence}`), sequence),
+        time: new Date(start + sinceStartMs).toISOString(),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { outcome: string }).outcome;
+    };
+    const told = async () =>
+      (await runTranscriptRows(runId)).map(
+        ({ entry }) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
+      );
+
+    await post(1, 0);
+    // The runner may still be sending #2 and #3 for as long as its attempts last.
+    expect(await post(4, 200)).toBe("buffered");
+    expect(await post(6, SINK_EVENT_RETRY_WAIT_MS)).toBe("buffered");
+    expect(await told()).toEqual(["#1"]);
+    // Past that they are lost; #5, sent later, is still waited for.
+    const waitedMs = SINK_EVENT_RETRY_WAIT_MS + getEnv().REMOTE_RUN_BUFFER_FLUSH_MS;
+    expect(await post(7, waitedMs + 1_000)).toBe("buffered");
+    expect(await told()).toEqual(["#1", 2, "#4"]);
+    expect(await post(5, SINK_EVENT_RETRY_WAIT_MS)).toBe("persisted");
+    expect(await told()).toEqual(["#1", 2, "#4", "#5", "#6", "#7"]);
+
+    // One that comes after its gap was claimed is already counted.
+    expect(await post(3, 100)).toBe("replay");
+    expect(await told()).toEqual(["#1", 2, "#4", "#5", "#6", "#7"]);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row).toMatchObject({ status: "running", lastEventSequence: 7 });
+  });
+
+  it("keeps what waits for a missing event through a long silence", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    const post = (sequence: number) =>
+      postEvent(
+        runId,
+        buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(`#${sequence}`), sequence),
+      );
+    await post(1);
+    await post(3);
+    try {
+      setSystemTime(new Date(Date.now() + 30 * 60_000));
+      expect((await post(2)).status).toBe(200);
+    } finally {
+      setSystemTime();
+    }
+    expect((await runTranscriptRows(runId)).map(stepMessage)).toEqual(["#1", "#2", "#3"]);
+  });
+
   it("judges a buffered event again when another claim stopped short of it", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
     await post(runId, 5);
@@ -563,7 +628,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // transaction that commits the event, so a committed sequence can survive in
   // the buffer (failed removal, or a stale-snapshot POST re-inserting it).
   // The drain used to treat that head as a gap and bail, stranding every later
-  // event — including under `allowGaps`, so finalize could not rescue them.
+  // event — over the gaps too, so finalize could not rescue them.
   it("drains past a buffered head the run already persisted", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 

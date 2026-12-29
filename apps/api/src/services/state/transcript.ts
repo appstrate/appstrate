@@ -372,8 +372,9 @@ export async function listTranscriptEntries(
     withheldFilter(new Set([...withheld, "system"])),
     or(isNull(roleOf), not(eq(roleOf, "user")), not(isNull(askedOfRun))),
   ).as("of_run");
-  // A page of each run, by its index: under one `ANY`, the planner may look for the first entries by
-  // walking the whole table in order, for a conversation that replies to nothing as well.
+  // Its cost is a page of each run of the exchange, by the run's index: under one `ANY`, the planner
+  // may look for the first entries by walking the whole table in order, for a conversation that
+  // replies to nothing as well.
   const replied = db
     .select({ id: ofRun.id, turnId: ofRun.turnId, entry: ofRun.entry, question: ofRun.question })
     .from(sql`${repliedExchange(scope.orgId, owner.chatSessionId)} exchange`)

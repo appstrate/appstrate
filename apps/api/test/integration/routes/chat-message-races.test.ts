@@ -31,6 +31,7 @@ import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts
 import { finalizeCutRun } from "../../../src/services/run-loop/platform-stop.ts";
 import { getInFlightCount } from "../../../src/services/run-tracker.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
+import * as transcriptLive from "../../../src/services/transcript-live.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -189,6 +190,23 @@ describe("messages that race, stop or lose their process", () => {
       expect((await stop()).status).toBeLessThan(300);
       expect(await chat.ended(id)).toMatchObject({ status: "success" });
     });
+  });
+
+  it("closes at once a message whose loop could not start, and takes the next one", async () => {
+    const { requests } = script(() => "Me revoilà.");
+    const live = spyOn(transcriptLive, "openTranscriptLive").mockRejectedValueOnce(
+      new Error("no channel"),
+    );
+    // The database refuses its end once: it is written all the same.
+    await failTranscriptInsert("turn_end", "40001", { once: true });
+    try {
+      expect(await chat.say(id, "bonjour")).toMatchObject({ status: "failed" });
+    } finally {
+      live.mockRestore();
+    }
+    expect(await kinds()).toEqual(["user", "turn_end"]);
+    expect(requests).toHaveLength(0);
+    expect((await chat.say(id, "es-tu là ?")).status).toBe("success");
   });
 
   describe("a process that dies", () => {

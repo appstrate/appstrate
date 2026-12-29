@@ -5202,7 +5202,7 @@ export interface paths {
          * Get a chat session's transcript
          * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). What the platform adds to a message for the model is not served. No part carries its provider's signature.
          *
-         *     A conversation that replies to a run (`reply_to_run_id`) opens on the entries of that run and of every run it continues, the earliest first, each under its run's id. A run's task message is served as what was asked (the `message` of its input), and left out when nothing was.
+         *     A conversation that replies to a run (`reply_to_run_id`) opens on the entries of that run and of every run it continues, the earliest first, each under its run's id. A run's task message is served as what was asked (the `message` of its input), and left out when nothing was; the runs' instructions are left out.
          *
          *     Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.
          *
@@ -11632,7 +11632,7 @@ export interface components {
             inline_prompt?: string | null;
             /** @description Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text. */
             final_message?: string | null;
-            /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module. */
+            /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message; and neither it nor a run it continues acted in a space they no longer read. Always false outside a dashboard session, during a role preview, and without the chat module. */
             can_reply?: boolean;
             /**
              * @description Only where `can_reply` is. Whether the caller may go on with this run's exchange by a text alone: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and a value for `message_field` only. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.
@@ -20078,7 +20078,7 @@ export interface operations {
             query?: {
                 /** @description Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges (`tools/list`, `initialize`, …) are left out; without this filter every row is listed. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 integration_package_id?: string;
-                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too. */
+                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned. */
                 tool_call_id?: string;
                 /** @description Only the calls made with this connection. */
                 connection_id?: string;
@@ -20178,7 +20178,7 @@ export interface operations {
                             tool_name: string | null;
                             /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
-                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
                             tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -26048,7 +26048,7 @@ export interface operations {
                             tool_name: string | null;
                             /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
-                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
                             tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -33974,7 +33974,7 @@ export interface operations {
             query?: {
                 /** @description Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges (`tools/list`, `initialize`, …) are left out; without this filter every row is listed. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 integration_package_id?: string;
-                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too. */
+                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned. */
                 tool_call_id?: string;
                 /** @description Only the calls made with this connection. */
                 connection_id?: string;
@@ -34072,7 +34072,7 @@ export interface operations {
                             tool_name: string | null;
                             /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
-                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
                             tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;

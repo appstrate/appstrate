@@ -25,6 +25,7 @@ import {
   withSinkRetry,
   type InProcessEventSink,
 } from "../run-loop/in-process-sink.ts";
+import { synthesiseFinalize } from "../run-event-ingestion.ts";
 import type { RunToolHost } from "../run-loop/tool-sources/index.ts";
 import { holdRunTreeScope, specApiAccess, specTools } from "../run-tree.ts";
 import { abortLocalRun, trackRun, untrackRun } from "../run-tracker.ts";
@@ -218,8 +219,14 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       abortSignal: hosted.signal,
     });
   } catch (err) {
-    // Its heartbeat stops with it: the watchdog closes a run left open here.
-    logger.error("chat message teardown failed", { runId, err: getErrorMessage(err) });
+    logger.error("chat message loop failed", { runId, err: getErrorMessage(err) });
+    await hosted.quiet();
+    // Failing that, the watchdog: nothing beats for the run any more.
+    await withSinkRetry(() =>
+      synthesiseFinalize(runId, { status: "failed", error: { message: "The answer failed." } }),
+    ).catch((err: unknown) => {
+      logger.error("chat message left open", { runId, err: getErrorMessage(err) });
+    });
     return undefined;
   } finally {
     await live?.close();

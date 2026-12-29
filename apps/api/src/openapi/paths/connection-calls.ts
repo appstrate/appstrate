@@ -148,7 +148,8 @@ const connectionCallSchema = {
       description:
         "The action of the run `runId` the call was made for: the `id` its `tool_call` and " +
         "`tool_call_response` parts carry in the run's transcript, which " +
-        "`GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. " +
+        "`GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later " +
+        "action of the run. " +
         "Null when not known: a call outside a run, one a run's sidecar or a remote runner made.",
     },
     request_id: {
@@ -325,7 +326,7 @@ const toolCallFilterParameter = {
   required: false,
   schema: { type: "string", minLength: 1 },
   description:
-    "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too.",
+    "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned.",
 } as const;
 
 const periodParameters = [

@@ -7,13 +7,15 @@
  * (`run-loop/in-process-sink.ts`). A remote runner posts HMAC-signed HTTP to
  * `POST /api/runs/:id/events` and `/events/finalize`, which the
  * `verifyRunSignature` middleware authenticates (it populates `c.get("run")`).
- * Both delegate to one of:
+ * They delegate to:
  *
- *   - {@link ingestRunEvent}      — single CloudEvent → replay check
- *                                   → ordering buffer → `persistRunEvent`
- *                                   → sequence counter advance
- *   - {@link finalizeRun}   — terminal RunResult → flush buffer → close
- *                                   sink → onRunStatusChange broadcast
+ *   - {@link ingestHostedEvent} (hosted) — one event, in order → sequence counter advance
+ *                                   → `persistRunEvent`, on the database alone
+ *   - {@link ingestRunEvent} (remote) — single CloudEvent → replay check
+ *                                   → ordering buffer → sequence counter advance
+ *                                   → `persistRunEvent`
+ *   - {@link finalizeRun} (both)  — terminal RunResult → flush a remote run's buffer
+ *                                   → close sink → onRunStatusChange broadcast
  *
  * Invariant: a run's runner-sent transcript entries and its status-lifecycle updates have
  * **exactly one** caller chain, rooted here: `persistRunEvent` is called by
@@ -27,6 +29,7 @@ import { recordAnswer } from "./chat-messages/conversation.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
 import { questionOf } from "./run-question.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
+import { settleHostedSink } from "./run-tracker.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -34,6 +37,7 @@ import { runs, type RunResultPayload } from "@appstrate/db/schema";
 import { COMPLETED_RUN_STATUSES, TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
 import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
+import { SINK_EVENT_RETRY_WAIT_MS } from "@appstrate/afps-runtime/sinks";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import {
   emptyRunResult,
@@ -55,10 +59,10 @@ import {
   recordFilePartialPublication,
 } from "@appstrate/core/telemetry";
 import {
+  carriedEntry,
   persistRunEvent,
-  runToolCallCount,
   runUsageSnapshot,
-  storesEntry,
+  toolCallCount,
   writeRunnerLedgerRow,
 } from "./run-launcher/appstrate-event-sink.ts";
 import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
@@ -104,7 +108,7 @@ import type { TokenUsage } from "@appstrate/shared-types";
 import type { RunSinkContext } from "../types/run-sink.ts";
 
 type IngestOutcome =
-  | { status: "persisted"; sequence: number; receipt?: EventReceipt }
+  | { status: "persisted"; sequence: number }
   | { status: "replay" }
   | { status: "buffered"; sequence: number };
 
@@ -112,18 +116,12 @@ interface IngestRunEventInput {
   run: RunSinkContext;
   envelope: CloudEventEnvelope;
   webhookId: string;
-  /**
-   * The emitter hands its events over strictly one at a time: a sequence missing before this one
-   * never comes, so it is claimed over instead of waited for.
-   */
-  inOrder?: boolean;
-  /**
-   * Run in the transaction storing the event's transcript entry, before it; not for an entry that is
-   * refused. The run's row is held then, and the transcript's advisory lock is not yet.
-   */
-  beforeEntry?: BeforeEntry;
 }
 
+/**
+ * Run in the transaction storing an event's transcript entry, before it; not for an entry that is
+ * refused. The run's row is held then, and the transcript's advisory lock is not yet.
+ */
 export type BeforeEntry = (tx: Tx) => Promise<void>;
 
 interface FinalizeRunInput {
@@ -241,19 +239,43 @@ async function refreshSequence(run: RunSinkContext): Promise<boolean> {
 // Ingestion — single event
 // ---------------------------------------------------------------------------
 
+/** The 410 of an event finalize overtook: "stop sending", where a lost race is an idempotent 200. */
+function closedInFlight({ id }: RunSinkContext) {
+  return gone("run_sink_closed", `run ${id} sink was closed while the event was in flight`);
+}
+
 /**
- * Process one CloudEvent envelope:
+ * Store one event of a run this process hosts, whose emitter sends them one at a time, on a `run`
+ * read again for each attempt: a sequence missing before this one never comes and is claimed over.
+ */
+export async function ingestHostedEvent(
+  run: RunSinkContext,
+  event: RunEvent,
+  sequence: number,
+  beforeEntry?: BeforeEntry,
+): Promise<EventReceipt | undefined> {
+  // Stored by an attempt whose answer was lost, and its receipt with it.
+  if (sequence <= run.lastEventSequence) return undefined;
+  const outcome = await persistEventAndAdvance(run, event, sequence, beforeEntry);
+  if (outcome === "sink_closed") throw closedInFlight(run);
+  if (outcome === "lost_race") return ingestHostedEvent(run, event, sequence, beforeEntry);
+  return outcome.claimed;
+}
+
+/**
+ * Process one CloudEvent envelope of a remote runner:
  *
  *   1. Reject if the `webhook-id` has already been processed for this run
  *      (Redis dedup; idempotent 200 to the caller).
- *   2. If `envelope.sequence === last_event_sequence + 1`, or `inOrder`, fast-path: CAS
+ *   2. If `envelope.sequence === last_event_sequence + 1`, fast-path: CAS
  *      the counter, dispatch to {@link persistRunEvent}, and return.
  *   3. Otherwise, append to a per-run Redis sorted set keyed by sequence.
  *      The next contiguous-prefix flush (triggered by the next arrival or a
- *      terminal event) drains the buffer in sequence order.
+ *      terminal event) drains the buffer in sequence order. A gap whose sender
+ *      must have given up (`REMOTE_RUN_BUFFER_FLUSH_MS`) is claimed over.
  */
 export async function ingestRunEvent(input: IngestRunEventInput): Promise<IngestOutcome> {
-  const { run, webhookId } = input;
+  const { run, envelope, webhookId } = input;
 
   // 1. Replay check — SET … EX … NX atomically rejects a duplicate webhook-id.
   const replayKey = `${REPLAY_KEY_PREFIX}${run.id}:${webhookId}`;
@@ -265,7 +287,7 @@ export async function ingestRunEvent(input: IngestRunEventInput): Promise<Ingest
   if (!claimed) return { status: "replay" };
 
   try {
-    return await ingestInner(input);
+    return await ingestInner(run, envelope);
   } catch (err) {
     // Release the replay key so the runner's retry (same webhook-id, fresh
     // attempt over the wire) is not silently absorbed by the replay check.
@@ -277,30 +299,22 @@ export async function ingestRunEvent(input: IngestRunEventInput): Promise<Ingest
   }
 }
 
-async function ingestInner(input: IngestRunEventInput): Promise<IngestOutcome> {
-  const { run, envelope, inOrder, beforeEntry } = input;
+async function ingestInner(
+  run: RunSinkContext,
+  envelope: CloudEventEnvelope,
+): Promise<IngestOutcome> {
   const event = runEventFromEnvelope(envelope, run.id);
   const sequence = envelope.sequence;
 
   // Already-seen sequence → idempotent ack, no-op.
   if (sequence <= run.lastEventSequence) return { status: "replay" };
 
-  // 2. Fast path: contiguous sequence, or one nothing will come before.
-  if (inOrder || sequence === run.lastEventSequence + 1) {
-    const outcome = await persistEventAndAdvance(run, event, sequence, beforeEntry);
-    if (outcome === "sink_closed") {
-      // The middleware's `assertSinkOpen` snapshot passed but finalize won
-      // the race before the CAS committed. Surface the same 410 wire code
-      // the snapshot check uses — distinct from a sequence lost-race (which
-      // stays an idempotent 200) so runner retry semantics stay correct:
-      // 410 means "stop sending", not "resend".
-      throw gone("run_sink_closed", `run ${run.id} sink was closed while the event was in flight`);
-    }
-    // Another path moved the run on, short of this event: judged again on the refreshed snapshot.
-    if (outcome === "lost_race" && run.lastEventSequence < sequence) return ingestInner(input);
+  // 2. Fast path: contiguous sequence.
+  if (sequence === run.lastEventSequence + 1) {
+    const outcome = await persistEventAndAdvance(run, event, sequence);
+    if (outcome === "sink_closed") throw closedInFlight(run);
     await drainBufferedEvents(run);
-    const receipt = outcome === "lost_race" ? undefined : outcome.claimed;
-    return { status: "persisted", sequence, ...(receipt ? { receipt } : {}) };
+    return { status: "persisted", sequence };
   }
 
   // 3. Out of order — buffer.
@@ -308,7 +322,7 @@ async function ingestInner(input: IngestRunEventInput): Promise<IngestOutcome> {
 
   // Terminal events flush unconditionally (accept gaps).
   if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) {
-    await drainBufferedEvents(run, { allowGaps: true });
+    await drainBufferedEvents(run, Infinity);
     return { status: "persisted", sequence };
   }
 
@@ -316,7 +330,8 @@ async function ingestInner(input: IngestRunEventInput): Promise<IngestOutcome> {
   // refresh + drain attempt, buffered events sit until finalize's gap_fill
   // — collapsing real-time activity into a single visual burst.
   await refreshSequence(run);
-  await drainBufferedEvents(run);
+  const waitMs = SINK_EVENT_RETRY_WAIT_MS + getEnv().REMOTE_RUN_BUFFER_FLUSH_MS;
+  await drainBufferedEvents(run, event.timestamp - waitMs);
 
   return run.lastEventSequence >= sequence
     ? { status: "persisted", sequence }
@@ -328,7 +343,7 @@ async function ingestInner(input: IngestRunEventInput): Promise<IngestOutcome> {
  * origin (hosted by this process, remote CLI, GitHub Action, ...). All post-run
  * logic lives here:
  *
- *   1. Drain buffered events (accepting gaps — last chance).
+ *   1. Drain a remote run's buffered events (accepting gaps — last chance).
  *   2. Load the package manifest (for output-schema validation).
  *   3. Derive the authoritative terminal status, starting from the
  *      runner's required `result.status`:
@@ -386,8 +401,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const result = toPgSafe(input.result);
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
 
-  // 1. Flush any buffered events before we close the sink.
-  await drainBufferedEvents(run, { allowGaps: true });
+  // 1. Flush any buffered events before we close the sink. A hosted run's never are.
+  const buffers = run.runOrigin === "remote";
+  if (buffers) await drainBufferedEvents(run, Infinity);
 
   // 2. Load the manifest of the definition the run EXECUTED for output-schema
   //    validation — the pinned `package_versions` snapshot when `version_ref`
@@ -779,14 +795,16 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //    closed, so no drain will ever look at this buffer again and its entries
   //    would linger until TTL. Best-effort: a failed clear costs memory (or
   //    Redis keys) for the TTL window, never correctness.
-  await getEventBuffer()
-    .then((buffer) => buffer.clear(run.id))
-    .catch((err) => {
-      logger.warn("finalize: event buffer clear failed (run already terminal)", {
-        runId: run.id,
-        err: getErrorMessage(err),
+  if (buffers) {
+    await getEventBuffer()
+      .then((buffer) => buffer.clear(run.id))
+      .catch((err) => {
+        logger.warn("finalize: event buffer clear failed (run already terminal)", {
+          runId: run.id,
+          err: getErrorMessage(err),
+        });
       });
-    });
+  }
   return true;
 }
 
@@ -814,6 +832,8 @@ export async function synthesiseFinalize(
     durationMs?: number;
   },
 ): Promise<boolean> {
+  // Before the run is read: it stores what the loop had handed out.
+  const lastSequence = await settleHostedSink(runId);
   const run = await getRunSinkContext(runId);
   if (!run) {
     logger.error("synthesiseFinalize: run sink context missing", { runId });
@@ -823,6 +843,7 @@ export async function synthesiseFinalize(
   const result: TerminalRunResult = { ...emptyRunResult(), status: terminal.status };
   if (terminal.error) result.error = terminal.error;
   if (terminal.durationMs !== undefined) result.durationMs = terminal.durationMs;
+  if (lastSequence !== undefined) result.lastSequence = lastSequence;
 
   // The runner never posted its usage. A synthesised `success` carries the last one the
   // `appstrate.metric` events recorded, or the zero-token liveness heuristic of `finalizeRun`
@@ -1025,11 +1046,13 @@ async function persistEventAndAdvance(
       return { claimed: await write(tx) };
     });
 
+  const carried = carriedEntry(event);
+  const entry = carried && "entry" in carried ? carried.entry : null;
   let claimed: Awaited<ReturnType<typeof claim>>;
   try {
     claimed = await claim(
       (tx) =>
-        persistRunEvent(tx, scope, run.id, event, {
+        persistRunEvent(tx, scope, run.id, event, carried, {
           writeLedger: true,
           modelSource: run.modelSource,
           payerUserId: run.payerUserId,
@@ -1038,9 +1061,9 @@ async function persistEventAndAdvance(
           modelCost: run.modelCost,
         }),
       {
-        ...(beforeEntry && storesEntry(event) ? { before: beforeEntry } : {}),
+        ...(beforeEntry && entry ? { before: beforeEntry } : {}),
         usage: runUsageSnapshot(event),
-        toolCalls: runToolCallCount(event),
+        toolCalls: entry ? toolCallCount(entry) : 0,
       },
     );
   } catch (err) {
@@ -1122,10 +1145,10 @@ function logEventsLost(runId: string, count: number, before: number | "end"): vo
   });
 }
 
+/** Kept as long as a sink can stay open: finalize empties the buffer, a silent runner must not. */
 async function bufferEvent(runId: string, sequence: number, event: RunEvent): Promise<void> {
   const buffer = await getEventBuffer();
-  const ttlSeconds = Math.ceil(getEnv().REMOTE_RUN_BUFFER_FLUSH_MS / 1000) + 60;
-  await buffer.put(runId, sequence, event, ttlSeconds);
+  await buffer.put(runId, sequence, event, getEnv().REMOTE_RUN_SINK_MAX_TTL_SECONDS);
 }
 
 /**
@@ -1153,10 +1176,8 @@ async function dropBufferedEvent(
   }
 }
 
-async function drainBufferedEvents(
-  run: RunSinkContext,
-  opts: { allowGaps?: boolean } = {},
-): Promise<void> {
+/** Goes over a gap for the events emitted before `overGapsBefore`, on the runner's clock. */
+async function drainBufferedEvents(run: RunSinkContext, overGapsBefore = -Infinity): Promise<void> {
   const buffer = await getEventBuffer();
 
   while (true) {
@@ -1177,7 +1198,7 @@ async function drainBufferedEvents(
       continue;
     }
 
-    if (head.sequence === next || opts.allowGaps) {
+    if (head.sequence === next || head.event.timestamp < overGapsBefore) {
       const outcome = await persistEventAndAdvance(run, head.event, head.sequence);
       if (outcome === "sink_closed") {
         // Finalize won mid-drain: the run is terminal, nothing more can be
@@ -1194,7 +1215,7 @@ async function drainBufferedEvents(
       continue;
     }
 
-    // Gap at the head and gaps not allowed — could be a real gap, or a
+    // Gap at the head, still waited for — could be a real gap, or a
     // stale view where a concurrent drainer advanced `lastEventSequence`
     // and removed the buffer's old lowest. Refresh from DB and retry
     // before giving up; otherwise concurrent buffer-path drainers (one

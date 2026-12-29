@@ -25,7 +25,13 @@ import { gone } from "@appstrate/core/api-errors";
 import { SINK_EVENT_BACKOFF, SINK_EVENT_MAX_ATTEMPTS } from "@appstrate/afps-runtime/sinks";
 import { openInProcessEventSink } from "../../../src/services/run-loop/in-process-sink.ts";
 import { logger } from "../../../src/lib/logger.ts";
-import { ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
+import {
+  ingestHostedEvent,
+  synthesiseFinalize,
+} from "../../../src/services/run-event-ingestion.ts";
+import { cancelRun } from "../../../src/services/run-cancel.ts";
+import { hostRun } from "../../../src/services/run-loop/hosted-run.ts";
+import { getCache, getEventBuffer } from "../../../src/infra/index.ts";
 
 getTestApp();
 
@@ -230,9 +236,9 @@ describe("in-process event sink", () => {
     const delays: number[] = [];
     let failures = 1;
     const sink = await openInProcessEventSink(runId, {
-      ingest: async (input) => {
+      ingest: async (...event) => {
         if (failures-- > 0) throw new Error("connection reset");
-        return ingestRunEvent(input);
+        return ingestHostedEvent(...event);
       },
       sleep: async (ms) => {
         delays.push(ms);
@@ -251,12 +257,56 @@ describe("in-process event sink", () => {
     expect((await readRun(runId)).lastEventSequence).toBe(2);
   });
 
+  it("needs the database alone: neither the cache nor the event buffer", async () => {
+    const down = async () => {
+      throw new Error("Redis is down");
+    };
+    const [cache, buffer] = [await getCache(), await getEventBuffer()];
+    const spies = [
+      spyOn(cache, "set").mockImplementation(down),
+      spyOn(cache, "del").mockImplementation(down),
+      spyOn(buffer, "peekLowest").mockImplementation(down),
+      spyOn(buffer, "clear").mockImplementation(down),
+    ];
+    try {
+      const runId = await seedOpenRun(ctx);
+      const sink = await openInProcessEventSink(runId, { sleep: () => Promise.resolve() });
+      const receipt = await sink.handle(progress(runId, "stored"));
+      expect(receipt).toEqual({ entryId: String((await runTranscriptRows(runId))[0]!.id) });
+      await sink.finalize(succeeded());
+      expect(await progressMessages(runId)).toEqual(["stored"]);
+      expect((await readRun(runId)).status).toBe("success");
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("stores once an event whose answer was lost, and the ones behind it", async () => {
+    const runId = await seedOpenRun(ctx);
+    let lost = false;
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async (...event) => {
+        const receipt = await ingestHostedEvent(...event);
+        if (lost) return receipt;
+        lost = true;
+        throw new Error("connection lost after the commit");
+      },
+      sleep: () => Promise.resolve(),
+    });
+
+    await sink.handle(progress(runId, "one"));
+    await sink.handle(progress(runId, "two"));
+
+    expect(await progressMessages(runId)).toEqual(["one", "two"]);
+    expect((await readRun(runId)).lastEventSequence).toBe(2);
+  });
+
   it("drains the events still queued, without awaiting each handle", async () => {
     const runId = await seedOpenRun(ctx);
     const sink = await openInProcessEventSink(runId, {
-      ingest: async (input) => {
+      ingest: async (...event) => {
         await Bun.sleep(20);
-        return ingestRunEvent(input);
+        return ingestHostedEvent(...event);
       },
     });
 
@@ -364,6 +414,73 @@ describe("in-process event sink", () => {
       } finally {
         errors.mockRestore();
       }
+    });
+  });
+
+  describe("a run hosted here and closed by the platform", () => {
+    let hosted: ReturnType<typeof hostRun>;
+    let runId: string;
+    beforeEach(async () => {
+      runId = await seedOpenRun(ctx);
+      hosted = hostRun(runId);
+    });
+    afterEach(async () => {
+      hosted.release();
+      await clearTranscriptFault();
+    });
+    const told = async () =>
+      (await runTranscript(runId)).map(
+        (entry) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
+      );
+
+    it("tells what was refused, a cancel that waited for the loop's release", async () => {
+      await failTranscriptInsert("SECRET", "40001");
+      const sink = await openInProcessEventSink(runId, { sleep: () => Promise.resolve() });
+      for (const message of ["one", "SECRET", "SECRET"]) sink.emit(progress(runId, message));
+
+      const cancelled = cancelRun(runId, "Cancelled by the user");
+      await sink.drain();
+      hosted.release();
+      expect(await cancelled).toBe(true);
+
+      expect(await told()).toEqual(["one", 2]);
+      expect((await readRun(runId)).status).toBe("cancelled");
+    });
+
+    it("tells what is still being refused when the time it is given is over", async () => {
+      await failTranscriptInsert("SECRET", "40001");
+      const held = Promise.withResolvers<void>();
+      const sink = await openInProcessEventSink(runId, {
+        sleep: () => held.promise,
+        settleMs: 20,
+      });
+      for (const message of ["one", "SECRET", "two"]) sink.emit(progress(runId, message));
+
+      await synthesiseFinalize(runId, { status: "failed", error: { message: "stopped" } });
+      held.resolve();
+      await sink.drain();
+
+      expect(await told()).toEqual(["one", 2]);
+    });
+
+    it("stores what is in flight first, and tells no loss", async () => {
+      const sink = await openInProcessEventSink(runId, {
+        ingest: async (...event) => {
+          await Bun.sleep(50);
+          return ingestHostedEvent(...event);
+        },
+      });
+      sink.emit(progress(runId, "one"));
+      sink.emit(progress(runId, "two"));
+
+      const closed = synthesiseFinalize(runId, { status: "cancelled" });
+      // Handed over once the run is being closed: it comes after it, and is no loss.
+      await expect(sink.handle(progress(runId, "late"))).rejects.toMatchObject({ status: 410 });
+      expect(await closed).toBe(true);
+      sink.emit(progress(runId, "later"));
+      await sink.drain();
+
+      expect(await told()).toEqual(["one", "two"]);
     });
   });
 

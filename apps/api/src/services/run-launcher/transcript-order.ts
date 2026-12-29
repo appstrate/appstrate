@@ -10,7 +10,7 @@
  *    (`TranscriptLiveHost.storeMessage`).
  */
 
-import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
+import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { TRANSCRIPT_ENTRY_EVENT, transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
@@ -19,7 +19,7 @@ import { emitThrough, type InProcessEventSink } from "../run-loop/in-process-sin
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 
-export interface OrderedRunSink extends InProcessEventSink {
+export interface OrderedRunSink extends EventSink, Pick<InProcessEventSink, "drain" | "emit"> {
   /** Stores the steps still held (no launch message was ever recorded). Idempotent. */
   flushHeld(): Promise<void>;
 }

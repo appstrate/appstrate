@@ -19,6 +19,11 @@ const inFlight = new Map<string, AbortController>();
  * platform stop finalises these, and the shutdown gate lets their model calls through.
  */
 const hosted = new Map<string, Promise<void>>();
+/** Closes a hosted run's sink from outside its loop, gives it time to store, answers its last sequence. */
+type SettleSink = () => Promise<number>;
+const sinks = new Map<string, SettleSink>();
+/** Whoever stopped a loop closes its run after the release, the watchdog at worst. */
+const SINK_KEPT_MS = 5 * 60_000;
 
 export function trackRun(runId: string): AbortController {
   const controller = new AbortController();
@@ -39,8 +44,17 @@ export function registerHostedRun(runId: string): () => void {
   hosted.set(runId, promise);
   return () => {
     if (hosted.get(runId) === promise) hosted.delete(runId);
+    setTimeout(() => sinks.delete(runId), SINK_KEPT_MS).unref();
     resolve();
   };
+}
+
+export function registerHostedSink(runId: string, settle: SettleSink): void {
+  sinks.set(runId, settle);
+}
+
+export async function settleHostedSink(runId: string): Promise<number | undefined> {
+  return sinks.get(runId)?.();
 }
 
 /** Settles once the loop of `runId` this process hosts is released; undefined when it hosts none. */

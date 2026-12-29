@@ -322,10 +322,10 @@ export const envSchema = z
     // Standard Webhooks timestamp tolerance (5 min) so a replayed event
     // cannot slip through after its cache entry expires.
     REMOTE_RUN_REPLAY_WINDOW_SECONDS: z.coerce.number().int().positive().default(600),
-    // Out-of-order event buffer flush window. Events with non-contiguous
-    // sequence numbers wait up to this long for the gap to fill; terminal
-    // events (run.success/input_required/failed/timeout/cancelled) flush immediately
-    // regardless of gaps.
+    // How long a remote runner's later events wait for a missing one, past the longest the runner
+    // waits between its own attempts at it: this margin is for the requests themselves. Measured on
+    // the runner's clock, when an event arrives out of order. A terminal event, and the end of the
+    // run, wait for nothing.
     REMOTE_RUN_BUFFER_FLUSH_MS: z.coerce.number().int().positive().default(5000),
     // Fallback DB-poll cadence for `GET /runs/:id?wait=` long-polls — the
     // safety net when the realtime NOTIFY path doesn't deliver. Tuning

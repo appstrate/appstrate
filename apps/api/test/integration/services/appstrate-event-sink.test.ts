@@ -18,6 +18,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
+  carriedEntry,
   persistRunEvent,
   runUsageSnapshot,
   writeRunnerLedgerRow,
@@ -67,8 +68,9 @@ describe("persistRunEvent", () => {
   });
 
   /** Persist with the production defaults — notably `writeLedger` off. */
-  function persist(e: RunEvent, opts: Parameters<typeof persistRunEvent>[4] = {}) {
-    return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, opts);
+  function persist(e: RunEvent, opts: Parameters<typeof persistRunEvent>[5] = {}) {
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    return persistRunEvent(db, scope, runId, e, carriedEntry(e), opts);
   }
 
   it("appends a transcript entry with the run as owner and turn", async () => {

@@ -93,15 +93,15 @@ describe("a message whose entries the database refuses", () => {
 
   it("stores an entry once when it is its answer that was lost", async () => {
     answering(CALL, "ENFIN");
-    const { ingestRunEvent } = ingestion;
+    const { ingestHostedEvent } = ingestion;
     const attempts = new Map<number, number>();
-    const seam = spyOn(ingestion, "ingestRunEvent").mockImplementation(async (input) => {
-      const { sequence } = input.envelope;
+    const seam = spyOn(ingestion, "ingestHostedEvent").mockImplementation(async (...event) => {
+      const sequence = event[2];
       const attempt = (attempts.get(sequence) ?? 0) + 1;
       attempts.set(sequence, attempt);
-      const outcome = await ingestRunEvent(input);
+      const receipt = await ingestHostedEvent(...event);
       if (attempt === 1) throw new Error("connection lost");
-      return outcome;
+      return receipt;
     });
     try {
       expect((await chat.say(id, "bonjour")).status).toBe("success");
@@ -201,4 +201,28 @@ describe("a message whose entries the database refuses", () => {
     },
     GIVEN_UP_MS,
   );
+
+  it("for good, counts each one when a stop is past its grace and the platform closes it", async () => {
+    const held = Promise.withResolvers<void>();
+    const calls = ["un", "deux", "trois", "quatre", "cinq"];
+    script(async ({ messages }) => {
+      if (messages.at(-1)!.role !== "tool") {
+        return calls.map((content) => ({ name: "note", arguments: { content } }));
+      }
+      held.resolve();
+      return new Promise<never>(() => {});
+    });
+    // Each response is refused for as long as its attempts last: together, for longer than a stop waits.
+    await failTranscriptInsert("tool_call_response", "40001");
+    const runId = await chat.accepted(id, "bonjour");
+    await held.promise;
+    expect((await chat.request(`/sessions/${id}/stop`, "POST")).ok).toBe(true);
+    const status = async () => (await db.select().from(runs).where(eq(runs.id, runId)))[0]!.status;
+    await waitUntil("its close", async () => (await status()) !== "running", GIVEN_UP_MS);
+    expect(await status()).toBe("cancelled");
+    expect(await transcript()).toEqual(["bonjour", "tool_call", "events_lost", "turn_end"]);
+    expect(await warningSteps(runId, "events_lost")).toMatchObject([
+      { data: { count: calls.length } },
+    ]);
+  }, 30_000);
 });

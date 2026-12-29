@@ -16,7 +16,8 @@ export interface EntryAppender {
 }
 
 /**
- * The turn's entries stored one after the other, in the order they are handed over. An entry may
+ * The turn's entries given to `store` in the order they are handed over, none waiting for the one
+ * before to be stored: the sink keeps the order, and counts what it was given. An entry may
  * be handed as a promise of its body (a compaction waits for the position of the entry its summary
  * keeps history from): its place is reserved at the call, so an entry handed meanwhile is stored
  * after it, never before. `endedRunId` goes to `store` with the entry.
@@ -24,14 +25,18 @@ export interface EntryAppender {
 export function createEntryAppender(
   store: (entry: TranscriptEntryBody, endedRunId?: string) => Promise<Receipt>,
 ): EntryAppender {
-  let chain: Promise<unknown> = Promise.resolve();
+  let given: Promise<unknown> = Promise.resolve();
+  let settled: Promise<unknown> = given;
   const append = (
     entry: TranscriptEntryBody | Promise<TranscriptEntryBody>,
     endedRunId?: string,
   ): Promise<Receipt> => {
-    const stored = chain.then(async () => store(await entry, endedRunId));
-    chain = stored.catch(() => {});
+    const body = given.then(() => entry);
+    given = body.catch(() => {});
+    const stored = body.then((entry) => store(entry, endedRunId));
+    const before = settled;
+    settled = stored.catch(() => {}).then(() => before);
     return stored;
   };
-  return Object.assign(append, { settled: (): Promise<unknown> => chain });
+  return Object.assign(append, { settled: () => settled });
 }
