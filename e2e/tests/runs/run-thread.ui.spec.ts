@@ -297,17 +297,22 @@ test("another run is selected from the Journal, which stands still, and Back ret
   await expect(panel(page).locator("[data-item-id][aria-current]")).toContainText("take_note");
   expect(await places()).toEqual(stood);
 
-  // The other run's Trace, at the end of its line; the panel says the run the title says.
-  await below.getByRole("link", { name: "Trace · Run #53", exact: true }).click();
+  // The other run's Trace, in the row under its reply; the panel says the run the title says.
+  const trace = below.getByRole("link", { name: "Trace · Run #53", exact: true });
+  await trace.scrollIntoViewIfNeeded();
+  const read = await places();
+  await trace.click();
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("variante"))}#trace$`));
   await expect(title).toHaveText("Run #53");
   await expect(panel(page).getByRole("log")).toContainText("Version formelle.");
   await expect(panel(page).getByRole("log")).not.toContainText("Je note.");
-  expect(await places()).toEqual(stood);
+  expect(await places()).toEqual(read);
 
+  // Its line went out of view with the row scrolled to: Back leads to its head, where it stood.
   await page.goBack();
   await expect(title).toHaveText("Run #51");
   await expect(panel(page).getByRole("log")).toContainText("Je note.");
+  expect(await places()).toEqual(stood);
   await page.goBack();
   await expect(title).toHaveText("Run #53");
   await expect(panel(page).getByRole("tab", { name: "Vue d’ensemble" })).toHaveAttribute(
