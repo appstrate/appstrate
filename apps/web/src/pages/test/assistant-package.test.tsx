@@ -320,6 +320,29 @@ describe("the assistant's Studio page", () => {
   });
 });
 
+describe("the « Conversations » tab of the Studio page", () => {
+  /** What the tab says to a reader who reads no run, as this one. */
+  const REFUSED = "Indisponible dans Mon espace";
+  const opened = async (id: string) => {
+    open.id = id;
+    const page = await visit(`/o/acme/s/spc_me/agents/${id}#conversations`);
+    const tabs = page.elements().filter(({ attributes }) => attributes.get("role") === "tab");
+    return { text: page.text(), tabs: tabs.map(nameOf) };
+  };
+
+  it("is not the assistant's, whose conversations are the chat's: its address opens the first tab", async () => {
+    const { tabs, text } = await opened(MINE);
+    expect(tabs).toEqual(["Aperçu", "Runs", "Mémoire", "Configuration"]);
+    expect(text).not.toContain(REFUSED);
+  });
+
+  it("CONTROL: stands beside Runs on any other agent's, and says what the role lacks", async () => {
+    const { tabs, text } = await opened(OTHER);
+    expect(tabs).toEqual(["Aperçu", "Runs", "Conversations", "Mémoire", "Configuration"]);
+    expect(text).toContain(REFUSED);
+  });
+});
+
 describe("the assistant switched off in its space", () => {
   it("still answers in the chat, and its page says so; any other agent's says nothing more", async () => {
     open.active = false;

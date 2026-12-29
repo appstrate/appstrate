@@ -22,6 +22,8 @@ import { runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
+import { ConversationRowActions } from "./conversation-row-actions";
+import { rowActionsColumn } from "./row-actions-column";
 import { lineCost } from "./run-cost";
 import { SpendReadout } from "./run-total-cost";
 import { RunStatusMark } from "./status-badge";
@@ -49,6 +51,7 @@ export function useRunColumns({
   oneAgent = false,
   spanning = false,
   unfolding,
+  lineName,
 }: {
   /** What to call the agent a run executed — see `use-run-agent-name.ts`. */
   agentName: (run: NamedRun) => string;
@@ -64,6 +67,8 @@ export function useRunColumns({
   spanning?: boolean;
   /** The lines unfold — see `use-unfolded-runs.ts`. */
   unfolding?: RunUnfolding;
+  /** The lines are conversations: what each is called. Its person's has a menu, to rename it. */
+  lineName?: (run: EnrichedRun) => string;
 }): DataColumn<RunTableRow>[] {
   const { t } = useTranslation(["agents"]);
   const spaceColumn = useSpaceColumn<RunTableRow["run"]>(spanning);
@@ -108,14 +113,15 @@ export function useRunColumns({
             />
           )
         : undefined,
-      cell: ({ kind, run }) => (
+      cell: (row) => (
         <RunIdentity
-          run={run}
+          run={row.run}
           agent={
-            oneAgent && kind !== "sub"
+            oneAgent && row.kind !== "sub"
               ? undefined
-              : { name: agentName(run), identity: agentIdentity(run) }
+              : { name: agentName(row.run), identity: agentIdentity(row.run) }
           }
+          conversation={row.kind === "line" ? lineName?.(row.run) : undefined}
         />
       ),
       placeholder: <CellPlaceholder icon={oneAgent ? undefined : RUN_ROW_MEDIA} twoLines />,
@@ -147,5 +153,15 @@ export function useRunColumns({
         // The rows above a sub-run already say what launched it.
         kind === "line" && <RunTrigger run={run} agentName={agentName} />,
     },
+    ...(lineName
+      ? [
+          rowActionsColumn<RunTableRow>(
+            (row) =>
+              row.kind === "line" && (
+                <ConversationRowActions run={row.run} name={lineName(row.run)} />
+              ),
+          ),
+        ]
+      : []),
   ];
 }

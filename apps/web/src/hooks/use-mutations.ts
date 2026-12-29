@@ -11,7 +11,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { client, type components, type paths } from "../api/client";
+import { $api, client, type components, type paths } from "../api/client";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -324,7 +324,7 @@ export function useCancelRun() {
   });
 }
 
-/** What a run a member settles moves; settled once what is on screen has read it. */
+/** What settling a run or renaming a conversation moves; settled once what is on screen has read it. */
 function refreshRuns(qc: QueryClient): Promise<unknown> {
   return Promise.all([
     ...[runKeys.all, paginatedRunsKeys.all, runTreeKeys.all, runConversationKeys.all].map(
@@ -332,6 +332,12 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
     ),
     invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]),
   ]);
+}
+
+/** Refreshes the runs itself: the event of a rename reaches only who has the chat. */
+export function useRenameConversation() {
+  const qc = useQueryClient();
+  return $api.useMutation("patch", "/api/conversations/{id}", { onSuccess: () => refreshRuns(qc) });
 }
 
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;

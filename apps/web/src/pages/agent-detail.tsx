@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
-import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
+import { Database, LayoutGrid, MessagesSquare, Play, SlidersHorizontal } from "lucide-react";
 import { useAssistantAccess } from "../hooks/use-assistant";
 import { useIsAssistant } from "../hooks/use-library";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
@@ -18,7 +18,11 @@ import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { PackageDetailSkeleton } from "../components/loading-skeletons";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { AgentActions } from "../components/package-detail/agent-actions";
-import { AgentRunsTab, AgentMemoryTab } from "../components/package-detail/agent-tabs";
+import {
+  AgentConversationsTab,
+  AgentMemoryTab,
+  AgentRunsTab,
+} from "../components/package-detail/agent-tabs";
 import { PackageOffHereAlert } from "../components/package-detail/package-off-here-alert";
 import { offHere } from "../lib/package-availability";
 import { UnplacedPackagePage } from "../components/package-detail/unplaced-package-page";
@@ -41,13 +45,14 @@ import { useSpacesFor } from "../hooks/use-space-action";
 import { ModelRequiredAlert } from "../components/agent-detail/model-required-alert";
 
 /** The agent Studio page's tabs: what it does in a space. What it IS is its sheet's. */
-const AGENT_TABS = ["overview", "runs", "memory", CONFIGURATION_TAB] as const;
+const AGENT_TABS = ["overview", "runs", "conversations", "memory", CONFIGURATION_TAB] as const;
 
 type AgentTab = (typeof AGENT_TABS)[number];
 
 const TAB_SPECS: { value: AgentTab; labelKey: string; icon: DetailTab<AgentTab>["icon"] }[] = [
   { value: "overview", labelKey: "detail.tabOverview", icon: LayoutGrid },
   { value: "runs", labelKey: "detail.tabRuns", icon: Play },
+  { value: "conversations", labelKey: "detail.tabConversations", icon: MessagesSquare },
   { value: "memory", labelKey: "detail.tabMemory", icon: Database },
   { value: CONFIGURATION_TAB, labelKey: "detail.tabConfiguration", icon: SlidersHorizontal },
 ];
@@ -99,7 +104,9 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
   const assistant = useIsAssistant(packageId);
   const answersInChat = useAssistantAccess() === "granted" && assistant;
 
-  const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
+  // The conversations of the reader's assistant are the chat's.
+  const isOffered = (value: AgentTab) => !(assistant && value === "conversations");
+  const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS.filter(isOffered), defaultTab);
 
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="agent" />;
   if (error || !detail) return <UnreadableDetail kind="agent" id={packageId} error={error} />;
@@ -115,11 +122,21 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
       />
     );
 
-  const tabs: DetailTab<AgentTab>[] = TAB_SPECS.map(({ value, labelKey, icon }) => ({
-    value,
-    label: t(labelKey),
-    icon,
-  }));
+  const tabs: DetailTab<AgentTab>[] = TAB_SPECS.filter(({ value }) => isOffered(value)).map(
+    ({ value, labelKey, icon }) => ({ value, label: t(labelKey), icon }),
+  );
+
+  const runsRefused = (
+    <RoleLimitNotice
+      refusal={{
+        refusal: "agents:detail.roleLimit.runs",
+        needs: RUNS_READ_PERMISSIONS,
+        spaceId: readSpaceId,
+      }}
+    >
+      {noSpace}
+    </RoleLimitNotice>
+  );
 
   return (
     // The tabs root wraps the whole page, header included: the tab bar is portalled into the shell
@@ -193,19 +210,10 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
         )}
       </DetailTabPanel>
       <DetailTabPanel value="runs">
-        {readsRuns ? (
-          <AgentRunsTab packageId={packageId} />
-        ) : (
-          <RoleLimitNotice
-            refusal={{
-              refusal: "agents:detail.roleLimit.runs",
-              needs: RUNS_READ_PERMISSIONS,
-              spaceId: readSpaceId,
-            }}
-          >
-            {noSpace}
-          </RoleLimitNotice>
-        )}
+        {readsRuns ? <AgentRunsTab packageId={packageId} /> : runsRefused}
+      </DetailTabPanel>
+      <DetailTabPanel value="conversations">
+        {readsRuns ? <AgentConversationsTab packageId={packageId} /> : runsRefused}
       </DetailTabPanel>
       <DetailTabPanel value="memory">
         {memoryReach.offered ? (

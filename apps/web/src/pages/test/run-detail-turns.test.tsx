@@ -9,7 +9,10 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import {
+  installPlainDocument,
+  type Drawn,
+} from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
@@ -53,6 +56,35 @@ describe("the head of a run's page", () => {
     expect(breadcrumbStore.getState().entries[0]?.label).toBe("Mon assistant");
     await page(run());
     expect(breadcrumbStore.getState().entries[0]?.href).toBe("/o/acme/s/spc_a/agents");
+  });
+});
+
+describe("the title of a run's page", () => {
+  const titleOf = async (over: Partial<EnrichedRun>) => {
+    const mounted = await page(run({ ...TURN, ...over }));
+    return mounted.elements().find(({ tagName }) => tagName === "H1")!;
+  };
+
+  it("opens with the name of the conversation, whole on hover, which the browser's tab leaves out", async () => {
+    const title = await titleOf({ conversation: makeConversation({ title: "Contrat Dupont" }) });
+    expect(title.textContent).toBe("Contrat Dupont · Run #2");
+    expect(title.attributes.get("title")).toBe("Contrat Dupont · Run #2");
+    const trail = breadcrumbStore.getState().entries;
+    expect(trail[trail.length - 1]!.label).toBe("Run #2");
+  });
+
+  it("shows the name alone in a narrow header", async () => {
+    const title = await titleOf({ conversation: makeConversation({ title: "Contrat Dupont" }) });
+    const [name, number] = [...title.childNodes] as unknown as Drawn[];
+    const narrow = ["max-md:sr-only", "@max-xl/bar:sr-only"];
+    const classesOf = (part: Drawn) => part.attributes.get("class")!.split(" ");
+    expect(number!.textContent).toBe(" · Run #2");
+    expect(classesOf(number!)).toEqual(expect.arrayContaining(narrow));
+    expect(classesOf(name!).filter((each) => narrow.includes(each))).toEqual([]);
+  });
+
+  it("is the run's number alone while the conversation has none", async () => {
+    expect((await titleOf({ conversation: makeConversation() })).textContent).toBe("Run #2");
   });
 });
 

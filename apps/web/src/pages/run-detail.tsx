@@ -214,6 +214,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           )
         }
         title={isSubRun ? runReference(agentName(run), run) : title}
+        titleLead={run.conversation?.title ?? undefined}
         trail={trail}
         // No unread dot here: this page is the reading. Where the run comes from, what launched it
         // and what it launched are its panel's.

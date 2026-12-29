@@ -7,7 +7,7 @@ import { RUN_PERIODS, type RunPeriod } from "../lib/run-period";
 import { useAssistantAccess } from "./use-assistant";
 import { usePermissions } from "./use-permissions";
 
-const SCOPES = ["me"] as const;
+const SCOPES = ["me", "all"] as const;
 const READ_STATES = ["unread"] as const;
 const MESSAGES = ["shown"] as const;
 const TO_DO = ["answer"] as const;
@@ -20,20 +20,37 @@ const PERIOD_LABELS: Record<RunPeriod, string> = {
 
 /**
  * A run list's filters after status, in order. « Mes runs » only where the reader sees others'
- * runs: in the working space, or in one of the `spaces` a list spans. The messages of the chat only
- * where `withMessages`, and for who has an assistant: no one reads another's.
+ * runs: in the working space, or in one of the `spaces` a list spans. With `ownFirst`, the list is
+ * the reader's own until such a reader picks « Tous ». The messages of the chat only where
+ * `withMessages`, and for who has an assistant: no one reads another's.
  */
 export function useRunFacets(
   list: Pick<ListState, "values" | "setValues">,
   spaces: readonly { permissions: readonly string[] }[] | null,
-  { withMessages }: { withMessages: boolean },
+  { withMessages, ownFirst = false }: { withMessages: boolean; ownFirst?: boolean },
 ) {
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
   const canSeeEveryRun = spaces
     ? spaces.some((space) => space.permissions.includes("runs:read-all"))
     : can("runs:read-all");
-  const scopes = list.values("user", SCOPES);
+  const scope = (canSeeEveryRun && list.values("user", SCOPES)[0]) || (ownFirst ? "me" : "all");
+  const setScope = list.setValues("user");
+  const mine = { value: "me", label: t("runs.filterMine") };
+  const scopeFilter: FilterSpec = {
+    id: "user",
+    label: t("runs.filterScope"),
+    ...(ownFirst
+      ? {
+          single: true,
+          values: [scope],
+          defaultValue: "me",
+          everything: "all",
+          options: [mine, { value: "all", label: t("runs.filterEveryone") }],
+          onChange: (next) => setScope(next.filter((value) => value !== "me")),
+        }
+      : { values: scope === "me" ? ["me"] : [], options: [mine], onChange: setScope }),
+  };
   const period: RunPeriod | undefined = list.values("period", RUN_PERIODS)[0];
   const offersMessages = useAssistantAccess() === "granted" && withMessages;
   const messages = list.values("messages", MESSAGES);
@@ -56,17 +73,7 @@ export function useRunFacets(
       options: RUN_PERIODS.map((value) => ({ value, label: t(PERIOD_LABELS[value]) })),
       onChange: list.setValues("period"),
     },
-    ...(canSeeEveryRun
-      ? [
-          {
-            id: "user",
-            label: t("runs.filterScope"),
-            values: scopes,
-            options: [{ value: "me", label: t("runs.filterMine") }],
-            onChange: list.setValues("user"),
-          },
-        ]
-      : []),
+    ...(canSeeEveryRun ? [scopeFilter] : []),
     {
       id: "read",
       label: t("runs.filterRead"),
@@ -88,7 +95,7 @@ export function useRunFacets(
   ];
 
   return {
-    user: canSeeEveryRun && scopes.includes("me") ? ("me" as const) : undefined,
+    user: scope === "me" ? scope : undefined,
     period,
     unread: readStates.includes("unread") || undefined,
     awaitingAnswer: toDo.includes("answer") || undefined,

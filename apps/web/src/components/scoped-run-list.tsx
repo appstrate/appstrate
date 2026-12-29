@@ -23,6 +23,7 @@ type RunScope = { packageId: string } | { scheduleId: string };
  * filters rather than the panel's own empty state. An agent's list starts on every level: a sub-run
  * of the agent is one of its runs. A schedule's list offers only status and search, and its runs are
  * roots.
+ * `conversations`: an agent's conversations alone, the reader's own at first, each under its name.
  * In « Tous les espaces » an agent's runs are those of every space the reader reaches, each row
  * naming its space, as on the runs page; a schedule's stay its space's.
  */
@@ -32,6 +33,7 @@ export function ScopedRunList({
   banner,
   emptyState,
   withMessages = false,
+  conversations = false,
 }: {
   scope: RunScope;
   list?: ListState;
@@ -41,20 +43,26 @@ export function ScopedRunList({
   emptyState: ReactNode;
   /** The agent answers in the reader's chat: the list offers those messages. */
   withMessages?: boolean;
+  conversations?: boolean;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const local = useLocalListParams();
   const list = panelList ?? local;
   const { statuses, filter: statusFilter } = useRunStatusFilter(list);
-  const searchPlaceholder = useSearchPlaceholder(t("common:nav.runs"));
+  const searchPlaceholder = useSearchPlaceholder(
+    t(conversations ? "detail.tabConversations" : "common:nav.runs"),
+  );
   const spanning = useSpansSpaces();
   const runSpaces = useAdmittingSpaces("runs");
   const ofAgent = "packageId" in scope;
-  const facets = useRunFacets(list, spanning ? runSpaces : null, { withMessages });
+  const facets = useRunFacets(list, spanning ? runSpaces : null, {
+    withMessages,
+    ownFirst: conversations,
+  });
   const levels = useRunLevelFilter(list, "all");
   const mode = useRunModeFilter(list);
   const filters: FilterSpec[] = ofAgent
-    ? [statusFilter, levels.filter, mode.filter, ...facets.filters]
+    ? [statusFilter, levels.filter, ...(conversations ? [] : [mode.filter]), ...facets.filters]
     : [statusFilter];
   const filtered = !!list.search || readerFiltered(filters);
 
@@ -62,6 +70,7 @@ export function ScopedRunList({
     <RunList
       {...scope}
       spanning={spanning}
+      conversations={conversations}
       status={statuses}
       search={list.search}
       {...(ofAgent && {
@@ -71,7 +80,7 @@ export function ScopedRunList({
         awaitingAnswer: facets.awaitingAnswer,
         messages: facets.messages,
         levels,
-        inConversation: mode.inConversation,
+        inConversation: conversations || mode.inConversation,
       })}
       toolbar={({ columns }) => (
         <ListToolbar

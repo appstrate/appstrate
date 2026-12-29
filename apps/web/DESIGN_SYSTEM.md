@@ -351,9 +351,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
   nothing: a run acts in a space, from the Studio page.
 
-  Its **Studio page** (Work shell) holds what it does HERE: an agent's Aperçu · Runs · Mémoire ·
-  Configuration (`pages/agent-detail.tsx`), an integration's Aperçu · Connexions · Utilisation ·
-  Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition, whether the space
+  Its **Studio page** (Work shell) holds what it does HERE: an agent's Aperçu · Runs ·
+  Conversations · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
+  Connexions · Utilisation · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition, whether the space
   runs it and what that offers its chat and MCP clients; one tab still draws its bar). The agents
   declaring a skill are a fact of their definitions, not of a space: the sheet's « Utilisé par »
   lists them, then the other packages declaring it (each to its own sheet), the Studio page does
@@ -396,6 +396,10 @@ leads back to the sheet.
   - A tile stands before the name it draws. The title of a run is its number, so its agent's tile is
     on the agent's crumb (`useAgentCrumb`, `agent` of a `BreadcrumbEntry`): « Agents / [tile] Veille /
     Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
+  - A conversation's name stands before the title of its runs (`titleLead`: « Contrat Dupont · Run
+    #12 »), cut before it. In a narrow header the name shows alone; the number is on the run's line in
+    the Journal and in the `title` of the `<h1>`. The name is what one person wrote: never in the
+    browser's tab, nor in a toast.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
     none; the header narrow, their tiles alone (`BAR_SPACE`). A row's page (a run, a schedule, a file)
     says the space it reads in there by itself.
@@ -485,7 +489,8 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
   to the tab selected, and a fade marks each edge that hides tabs, nothing when they all fit.
   - **The same tabs for every role** (a package's « Utilisé par » included): what a role may not do
     is said inside the tab (`RoleLimitNotice`), never by removing it. A tab a type of package has no
-    use for is not offered to that type, whatever the role. The agent's tab ids are `AGENT_TABS` in
+    use for is not offered to that type, whatever the role, nor « Conversations » to the reader's
+    assistant, whose conversations are the chat's. The agent's tab ids are `AGENT_TABS` in
     `pages/agent-detail.tsx`, the sheet's `SHEET_TABS` in `lib/addresses.ts`.
 
 ### Overview and configuration
@@ -934,11 +939,14 @@ picks a model uses this component.
   - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`;
     `everyRun` for a read that counts runs and draws none). The line shows the message the API
     chose, and says of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`)
-    and, from two runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it
+    and, from two runs on, their number (`ExchangePill`: « 2 runs »). It
     unfolds nothing and does not count its sub-runs (`isConversationLine`). It opens that run's
     page, or the chat for a message of it (`useRunLineLink`: a list's line goes through it, a link
     that names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
     filter than « Type » (agent, inline).
+  - An agent's « Conversations » tab is that same list (`ScopedRunList`, `conversations`): « Mode »
+    fixed, the reader's own runs until who reads every run picks « Tous ». A line goes by the name of
+    its conversation (`conversationName`), and its person's has a « … » menu to rename it.
   - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
     an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
     number.

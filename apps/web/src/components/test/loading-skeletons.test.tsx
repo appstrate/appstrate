@@ -295,6 +295,15 @@ describe("detail page skeleton", () => {
     expect(count(html, "h-7 w-full")).toBe(1 + SCHEDULE_SETTINGS_SECTIONS.length);
   });
 
+  it("draws an agent's conversations in the shape of its runs", () => {
+    const at = (hash: string) =>
+      render(<PackageDetailSkeleton type="agent" />, {
+        initialEntries: [`/o/acme/s/spc_a/agents/@acme/briefing${hash}`],
+      });
+    expect(at("#conversations")).toBe(at("#runs"));
+    expect(at("#conversations")).not.toBe(at(""));
+  });
+
   it("draws an agent's Configuration rail as its heading over the sections every agent shows", () => {
     const html = render(<PackageDetailSkeleton type="agent" />, {
       initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing#configuration"],

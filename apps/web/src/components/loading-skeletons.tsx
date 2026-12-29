@@ -78,6 +78,7 @@ import { CONTENT_TAB_RULE } from "./detail-tabs";
 import { SpaceSettingsHeading } from "./space-name";
 import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
 import { ACROSS_SPACES, packageKeys } from "../lib/query-keys";
+import { useIsAssistant } from "../hooks/use-library";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { useAgentCrumb, useListedAgent } from "../hooks/use-agent-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
@@ -434,7 +435,7 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
     .find((row) => row.id === packageId)?.name;
 }
 
-const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 4, skill: 1 };
+const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 5, integration: 4, skill: 1 };
 /**
  * The controls at a package page's bar end: an agent's « Lancer » and an integration's one deed in
  * the space, then the « Actions » every type has.
@@ -458,6 +459,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const listCrumb = usePackageListCrumb(type, packageId);
   const title = useCachedPackageName(type, packageId);
   const spanning = useSpansSpaces();
+  // Its page has no « Conversations » tab.
+  const assistant = useIsAssistant(type === "agent" ? packageId : undefined);
   // The tab the address names, else the one the page opens on: an agent's runs for a reader who
   // reads them without `agents:read` (`useAgentReach`, which the page asks too).
   const { defaultTab } = useAgentReach();
@@ -466,7 +469,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
     <DetailPageSkeleton
       title={title}
       trail={[listCrumb]}
-      tabCount={PACKAGE_TAB_COUNT[type]}
+      tabCount={PACKAGE_TAB_COUNT[type] - Number(assistant)}
       // Most readers reach a space it is active in, so its spaces are drawn where the page names them.
       spaces={spanning}
       actions={PACKAGE_HEADER_CONTROLS[type]}
@@ -475,7 +478,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
           <RailPanelBlocks rows={CONFIGURATION_RAIL_ROWS[type]} />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
-        ) : tab === "runs" || tab === "connections" ? (
+        ) : tab === "runs" || tab === "conversations" || tab === "connections" ? (
           <ListTabBlocks
             footerLine={type === "integration" && tab === "connections" && !spanning}
             sectionHeader={type === "integration" && tab === "connections"}

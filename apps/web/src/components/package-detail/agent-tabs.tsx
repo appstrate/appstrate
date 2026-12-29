@@ -11,11 +11,11 @@ import { ScopedRunList } from "../scoped-run-list";
 import { SchedulesTable } from "../schedules-table";
 import { useScheduleColumns } from "../schedule-columns";
 import { AgentPageButton } from "./agent-page-button";
-import { Ban, CalendarClock, Play } from "lucide-react";
+import { Ban, CalendarClock, MessagesSquare, Play } from "lucide-react";
 import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { usePanelListParams } from "../../lib/list-params";
-import { AGENT_RUN_PARAMS } from "../../lib/agent-overview";
+import { AGENT_CONVERSATION_PARAMS, AGENT_RUN_PARAMS } from "../../lib/agent-overview";
 import { matchesSearch } from "../../lib/strings";
 import { deedEntry } from "../space-deed";
 import { useScheduleCreation } from "./use-schedule-creation";
@@ -33,6 +33,30 @@ export function AgentRunsTab({ packageId }: { packageId: string }) {
       withMessages={withMessages}
       emptyState={
         <EmptyState message={t("detail.emptyRuns")} icon={Play} compact>
+          <AgentPageButton packageId={packageId} />
+        </EmptyState>
+      }
+    />
+  );
+}
+
+/** The agent's conversations, one line each: the reader's own, then everyone's for who reads every run. */
+export function AgentConversationsTab({ packageId }: { packageId: string }) {
+  const { t } = useTranslation("agents");
+  const list = usePanelListParams(AGENT_CONVERSATION_PARAMS);
+
+  return (
+    <ScopedRunList
+      scope={{ packageId }}
+      list={list}
+      conversations
+      emptyState={
+        <EmptyState
+          message={t("detail.emptyConversations")}
+          hint={t("detail.emptyConversationsHint")}
+          icon={MessagesSquare}
+          compact
+        >
           <AgentPageButton packageId={packageId} />
         </EmptyState>
       }

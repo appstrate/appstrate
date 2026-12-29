@@ -21,6 +21,7 @@ export function RunsTable({
   runs,
   columns,
   agentName,
+  lineName,
   unfolding,
   isLoading,
   isError,
@@ -32,6 +33,8 @@ export function RunsTable({
   /** From `useRunColumns`, minus whatever the reader hid. */
   columns: DataColumn<RunTableRow>[];
   agentName: (run: NamedRun) => string;
+  /** The lines are conversations: what each is called. */
+  lineName?: (run: EnrichedRun) => string;
   /** The lines unfold — see `use-unfolded-runs.ts`. */
   unfolding?: RunUnfolding;
   isLoading?: boolean;
@@ -77,8 +80,9 @@ export function RunsTable({
   const rowLabel = (row: RunTableRow) => {
     const number = shownRunNumber(row.run);
     const agent = agentName(row.run);
+    const numbered = number === null ? agent : t("runs.rowLabel", { number, agent });
     return [
-      number === null ? agent : t("runs.rowLabel", { number, agent }),
+      row.kind === "line" && lineName ? lineName(row.run) : numbered,
       row.kind === "sub" && t("runs.rowLevel", { level: row.level }),
       !isConversationLine(row.run) &&
         row.run.sub_runs &&

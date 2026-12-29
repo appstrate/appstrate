@@ -25,6 +25,17 @@ export const AGENT_RUN_PARAMS = {
   q: "agentRunSearch",
 } as const;
 
+/** Those of its conversations tab: narrowing one list leaves the other as it was. */
+export const AGENT_CONVERSATION_PARAMS = {
+  level: "agentConversationLevel",
+  status: "agentConversationStatus",
+  user: "agentConversationUser",
+  period: "agentConversationPeriod",
+  read: "agentConversationRead",
+  todo: "agentConversationToDo",
+  q: "agentConversationSearch",
+} as const;
+
 /** An overview counter's link query: its tab narrowed by `filter` alone, nothing left over. */
 export function counterQuery(
   current: string,

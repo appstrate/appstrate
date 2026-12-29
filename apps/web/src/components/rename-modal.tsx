@@ -12,6 +12,8 @@ interface RenameProps {
   /** The current name: the field opens on it. */
   value: string;
   placeholder?: string;
+  /** The longest name the server takes. */
+  maxLength?: number;
   /** Writes the new, trimmed name; a rejection keeps the modal open (the mutation's toast reports it). */
   onSave: (next: string) => void | Promise<void>;
 }
@@ -23,6 +25,7 @@ interface RenameProps {
 export function RenameBody({
   value,
   placeholder,
+  maxLength,
   onSave,
   onCancel,
   onSaved,
@@ -57,6 +60,7 @@ export function RenameBody({
           value={draft}
           disabled={saving}
           placeholder={placeholder}
+          maxLength={maxLength}
           onChange={(e) => setDraft(e.target.value)}
           onFocus={(e) => e.currentTarget.select()}
         />
