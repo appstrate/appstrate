@@ -1,208 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { useState, type Dispatch } from "react";
 import { ExternalLinkIcon, SquareIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
-import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import {
-  handsOverCalls,
-  isFailedRunStatus,
-  isTerminalRunStatus,
-} from "@appstrate/ui/transcript/run-call";
-import { cn } from "@appstrate/ui/cn";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
-import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { StructuredOutput } from "@appstrate/ui/components/structured-output";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { AgentFacts, AgentTile } from "../../components/agent-line";
+import { RunTabSkeleton, TextSkeleton, Waiting } from "../../components/loading-skeletons";
 import { ErrorState } from "../../components/page-states";
-import { TextSkeleton, Waiting } from "../../components/loading-skeletons";
+import { RunLinePage } from "../../components/run-detail/line-page";
+import { useRunTabs } from "../../components/run-detail/use-run-panel";
+import { RunTab } from "../../components/run-detail/run-tab";
+import type { LeftLine } from "../../components/run-detail/trace-view";
+import { useRunView } from "../../components/run-detail/use-run-view";
+import { PanelPage, PanelPageTitle, type PanelNav } from "../../components/side-panel/panel-page";
 import { SkeletonLine } from "../../components/skeleton-line";
-import { TranscriptReadError } from "../../components/transcript-read-error";
-import type { components } from "../../api/client";
-import { useFilesPaged } from "../../hooks/use-files";
+import { ReadSpaceProvider } from "../../hooks/read-space";
 import { useCancelRun } from "../../hooks/use-mutations";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
-import { useRunTranscriptIn, useTranscriptWords } from "../../hooks/use-run-transcript";
+import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import type { TreeRun } from "../../hooks/use-run-tree";
-import { producedRunFiles } from "../../lib/files";
-import { formatDateField } from "../../lib/format-date";
+import { useRun } from "../../hooks/use-runs";
+import type { RunPanelTab } from "../../lib/run-panel";
+import type { TraceOpening } from "../../lib/run-trace";
 import { runReference } from "../../lib/run-title";
-import { CallLineSkeleton } from "./call-line-skeleton";
-import { SubAgents } from "./conversation-agents-tab";
-import { ConversationFileRow } from "./conversation-file-row";
-import type { StoredPanelFile } from "../../components/side-panel/file-page";
-import {
-  PANEL_TEXT_CLASS,
-  PanelPage,
-  PanelPageSection,
-  PanelPageTitle,
-  type PanelNav,
-} from "../../components/side-panel/panel-page";
-import { PanelListFooter } from "./panel-list-toolbar";
 import type { ConversationSidebarAction, PanelPage as Page } from "./conversation-sidebar-state";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
-import {
-  readShown,
-  useConversationAgent,
-  useConversationAgentLines,
-} from "./use-conversation-lists";
-
-/** Opens the whole of a section in place, or its page. */
-function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return (
-    <Button
-      variant="link"
-      size="sm"
-      className="text-muted-foreground desktop-pointer:h-8 mx-4 h-11 self-start px-0 text-xs underline"
-      onClick={onClick}
-    >
-      {children}
-    </Button>
-  );
-}
-
-/** What the agent answered: its first four lines, then the whole of it once asked for. */
-function AgentResult({ output }: { output: Record<string, unknown> }) {
-  const { t } = useTranslation("chat");
-  const [whole, setWhole] = useState(false);
-  const [cut, setCut] = useState(false);
-  const content = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const shown = content.current;
-    if (!shown || whole) return;
-    const observer = new ResizeObserver(() =>
-      setCut(shown.offsetHeight > shown.parentElement!.offsetHeight),
-    );
-    observer.observe(shown);
-    return () => observer.disconnect();
-  }, [whole]);
-  return (
-    <PanelPageSection title={t("context.agents.result")}>
-      <div className={cn(PANEL_TEXT_CLASS, "px-4", !whole && "max-h-20 overflow-hidden")}>
-        <div ref={content}>
-          <StructuredOutput value={output} schema={undefined} />
-        </div>
-      </div>
-      {cut && !whole ? (
-        <MoreButton onClick={() => setWhole(true)}>{t("context.agents.wholeResult")}</MoreButton>
-      ) : null}
-    </PanelPageSection>
-  );
-}
-
-/** The files the agent produced, read across spaces. */
-function AgentFiles({
-  runId,
-  expected,
-  named,
-  onSelectFile,
-}: {
-  runId: string;
-  /** How many its run counts, once read: they are waited for in their place. */
-  expected: number | undefined;
-  named: boolean;
-  onSelectFile: (file: StoredPanelFile) => void;
-}) {
-  const { t } = useTranslation("chat");
-  const query = useFilesPaged({
-    spanning: true,
-    runId,
-    purpose: "agent_output",
-    limit: 100,
-  });
-  const read = readShown(query);
-  if (read === "error") return <ErrorState error={query.error} compact />;
-  // A read the reader may not make never starts: nothing waits for it.
-  if (read === "pending") {
-    return query.isFetching && expected ? <TextSkeleton lines={1} className="px-4" /> : null;
-  }
-  // A file chained in from an earlier run sits in the run's container too: only its own outputs.
-  const files = producedRunFiles(query.data?.pages.flatMap((page) => page.data) ?? [], runId);
-  if (files.length === 0 && !query.hasNextPage) return null;
-  // Its run may count a file published since the list was read.
-  const total = query.hasNextPage ? expected : files.length;
-  return (
-    <PanelPageSection title={t("common:nav.files")} count={total}>
-      <div className="divide-y">
-        {files.map((file) => (
-          <ConversationFileRow key={file.id} file={file} named={named} onSelect={onSelectFile} />
-        ))}
-      </div>
-      <PanelListFooter query={query} loaded={files.length} total={total} />
-    </PanelPageSection>
-  );
-}
-
-/** The calls drawn before the rest is asked for. */
-const FIRST_CALLS = 5;
-
-/** The agent's tool calls, off its transcript, live while it runs: each the Journal's own line. */
-function AgentToolCalls({ run }: { run: TreeRun }) {
-  const { t } = useTranslation("chat");
-  const words = useTranscriptWords();
-  const running = !isTerminalRunStatus(run.status);
-  const handsOver = handsOverCalls(run);
-  const transcript = useRunTranscriptIn(run);
-  const calls = useMemo(
-    () =>
-      transcriptItems(transcript.entries, [], { running, handsOver }).filter(
-        (item): item is ToolCallItem => item.kind === "tool",
-      ),
-    [transcript.entries, running, handsOver],
-  );
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [all, setAll] = useState(false);
-  const failed = transcript.status === "error";
-  const reading = transcript.status === "loading";
-  if (calls.length === 0 && !failed && !reading) return null;
-  return (
-    <PanelPageSection
-      title={t("context.agents.calls")}
-      count={calls.length > 0 ? calls.length : undefined}
-    >
-      <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
-        {failed ? (
-          <TranscriptReadError
-            error={transcript.error}
-            onRetry={transcript.retry}
-            retrying={transcript.retrying}
-            partial={calls.length > 0}
-            compact
-          />
-        ) : null}
-        {calls.length > 0 ? (
-          <TranscriptTextContext value={words}>
-            {calls.slice(0, all ? undefined : FIRST_CALLS).map((item) => (
-              <ToolCallLine
-                key={item.id}
-                item={item}
-                open={open[item.id] ?? false}
-                onOpenChange={(next) => setOpen((prev) => ({ ...prev, [item.id]: next }))}
-              />
-            ))}
-          </TranscriptTextContext>
-        ) : reading ? (
-          <Waiting>
-            {["w-32", "w-40", "w-28"].map((width) => (
-              <CallLineSkeleton key={width} width={width} />
-            ))}
-          </Waiting>
-        ) : null}
-      </div>
-      {!all && calls.length > FIRST_CALLS ? (
-        <MoreButton onClick={() => setAll(true)}>
-          {t("context.agents.seeCalls", { count: calls.length })}
-        </MoreButton>
-      ) : null}
-    </PanelPageSection>
-  );
-}
+import { useConversationAgent, useConversationAgentNames } from "./use-conversation-lists";
+import { useConversationMessages } from "./use-conversation-messages";
 
 /** Its page, and stopping it while it goes and the reader may. */
 function AgentActions({ run }: { run: TreeRun }) {
@@ -237,46 +67,143 @@ function AgentActions({ run }: { run: TreeRun }) {
 }
 
 function AgentPageSkeleton() {
+  const [tab] = useRunTabs();
   return (
-    <Waiting className={cn(PANEL_TEXT_CLASS, "flex flex-col gap-5 px-4 pt-4 pb-4")}>
-      <div className="flex items-start gap-3">
+    <>
+      <Waiting className="flex items-start gap-3 px-4 pt-4 pb-14">
         <Skeleton className="size-10 shrink-0 rounded-lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <SkeletonLine className="w-2/3 text-base" />
           <SkeletonLine className="w-1/2 text-xs" />
         </div>
-      </div>
-      <div className="flex flex-col gap-1">
-        <SkeletonLine className="w-16 text-xs" />
-        <SkeletonLine className="w-full text-sm" />
-        <SkeletonLine className="w-4/5 text-sm" />
-      </div>
-    </Waiting>
+      </Waiting>
+      <RunTabSkeleton tab={tab!.id} />
+    </>
   );
 }
 
-/**
- * An agent of the conversation, of any level: what became of it, then, each only when there is
- * something to say, its error, its result, its files, its sub-agents and its calls.
- */
+/** What `tab` holds of the agent, read in its own space: the page's of the run. */
+function AgentTab({
+  run,
+  tab,
+  opening,
+  left,
+  onSelectTab,
+  onOpen,
+}: {
+  run: EnrichedRun;
+  tab: RunPanelTab;
+  opening: TraceOpening;
+  left: LeftLine;
+  onSelectTab: (tab: RunPanelTab, opening?: TraceOpening) => void;
+  onOpen: (page: Page) => void;
+}) {
+  const view = useRunView(run, { memories: true });
+  const [turns, setTurns] = useState(false);
+  useRefreshOnPublishedFiles(view.transcript, run.id, run.spaceId);
+  const openLine = (id: string, among?: string[]) =>
+    onOpen({ kind: "line", runId: run.id, id, among });
+  return (
+    <RunTab
+      tab={tab}
+      view={view}
+      turnsDetail={{ open: turns, onOpen: () => setTurns(true), onClose: () => setTurns(false) }}
+      trace={{ key: run.id, opening, left }}
+      onSelectTab={(next, filter) => onSelectTab(next, { filter })}
+      onOpenLine={openLine}
+      onOpenOutput={openLine}
+      onOpenRun={({ id }) => onOpen({ kind: "agent", id })}
+      onOpenFile={(file) => onOpen({ kind: "file", file })}
+    />
+  );
+}
+
+/** The three tabs of the agent's run, as on its page. */
+function AgentTabs({
+  agent: { id, spaceId },
+  label,
+  left,
+  onOpen,
+}: {
+  agent: TreeRun;
+  label: string;
+  left: LeftLine;
+  onOpen: (page: Page) => void;
+}) {
+  const tabs = useRunTabs();
+  const [{ tab, opening }, setShown] = useState<{ tab: RunPanelTab; opening: TraceOpening }>({
+    tab: "overview",
+    opening: {},
+  });
+  // The run as its page reads it, which the live figures are written into.
+  const { data: run, error } = useRun(id, { inSpace: spaceId });
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setShown({ tab: next as RunPanelTab, opening: {} })}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <TabsList
+        variant="line"
+        aria-label={label}
+        className="mt-2 w-full shrink-0 justify-start border-b px-2"
+      >
+        {tabs.map(({ id: value, label: name }) => (
+          <TabsTrigger
+            key={value}
+            value={value}
+            className="desktop-pointer:h-9 h-11 px-2 py-0 focus-visible:ring-offset-0 focus-visible:ring-inset"
+          >
+            {name}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      <TabsContent value={tab} className="mt-0 min-h-0 flex-1 overflow-auto">
+        {run ? (
+          <ReadSpaceProvider spaceId={spaceId}>
+            <AgentTab
+              run={run}
+              tab={tab}
+              opening={opening}
+              left={left}
+              onSelectTab={(next, opened = {}) => setShown({ tab: next, opening: opened })}
+              onOpen={onOpen}
+            />
+          </ReadSpaceProvider>
+        ) : error ? (
+          <ErrorState error={error} compact />
+        ) : (
+          <RunTabSkeleton tab={tab} />
+        )}
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/** An agent of the conversation, of any level: what became of it, over the tabs of its run. */
 export function ConversationAgentPage({
+  conversationId,
   id,
   nav,
   missing,
   onShowInThread,
+  left,
   dispatch,
 }: {
+  conversationId: string | null;
   id: string;
   nav: PanelNav;
   /** "See in the thread" found no line for it. */
   missing: boolean;
   onShowInThread: () => void;
+  /** Of its Trace. */
+  left: LeftLine;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const { query, run, whole } = useConversationAgent(id);
-  const lines = useConversationAgentLines();
-  const { names } = lines;
+  const { query, run } = useConversationAgent(id);
+  const names = useConversationAgentNames();
+  const { messages } = useConversationMessages(conversationId);
   if (!run) {
     return (
       <PanelPage nav={nav}>
@@ -285,74 +212,81 @@ export function ConversationAgentPage({
     );
   }
   const title = runReference(names.agentName(run), run);
+  // The thread draws the agents its own messages launched, not those of another agent.
+  const parent = run.origin_run_id;
+  const inThread =
+    parent === null ||
+    messages?.some((message) => message.role === "assistant" && message.turnId === parent);
   const open = (page: Page) => dispatch({ type: "open-page", page, back: title });
-  const openAgent = ({ id }: Pick<TreeRun, "id">) => open({ kind: "agent", id });
   return (
     <PanelPage
       nav={nav}
       actions={
         <>
-          {/* The thread draws the agents the conversation launched itself. */}
-          {run.origin_run_id === null ? (
-            <ShowInThreadAction onShowInThread={onShowInThread} />
-          ) : null}
+          {inThread ? <ShowInThreadAction onShowInThread={onShowInThread} /> : null}
           <AgentActions run={run} />
         </>
       }
     >
-      <div className="flex flex-col gap-5 pb-4">
-        <div>
-          {missing ? <NotInThreadNote label={t("context.agents.notInThread")} /> : null}
-          <PanelPageTitle
-            lead={<AgentTile run={run} names={names} className="size-10" />}
-            title={title}
-          >
-            <AgentFacts
-              run={run}
-              name={title}
-              opening={{ onOpen: openAgent }}
-              onPage
-              spaced={names.spanning}
-            />
-          </PanelPageTitle>
-        </div>
-        {whole ? <AgentOutcome run={whole} /> : null}
-        <AgentFiles
-          runId={id}
-          expected={whole?.file_counts.output}
-          named={names.spanning}
-          onSelectFile={(file) => open({ kind: "file", file })}
-        />
-        {run.sub_runs ? (
-          <PanelPageSection title={t("context.agents.subAgents")} count={run.sub_runs.total}>
-            <SubAgents of={run} lines={{ ...lines, onOpen: openAgent }} />
-          </PanelPageSection>
-        ) : null}
-        <AgentToolCalls run={run} />
-        <p className="text-muted-foreground px-4 text-xs">
-          {[whole?.model_label, run.started_at && formatDateField(run.started_at)]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+      <div className="flex h-full flex-col">
+        <PanelPageTitle
+          lead={<AgentTile run={run} names={names} className="size-10" />}
+          title={title}
+        >
+          <AgentFacts
+            run={run}
+            name={title}
+            opening={{ onOpen: ({ id: previous }) => open({ kind: "agent", id: previous }) }}
+            onPage
+            spaced={names.spanning}
+          />
+        </PanelPageTitle>
+        {missing ? <NotInThreadNote label={t("context.agents.notInThread")} /> : null}
+        <AgentTabs agent={run} label={title} left={left} onOpen={open} />
       </div>
     </PanelPage>
   );
 }
 
-/** Why it failed, and what it answered. */
-function AgentOutcome({ run }: { run: EnrichedRun }) {
-  const { t } = useTranslation("chat");
-  // `output` is agent-declared, so the spec leaves it `unknown`: narrowed as the run page does.
-  const result = run.result as components["schemas"]["Run"]["result"] | undefined;
-  const output = result?.output as Record<string, unknown> | undefined;
+function AgentLinePage({
+  run,
+  ...line
+}: Pick<Parameters<typeof RunLinePage>[0], "nav" | "title" | "id" | "turn"> & { run: TreeRun }) {
+  return <RunLinePage run={run} transcript={useRunTranscriptIn(run)} {...line} />;
+}
+
+/** The page of line `id` of the Trace of agent `runId`, as on the page of its run. */
+export function ConversationAgentLinePage({
+  runId,
+  id,
+  among,
+  nav,
+  onTurn,
+}: {
+  runId: string;
+  id: string;
+  among: readonly string[] | undefined;
+  nav: PanelNav;
+  onTurn: (id: string) => void;
+}) {
+  const { query, run } = useConversationAgent(runId);
+  const { agentName } = useConversationAgentNames();
+  if (!run) {
+    return (
+      <PanelPage nav={nav}>
+        <div className="p-4">
+          {query.error ? <ErrorState error={query.error} compact /> : <TextSkeleton lines={3} />}
+        </div>
+      </PanelPage>
+    );
+  }
   return (
-    <>
-      {isFailedRunStatus(run.status) && run.error ? (
-        <PanelPageSection title={t("context.agents.error")}>
-          <p className={cn(PANEL_TEXT_CLASS, "px-4 text-sm break-words")}>{run.error}</p>
-        </PanelPageSection>
-      ) : null}
-      {output && Object.keys(output).length > 0 ? <AgentResult output={output} /> : null}
-    </>
+    <AgentLinePage
+      run={run}
+      title={runReference(agentName(run), run)}
+      nav={nav}
+      id={id}
+      turn={{ among, onTurn }}
+    />
   );
 }

@@ -2,11 +2,10 @@
 
 /**
  * A tool call on one step line, wherever it is drawn (`CallLine`): the thread names it on a line
- * that opens it in the side panel (`ToolCallLine` given `onOpen`), as a run's Trace does; a run drawn
- * inside another and an agent's page of the chat's panel hold its detail under the same line
- * (`CallStep`). Presentational: everything comes by props, so it reads no chat host and no
- * assistant-ui state. The line holds the lead, the line's control
- * (label, id), what follows it, and the failure's cross. What the failure says is detail: the
+ * that opens it in the side panel (`ToolCallLine` given `onOpen`), as a Trace does; a run drawn
+ * inside another holds its detail under the same line (`CallStep`). Presentational: everything comes
+ * by props, so it reads no chat host and no assistant-ui state. The line holds the lead, the line's
+ * control (label, id), what follows it, and the failure's cross. What the failure says is detail: the
  * context panel holds it, never the line.
  */
 

@@ -10,7 +10,7 @@ export function RunActionDetail({
   run,
   action,
 }: {
-  run: { id: string; spaceId: string };
+  run: { id: string; spaceId: string | null };
   action: ToolCallItem;
 }) {
   const calls = useActionCalls(run, action.callId, action.state !== "running");

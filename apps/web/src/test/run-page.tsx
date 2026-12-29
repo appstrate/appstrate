@@ -123,11 +123,6 @@ export function runPage(container: () => HTMLElement) {
       for (const id of this.ids) watched.delete(id);
     }
   }
-  class SilentResizeObserver {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
 
   let put: ReturnType<typeof spyOn>;
   let stream: Shown["stream"];
@@ -139,16 +134,12 @@ export function runPage(container: () => HTMLElement) {
   const real = {
     fetch: globalThis.fetch,
     IntersectionObserver: globalThis.IntersectionObserver,
-    ResizeObserver: globalThis.ResizeObserver,
-    CSS: globalThis.CSS,
   };
   beforeAll(() => {
     orgSlugStore.setState({ ids: { acme: "org_1" } });
     authStore.setState({ user: { id: "usr_me", email: "me@acme.test", emailVerified: true } });
     Object.assign(globalThis, {
       IntersectionObserver: FakeIntersectionObserver,
-      ResizeObserver: SilentResizeObserver,
-      CSS: { escape: (text: string) => text },
     });
   });
   afterAll(() => {

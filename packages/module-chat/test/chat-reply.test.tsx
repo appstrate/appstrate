@@ -19,8 +19,10 @@ import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
   ChatHostProvider,
   ChatTransportProvider,
+  ReplyTraceProvider,
   type ChatHost,
 } from "../src/ui/runtime-context.ts";
+import type { PendingTurn } from "../src/ui/chat-thread.ts";
 import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
@@ -30,6 +32,7 @@ import { testHost } from "./test-host.ts";
 import {
   ThreadRuntime,
   assistantEntry,
+  inTurn,
   questionPart,
   runResponse,
   stepEntry,
@@ -51,23 +54,34 @@ function render(
   {
     running = false,
     live = [],
+    pending = [],
     chatHost = host,
+    traced = null,
     thread,
   }: {
     running?: boolean;
     live?: LiveTranscriptMessage[];
+    pending?: readonly PendingTurn[];
     chatHost?: ChatHost;
+    /** The reply the panel's Trace is open on. */
+    traced?: string | null;
     thread?: Partial<React.ComponentProps<typeof Thread>>;
   } = {},
 ) {
-  const messages = threadOf([userEntry("e_user", "Bonjour"), ...entries], { running, live });
+  const messages = threadOf([userEntry("e_user", "Bonjour"), ...entries], {
+    running,
+    live,
+    pending,
+  });
   return renderToString(
     <QueryClientProvider client={new QueryClient()}>
       <ChatHostProvider value={chatHost}>
         <ChatTransportProvider value={transport}>
-          <ThreadRuntime messages={messages} isRunning={running}>
-            <Thread messageQueue={createMessageQueue()} {...thread} />
-          </ThreadRuntime>
+          <ReplyTraceProvider value={{ shown: traced, open: () => {} }}>
+            <ThreadRuntime messages={messages} isRunning={running}>
+              <Thread messageQueue={createMessageQueue()} {...thread} />
+            </ThreadRuntime>
+          </ReplyTraceProvider>
         </ChatTransportProvider>
       </ChatHostProvider>
     </QueryClientProvider>,
@@ -678,6 +692,46 @@ describe("replies in a row", () => {
     expect(statusRegions(started)).toBe(1);
     // The user's own message and both replies.
     expect(count(two, 'aria-label="common:btn.copy"')).toBe(3);
+  });
+});
+
+describe("the way from a reply to its Trace", () => {
+  /** Each button's attributes, in the order of the thread. */
+  const buttons = (html: string) =>
+    [...html.matchAll(/<button([^>]*)>(?:(?!<\/button>).)*context\.tabs\.trace<\/button>/gs)].map(
+      ([, attributes]) => attributes!,
+    );
+  const reply = (turn: string) =>
+    inTurn(turn, assistantEntry(`e_${turn}`, `Réponse ${turn}.`), turnEndEntry(`e_end_${turn}`));
+
+  it("stands under each one, the reply the panel is open on said as current", () => {
+    const entries = [
+      ...reply("trn_1"),
+      ...inTurn("trn_2", userEntry("e_2", "Et ?")),
+      ...reply("trn_2"),
+    ];
+    expect(buttons(render(entries)).map((each) => each.includes("aria-current"))).toEqual([
+      false,
+      false,
+    ]);
+    const last = threadOf(entries).at(-1)!.id;
+    const html = render(entries, { traced: last });
+    expect(buttons(html).map((each) => each.includes('aria-current="true"'))).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("is under no message that never became a reply, nor under one being written", () => {
+    const refused: PendingTurn = {
+      localId: "l1",
+      parts: [{ type: "text", content: "x" }],
+      after: "e_end_trn_1",
+      userEntryId: null,
+      refusal: { status: 429, code: "chat_capacity" },
+    };
+    expect(buttons(render(reply("trn_1"), { pending: [refused] }))).toHaveLength(1);
+    expect(buttons(render([assistantEntry("e_a", "Voici.")], { running: true }))).toEqual([]);
   });
 });
 

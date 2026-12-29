@@ -78,7 +78,7 @@ function AgentBranch({
       />
       {open && run.sub_runs ? (
         <div role="group" aria-label={t("context.agents.subAgentsOf", { agent })}>
-          <SubAgents of={run} level={level + 1} limit={UNFOLDED_LINES} lines={lines} />
+          <SubAgents of={run} level={level + 1} lines={lines} />
         </div>
       ) : null}
     </>
@@ -89,17 +89,15 @@ const subAgentRank = (run: TreeRun) => (agentGoes(run) ? 0 : isFailedRunStatus(r
 
 /**
  * The agents an agent launched itself: those that go, then those that failed, then the others, each
- * in launch order. Past `limit`, a link to its page, which lists them all.
+ * in launch order. Past {@link UNFOLDED_LINES}, a link to its page, which lists them all.
  */
-export function SubAgents({
+function SubAgents({
   of: parent,
-  level = 0,
-  limit = Infinity,
+  level,
   lines,
 }: {
   of: TreeRun;
-  level?: number;
-  limit?: number;
+  level: number;
   lines: AgentLines;
 }) {
   const { t } = useTranslation("chat");
@@ -110,14 +108,13 @@ export function SubAgents({
     isUnfolded: () => false,
   });
   const agents = rows.map(({ run }) => run).sort((a, b) => subAgentRank(a) - subAgentRank(b));
-  const gutter = level > 0 || agents.some((run) => run.sub_runs);
   return (
     <>
-      {agents.slice(0, limit).map((run) => (
-        <AgentBranch key={run.id} run={run} level={level} gutter={gutter} lines={lines} />
+      {agents.slice(0, UNFOLDED_LINES).map((run) => (
+        <AgentBranch key={run.id} run={run} level={level} gutter lines={lines} />
       ))}
-      {agents.length > limit ? (
-        <div className={cn("flex items-center gap-1.5 pb-1", agentLinePadding(gutter))}>
+      {agents.length > UNFOLDED_LINES ? (
+        <div className={cn("flex items-center gap-1.5 pb-1", agentLinePadding(true))}>
           <span className="flex shrink-0">
             <UnfoldLead level={level} />
           </span>
@@ -133,7 +130,7 @@ export function SubAgents({
       ) : null}
       {loading > 0 ? (
         <Waiting>
-          <AgentLinesSkeleton count={loading} level={level} gutter={gutter} />
+          <AgentLinesSkeleton count={loading} level={level} gutter />
         </Waiting>
       ) : null}
       {failure ? (

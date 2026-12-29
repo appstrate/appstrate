@@ -11,7 +11,7 @@
  * authenticated image preview, staged upload) is injected rather than
  * reimplemented here — one implementation, one set of error semantics.
  *
- * THREE contexts, no more:
+ * FOUR contexts, no more:
  *  - `ChatTransport` — `getHeaders` (the scoping headers: the card-local SSE stream
  *    to `/api/realtime` needs the caller's `X-Org-Id` / `X-Space-Id`, which only the
  *    host knows), `request`, the ONE function every REST call of the chat goes
@@ -24,6 +24,8 @@
  *    object is exactly as re-render-stable as N contexts would be, and it needs
  *    ONE missing-provider guard instead of N hand-tuned defaults that the single
  *    call site (all props required) can never reach anyway.
+ *  - `ReplyTrace` — the one service whose value moves with the host's panel (the reply its Trace
+ *    is open on): in the bag, opening it would re-render every line of the thread.
  *
  * `uploadFile` is NOT in the bag: its only consumer is the composer's attachment
  * adapter, which the conversation builds from the prop `ChatPage` passes down — a
@@ -205,6 +207,21 @@ export interface ThreadItem {
  * a click: the module owns no detail of its own, as it owns no file viewer.
  */
 export type OpenThreadItem = (item: ThreadItem) => void;
+
+/** The Trace the host's panel holds of each reply, opened from under it. */
+export interface ReplyTrace {
+  /** The reply the panel is open on, by its message's id; `null` for none. */
+  shown: string | null;
+  open: (replyId: string) => void;
+}
+
+const ReplyTraceContext = createContext<ReplyTrace | null>(null);
+
+export const ReplyTraceProvider = ReplyTraceContext.Provider;
+
+export function useReplyTrace(): ReplyTrace | null {
+  return useContext(ReplyTraceContext);
+}
 
 /**
  * The host's authenticated image-preview hook: a stored file id → an object

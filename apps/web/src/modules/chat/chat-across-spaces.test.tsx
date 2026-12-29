@@ -337,12 +337,12 @@ describe("the conversation panel", () => {
     );
   }
 
-  it("lists the agents and files tabs where some space admits them, before Conversation", () => {
-    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>agents,conversation</p>");
+  it("lists the agents and files tabs where some space admits them, before Info and Trace", () => {
+    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>agents,conversation,trace</p>");
     const files = [space("spc_a", ["chat:read"]), space("spc_b", ["chat:read", "files:read"])];
-    expect(renderOverview(<Tabs />, files).html).toContain("<p>files,conversation</p>");
+    expect(renderOverview(<Tabs />, files).html).toContain("<p>files,conversation,trace</p>");
     expect(renderOverview(<Tabs />, [space("spc_a", ["chat:read"])]).html).toContain(
-      "<p>conversation</p>",
+      "<p>conversation,trace</p>",
     );
   });
 
@@ -350,7 +350,9 @@ describe("the conversation panel", () => {
     const chatOnly = [
       testSpace("spc_a", ["chat:read", "runs:read", "files:read"], "spc_a", { studio: false }),
     ];
-    expect(renderOverview(<Tabs />, chatOnly).html).toContain("<p>agents,files,conversation</p>");
+    expect(renderOverview(<Tabs />, chatOnly).html).toContain(
+      "<p>agents,files,conversation,trace</p>",
+    );
   });
 
   it("opens an agent of a space without the Studio with no way to its page: a Studio screen", () => {
@@ -359,10 +361,12 @@ describe("the conversation panel", () => {
       answered(
         inPanel(
           <ConversationAgentPage
+            conversationId="chs_1"
             id="run_a"
             nav={NAV}
             missing={false}
             onShowInThread={noop}
+            left={null}
             dispatch={noop}
           />,
         ),

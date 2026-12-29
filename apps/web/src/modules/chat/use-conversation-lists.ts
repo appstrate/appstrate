@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 import {
+  keepPreviousData,
   useInfiniteQuery,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -137,6 +139,59 @@ export function useConversationRunsSummary(conversationId: string | null, level?
   );
 }
 
+const REPLY_RUN_FIELDS = [
+  "id",
+  "packageId",
+  "spaceId",
+  "status",
+  "started_at",
+  "duration",
+] as const;
+
+/** The run that wrote a reply: what dates, times and links the reply. */
+export type ReplyRun = Pick<EnrichedRun, (typeof REPLY_RUN_FIELDS)[number]>;
+
+/** As many as one read names, and one page holds. */
+const RUNS_NAMED = 100;
+
+const NO_REPLY_RUNS: ReadonlyMap<string, ReplyRun> = new Map();
+const byRunId = (runs: readonly ReplyRun[]): ReadonlyMap<string, ReplyRun> =>
+  new Map(runs.map((run) => [run.id, run]));
+
+/** The runs `runIds` that wrote the replies of a conversation, by id: those read so far. */
+export function useReplyRuns(
+  conversationId: string | null,
+  runIds: readonly string[],
+): ReadonlyMap<string, ReplyRun> {
+  const { path, enabled } = useRunsScope(conversationId);
+  const query = { include_messages: true, limit: RUNS_NAMED, fields: REPLY_RUN_FIELDS.join(",") };
+  const { queryKey } = $api.queryOptions("get", "/api/orgs/{orgId}/runs", {
+    params: { path, query: { ...query, id: [...runIds] } },
+  });
+  const { data } = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const parts = Array.from({ length: Math.ceil(runIds.length / RUNS_NAMED) }, (_, part) =>
+        runIds.slice(part * RUNS_NAMED, (part + 1) * RUNS_NAMED),
+      );
+      const reads = await Promise.all(
+        parts.map((id) =>
+          client.GET("/api/orgs/{orgId}/runs", {
+            params: { path, query: { ...query, id } },
+            signal,
+          }),
+        ),
+      );
+      // The list schema types a row as optional-keyed; every field of `ReplyRun` is asked for.
+      return reads.flatMap((read) => read.data!.data as ReplyRun[]);
+    },
+    select: byRunId,
+    enabled: enabled && runIds.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  return data ?? NO_REPLY_RUNS;
+}
+
 /** The row a list or a tree already holds of a run. */
 function heldRun(qc: QueryClient, runId: string): TreeRun | undefined {
   const lists = qc.getQueriesData<InfiniteData<{ data: TreeRun[] }>>({
@@ -161,12 +216,9 @@ export function useConversationAgent(runId: string) {
       placeholderData: () => heldRun(qc, runId) as Run | undefined,
     },
   );
-  const run = query.data as EnrichedRun | undefined;
   return {
     query,
-    run: run as TreeRun | undefined,
-    /** With its result and its error, once read. */
-    whole: query.isPlaceholderData ? undefined : run,
+    run: query.data as TreeRun | undefined,
   };
 }
 

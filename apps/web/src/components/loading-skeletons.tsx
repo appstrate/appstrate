@@ -390,7 +390,7 @@ export function ThreadSkeleton() {
 }
 
 /** A run's Trace: its toolbar (unfold, then the actions menu), then its lines. */
-function RunTraceSkeleton() {
+export function RunTraceSkeleton() {
   return (
     <Waiting>
       <div className="px-4 pt-4">
@@ -410,7 +410,7 @@ function RunTraceSkeleton() {
   );
 }
 
-function RunTabSkeleton({ tab }: { tab: RunPanelTab }) {
+export function RunTabSkeleton({ tab }: { tab: RunPanelTab }) {
   switch (tab) {
     case "overview":
       return (

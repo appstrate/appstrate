@@ -41,6 +41,10 @@ export function traceOpening(search: string): TraceOpening {
   };
 }
 
+/** The ids of the calls of `items`. */
+export const callIds = (items: readonly TranscriptItem[]): string[] =>
+  items.flatMap((item) => (item.kind === "tool" ? [item.id] : []));
+
 /** What a Trace is exported as. */
 export interface TraceExport {
   filename: string;

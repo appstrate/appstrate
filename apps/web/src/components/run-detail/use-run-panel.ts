@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useReducer } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
@@ -16,7 +17,18 @@ import {
   type RunPanelTab,
 } from "../../lib/run-panel";
 import type { StoredPanelFile } from "../side-panel/file-page";
+import type { PanelTab } from "../side-panel/panel-content";
 import { PANEL_DOCKS } from "../side-panel/panel-width";
+
+/** A run's three tabs, by their names: its page's, and an agent's of the chat. */
+export function useRunTabs(): PanelTab<RunPanelTab>[] {
+  const { t } = useTranslation("agents");
+  return [
+    { id: "overview", label: t("run.tabOverview") },
+    { id: "results", label: t("run.tabResults") },
+    { id: "trace", label: t("run.tabTrace") },
+  ];
+}
 
 /** The reader's last choice on a docked panel. */
 const panelOpenStore = createLocalStore(LOCAL_STORAGE_KEYS.runPanelOpen, flagCodec(true));

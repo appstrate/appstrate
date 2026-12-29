@@ -62,6 +62,7 @@ const HOST_PROPS = {
   assistantModel: null,
   onOpenFile: () => {},
   onOpenThreadItem: openThreadItem,
+  replyTrace: { shown: null, open: () => {} },
   modelConfigs,
   modelCredentials,
   formatBytes,

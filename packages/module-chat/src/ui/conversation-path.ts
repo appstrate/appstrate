@@ -11,8 +11,9 @@ import { useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/reac
 import type { MessageVersions } from "@appstrate/core/chat-contract";
 import type { QuestionAnswer } from "@appstrate/core/question";
 import type { AgentAnswerPart } from "@appstrate/core/transcript";
-import type { ChatThreadMessage } from "./chat-thread.ts";
-import { conversationTools } from "./conversation-tools.ts";
+import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
+import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
+import { replyItems, type ChatThreadMessage } from "./chat-thread.ts";
 import { useLatest } from "./use-latest.ts";
 
 /** What was typed in a message, and not sent. */
@@ -95,6 +96,13 @@ export function useDraftKeptWhenGone(getDraft: () => KeptDraft | null) {
 
 const LASTING_STEPS: ReadonlySet<string> = new Set(["run_launched", "file_published"]);
 
+/** A call that did something, or may have: no lookup, by the server's stamp or presented as a read. */
+function acted(item: TranscriptItem): boolean {
+  if (item.kind !== "tool" || item.question || item.lookup || item.state === "error") return false;
+  const method = presentationMethod(item.presentation);
+  return method !== "GET" && method !== "HEAD";
+}
+
 /**
  * Whether something was done from the message `turnId` on: a tool acted, an agent was launched, a
  * file was published. A lookup, a refused call and a question did nothing.
@@ -102,13 +110,12 @@ const LASTING_STEPS: ReadonlySet<string> = new Set(["run_launched", "file_publis
 export function didSomethingSince(messages: readonly ChatThreadMessage[], turnId: string): boolean {
   const from = messages.findIndex((message) => message.turnId === turnId);
   if (from === -1) return false;
-  const since = messages.slice(from);
-  return (
-    conversationTools(since).calls.some(({ item, lookup }) => !lookup && item.state !== "error") ||
-    since.some(
+  return messages
+    .slice(from)
+    .some(
       (message) =>
         message.role === "assistant" &&
-        message.entries.some((entry) => entry.kind === "step" && LASTING_STEPS.has(entry.type)),
-    )
-  );
+        (replyItems(message).some(acted) ||
+          message.entries.some((entry) => entry.kind === "step" && LASTING_STEPS.has(entry.type))),
+    );
 }

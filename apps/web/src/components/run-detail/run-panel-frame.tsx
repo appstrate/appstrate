@@ -14,7 +14,7 @@ import type { PanelNav } from "../side-panel/panel-page";
 import { createPanelWidth } from "../side-panel/panel-width";
 import { SidePanel } from "../side-panel/side-panel";
 import { SidePanelToggle } from "../side-panel/side-panel-toggle";
-import type { RunPanel } from "./use-run-panel";
+import { useRunTabs, type RunPanel } from "./use-run-panel";
 
 const RUN_PANEL_ID = "run-panel";
 
@@ -61,6 +61,7 @@ export function RunPanelFrame({
   const { t } = useTranslation("agents");
   const { state, dispatch, tab } = panel;
   const label = t("run.panel.label");
+  const tabs = useRunTabs();
   return (
     <SidePanel
       id={RUN_PANEL_ID}
@@ -76,11 +77,7 @@ export function RunPanelFrame({
       <PanelContent
         key={runId}
         label={label}
-        tabs={[
-          { id: "overview", label: t("run.tabOverview") },
-          { id: "results", label: t("run.tabResults") },
-          { id: "trace", label: t("run.tabTrace") },
-        ]}
+        tabs={tabs}
         tab={tab}
         onTabChange={panel.selectTab}
         pages={pages}

@@ -28,6 +28,7 @@ import { Thread } from "./thread.tsx";
 import {
   ChatTransportProvider,
   ChatHostProvider,
+  ReplyTraceProvider,
   SelectConversationProvider,
   useChatHost,
 } from "./runtime-context.ts";
@@ -38,6 +39,7 @@ import type {
   ChatTransport,
   OpenFile,
   OpenThreadItem,
+  ReplyTrace,
   SelectConversation,
   UploadFile,
   UseConversationFiles,
@@ -57,6 +59,7 @@ export type {
   OpenFileTarget,
   OpenThreadItem,
   RenderSpaces,
+  ReplyTrace,
   RunFollower,
   SelectConversation,
   ThreadItem,
@@ -152,6 +155,8 @@ export interface ChatPageProps {
   onOpenFile: OpenFile;
   /** Shows a call or a run in the host's panel (see `OpenThreadItem`). Pass a stable function. */
   onOpenThreadItem: OpenThreadItem;
+  /** The Trace each reply opens in the host's panel. Pass a memoised value. */
+  replyTrace: ReplyTrace;
   /**
    * REQUIRED host services — the chat implements none of them itself (see
    * `runtime-context.ts`): the authenticated image
@@ -214,6 +219,7 @@ export function ChatPage({
   composerBand,
   onOpenFile,
   onOpenThreadItem,
+  replyTrace,
   useFileImageSrc,
   useConversationFiles,
   uploadFile,
@@ -407,32 +413,34 @@ export function ChatPage({
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange ?? null}>
         <ChatHostProvider value={host}>
-          <ModelPickerProvider value={modelPicker}>
-            {/* The conversation list and the conversation's « … » are NOT here:
+          <ReplyTraceProvider value={replyTrace}>
+            <ModelPickerProvider value={modelPicker}>
+              {/* The conversation list and the conversation's « … » are NOT here:
               they are the shell's navigation and header actions, mounted by
               the host from `ChatConversationList` / `ChatConversationMenu`.
               What is left is the thread itself. */}
-            {/* A plain div, not a `main`: the host shell's inset already IS the
+              {/* A plain div, not a `main`: the host shell's inset already IS the
               page's `main` landmark, and two nested ones name two pages. */}
-            <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
-              <Conversation
-                key={activeId}
-                id={activeId}
-                transport={transport}
-                isPersisted={isPersisted}
-                initialDraft={isPersisted ? undefined : initialDraft}
-                onConversationChange={onConversationChange}
-                uploadFile={uploadFile}
-                canWrite={canWrite}
-                serverGenerating={serverGenerating}
-                storedSpaceId={storedSpaceId}
-                storedRestricted={storedRestricted}
-                activeRuns={activeRow?.active_runs}
-                choiceForTurn={choiceForTurn}
-                composerBand={composerBand}
-              />
-            </div>
-          </ModelPickerProvider>
+              <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
+                <Conversation
+                  key={activeId}
+                  id={activeId}
+                  transport={transport}
+                  isPersisted={isPersisted}
+                  initialDraft={isPersisted ? undefined : initialDraft}
+                  onConversationChange={onConversationChange}
+                  uploadFile={uploadFile}
+                  canWrite={canWrite}
+                  serverGenerating={serverGenerating}
+                  storedSpaceId={storedSpaceId}
+                  storedRestricted={storedRestricted}
+                  activeRuns={activeRow?.active_runs}
+                  choiceForTurn={choiceForTurn}
+                  composerBand={composerBand}
+                />
+              </div>
+            </ModelPickerProvider>
+          </ReplyTraceProvider>
         </ChatHostProvider>
       </SelectConversationProvider>
     </ChatTransportProvider>

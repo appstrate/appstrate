@@ -16,6 +16,7 @@ import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript"
 import { IN_PLACE, useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
+import { callIds } from "../../lib/run-trace";
 import { TextSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
 import {
@@ -26,10 +27,6 @@ import {
 } from "../side-panel/panel-page";
 import { TranscriptReadError } from "../transcript-read-error";
 import { RunActionDetail } from "./run-action-detail";
-
-/** The ids of the calls of `items`. */
-const callIds = (items: readonly TranscriptItem[]): string[] =>
-  items.flatMap((item) => (item.kind === "tool" ? [item.id] : []));
 
 /** « 9 / 31 »: from a call to the one before or after it. An arrow with nowhere to go keeps the focus. */
 function CallSteps({
@@ -82,8 +79,8 @@ export function LinePage({
 }: {
   nav: PanelNav;
   item: TranscriptItem;
-  /** The run it is a line of. */
-  run: Pick<EnrichedRun, "id" | "spaceId">;
+  /** The run it is a line of; its space is null while it is not known. */
+  run: { id: string; spaceId: string | null };
   /** What places it, before its duration; one still to be known is left out. */
   facts: readonly (string | null | undefined)[];
   actions?: ReactNode;
@@ -93,7 +90,7 @@ export function LinePage({
   entry?: PublicTranscriptEntry | undefined;
   /** Its address in the Trace of its run, copied beside the entry. */
   link?: string | undefined;
-  /** Over what it was given. */
+  /** Under its title, edge to edge. */
   children?: ReactNode;
 }) {
   const { t } = useTranslation("agents");
@@ -123,8 +120,8 @@ export function LinePage({
           .filter(Boolean)
           .join(" · ")}
       </PanelPageTitle>
+      {children}
       <div className={cn(PANEL_TEXT_CLASS, "flex flex-col gap-4 p-4")}>
-        {children}
         {entry && (
           <div className="flex flex-wrap items-center gap-2">
             <CopyButton
@@ -164,7 +161,7 @@ export function RunLinePage({
   turn,
 }: {
   nav: PanelNav;
-  run: EnrichedRun;
+  run: Pick<EnrichedRun, "id" | "spaceId" | "packageId" | "status">;
   /** The run's own. */
   title: string;
   transcript: TranscriptReading;

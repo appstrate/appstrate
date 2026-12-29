@@ -80,6 +80,8 @@ export interface MessageItem {
   role: "system" | "user" | "assistant";
   parts: readonly UserPart[];
   live: boolean;
+  /** The person's assistant received it, in a conversation: named so, not as an agent. */
+  toAssistant?: true;
 }
 
 export interface ReasoningItem {

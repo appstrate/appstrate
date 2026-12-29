@@ -12,7 +12,7 @@ import type { RunTurnRow } from "../../lib/run-transcript-facts";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
-import type { RunsBelow } from "../../hooks/use-run-tree";
+import type { RunsBelow, TreeRun } from "../../hooks/use-run-tree";
 import { useFiles } from "../../hooks/use-files";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
@@ -79,6 +79,7 @@ export function RunSnapshotInspector({
   turnsDetail,
   onOpenTrace,
   onOpenResults,
+  onOpenRun,
   onOpenFile,
 }: {
   run: EnrichedRun;
@@ -105,6 +106,7 @@ export function RunSnapshotInspector({
   turnsDetail: TurnsDetail;
   onOpenTrace: (filter?: TranscriptFilter) => void;
   onOpenResults: () => void;
+  onOpenRun?: ((run: TreeRun) => void) | undefined;
   onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
@@ -450,6 +452,7 @@ export function RunSnapshotInspector({
             run={run}
             below={below}
             mcpLaunches={mcpLaunches}
+            onOpenRun={onOpenRun}
             className="@3xl/overview:col-span-2 @3xl/overview:border-t"
           />
         </div>

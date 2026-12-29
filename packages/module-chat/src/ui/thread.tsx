@@ -23,6 +23,7 @@ import {
   CheckIcon,
   CopyIcon,
   ListPlusIcon,
+  ListTreeIcon,
   PencilIcon,
   SendHorizontalIcon,
   SquareIcon,
@@ -62,7 +63,13 @@ import {
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import { actsIn, useChatHost, useChatTransport, type ChatTranslate } from "./runtime-context.ts";
+import {
+  actsIn,
+  useChatHost,
+  useChatTransport,
+  useReplyTrace,
+  type ChatTranslate,
+} from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
 import { ContextIndicator } from "./context-gauge.tsx";
@@ -844,9 +851,33 @@ function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
   return <WorkingStatus startedAt={startedAt} step={step} />;
 }
 
-/** That the turn works, then what signed it and its copy: one row, the same height all along. */
+/** Opens the panel's Trace on the reply `id`. */
+function TraceButton({ id }: { id: string }) {
+  const { t } = useChatHost();
+  const trace = useReplyTrace();
+  if (!trace) return null;
+  const current = trace.shown === id;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className={cn(
+        "text-muted-foreground desktop-pointer:h-7 h-11 gap-1.5 px-2 text-xs font-normal",
+        current && "bg-accent text-foreground",
+      )}
+      aria-current={current || undefined}
+      onClick={() => trace.open(id)}
+    >
+      <ListTreeIcon />
+      {t("context.tabs.trace")}
+    </Button>
+  );
+}
+
+/** That the turn works, then what signed it and its actions: one row, the same height all along. */
 function ReplyFooter() {
   const source = useAuiState((s) => chatSourceOf(s.message));
+  const traced = useReplyTrace()?.shown;
   return (
     <TurnFooter>
       {source?.role === "assistant" && source.running ? (
@@ -854,8 +885,11 @@ function ReplyFooter() {
       ) : (
         <>
           <ReplyModel />
-          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
+          <ActionBarPrimitive.Root
+            className={cn(ACTION_BAR_CLASS, traced === source?.id && "desktop-pointer:opacity-100")}
+          >
             <CopyMessageButton />
+            {source?.role === "assistant" && !source.refused && <TraceButton id={source.id} />}
           </ActionBarPrimitive.Root>
         </>
       )}

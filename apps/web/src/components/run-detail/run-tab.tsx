@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
+import type { TreeRun } from "../../hooks/use-run-tree";
 import type { RunPanelTab } from "../../lib/run-panel";
 import type { TraceOpening } from "../../lib/run-trace";
 import type { OpenFile } from "../side-panel/file-page";
@@ -19,6 +20,7 @@ export function RunTab({
   onSelectTab,
   onOpenLine,
   onOpenOutput,
+  onOpenRun,
   onOpenFile,
 }: {
   tab: RunPanelTab;
@@ -31,6 +33,8 @@ export function RunTab({
   onOpenLine: (id: string, among: string[] | undefined) => void;
   /** Opens the page of the call that recorded the output. Default: a link to it. */
   onOpenOutput?: (id: string) => void;
+  /** Opens a run it launched, whose link keeps the address. Default: the run's page. */
+  onOpenRun?: (run: TreeRun) => void;
   onOpenFile: OpenFile;
 }) {
   const { run, transcript, launched } = view;
@@ -54,6 +58,7 @@ export function RunTab({
           turnsDetail={turnsDetail}
           onOpenTrace={(filter) => onSelectTab("trace", filter)}
           onOpenResults={() => onSelectTab("results")}
+          onOpenRun={onOpenRun}
           onOpenFile={onOpenFile}
         />
       );

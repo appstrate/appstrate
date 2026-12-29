@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMemo, useState } from "react";
-import { FilesIcon, LayersIcon, MessageSquareIcon } from "lucide-react";
+import { FilesIcon, InfoIcon, LayersIcon, ListTreeIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ConversationContextViews } from "@appstrate/module-chat/ui";
 import { useSessionAwaitingCreation } from "@appstrate/module-chat/session-creation";
@@ -15,7 +15,7 @@ import { useConversationFiles, useConversationRunsSummary } from "./use-conversa
 
 /**
  * `chat:read` opens the page, not the runs and files two tabs list: only the tabs the caller may
- * read, Conversation always among them, last.
+ * read, Info and Trace always among them, last.
  */
 function useReadableTabs() {
   const { t } = useTranslation("chat");
@@ -28,9 +28,10 @@ function useReadableTabs() {
       ...(files ? [{ id: "files", Icon: FilesIcon, label: t("common:nav.files") } as const] : []),
       {
         id: "conversation",
-        Icon: MessageSquareIcon,
+        Icon: InfoIcon,
         label: t("context.tabs.conversation"),
       } as const,
+      { id: "trace", Icon: ListTreeIcon, label: t("context.tabs.trace") } as const,
     ],
     [t, runs, files],
   );
@@ -55,6 +56,7 @@ export function useConversationTabs(
     agents: countOf(summary.data?.total, summary.error),
     files: countOf(files.total, files.query.error),
     conversation: undefined,
+    trace: undefined,
   };
   const tabs = readable.map((tab) => ({ ...tab, count: counts[tab.id] }));
 

@@ -13,7 +13,7 @@
     "./conversation-skeleton": "./src/ui/conversation-skeleton.tsx",
     "./unread": "./src/ui/use-sessions.ts",
     "./conversation-stats": "./src/ui/conversation-stats.ts",
-    "./conversation-tools": "./src/ui/conversation-tools.ts",
+    "./conversation-trace": "./src/ui/conversation-trace.ts",
     "./session-groups": "./src/ui/session-groups.ts",
     "./live-conversation": "./src/ui/live-conversation.ts",
     "./stored-conversation": "./src/ui/stored-conversation.ts",

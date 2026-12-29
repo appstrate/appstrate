@@ -2,7 +2,7 @@
 
 /** A page's side panel, docked in the shell or in a sheet: its room, its sizes, its band and its focus. */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { act, Profiler, useState, type ReactNode } from "react";
 import {
   elementsOf,
@@ -59,16 +59,8 @@ beforeEach(() => {
   focused = null;
   moving = [];
 });
-const { ResizeObserver } = globalThis;
-afterAll(() => void Object.assign(globalThis, { ResizeObserver }));
 beforeAll(() => {
   const { document } = globalThis;
-  Object.assign(globalThis, {
-    ResizeObserver: class {
-      observe() {}
-      disconnect() {}
-    },
-  });
   Object.defineProperty(document, "activeElement", {
     configurable: true,
     get: () => (focused && root.contains(focused) && !inert(focused) ? focused : null),

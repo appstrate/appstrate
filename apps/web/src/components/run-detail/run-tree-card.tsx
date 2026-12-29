@@ -43,6 +43,8 @@ interface Row {
   level: number;
 }
 
+type OpenRun = (run: TreeRun) => void;
+
 /** The roots the run launched: their one page of `total`. */
 interface McpRuns {
   rows: Row[];
@@ -55,6 +57,7 @@ export function RunTreeCard({
   run,
   below,
   mcpLaunches,
+  onOpenRun,
   className,
 }: {
   /** With the `sub_runs` of its tree (`useRunInTree`). */
@@ -62,6 +65,8 @@ export function RunTreeCard({
   below: RunsBelow | null;
   /** As {@link useMcpRuns} takes it. */
   mcpLaunches: readonly string[] | null;
+  /** What a plain press on a row does in place of going to the run's page. */
+  onOpenRun?: OpenRun | undefined;
   className?: string;
 }) {
   const { t } = useTranslation("agents");
@@ -96,8 +101,8 @@ export function RunTreeCard({
         {...INTEGRATED_TABLE_SURFACE}
         className="max-h-[36rem] overflow-y-auto [&_tr>:first-child]:pl-4 [&_tr>:last-child]:pr-4"
       >
-        <TreeTable run={run} below={below} />
-        {apart && <RunsApart run={run} {...mcpRuns} allMcp={allMcp} />}
+        <TreeTable run={run} below={below} onOpenRun={onOpenRun} />
+        {apart && <RunsApart run={run} {...mcpRuns} allMcp={allMcp} onOpenRun={onOpenRun} />}
       </div>
     </PanelSection>
   );
@@ -284,7 +289,15 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
   };
 }
 
-function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }) {
+function TreeTable({
+  run,
+  below,
+  onOpenRun,
+}: {
+  run: EnrichedRun;
+  below: RunsBelow | null;
+  onOpenRun: OpenRun | undefined;
+}) {
   const { t } = useTranslation("agents");
   const runHref = useRunPageLink();
   const rows: Row[] = [{ run, level: 0 }, ...(below?.rows ?? [])];
@@ -316,6 +329,8 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
         empty={null}
         rowKey={(row) => row.run.id}
         rowHref={(row) => (row.run.id === run.id ? undefined : runHref(row.run))}
+        rowAction={onOpenRun && ((row) => onOpenRun(row.run))}
+        rowActionable={(row) => row.run.id !== run.id}
         rowState={(row) => ({ runNumber: row.run.runNumber })}
         rowBelow={(row) => (row.run.id === run.id ? waiting : undefined)}
       />
@@ -331,7 +346,8 @@ function RunsApart({
   loading,
   failure,
   allMcp,
-}: McpRuns & { run: EnrichedRun; allMcp: boolean }) {
+  onOpenRun,
+}: McpRuns & { run: EnrichedRun; allMcp: boolean; onOpenRun: OpenRun | undefined }) {
   const { t } = useTranslation("agents");
   const titleId = useId();
   const title = t(allMcp ? "run.mcpRuns.title" : "run.mcpRuns.otherTitle");
@@ -371,6 +387,7 @@ function RunsApart({
         empty={null}
         rowKey={(row) => row.run.id}
         rowHref={(row) => runHref(row.run)}
+        rowAction={onOpenRun && ((row) => onOpenRun(row.run))}
         rowState={(row) => ({ runNumber: row.run.runNumber })}
       />
       {total > rows.length && rows.length > 0 && (
