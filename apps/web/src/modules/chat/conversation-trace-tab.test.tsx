@@ -31,6 +31,7 @@ const { formatDateField } = await import("../../lib/format-date.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { entriesOf, storedConversation, toolPart, TRANSCRIPT_KEY, withLiveConversation } =
   await import("../../test/conversation-fixture.ts");
+const { CALL } = await import("../../test/integration-call-fixture.ts");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { mountPanel } = await import("../../test/mount-panel.tsx");
 const { inPanel } = await import("../../test/panel-frame.tsx");
@@ -449,6 +450,36 @@ describe("the page of a call of the assistant", () => {
     expect(await reads([wrote(0, { spaceId: "spc_b" })])).toEqual([
       { "X-Org-Id": "org_1", "X-Space-Id": "spc_b" },
     ]);
+  });
+
+  it("reads what each of two actions of one id sent as its page opens, once", async () => {
+    const sent = (id: number, tool_name: string, connection_label: string) => ({
+      ...CALL,
+      ...{ id, tool_name, connection_label },
+    });
+    const recorded = [sent(1, "list_deals", "Compte ventes")];
+    const asked: string[] = [];
+    get.mockImplementation(async (path: string) => {
+      asked.push(path);
+      if (path !== "/api/integrations/calls") throw new Error("unread");
+      return { data: { object: "list", data: [...recorded], hasMore: false } };
+    });
+    const calls = ["list_deals", "get_me"].map((tool) =>
+      toolPart("call_1", { name: `acme_crm__${tool}` }),
+    );
+    const spaces = [testSpace("spc_a", [...GRANTS, "integrations:configure"])];
+    const panel = await open(conversation([{ calls }], [wrote(0)], spaces), [
+      ON_TRACE,
+      line("2:1"),
+    ]);
+    const reads = () => asked.filter((path) => path === "/api/integrations/calls").length;
+    expect(panel.text()).toContain("Compte ventes");
+    expect(reads()).toBe(1);
+    recorded.unshift(sent(2, "get_me", "Compte moi"));
+    await panel.press("Appel suivant");
+    expect(panel.text()).toContain("Compte moi");
+    expect(panel.text()).not.toContain("Compte ventes");
+    expect(reads()).toBe(2);
   });
 
   it("says a call the conversation does not hold", async () => {

@@ -22,7 +22,7 @@ export function RunActionDetail({
   items: readonly TranscriptItem[];
 }) {
   const { t } = useTranslation("settings");
-  const calls = useActionCalls(run, action.callId, action.state !== "running");
+  const calls = useActionCalls(run, action);
   const made = (calls.data?.data ?? []).flatMap((call) => {
     const actions = actionsOfCall(call, items);
     return actions.some(({ id }) => id === action.id)

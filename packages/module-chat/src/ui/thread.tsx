@@ -38,8 +38,9 @@ import { ChatReply } from "./chat-reply.tsx";
 import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
-import { ActivityLabel, ActivityLead, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { ActivityLabel, ActivityLead } from "@appstrate/ui/transcript/activity-line";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import { ConnectedLine } from "@appstrate/ui/transcript/connected-line";
 import { stepText, transcriptBlocks, type StepEntry } from "@appstrate/ui/transcript/rows";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
@@ -57,7 +58,6 @@ import {
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
 import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
-import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
 import {
   resolvedUploadsSnapshot,
@@ -765,12 +765,9 @@ export function UserMessage() {
       // The user's act, so on the user's side; an activity line like the connect line it answers,
       // not a surface of its own.
       <MessagePrimitive.Root className={cn("flex justify-end", THREAD_WIDTH_CLASS)}>
-        <ActivityLine lead={<IntegrationIcon src={resume.icon} className="size-4" />}>
-          <ActivityLabel className="text-foreground">
-            {sentenceWithName(t, "connect.resumed", resumedName(resume, t))}
-          </ActivityLabel>
-          <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
-        </ActivityLine>
+        <ConnectedLine icon={resume.icon}>
+          {sentenceWithName(t, "connect.resumed", resumedName(resume, t))}
+        </ConnectedLine>
       </MessagePrimitive.Root>
     );
   }

@@ -2,18 +2,22 @@
 
 /** A call open over « Appels »: its facts, its action read from the run, the way to that run. */
 
-import { describe, expect, it } from "bun:test";
-import type { ComponentProps } from "react";
+import { describe, expect, it, spyOn } from "bun:test";
+import { act, useState, type ComponentProps } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { IntegrationCall } from "../../../hooks/use-integration-usage.ts";
+import { installPlainDocument } from "../../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 import { API_CALL, CALL } from "../../../test/integration-call-fixture.ts";
 import { findElement } from "../../../test/testid-walker.tsx";
 
+const container = installPlainDocument();
 installSpaStorage();
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { client } = await import("../../../api/client.ts");
 const { ApiError } = await import("../../../api/errors.ts");
+const { inAcme } = await import("../../../test/mount-node.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { DetailSheet } = await import("../../detail-sheet.tsx");
@@ -23,10 +27,12 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat"]);
 
+const { mount, spies } = inAcme(container);
+
 const READS = ["integrations:read", "integrations:configure", "agents:read", "runs:read"];
 const RUN = "/o/acme/s/spc_a/agents/@acme/triage/runs/run_1";
 const GONE = "Les arguments et la réponse ne sont pas lisibles";
-const SEVERAL = "Plusieurs actions de ce run portent cet identifiant";
+const SEVERAL = "Plusieurs actions de ce run peuvent avoir envoyé cet appel";
 const NOT_RECORDED = "Les arguments et la réponse ne sont pas enregistrés avec cet appel.";
 
 /** One assistant message asking for two actions, and the answer to each. */
@@ -61,9 +67,15 @@ function open(
   call: IntegrationCall,
   {
     entries,
+    hasMore = false,
     error,
     grants = READS,
-  }: { entries?: PublicTranscriptEntry[]; error?: Error; grants?: string[] } = {},
+  }: {
+    entries?: PublicTranscriptEntry[];
+    hasMore?: boolean;
+    error?: Error;
+    grants?: string[];
+  } = {},
 ) {
   const node = (
     <>
@@ -82,7 +94,7 @@ function open(
   const queryClient = client();
   queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
   for (const { queryKey } of reads) {
-    if (entries) queryClient.setQueryData(queryKey, { object: "list", data: entries });
+    if (entries) queryClient.setQueryData(queryKey, { object: "list", data: entries, hasMore });
     if (error)
       queryClient
         .getQueryCache()
@@ -196,6 +208,12 @@ describe("a call of a run", () => {
     }
   });
 
+  it("is not told on a page that leaves out others of its id", () => {
+    const { html } = open(CALL, { entries: ENTRIES, hasMore: true });
+    expect(html).toContain(SEVERAL);
+    expect(html).not.toContain("gagné");
+  });
+
   it("leads to an inline run's page, which no agent names", () => {
     const { html } = open(
       { ...CALL, origin: "inline_run", agent_package_id: "@inline/r-1", agent_name: null },
@@ -220,6 +238,54 @@ describe("a call of a run", () => {
     const { html } = open(CALL, { entries: ENTRIES.slice(0, 1) });
     expect(html).toContain("gagné");
     expect(html).not.toContain("interrompu");
+  });
+});
+
+describe("two calls of a run that goes on, their actions under one id", () => {
+  it("are each read as they open, in one request, never one's answer for the other", async () => {
+    const step = (id: string, stage: string): PublicTranscriptEntry => ({
+      ...{ id, turn_id: "trn_1", kind: "message", role: "assistant" },
+      parts: [
+        { type: "tool_call", id: "call_1", name: "acme_crm__list_deals", arguments: { stage } },
+      ],
+    });
+    const stored = [step("20", "premier")];
+    let answers = Promise.resolve();
+    const get = spyOn(client, "GET").mockImplementation((async () => {
+      const data = [...stored];
+      await answers;
+      return { data: { object: "list", data, hasMore: false } };
+    }) as never);
+    spies.push(get);
+    let turnTo: (call: IntegrationCall) => void;
+    function Panel() {
+      const [call, setCall] = useState(CALL);
+      turnTo = setCall;
+      return (
+        <>
+          <CallPanelBody call={call} />
+          <RunLink call={call} />
+        </>
+      );
+    }
+    const reads = () =>
+      (get.mock.calls as unknown as [string][]).filter(
+        ([path]) => path === "/api/runs/{id}/transcript",
+      ).length;
+    const panel = await mount(<Panel />, [testSpace("spc_a", READS)]);
+    expect(panel.text()).toContain("premier");
+    expect(reads()).toBe(1);
+
+    stored.push(step("22", "second"));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    answers = promise;
+    await act(async () => turnTo({ ...CALL, id: 8 }));
+    expect(panel.text()).not.toContain("premier");
+    expect(reads()).toBe(2);
+    resolve();
+    await panel.settle();
+    expect(panel.text()).toContain(SEVERAL);
+    expect(reads()).toBe(2);
   });
 });
 

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useRunTranscript,
   type RunTranscriptPageReader,
@@ -14,7 +14,7 @@ import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
 import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { $api, client } from "../api/client";
+import { client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
 import { actionsOfCall } from "../lib/integration-calls";
@@ -106,19 +106,22 @@ export function useCallAction(call: IntegrationCall): ActionReading | undefined 
   const { runId, tool_call_id: toolCallId, spaceId } = call;
   const known = runId !== null && toolCallId !== null;
   const { header, enabled } = useSpaceReadScope("runs:read", spaceId);
-  const read = $api.useQuery(
-    "get",
-    "/api/runs/{id}/transcript",
-    { params: { path: { id: runId ?? "" }, query: { tool_call_id: toolCallId ?? "" }, header } },
-    { enabled: known && enabled },
-  );
+  const params = { path: { id: runId ?? "" }, query: { tool_call_id: toolCallId ?? "" }, header };
+  const read = useQuery({
+    // By call: what was read for another one of its id may be older than its own action.
+    queryKey: ["get", "/api/runs/{id}/transcript", { params }, call.id],
+    queryFn: async ({ signal }) =>
+      (await client.GET("/api/runs/{id}/transcript", { params, signal })).data!,
+    enabled: known && enabled,
+  });
   if (!known) return undefined;
   if (!enabled) return { state: "unavailable" };
   if (read.data) {
     // Whether the run still runs is not known here: an action without an answer says nothing of it.
     const items = transcriptItems(read.data.data, [], { running: true });
     const [item, ...others] = actionsOfCall(call, items);
-    if (others.length > 0) return { state: "several" };
+    // On a page not read, another may bear its id.
+    if (others.length > 0 || read.data.hasMore) return { state: "several" };
     return item ? { state: "read", item } : { state: "unavailable" };
   }
   const error: unknown = read.error;

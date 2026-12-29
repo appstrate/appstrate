@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { CheckIcon } from "lucide-react";
-import { AGENT_DIRECTIVE, directiveSegments } from "@appstrate/shared-types/chat/directives";
-import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
-import { ReferenceChip } from "@appstrate/ui/components/reference-chip";
-import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { directiveSegments } from "@appstrate/shared-types/chat/directives";
 import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import { ConnectedLine } from "@appstrate/ui/transcript/connected-line";
+import { ReferencedText } from "@appstrate/ui/transcript/referenced-text";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { UserBubble, UserTurnFiles } from "@appstrate/ui/transcript/turn";
+import { usePromptedAgent } from "../../hooks/use-prompted-agent";
 import type { OpenFile } from "../side-panel/file-page";
 import { SentFile } from "./message-files";
 
@@ -28,10 +27,7 @@ export function SentMessage({
       resumed.name || resumed.packageId?.split("/").pop() || t("connect.integrationName");
     return (
       // The words beside it are its card's, not the person's.
-      <ActivityLine lead={<IntegrationIcon src={resumed.icon} className="size-4" />}>
-        <ActivityLabel className="text-foreground">{t("connect.resumed", { name })}</ActivityLabel>
-        <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
-      </ActivityLine>
+      <ConnectedLine icon={resumed.icon}>{t("connect.resumed", { name })}</ConnectedLine>
     );
   }
   const files = parts.filter((part) => part.type === "file");
@@ -49,7 +45,11 @@ export function SentMessage({
         <UserBubble>
           {words.map((part, index) =>
             part.type === "text" ? (
-              <SentText key={index} text={part.content} />
+              <ReferencedText
+                key={index}
+                segments={directiveSegments(part.content)}
+                agentIcon={PromptedAgentIcon}
+              />
             ) : (
               <GivenAnswer key={index} questions={part.questions} outcome={part.reply} />
             ),
@@ -60,21 +60,6 @@ export function SentMessage({
   );
 }
 
-/** A text, the skills and the agent it names as chips. */
-function SentText({ text }: { text: string }) {
-  return directiveSegments(text).map((segment, index) =>
-    segment.kind === "text" ? (
-      segment.text
-    ) : (
-      <ReferenceChip
-        key={index}
-        label={segment.label}
-        icon={
-          segment.type === AGENT_DIRECTIVE ? (
-            <AgentIcon agent={undefined} label={segment.label} className="size-full" />
-          ) : undefined
-        }
-      />
-    ),
-  );
+function PromptedAgentIcon({ id, label }: { id: string; label: string }) {
+  return <AgentIcon agent={usePromptedAgent(id)} label={label} className="size-full" />;
 }

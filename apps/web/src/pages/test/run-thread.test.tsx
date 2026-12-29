@@ -917,6 +917,8 @@ describe("the page of a chat message's run", () => {
     const page = await open([sent(file("ventes.csv")), REPLY], {}, { permissions });
     expect(page.said()).toBe(`ventes.csv${SAYS}`);
     expect(page.names().filter((name) => name.includes("ventes.csv"))).toEqual([]);
+    const titles = page.elements().map(({ attributes }) => attributes.get("title"));
+    expect(titles).toContain("Votre rôle ne donne pas accès aux fichiers de Atelier.");
   });
 
   it("draws the agent and the skill a message names as the chat does, never the launch text", async () => {
@@ -933,6 +935,26 @@ describe("the page of a chat message's run", () => {
       "Bilan",
       "Sobre",
     ]);
+  });
+
+  it("draws an agent it names by its own tile, the commands read once and for it alone", async () => {
+    const agents = [
+      { name: "run-bilan", packageId: "@acme/bilan", icon: "lucide:chart-bar", color: null },
+    ];
+    const words = text(":agent[Bilan]{name=run-bilan} puis :agent[Autre]{name=run-autre}");
+    const may = {
+      permissions: ["runs:read", "chat:read", "chat:write", "mcp:read"],
+      commands: agents,
+    };
+    const page = await open([sent(words), REPLY], {}, may);
+    const robots = page
+      .byTestId("reference-chip")
+      .map((chip) => elementsOf(chip).some((at) => /lucide-bot/.test(at.attributes.get("class")!)));
+    expect(robots).toEqual([false, true]);
+    expect(page.reads.filter((read) => read === "commands")).toHaveLength(1);
+    // Neither a message that names none, nor a reader who does not write in the chat.
+    expect((await open([sent(text("Bonjour")), REPLY], {}, may)).reads).not.toContain("commands");
+    expect((await open([sent(words), REPLY])).reads).not.toContain("commands");
   });
 
   it("says it to a reader of no agent, whatever the run's own input", async () => {

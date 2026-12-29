@@ -81,6 +81,8 @@ interface Shown {
   tree?: EnrichedRun[];
   /** The agents of every space the reader reaches. */
   agents?: { id: string; icon?: string; color?: string }[];
+  /** The agents the chat offers. */
+  commands?: { name: string; packageId: string; icon: string | null; color: string | null }[];
   /** What the reader may do in the other space, when it is not `permissions`. */
   elsewhere?: string[];
   /** The runs of the exchange cannot be read. */
@@ -200,6 +202,10 @@ export function runPage(container: () => HTMLElement) {
         if (path === "/api/orgs/{orgId}/agents") {
           reads.push("agents");
           return list(shown.agents ?? []);
+        }
+        if (path === "/api/orgs/{orgId}/chat/commands") {
+          reads.push("commands");
+          return { skills: [], agents: shown.commands ?? [] };
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);

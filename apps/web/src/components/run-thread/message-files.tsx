@@ -14,6 +14,7 @@ import {
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { ownFileContext } from "../../lib/file-link";
 import { hasListThumbnail, runFileDirection, type RunFileDirection } from "../../lib/files";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
@@ -127,13 +128,15 @@ export function SentFile({
 }) {
   const { t } = useTranslation(["files", "chat"]);
   const readable = useRowSpaceGrants()(file.spaceId, "files:read");
+  const space = useSpaceLabelOf()(file.spaceId);
+  const noAccess = space ? t("chat:file.noAccessIn", { name: space }) : t("chat:file.noAccess");
   const { mime_type: mime, name = file.uri, size = 0, spaceId } = file;
   const id = readable ? parseFileUri(file.uri) : null;
   return (
     <FileChip
       name={name}
       mime={mime}
-      title={readable ? name : t("chat:file.noAccess")}
+      title={readable ? name : noAccess}
       media={
         id && hasListThumbnail({ mime, size, capabilities: { download: true } }) ? (
           <Thumbnail file={{ id, mime, spaceId }} />

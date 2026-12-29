@@ -296,11 +296,19 @@ const namedRun = ({ answered }: HeldCall) => answered && namedRunId(answered.par
  * What tells the call that launched `runId`, recorded at entry `at`, the surest first: a call that
  * only reads that run names it too.
  */
-const LAUNCHED: readonly ((call: HeldCall, runId: string, at: number) => boolean)[] = [
+const LAUNCHED: readonly ((
+  call: HeldCall,
+  runId: string,
+  at: number,
+  /** No other call bears its id. */
+  alone: boolean,
+) => boolean)[] = [
   (call, runId) => call.launches && namedRun(call) === runId,
   (call, _, at) => call.launches && call.from < at && at < call.until && !namedRun(call),
   (call, runId) => namedRun(call) === runId,
   (call, _, at) => !call.launches && call.from < at && at < call.until,
+  // Recorded before the call's message, and nothing else tells: one answered already launched nothing.
+  (call, _, at, alone) => alone && at < call.until,
 ];
 
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */
@@ -354,8 +362,10 @@ export function transcriptItems(
   });
   for (const isIts of LAUNCHED) {
     launches = launches.filter(({ data, at }) => {
-      const calls = bearers.get(data.tool_call_id);
-      const call = calls?.find((held) => !held.launched && isIts(held, data.runId, at));
+      const calls = bearers.get(data.tool_call_id) ?? [];
+      const call = calls.find(
+        (held) => !held.launched && isIts(held, data.runId, at, calls.length === 1),
+      );
       if (call) call.launched = data;
       return !call;
     });

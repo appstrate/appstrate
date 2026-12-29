@@ -6,6 +6,7 @@ import { defaultDirectiveFormatter } from "@assistant-ui/core";
 import type { DirectiveChipProps } from "@assistant-ui/react-lexical";
 import { ReferenceChip } from "@appstrate/ui/components/reference-chip";
 import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
+import { ReferencedText } from "@appstrate/ui/transcript/referenced-text";
 import {
   AGENT_DIRECTIVE,
   SKILL_DIRECTIVE,
@@ -13,21 +14,9 @@ import {
 } from "@appstrate/shared-types/chat/directives";
 import { useKnownAgent } from "./use-chat-commands.ts";
 
-interface ChipProps {
-  directiveType: string;
-  directiveId: string;
-  label: string;
-}
-
-function DirectiveChip({ directiveType, directiveId, label }: ChipProps) {
-  const isAgent = directiveType === AGENT_DIRECTIVE;
-  const agent = useKnownAgent(isAgent ? { promptName: directiveId } : undefined);
-  return (
-    <ReferenceChip
-      label={label}
-      icon={isAgent ? <AgentIcon agent={agent} label={label} className="size-full" /> : undefined}
-    />
-  );
+function KnownAgentIcon({ id, label }: { id: string; label: string }) {
+  const agent = useKnownAgent({ promptName: id });
+  return <AgentIcon agent={agent} label={label} className="size-full" />;
 }
 
 /**
@@ -40,25 +29,14 @@ export function ComposerDirectiveChip({ directiveType, directiveId, label }: Dir
   if (directiveType !== SKILL_DIRECTIVE && directiveType !== AGENT_DIRECTIVE) {
     return defaultDirectiveFormatter.serialize({ type: directiveType, label, id: directiveId });
   }
-  return <DirectiveChip directiveType={directiveType} directiveId={directiveId} label={label} />;
+  const icon =
+    directiveType === AGENT_DIRECTIVE ? (
+      <KnownAgentIcon id={directiveId} label={label} />
+    ) : undefined;
+  return <ReferenceChip label={label} icon={icon} />;
 }
 
 /** A user message's text, its directives as chips. */
 export function DirectiveText({ text }: { text: string }) {
-  return (
-    <>
-      {directiveSegments(text).map((segment, index) =>
-        segment.kind === "text" ? (
-          <span key={index}>{segment.text}</span>
-        ) : (
-          <DirectiveChip
-            key={index}
-            directiveType={segment.type}
-            directiveId={segment.id}
-            label={segment.label}
-          />
-        ),
-      )}
-    </>
-  );
+  return <ReferencedText segments={directiveSegments(text)} agentIcon={KnownAgentIcon} />;
 }

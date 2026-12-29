@@ -429,16 +429,38 @@ describe("calls that bear the same id", () => {
       ]);
     });
 
-    it("never draw it on a later call, once its own call and response were lost", () => {
+    it("draw it on the only call of its id, though stored after it under a name that says nothing", () => {
+      const early = [launched("1", "run_a"), search("2")];
+      const cut = answers("3", "call_1", '{"id":"run_a","object":"run","resu');
+      expect(runs(...early)).toEqual([["2:0", "run_a"]]);
+      expect(runs(...early, cut)).toEqual([["2:0", "run_a"]]);
+      expect(runs(...early, names("3", "run_a"))).toEqual([["2:0", "run_a"]]);
+      // Answered before the launch, it is not the one: that one is not stored yet.
+      expect(runs(search("1"), answers("2", "call_1", "found"), launched("3", "run_a"))).toEqual([
+        ["1:0", undefined],
+      ]);
+    });
+
+    it("draw it on none of several calls when none fits: its own was lost", () => {
       const later = [launched("1", "run_a"), search("2"), answers("3", "call_1", "found")];
-      expect(runs(...later)).toEqual([["2:0", undefined]]);
-      expect(runs(...later, start("4"))).toEqual([
-        ["2:0", undefined],
-        ["4:0", undefined],
-      ]);
-      expect(runs(launched("1", "run_a"), start("2"), names("3", "run_b"))).toEqual([
-        ["2:0", undefined],
-      ]);
+      for (const next of [search("4"), start("4")]) {
+        expect(runs(...later, next)).toEqual([
+          ["2:0", undefined],
+          ["4:0", undefined],
+        ]);
+      }
+    });
+
+    it("draw it on the one it fits of several calls whose names say nothing", () => {
+      const first = [search("1"), answers("2", "call_1", "found")];
+      const expected = [
+        ["1:0", undefined],
+        ["3:0", "run_a"],
+      ];
+      expect(runs(...first, search("3"), launched("4", "run_a"))).toEqual(expected);
+      // Stored after the launch, its response says it.
+      const early = [...first, launched("2b", "run_a"), search("3")];
+      expect(runs(...early, names("4", "run_a"))).toEqual(expected);
     });
 
     it("give each of two launches to the call whose response names its run", () => {
@@ -479,11 +501,7 @@ describe("calls that bear the same id", () => {
     });
 
     it("draw it on a call whose name says nothing", () => {
-      const running = [search("1"), launched("2", "run_a")];
-      expect(runs(...running)).toEqual([["1:0", "run_a"]]);
-      expect(runs(launched("1", "run_a"), search("2"), names("3", "run_a"))).toEqual([
-        ["2:0", "run_a"],
-      ]);
+      expect(runs(search("1"), launched("2", "run_a"))).toEqual([["1:0", "run_a"]]);
     });
   });
 

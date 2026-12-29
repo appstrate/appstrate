@@ -293,7 +293,7 @@ describe("an action's calls", () => {
     ];
     const page = (action: ToolCallItem, ...others: ToolCallItem[]) =>
       draw(action, ["integrations:configure"], calls, [action, ...others]).html;
-    const untold = "on ne peut pas dire quels appels celle-ci a envoyés au service";
+    const untold = "on ne peut pas dire lesquels viennent de celle-ci";
     expect(page(deals, person)).toContain("Compte ventes");
     expect(page(deals, person)).not.toContain("Compte moi");
     expect(page(person, deals)).toContain("Compte moi");
