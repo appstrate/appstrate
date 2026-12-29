@@ -119,9 +119,9 @@ afterAll(() => orgSlugStore.setState(slugs, true));
 let get: ReturnType<typeof spyOn>;
 let unmount = () => {};
 beforeEach(() => {
-  get = spyOn(client, "GET").mockImplementation((async () => {
+  get = spyOn(client, "GET").mockImplementation(async () => {
     throw new Error("unread");
-  }));
+  });
 });
 afterEach(() => {
   unmount();
