@@ -21,7 +21,8 @@ import type { ResolvedSpaceBranding } from "../services/branding.ts";
 import type { OAuthClientLevel } from "../services/oauth-admin.ts";
 
 /**
- * Consent-screen descriptions, French (the hosted OAuth pages are FR-only).
+ * Consent-screen descriptions, French (the hosted OAuth pages are FR-only). One whose effect goes
+ * beyond its verb says so: data sent outside, a budget spent, agents that run with nobody there.
  * Exported so the scope-label parity test can assert coverage against the
  * authoritative scope vocabulary.
  */
@@ -34,7 +35,7 @@ export const SCOPE_DESCRIPTIONS_FR: Record<string, string> = {
   "agents:write": "Créer et modifier des agents",
   "agents:configure": "Configurer les agents (modèle, taille d'exécution, valeurs d'entrée)",
   "agents:delete": "Supprimer des agents",
-  "agents:run": "Lancer des agents pour vous",
+  "agents:run": "Lancer des agents pour vous, et consommer le budget qui les paie",
   "runs:read": "Consulter votre historique d'exécutions",
   "runs:read-all": "Consulter toutes les exécutions de vos espaces, pas seulement les vôtres",
   "runs:cancel": "Annuler vos exécutions en cours",
@@ -42,7 +43,7 @@ export const SCOPE_DESCRIPTIONS_FR: Record<string, string> = {
   "files:read": "Consulter les fichiers produits par vos exécutions",
   "files:delete": "Supprimer des fichiers",
   "schedules:read": "Consulter les planifications d'agents de vos espaces",
-  "schedules:write": "Créer et modifier des planifications d'agents",
+  "schedules:write": "Planifier des agents, qui se lanceront ensuite sans vous",
   "schedules:delete": "Supprimer des planifications d'agents",
   "integrations:read": "Lister vos intégrations et connexions",
   "integrations:write": "Créer et modifier des intégrations",
@@ -60,16 +61,16 @@ export const SCOPE_DESCRIPTIONS_FR: Record<string, string> = {
   "models:read": "Lister les modèles LLM disponibles",
   "models:write": "Ajouter et modifier des modèles LLM de l'organisation",
   "models:delete": "Supprimer des modèles LLM de l'organisation",
-  "llm-proxy:call": "Utiliser les modèles LLM configurés en votre nom",
+  "llm-proxy:call": "Appeler en votre nom les modèles LLM configurés, et consommer leur budget",
   "spaces:read": "Lister vos espaces",
-  "spaces:write": "Créer et modifier des espaces",
-  "spaces:delete": "Supprimer des espaces",
+  "spaces:delete": "Supprimer des espaces, avec leurs exécutions et leurs fichiers",
   "end-users:read": "Lister les utilisateurs finaux de vos espaces",
   "end-users:write": "Créer et modifier des utilisateurs finaux",
   "end-users:delete": "Supprimer des utilisateurs finaux",
   // Module-contributed scopes, requestable while their module is loaded.
   "webhooks:read": "Consulter les webhooks de vos espaces",
-  "webhooks:write": "Créer et modifier des webhooks",
+  "webhooks:write":
+    "Créer et modifier des webhooks, qui envoient les résultats des exécutions à une adresse externe",
   "webhooks:delete": "Supprimer des webhooks",
   "mcp:read": "Consulter via MCP ce que vous pouvez voir, sans rien modifier",
   "mcp:invoke": "Agir via MCP en votre nom : créer, modifier, supprimer, lancer des agents",

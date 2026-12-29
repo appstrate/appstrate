@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, spyOn, afterEach } from "bun:test";
+import { describe, it, expect, spyOn, afterEach, beforeEach } from "bun:test";
 import { scopesToPermissions } from "../../auth/claims.ts";
 import { logger } from "../../../../lib/logger.ts";
 import {
@@ -195,43 +195,58 @@ describe("scopesToPermissions — module endUserGrantable propagation", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Requestable vocabulary: what an API key can hold is what a client acting for a member can ask for,
-// what an end-user can hold is all a space-level client can.
+// Requestable vocabulary: one catalogue per kind of client. What an API key can hold bounds a client
+// acting for a member, what an end-user can hold bounds a space-level one, each less what no token
+// of that kind can use or must not be given.
 // ---------------------------------------------------------------------------
 
 describe("requestable vocabulary", () => {
-  afterEach(() => {
-    setModulePermissionsProvider(null);
-  });
-
-  it("is what an API key can hold, core and modules, less the OAuth client registry", () => {
+  beforeEach(() => {
     installSnapshot({
       apiKeyAllowed: new Set(["tasks:write", "oauth-clients:read", "oauth-clients:write"]),
       endUserAllowed: new Set(["tasks:read"]),
     });
-    expect([...getAppstrateScopes()].sort()).toEqual(
-      [...OIDC_IDENTITY_SCOPES, ...API_KEY_ALLOWED_SCOPES, "tasks:read", "tasks:write"].sort(),
-    );
-    expect(getClientScopes("org")).toEqual(getAppstrateScopes());
-    expect(getClientScopes("instance")).toEqual(getAppstrateScopes());
+  });
+  afterEach(() => {
+    setModulePermissionsProvider(null);
   });
 
-  it("stops at what an end-user can hold for a space client", () => {
-    installSnapshot({
-      apiKeyAllowed: new Set(["tasks:write"]),
-      endUserAllowed: new Set(["tasks:read"]),
-    });
+  it("is what an API key can hold for a member's client, less the client registry and `spaces:write`", () => {
+    const expected = [
+      ...OIDC_IDENTITY_SCOPES,
+      ...[...API_KEY_ALLOWED_SCOPES].filter((scope) => scope !== "spaces:write"),
+      "tasks:write",
+    ].sort();
+    expect([...getClientScopes("org")].sort()).toEqual(expected);
+    expect([...getClientScopes("instance")].sort()).toEqual(expected);
+  });
+
+  it("is what an end-user can hold for a space client, less the LLM proxy", () => {
     expect([...getClientScopes("space")].sort()).toEqual(
-      [...OIDC_IDENTITY_SCOPES, ...END_USER_ALLOWED_SCOPES, "tasks:read"].sort(),
+      [
+        ...OIDC_IDENTITY_SCOPES,
+        ...[...END_USER_ALLOWED_SCOPES].filter((scope) => scope !== "llm-proxy:call"),
+        "tasks:read",
+      ].sort(),
     );
   });
 
-  it("leaves a self-registered client the module entries only", () => {
+  it("advertises the scopes of every kind of client, each once", () => {
+    const every = new Set([...getClientScopes("org"), ...getClientScopes("space")]);
+    expect([...getAppstrateScopes()].sort()).toEqual([...every].sort());
+  });
+
+  it("gives an end-user's token no LLM proxy, which takes none", () => {
+    expect([...scopesToPermissions("runs:read llm-proxy:call", "end_user")]).toEqual(["runs:read"]);
+  });
+
+  it("leaves a self-registered client the MCP scopes, never another module's end-user entry", () => {
+    expect(getSelfServiceScopes()).toEqual([...OIDC_IDENTITY_SCOPES]);
     installSnapshot({
-      apiKeyAllowed: new Set(["tasks:write"]),
-      endUserAllowed: new Set(["tasks:read"]),
+      apiKeyAllowed: new Set(["mcp:read", "mcp:invoke"]),
+      endUserAllowed: new Set(["mcp:read", "mcp:invoke", "tasks:read"]),
     });
-    expect(getSelfServiceScopes()).toEqual([...OIDC_IDENTITY_SCOPES, "tasks:read"]);
+    expect(getSelfServiceScopes()).toEqual([...OIDC_IDENTITY_SCOPES, "mcp:read", "mcp:invoke"]);
   });
 });
 

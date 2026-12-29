@@ -350,7 +350,7 @@
   "oauthClients.scopeLabels.offline_access": "Rester connecté (jeton de rafraîchissement)",
   "oauthClients.nameReadonlyHint": "Le nom du client ne peut pas être modifié après la création.",
   "oauthClients.isFirstPartyLabel": "Client de confiance (first-party)",
-  "oauthClients.isFirstPartyHint": "Les clients de confiance ne demandent pas le consentement de l'utilisateur. Réservé aux applications internes.",
+  "oauthClients.isFirstPartyHint": "Les clients de confiance ne demandent pas le consentement de l'utilisateur, y compris pour une permission ajoutée plus tard : elle s'applique dès la prochaine connexion qui la demande. Réservé aux applications internes.",
   "oauthClients.firstPartyBadge": "First-party",
   "oauthClients.makeFirstParty": "Marquer comme first-party",
   "oauthClients.removeFirstParty": "Retirer le statut first-party",

@@ -135,7 +135,7 @@ End-user-facing routes under `/api/oauth/*` resolve the target space from the `c
 | ---------------- | -------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | POST             | `/api/oauth/clients`                         | `oauth-clients:write`  | Register a new org- or space-level client. Body requires `level` + `referencedOrgId` or `referencedSpaceId`. Returns plaintext `clientSecret` once.                                              |
 | GET              | `/api/oauth/clients`                         | `oauth-clients:read`   | List every client visible to the current org (org-level pinned to the org + space-level pinned to any space the org owns).                                                                       |
-| GET              | `/api/oauth/scopes`                          | `oauth-clients:read`   | List the OAuth scopes advertised by this instance (identity scopes + what an API key can hold, less `oauth-clients:*`). `?level=org\|space`: what a client of that level may register.           |
+| GET              | `/api/oauth/scopes`                          | `oauth-clients:read`   | List the OAuth scopes advertised by this instance (`getAppstrateScopes()`: every scope some client may register). `?level=org\|space`: what a client of that level may register.                 |
 | GET              | `/api/oauth/clients/:clientId`               | `oauth-clients:read`   | Get one client (secret hidden).                                                                                                                                                                  |
 | PATCH            | `/api/oauth/clients/:clientId`               | `oauth-clients:write`  | Update `redirectUris`, `postLogoutRedirectUris`, `scopes`, `disabled`, `isFirstParty`, `allowSignup`, `signupRole`, `signupSpaceAssignments`. Client `level` and pinned reference are immutable. |
 | DELETE           | `/api/oauth/clients/:clientId`               | `oauth-clients:delete` | Delete a client.                                                                                                                                                                                 |
@@ -234,7 +234,7 @@ An end-user token is refused when:
 Plugin configuration highlights:
 
 - `loginPage: "/api/oauth/login"` + `consentPage: "/api/oauth/consent"` — Better Auth redirects unauthenticated authorize attempts here with a signed query string, and the module's POST handlers orchestrate the rest.
-- `scopes` — OIDC identity scopes (`openid`, `profile`, `email`, `offline_access`) concatenated with what an API key can hold (`getApiKeyAllowedScopes()`, `lib/permissions.ts`), less `oauth-clients:*` (`auth/scopes.ts`). The OIDC module uses core `Permission` strings directly as OAuth scope values — there is no translation layer: the scope `agents:run` grants the `agents:run` permission verbatim. A space-level client registers, and an end-user JWT holds, only `getEndUserAllowedScopes()`, the list an API key sending `Appstrate-User` is held to as well. Permissions no API key can hold remain unrequestable.
+- `scopes` — every scope some client may register (`getAppstrateScopes()`, `auth/scopes.ts`), which discovery advertises. What a given client may register is the catalogue of its kind, next to it in the same file. The OIDC module uses core `Permission` strings directly as OAuth scope values — there is no translation layer: the scope `agents:run` grants the `agents:run` permission verbatim. Permissions no API key can hold remain unrequestable.
 - `storeClientSecret` — custom `hash` + `verify` functions matching the module's `oauth-admin` service (SHA-256 hex) so secrets created by the admin API verify correctly at token exchange.
 - `extensions[].claims.accessToken` — the access-token claim extension. On every access token mint (including refresh), calls `resolveOrCreateEndUser()` with the Better Auth user + the resolved client's `referencedSpaceId`, then injects `end_user_id`, `space_id` and `org_id` as claims. Registered as an extension rather than through the plugin's `customAccessTokenClaims` hook because an extension is handed the resolved `oauth_clients` row, so the level dispatch reads a platform column instead of the provider-owned `metadata` JSON a registration body may set. The OIDC auth strategy then picks these up from the Bearer JWT and sets `endUser` context for every subsequent core request. `UnverifiedEmailConflictError` propagates as a token-issuance failure so unverified-email attempts fail loudly instead of silently taking over an existing row.
 - `customUserInfoClaims` — surfaces the same identity claims on the `/userinfo` endpoint so satellites can read them without decoding the JWT.
@@ -271,6 +271,23 @@ Both pages accept a `branding: ResolvedSpaceBranding` prop, loaded at request ti
 ```
 
 Validation happens at resolve time and never throws: a missing, malformed, or unknown-key branding object (e.g. a camelCase `logoUrl`) is rejected as a whole, logged at `warn`, and replaced with the defaults above. The resolved `ResolvedSpaceBranding` passed to the pages is an internal TS type (camelCase, every field populated). The shell header, button colors, and `<title>` tags all reflect it.
+
+## Which scopes a client may register, and when an edit applies
+
+| Client                      | Acts for    | Catalogue (`auth/scopes.ts`), on top of the identity scopes                                                                                                |
+| --------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org`, `instance`           | a member    | what an API key can hold, less `oauth-clients:*` (it could widen its own registration) and `spaces:write` (its routes take a person's own credential only) |
+| `space`                     | an end-user | what an end-user can hold, less `llm-proxy:call` (the LLM proxy takes no end-user token). `scopesToPermissions` keeps the same list                        |
+| self-registered (DCR, CIMD) | a member    | `mcp:read`, `mcp:invoke`                                                                                                                                   |
+
+A scope is a ceiling, never a grant: a member's token is capped by their live role. The token of an `instance` client is the exception. Outside an MCP resource it is the person themselves, with every right they hold (`resolveInstanceUser`): its scopes describe what the app asks for and restrict nothing, which the consent page says.
+
+An edit to `scopes` decides the next authorization:
+
+- **Tokens already issued** keep their scopes until they expire. A refresh token that holds a scope removed since is refused with `invalid_scope`: the person signs in again.
+- **A request that names no `scope`** takes every scope of the client.
+- **A scope added to a client that asks for consent** shows the consent screen again to each person, since their stored consent lacks it.
+- **A scope added to a first-party client** (`skipConsent`) is granted without a word at the next authorization that requests it. With a live session, that is a redirect with nothing on screen. The client form says so next to the setting.
 
 ## Enabling OAuth for a space
 
@@ -393,7 +410,7 @@ A public client is one whose `token_endpoint_auth_method` is `"none"` — that i
 
 ## Self-service client registration (DCR / CIMD)
 
-Generic MCP clients onboard with no operator step, either by posting an RFC 7591 body to `/api/auth/oauth2/register` (DCR) or by identifying with a `client_id` URL that serves a Client ID Metadata Document (CIMD). Both paths land on `auth/plugins.ts` and are bounded by `getSelfServiceScopes()` — identity scopes plus every module scope opted in via `endUserGrantable: true`. A core action scope (`agents:run`, `llm-proxy:call`, …) is refused with `invalid_scope` at registration. Every such client is stamped `level = "instance"`, `self_service = true` by `markClientSelfService`, which is what confines its tokens to exactly one protected-resource audience at mint.
+Generic MCP clients onboard with no operator step, either by posting an RFC 7591 body to `/api/auth/oauth2/register` (DCR) or by identifying with a `client_id` URL that serves a Client ID Metadata Document (CIMD). Both paths land on `auth/plugins.ts` and are bounded by `getSelfServiceScopes()` — identity scopes plus `mcp:read` and `mcp:invoke`, by name: what another module grants to end-users never reaches a client anyone can register. Any other scope (`agents:run`, `llm-proxy:call`, …) is refused with `invalid_scope` at registration. Every such client is stamped `level = "instance"`, `self_service = true` by `markClientSelfService`, which is what confines its tokens to exactly one protected-resource audience at mint.
 
 ### Registration-time `scope` is advisory
 

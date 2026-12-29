@@ -18,10 +18,8 @@ await i18n.changeLanguage("fr");
 
 const selected = ["openid", "profile", "email", "runs:read"];
 
-function list(scopes: string[] | undefined, error: unknown = null): string {
-  return render(
-    <ScopeList scopes={scopes} error={error} selected={selected} onChange={() => {}} />,
-  );
+function list(scopes: string[] | undefined, error: unknown = null, held = selected): string {
+  return render(<ScopeList scopes={scopes} error={error} selected={held} onChange={() => {}} />);
 }
 
 describe("useOAuthScopes", () => {
@@ -59,5 +57,10 @@ describe("ScopeList", () => {
     expect(html).toContain("oauth-scope-openid");
     expect(html).not.toContain("oauth-scope-runs:read");
     expect(html).toContain(i18n.t("settings:permissions.resource.runs"));
+  });
+
+  it("counts out a stored scope the client's level no longer offers", () => {
+    const offered = ["openid", "runs:read", "schedules:read"];
+    expect(list(offered, null, [...selected, "llm-proxy:call"])).toBe(list(offered));
   });
 });

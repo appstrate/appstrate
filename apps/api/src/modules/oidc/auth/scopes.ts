@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Canonical scope vocabulary for the OIDC module.
+ * Canonical scope vocabulary for the OIDC module: one catalogue per kind of client.
  *
- * Core owns both permission lists (`lib/permissions.ts`): what an API key can hold is what a client
- * acting for a member can request, and what an end-user can hold is one list whether a key or a
- * token acts for them. No translation layer: the scope `agents:run` grants the `agents:run`
- * permission verbatim.
+ * Core owns both permission lists (`lib/permissions.ts`): a client acting for a member draws on
+ * what an API key can hold, one acting for an end-user on what an end-user can hold. Each catalogue
+ * is its list less what no token of that kind can use, or must not be given. No translation layer:
+ * the scope `agents:run` grants the `agents:run` permission verbatim.
  *
  * Kept free of Better Auth / oauth-provider / jose, so the hot-path
  * `scopesToPermissions` in `claims.ts` does not pull them in to filter scopes.
  */
 
-import { getModuleEndUserAllowedScopes } from "@appstrate/core/permissions";
+import { MCP_SCOPES } from "../../../lib/audiences.ts";
 import { getApiKeyAllowedScopes, getEndUserAllowedScopes } from "../../../lib/permissions.ts";
 import type { OAuthClientLevel } from "../services/oauth-admin.ts";
 
@@ -26,42 +26,52 @@ export const OIDC_IDENTITY_SCOPES = ["openid", "profile", "email", "offline_acce
 /** O(1) membership check on identity scopes — avoids re-materializing a Set per call. */
 export const OIDC_IDENTITY_SCOPE_SET: ReadonlySet<string> = new Set(OIDC_IDENTITY_SCOPES);
 
-/**
- * The one permission an API key can hold and no client can request: a client writing client
- * registrations could widen its own scopes, or switch its consent screen off.
- */
-const isClientRegistryScope = (scope: string) => scope.startsWith("oauth-clients:");
-
-/**
- * Scope ceiling for self-service (DCR / CIMD) clients: identity scopes plus
- * every module end-user-grantable scope. Evaluated per call, fresh array.
- */
-export function getSelfServiceScopes(): string[] {
-  return [...OIDC_IDENTITY_SCOPES, ...getModuleEndUserAllowedScopes()];
+/** What an API key can hold and a client acting for a member may not request. */
+function withheldFromMemberClients(scope: string): boolean {
+  // A client writing client registrations could widen its own scopes, or switch its consent screen off.
+  if (scope.startsWith("oauth-clients:")) return true;
+  // Its routes take the person's own credential only (`isUserPrincipal`), never a delegate's.
+  return scope === "spaces:write";
 }
 
 /**
- * Full scope vocabulary served by the OIDC module: identity scopes, then what an end-user can hold,
- * then the rest of what an API key can hold. Requesting one grants nothing by itself: a member's
- * token is capped by their live role (`scopesToPermissions`).
- *
- * Called at boot by `oauthProvider({ scopes })` (so discovery
- * `scopes_supported` advertises the vocabulary), at request time by
- * `GET /api/oauth/scopes`, and on every client (re)registration by
- * `assertValidScopes`. Kept as a function (not a bare const) so callers see
- * the live set after modules have contributed.
+ * What an end-user's access token can hold: what an end-user can, less the LLM proxy, which takes
+ * no such token (`lib/bearer-only.ts`). An API key acting for that end-user keeps it.
  */
-export function getAppstrateScopes(): readonly string[] {
-  const memberScopes = [...getApiKeyAllowedScopes()].filter((s) => !isClientRegistryScope(s));
-  return [...new Set([...OIDC_IDENTITY_SCOPES, ...getEndUserAllowedScopes(), ...memberScopes])];
+export function getEndUserTokenScopes(): ReadonlySet<string> {
+  return new Set([...getEndUserAllowedScopes()].filter((scope) => scope !== "llm-proxy:call"));
 }
 
 /**
  * The scopes a client at `level` may register. A space-level client only mints `end_user` tokens,
  * so it takes what those can carry (exactly what `scopesToPermissions(…, "end_user")` keeps):
  * a wider scope registered there would be dropped at every mint without a word.
+ *
+ * Every catalogue here is a function, not a bare const, so callers see the live set after modules
+ * have contributed.
  */
 export function getClientScopes(level: OAuthClientLevel): readonly string[] {
-  if (level === "space") return [...OIDC_IDENTITY_SCOPES, ...getEndUserAllowedScopes()];
-  return getAppstrateScopes();
+  if (level === "space") return [...OIDC_IDENTITY_SCOPES, ...getEndUserTokenScopes()];
+  const memberScopes = [...getApiKeyAllowedScopes()].filter((s) => !withheldFromMemberClients(s));
+  return [...OIDC_IDENTITY_SCOPES, ...memberScopes];
+}
+
+/**
+ * Every scope some client may register, which discovery advertises (`scopes_supported`, through
+ * `oauthProvider({ scopes })` at boot). Never what a given client may: that is
+ * {@link getClientScopes}. Requesting a scope grants nothing by itself: a member's token is capped
+ * by their live role (`scopesToPermissions`).
+ */
+export function getAppstrateScopes(): readonly string[] {
+  return [...new Set([...getClientScopes("org"), ...getClientScopes("space")])];
+}
+
+/**
+ * Scope ceiling for self-service (DCR / CIMD) clients: the identity scopes, and the MCP ones while
+ * the `mcp` module is loaded. Named, never derived from what a module grants to end-users: anyone
+ * registers such a client.
+ */
+export function getSelfServiceScopes(): string[] {
+  const served = new Set(getAppstrateScopes());
+  return [...OIDC_IDENTITY_SCOPES, ...MCP_SCOPES.filter((scope) => served.has(scope))];
 }

@@ -79,9 +79,11 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
   const [postLogoutRedirectUris, setPostLogoutRedirectUris] = useState<string[]>(() =>
     client?.postLogoutRedirectUris?.length ? [...client.postLogoutRedirectUris] : [""],
   );
-  const [selectedScopes, setSelectedScopes] = useState<string[]>(() =>
-    client?.scopes?.length ? [...client.scopes] : [...REQUIRED_SCOPES],
-  );
+  // Null until the person picks: an edit of anything else leaves the client's scopes as stored, one
+  // its level no longer offers included.
+  const [pickedScopes, setPickedScopes] = useState<string[] | null>(null);
+  const selectedScopes =
+    pickedScopes ?? (client?.scopes?.length ? client.scopes : [...REQUIRED_SCOPES]);
   const [isFirstParty, setIsFirstParty] = useState(client?.isFirstParty ?? false);
   // Unified signup opt-in (instance/org/space). Secure-by-default:
   // brand-new clients start with the flag off. On org-level clients the
@@ -186,7 +188,7 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
           body: {
             redirectUris: cleaned,
             postLogoutRedirectUris: cleanedPostLogout,
-            scopes: selectedScopes,
+            ...(pickedScopes ? { scopes: pickedScopes } : {}),
             ...(can("oauth-clients:write") ? { isFirstParty } : {}),
             // Unified `allowSignup` (all levels). `signupRole` is org-only.
             allowSignup,
@@ -299,7 +301,7 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
           scopes={availableScopes}
           error={scopesError}
           selected={selectedScopes}
-          onChange={setSelectedScopes}
+          onChange={setPickedScopes}
         />
       </div>
 
@@ -346,12 +348,13 @@ const isPermission = (scope: string) => scope.includes(":");
 /**
  * The identity scopes as a checklist, the permissions in the picker API keys use. The catalogue is
  * the server's: until it answers there is no list to draw (only the required scopes would show,
- * then the rest would grow the modal).
+ * then the rest would grow the modal). A selected scope the catalogue lacks is neither drawn nor
+ * kept by a change: the server would refuse the whole list for it.
  */
 export function ScopeList({
   scopes,
   error,
-  selected,
+  selected: stored,
   onChange,
 }: {
   scopes: string[] | undefined;
@@ -361,6 +364,7 @@ export function ScopeList({
 }) {
   const { t } = useTranslation("settings");
   if (!scopes) return error ? <ErrorState error={error} compact /> : <TextSkeleton lines={6} />;
+  const selected = stored.filter((scope) => scopes.includes(scope));
   return (
     <div className="flex flex-col gap-1.5">
       {scopes

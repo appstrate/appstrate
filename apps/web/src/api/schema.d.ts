@@ -3935,7 +3935,7 @@ export interface paths {
         };
         /**
          * List supported OAuth scopes
-         * @description The values a client's `scopes` may take, those of the enabled modules included. An `org` client may ask for every permission an API key can hold, except `oauth-clients:*`; a `space` client only for what an end-user can hold. A scope never grants more than the person's own role. Requires `oauth-clients:read`.
+         * @description The values a client's `scopes` may take, those of the enabled modules included. An `org` client may ask for every permission an API key can hold, except `oauth-clients:*` and `spaces:write`; a `space` client only for what an end-user can hold, except `llm-proxy:call`. A scope never grants more than the person's own role. Requires `oauth-clients:read`.
          */
         get: operations["listOAuthScopes"];
         put?: never;
@@ -29715,7 +29715,7 @@ export interface operations {
                     redirectUris?: string[];
                     /** @description URIs allowed for post-logout redirects (OIDC RP-Initiated Logout). */
                     postLogoutRedirectUris?: string[];
-                    /** @description OAuth scopes granted to this client. Must be a subset of `GET /api/oauth/scopes?level=` for the client's level. Existing access tokens retain the scopes they were minted with; updating this field only affects subsequent authorizations. */
+                    /** @description OAuth scopes granted to this client. Must be a subset of `GET /api/oauth/scopes?level=` for the client's level. An access token already issued keeps its scopes until it expires, a refresh token holding a scope removed here is refused, and the next authorizations follow the new list, without a consent screen for a first-party client. */
                     scopes?: string[];
                     disabled?: boolean;
                     isFirstParty?: boolean;

@@ -350,7 +350,7 @@
   "oauthClients.scopeLabels.offline_access": "Stay signed in (refresh token)",
   "oauthClients.nameReadonlyHint": "The client name cannot be changed after creation.",
   "oauthClients.isFirstPartyLabel": "Trusted client (first-party)",
-  "oauthClients.isFirstPartyHint": "Trusted clients skip the user consent screen. Reserved for internal applications.",
+  "oauthClients.isFirstPartyHint": "Trusted clients skip the user consent screen, for a permission added later too: it applies from the next sign-in that requests it. Reserved for internal applications.",
   "oauthClients.firstPartyBadge": "First-party",
   "oauthClients.makeFirstParty": "Mark as first-party",
   "oauthClients.removeFirstParty": "Remove first-party status",

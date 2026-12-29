@@ -17,13 +17,9 @@
 
 import { ORG_ROLES, type OrgRole } from "@appstrate/core/permissions";
 import { MCP_SCOPES } from "../../../lib/audiences.ts";
-import {
-  getEndUserAllowedScopes,
-  knownSpaceLevelPermissions,
-  orgPermissions,
-} from "../../../lib/permissions.ts";
+import { knownSpaceLevelPermissions, orgPermissions } from "../../../lib/permissions.ts";
 import { logger } from "../../../lib/logger.ts";
-import { OIDC_IDENTITY_SCOPE_SET } from "./scopes.ts";
+import { getEndUserTokenScopes, OIDC_IDENTITY_SCOPE_SET } from "./scopes.ts";
 
 type ActorType = "dashboard_user" | "end_user" | "user";
 
@@ -69,7 +65,7 @@ export function scopesToPermissions(
     );
   }
 
-  const endUserAllowed = getEndUserAllowedScopes();
+  const endUserAllowed = getEndUserTokenScopes();
   for (const s of scope.split(/\s+/)) {
     if (s === "" || OIDC_IDENTITY_SCOPE_SET.has(s)) continue;
     if (actorType === "end_user") {
@@ -80,7 +76,7 @@ export function scopesToPermissions(
       if (endUserAllowed.has(s)) {
         granted.add(s);
       } else {
-        logger.debug("oidc: end_user scope dropped (outside what an end-user can hold)", {
+        logger.debug("oidc: end_user scope dropped (outside what an end-user's token can hold)", {
           module: "oidc",
           scope: s,
         });

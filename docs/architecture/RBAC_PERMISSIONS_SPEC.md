@@ -2164,15 +2164,19 @@ credential is revoked, and the client reconnects.
 | Token                                      | Kind       | Ceiling and reach                                                                                                             |
 | ------------------------------------------ | ---------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `dashboard_user`                           | `delegate` | the scope claim; org slice from the subject's role, space slice from their membership in the pinned or header space           |
-| `end_user`                                 | `end_user` | `END_USER_ALLOWED_SCOPES` (`lib/permissions.ts`) plus `endUserGrantable` module entries; one space, own rows (`lib/actor.ts`) |
+| `end_user`                                 | `end_user` | `END_USER_ALLOWED_SCOPES` less `llm-proxy:call`, plus `endUserGrantable` module entries; one space, own rows (`lib/actor.ts`) |
 | instance (env-provisioned instance client) | `user`     | the person themselves (`resolveInstanceUser`), with `deferOrgResolution`: the org comes from `X-Org-Id`                       |
 
-- **Requestable scopes** (`modules/oidc/auth/scopes.ts`) derive from the lists of §7.1, so a permission
-  made grantable to API keys is at once requestable by the clients that act for a member. An `org` or
+- **Requestable scopes** (`modules/oidc/auth/scopes.ts`): each permission is declared once, in the lists of
+  §7.1, and each kind of client exposes the part it may delegate (`getClientScopes`). So a permission made
+  grantable to API keys is at once requestable by the clients that act for a member. An `org` or
   `instance` client may register what an API key can hold, less `oauth-clients:*` (a client writing client
-  registrations could widen its own); a `space` client what an end-user can hold
-  (`getClientScopes`). A client registering itself (DCR, CIMD) gets the module entries only
-  (`getSelfServiceScopes`).
+  registrations could widen its own) and `spaces:write` (its routes take a person's own credential only); a
+  `space` client what an end-user can hold, less `llm-proxy:call` (the LLM proxy takes no end-user token).
+  A client registering itself (DCR, CIMD) gets `mcp:read` and `mcp:invoke`, by name
+  (`getSelfServiceScopes`). Discovery advertises the union, which is no client's list.
+- **An edit to a client's scopes** decides its next authorization, with no consent screen for a first-party
+  client; the rules are in `modules/oidc/README.md`.
 - A third-party client is never the user: a ceiling filters permission strings, while reaching a personal
   space is a role resolution no scope names, so a client holding `agents:read` would read private drafts
   the consent screen could not refuse.

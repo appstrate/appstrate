@@ -389,7 +389,8 @@ interface ModulePermissionContributionBase<R extends Extract<ModuleResource, str
   apiKeyGrantable?: boolean;
   /**
    * When `true`, every `<resource>:<action>` here may be carried for an end-user: by its
-   * OAuth2/OIDC token, and by an API key acting for it (`Appstrate-User`). Defaults to `false`.
+   * OAuth2/OIDC token, and by an API key acting for it (`Appstrate-User`). It gives nothing to a
+   * client that registered itself. Defaults to `false`.
    * Opt in for per-end-user data only, never for admin/destructive surfaces.
    */
   endUserGrantable?: boolean;

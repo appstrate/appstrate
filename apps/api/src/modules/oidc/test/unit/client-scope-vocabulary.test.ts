@@ -22,15 +22,15 @@ describe("client scope vocabulary", () => {
     expect(invalidScopesIn(scopes, "instance")).toEqual([]);
   });
 
-  it("refuses a member-only scope on a space client, whose tokens cannot carry it", () => {
+  it("refuses on a space client a scope its tokens cannot carry", () => {
     const scopes = ["openid", "runs:read", "credential-proxy:call-own"];
-    const memberOnly = ["runs:read-all", "schedules:read", "credential-proxy:call"];
-    expect(invalidScopesIn([...scopes, ...memberOnly], "space")).toEqual(memberOnly);
+    const refused = ["runs:read-all", "schedules:read", "credential-proxy:call", "llm-proxy:call"];
+    expect(invalidScopesIn([...scopes, ...refused], "space")).toEqual(refused);
   });
 
   it("refuses a scope outside the vocabulary at every level", () => {
     for (const level of ["instance", "org", "space"] as const) {
-      const scopes = ["api-keys:create", "agents:share", "oauth-clients:write"];
+      const scopes = ["api-keys:create", "agents:share", "oauth-clients:write", "spaces:write"];
       expect(invalidScopesIn(scopes, level)).toEqual(scopes);
     }
   });
