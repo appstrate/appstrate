@@ -40,6 +40,9 @@ const COLUMNS: DataColumn<Row>[] = [
   },
 ];
 
+/** The « … » column: no head. */
+const ROW_END: DataColumn<Row> = { id: "end", header: "", width: 48, cell: () => null };
+
 function table(props: Partial<Parameters<typeof DataTable<Row>>[0]> = {}) {
   return render(
     <DataTable
@@ -187,16 +190,16 @@ describe("controls and the row's end", () => {
 });
 
 describe("a head that is not drawn", () => {
-  const columns = COLUMNS.map((c) => (c.id === "when" ? { ...c, hideHeader: true as const } : c));
+  const columns = COLUMNS.map((c) => (c.id === "num" ? { ...c, hideHeader: true as const } : c));
   const html = table({ columns });
 
   it("keeps its word for screen readers only", () => {
-    expect(html).toMatch(/<th[^>]*data-column="when"[^>]*>\s*<span class="sr-only">Date<\/span>/);
+    expect(html).toMatch(/<th[^>]*data-column="num"[^>]*>\s*<span class="sr-only">#<\/span>/);
   });
 
   it("keeps its column and its resize handle", () => {
     expect([...html.matchAll(/<th /g)]).toHaveLength(COLUMNS.length);
-    expect(html).toContain('aria-label="Redimensionner la colonne Date"');
+    expect(html).toContain('aria-label="Redimensionner la colonne #"');
   });
 });
 
@@ -256,17 +259,25 @@ describe("a column a narrow table goes without", () => {
 
   it("stays away there though its reader widened it", () => {
     storage.setItem("appstrate:web:columnWidths:wider", JSON.stringify({ when: 140 }));
-    const html = table({ columns, tableId: "wider" });
+    const html = table({ columns: [...columns, ROW_END], tableId: "wider" });
     expect(cellsOf(html, "when")[0]).toContain("--dt-w:140px;--dt-w-narrow:0px");
   });
 });
 
 describe("resizing", () => {
-  it("gives every head a named handle", () => {
+  it("gives every head but the last a named handle", () => {
     const html = table();
-    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(COLUMNS.length);
+    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(COLUMNS.length - 1);
     expect(html).toContain('aria-label="Redimensionner la colonne Nom"');
+    expect(html).not.toContain('aria-label="Redimensionner la colonne Date"');
     expect(html).toContain("cursor-col-resize");
+  });
+
+  it("draws the last column at its declared width, whatever was stored for it", () => {
+    storage.setItem("appstrate:web:columnWidths:last", JSON.stringify({ when: 140 }));
+    const html = table({ tableId: "last" });
+    expect(html).toContain("width:96px");
+    expect(html).not.toContain("width:140px");
   });
 
   it("offers none on a fixed control or on the row's end", () => {
@@ -294,14 +305,13 @@ describe("resizing", () => {
     expect(html).toContain("width:56px");
     expect(html).not.toContain("width:80px");
     expect(html).not.toContain('aria-label="Redimensionner la colonne #"');
-    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(COLUMNS.length - 1);
+    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(1);
   });
 
-  it("gives the room left to the last resizable column once the reader fixed the elastic one", () => {
+  it("gives the room left to the last column with a head once the reader fixed the elastic one", () => {
     storage.setItem("appstrate:web:columnWidths:fixed", JSON.stringify({ name: 300 }));
-    const actions: DataColumn<Row> = { id: "end", header: "", width: 48, cell: () => null };
     const heads =
-      table({ columns: [...COLUMNS, actions], tableId: "fixed" }).match(/<th[^>]*>/g) ?? [];
+      table({ columns: [...COLUMNS, ROW_END], tableId: "fixed" }).match(/<th[^>]*>/g) ?? [];
     const widthOf = (id: string) =>
       heads.find((h) => h.includes(`data-column="${id}"`))?.match(/[";]width:(\d+)px/)?.[1];
     expect(["num", "name", "when", "end"].map(widthOf)).toEqual(["56", "300", undefined, "48"]);
@@ -317,7 +327,7 @@ describe("resizing", () => {
       control: true,
       cell: () => <button type="button">Choisir</button>,
     };
-    const html = table({ columns: [...COLUMNS, role], tableId: "control" });
+    const html = table({ columns: [...COLUMNS, role, ROW_END], tableId: "control" });
     expect(html).toContain("width:200px");
     expect(html).toContain('aria-label="Redimensionner la colonne Rôle"');
   });
@@ -339,8 +349,8 @@ describe("resizing", () => {
   });
 
   it("never goes under the declared width", () => {
-    storage.setItem("appstrate:web:columnWidths:narrow", JSON.stringify({ when: 10 }));
-    expect(table({ tableId: "narrow" })).toContain("width:96px");
+    storage.setItem("appstrate:web:columnWidths:narrow", JSON.stringify({ num: 10 }));
+    expect(table({ tableId: "narrow" })).toContain("width:56px");
   });
 });
 

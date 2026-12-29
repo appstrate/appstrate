@@ -18,7 +18,8 @@
  *   reader's call, made in the column menu.
  * - **Columns resize.** Drag the edge of a head, double-click to give the column back its
  *   declared width. The width is the reader's, kept per table (its `label`) and never goes
- *   below the column's declared width. Fixed-size controls and the row's end have no handle.
+ *   below the column's declared width. Fixed-size controls, the row's end and the table's last
+ *   column have no handle.
  * - **The row's name and its « … » stay in place when the table scrolls**
  *   (`sticky`), so a row is always named and its actions in reach.
  */
@@ -228,7 +229,7 @@ function WithLead({ lead, children }: { lead: ReactNode; children: ReactNode }) 
 
 const MAX_COLUMN_WIDTH = 720;
 
-/** What a reader can drag: a column with a head, bar the fixed-size ticks and buttons. */
+/** What can change width: a column with a head, bar the fixed-size ticks and buttons. */
 function isResizable<T>(column: DataColumn<T>): boolean {
   return (
     column.resizable !== false &&
@@ -239,15 +240,12 @@ function isResizable<T>(column: DataColumn<T>): boolean {
 
 /**
  * With every column fixed, the browser shares the room left among them all and none keeps its
- * width: when the widths the reader chose leave no elastic column, the last resizable one is it.
+ * width: when the widths the reader chose leave no elastic column, the last one with a head is it.
  */
-function keepOneElastic<T>(
-  columns: DataColumn<T>[],
-  resizable: ReadonlySet<string>,
-): DataColumn<T>[] {
+function keepOneElastic<T>(columns: DataColumn<T>[], declared: DataColumn<T>[]): DataColumn<T>[] {
   if (columns.some((column) => column.elastic)) return columns;
-  const last = columns.filter((column) => resizable.has(column.id) && !column.wideOnly).pop();
-  return columns.map((column) => (column === last ? { ...column, elastic: true } : column));
+  const last = declared.filter((column) => isResizable(column) && !column.wideOnly).pop();
+  return columns.map((column) => (column.id === last?.id ? { ...column, elastic: true } : column));
 }
 
 /** The drag handle on a head's right edge; its parent is the head, whose width is the column's. */
@@ -323,8 +321,13 @@ export function DataTable<T>({
   const stored = useColumnWidths(tableId);
   const [dragged, setDragged] = useState<{ id: string; width: number } | null>(null);
   // Read off the declared columns: an elastic control stops being elastic once it is dragged, and
-  // would lose its handle under the pointer.
-  const resizable = new Set(declared.filter(isResizable).map((column) => column.id));
+  // would lose its handle under the pointer. Not the last one: its right edge is the table's.
+  const resizable = new Set(
+    declared
+      .slice(0, -1)
+      .filter(isResizable)
+      .map((column) => column.id),
+  );
   const columns = keepOneElastic(
     declared.map((column) => {
       if (!resizable.has(column.id)) return column;
@@ -338,7 +341,7 @@ export function DataTable<T>({
           }
         : column;
     }),
-    resizable,
+    declared,
   );
 
   // One frame per table: its own card on a page, none inside a surface that is already framed
