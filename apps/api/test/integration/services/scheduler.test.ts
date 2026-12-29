@@ -1878,6 +1878,21 @@ describe("triggerScheduledRun — the schedule's own connection choice", () => {
     });
   }
 
+  it("names the cause of a query that fails in the preflight, not the query", async () => {
+    const schedule = await seedArmed(null);
+    await db.execute(sql`ALTER TABLE integration_connections RENAME TO _test_connections_away`);
+    try {
+      await triggerScheduledRun(schedule.id);
+    } finally {
+      await db.execute(sql`ALTER TABLE _test_connections_away RENAME TO integration_connections`);
+    }
+
+    const fired = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+    expect(fired.map((run) => run.error)).toEqual([
+      'Preflight error: relation "integration_connections" does not exist',
+    ]);
+  });
+
   it("does not relabel a schedule a person paused while the fire ran", async () => {
     await connect(SVC);
     await connect(SVC);

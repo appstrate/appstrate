@@ -46,7 +46,7 @@ import type { TracerProvider, SpanExporter, SpanProcessor } from "@opentelemetry
 import type { MeterProvider, MetricReader } from "@opentelemetry/sdk-metrics";
 
 import { runWithTraceContext, type Logger } from "@appstrate/core/logger";
-import { getErrorMessage } from "@appstrate/core/errors";
+import { formatErrorChain, formatErrorStack, getErrorMessage } from "@appstrate/core/errors";
 import { parseTraceparent, formatTraceparent } from "@appstrate/afps-runtime/transport";
 import { readOtelEnv } from "./env.ts";
 
@@ -383,8 +383,12 @@ export function runWithSpan<T>(name: string, opts: SpanOptions, fn: () => T): T 
   );
 }
 
+/** Marks `span` failed on `err`, its causes included. No parameter of a failed query is exported. */
 function recordSpanError(span: Span, err: unknown): void {
-  span.recordException(err instanceof Error ? err : { message: getErrorMessage(err) });
+  const message = formatErrorChain(err);
+  // `exception.type` is the error's `code`, or its `name` without one.
+  const { name, code } = err instanceof Error ? (err as Error & { code?: string | number }) : {};
+  span.recordException({ name, code, message, stack: formatErrorStack(err) });
   // semconv `error.type` (Conditionally Required when the operation errors):
   // the exception class name — low-cardinality, bounded by the codebase's
   // error classes. Non-Error throwables map to the semconv fallback `_OTHER`.
@@ -392,7 +396,7 @@ function recordSpanError(span: Span, err: unknown): void {
     "error.type",
     err instanceof Error ? err.constructor.name || err.name : "_OTHER",
   );
-  span.setStatus({ code: SpanStatusCode.ERROR, message: getErrorMessage(err) });
+  span.setStatus({ code: SpanStatusCode.ERROR, message });
 }
 
 function endSpanAround<T>(span: Span, fn: () => T): T {
