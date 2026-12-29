@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { notifications, packages, runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import { QUESTION_LOST } from "@appstrate/core/run-status";
 import { START_RUN_HOW_TO_ANSWER } from "@appstrate/core/start-run-client";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { completionFrame } from "../../../../../e2e/helpers/completion-stream.ts";
 import { openingAnswer } from "../../../src/services/run-opening.ts";
 import { ASK_USER_TOOL } from "../../../src/services/run-question.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
@@ -22,14 +24,21 @@ import {
   serveScripts,
   type Turn,
 } from "../../helpers/acting-agent.ts";
-import type { TestContext } from "../../helpers/auth.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import { authHeaders, type TestContext } from "../../helpers/auth.ts";
 import {
   seedProxyConnection,
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { created, launchInlineRun, postJson, runEnded } from "../../helpers/scripted-model.ts";
+import {
+  created,
+  launchInlineRun,
+  postJson,
+  runEnded,
+  scriptModel,
+} from "../../helpers/scripted-model.ts";
 import { seedSchedule } from "../../helpers/seed.ts";
 import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
 import { runTranscript, warningSteps } from "../../helpers/transcript.ts";
@@ -289,10 +298,49 @@ describe("an agent that asks a question", () => {
     await failTranscriptInsert("Canada", "40001");
     const run = await runEnded(await launch(agentId));
     expect(run.status).toBe("failed");
-    expect(run.error).toContain("question that could not be recorded");
+    expect(run.error).toBe(QUESTION_LOST);
     expect(await warningSteps(run.id, "events_lost")).toMatchObject([{ data: { count: 1 } }]);
     const told = await db.select().from(notifications).where(eq(notifications.runId, run.id));
     expect(told.map(({ type }) => type)).toEqual(["run_failed"]);
+  }, 20_000);
+
+  it("fails when its question could not be stored, though a message cut on one was", async () => {
+    // The answer stops in the middle of the call's arguments.
+    const asking = {
+      index: 0,
+      id: "call_cut",
+      type: "function",
+      function: { name: "ask_user", arguments: '{"questions":[{"question":"Which cou' },
+    };
+    const cut = `data: ${JSON.stringify(completionFrame({ role: "assistant", tool_calls: [asking] }))}\n\n`;
+    let requests = 0;
+    scriptModel(async () =>
+      ++requests === 1
+        ? new Response(cut, { headers: { "content-type": "text/event-stream" } })
+        : ASK,
+    );
+    const agentId = await seedAsker("asker");
+    await failTranscriptInsert("Canada", "40001");
+    const run = await runEnded(await launch(agentId));
+    expect(requests).toBe(2);
+    expect((await runTranscript(run.id)).filter((entry) => entry.kind === "message")).toMatchObject(
+      [
+        { role: "system" },
+        { role: "user" },
+        {
+          role: "assistant",
+          finish_reason: "error",
+          parts: [{ type: "tool_call", id: "call_cut", question: true }],
+        },
+      ],
+    );
+    expect({ status: run.status, error: run.error }).toEqual({
+      status: "failed",
+      error: QUESTION_LOST,
+    });
+    const read = await getTestApp().request(`/api/runs/${run.id}`, { headers: authHeaders(ctx) });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ status: "failed", question: null });
   }, 20_000);
 
   it("runs the other tools of the step once, and ends", async () => {

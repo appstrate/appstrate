@@ -2,7 +2,7 @@
 
 import type { TFunction } from "i18next";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
-import { CANCELLED_BY_USER, QUESTION_ABANDONED } from "@appstrate/core/run-status";
+import { CANCELLED_BY_USER, QUESTION_ABANDONED, QUESTION_LOST } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { components } from "../api/client";
@@ -41,8 +41,8 @@ export function findRunErrorReason(
  * (`status`, the transcript's `errorReason`, `model_error`), never from the verbatim
  * `error` text, which is shown as written only when nothing classified it. One exception: the
  * platform's own words tell who cancelled a child run ({@link CANCELLED_BY_USER}), and a run whose
- * question was abandoned ({@link QUESTION_ABANDONED}). Each key names its namespace: a `t` is bound
- * to its caller's first one.
+ * question was abandoned ({@link QUESTION_ABANDONED}) or could not be recorded
+ * ({@link QUESTION_LOST}). Each key names its namespace: a `t` is bound to its caller's first one.
  */
 export function runErrorText(
   run: {
@@ -60,6 +60,8 @@ export function runErrorText(
     const byParent = run.root_run_id != null && run.error !== CANCELLED_BY_USER;
     return t(byParent ? "agents:run.cancelledByParentRun" : "agents:run.cancelledByUser");
   }
+  // First: a model error the run got past may have been classified too.
+  if (run.status === "failed" && run.error === QUESTION_LOST) return t("agents:run.questionLost");
   const failure = run.model_error;
   const reason = failure?.reason ?? errorReason;
   if (reason) return t(RUN_ERROR_REASON_KEY[reason]);

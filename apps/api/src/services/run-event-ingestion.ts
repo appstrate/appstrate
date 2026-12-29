@@ -36,7 +36,11 @@ import {
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { activeRunStatusValues, type ReportedRunStatus } from "@appstrate/core/run-status";
+import {
+  activeRunStatusValues,
+  QUESTION_LOST,
+  type ReportedRunStatus,
+} from "@appstrate/core/run-status";
 import { logger } from "../lib/logger.ts";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { rowValueErrorCode, type Tx } from "../lib/db-helpers.ts";
@@ -143,9 +147,6 @@ const REPLAY_KEY_PREFIX = "appstrate:remote-run:replay:";
  */
 const LLM_UNREACHABLE_MESSAGE =
   "The AI agent could not reach the LLM API — check that the API key is valid and the provider is accessible";
-
-const QUESTION_LOST_MESSAGE =
-  "The run ended on a question that could not be recorded, so nobody can answer it.";
 
 // ---------------------------------------------------------------------------
 // DB helpers
@@ -454,7 +455,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const asked = status === "input_required" ? await questionOf(scope, run.id) : undefined;
   if (status === "input_required" && !asked) {
     status = "failed";
-    errorMessage = QUESTION_LOST_MESSAGE;
+    errorMessage = QUESTION_LOST;
   }
 
   // NOTE: terminal success/failure is the RUNNER's call, not the

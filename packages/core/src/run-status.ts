@@ -40,5 +40,9 @@ export const CANCELLED_BY_USER = "Cancelled by user";
 /** The `error` of a run that asked a question nobody will answer: it ended, `cancelled`, unanswered. */
 export const QUESTION_ABANDONED = "Its question was abandoned";
 
+/** The `error` of a run that ended on a question its transcript does not hold: it ended `failed`. */
+export const QUESTION_LOST =
+  "The run ended on a question that could not be recorded, so nobody can answer it.";
+
 /** Active (non-terminal) run statuses. */
 export const activeRunStatusValues = ["pending", "running"] as const;

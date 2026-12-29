@@ -117,6 +117,8 @@ export function pendingCalls(
   for (const entry of entries) {
     if (entry.kind !== "message") continue;
     if (entry.role === "assistant") {
+      // The loop runs no call of a message that failed or was stopped: nobody is waited for.
+      if (entry.finish_reason === "error" || entry.finish_reason === "cancelled") continue;
       for (const part of entry.parts) {
         if (part.type === "tool_call" && counts(part)) pending.set(part.id, part);
       }

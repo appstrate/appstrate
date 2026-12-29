@@ -11,6 +11,7 @@ import { assistantProposals, chatSessions, runs } from "@appstrate/db/schema";
 import { platformToolName } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
+import { QUESTION_LOST } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
 import { refuseProposal } from "../../../src/services/assistant/proposals.ts";
@@ -161,7 +162,7 @@ describe("a question of the assistant", () => {
     const run = await chat.say(id, "prépare la facture");
     await clearTranscriptFault();
     expect(run.status).toBe("failed");
-    expect(run.error).toContain("question that could not be recorded");
+    expect(run.error).toBe(QUESTION_LOST);
     expect(await entriesOf(run.id)).toMatchObject([
       { role: "user" },
       { type: "warning", data: { code: "events_lost", count: 1 } },
