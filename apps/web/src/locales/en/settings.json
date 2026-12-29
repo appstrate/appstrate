@@ -584,6 +584,7 @@
   "onboarding.planProDescription": "For intensive usage",
   "onboarding.planFreePrice": "Free",
   "onboarding.planCredits": "{{count}} credits / month",
+  "onboarding.planCreditsOnce": "{{count}} credits, granted once",
   "onboarding.planStorage": "{{size}} storage",
   "onboarding.summaryPlan": "Plan",
   "onboarding.modelTitle": "Configure an AI model",

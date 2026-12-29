@@ -68,7 +68,8 @@ function PlanCard({
           )}
         </span>
         <span className="text-muted-foreground text-xs">
-          {t("onboarding.planCredits", {
+          {/* The free quota is granted once: it never renews. */}
+          {t(plan.price === 0 ? "onboarding.planCreditsOnce" : "onboarding.planCredits", {
             count: plan.credit_quota.toLocaleString(),
           })}
         </span>

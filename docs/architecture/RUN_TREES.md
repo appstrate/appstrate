@@ -555,7 +555,8 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   user. The bearer says which (`IssuingRun.asksQuestions`).
 - **The loop serves it**, not the run MCP server: `PiRunner` takes it as `question`, offers it last
   under its bare name, and ends the run on the call as on a client tool's. The other calls of the
-  step answer first. The run is `input_required` and owes no `output`.
+  step answer first. The run is `input_required` and owes no `output`. It is `failed` when its question
+  could not be stored, for nobody could answer it: `finalizeRun` reads it back before it closes the run.
 - **What launched the run** with `start_run` reads the questions in its result, never an error, with
   the one sentence that says how to answer (`START_RUN_HOW_TO_ANSWER`,
   `@appstrate/core/start-run-client`). A child's end notice and its `run-result` say the same, and an

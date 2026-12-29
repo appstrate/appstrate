@@ -228,6 +228,9 @@ describe("runCallOf", () => {
     expect(runCallLabel({ agent: "Rapport" }, "@inline/r-1")).toBe("Rapport");
     expect(runCallLabel({ manifest: { name: "Rapport" } }, "@inline/r-1")).toBe("Rapport");
     expect(runCallLabel({})).toBeUndefined();
+    // Its call was lost: only the record of the launch names it.
+    expect(runCallLabel(undefined, "@acme/digest")).toBe("@acme/digest");
+    expect(runCallLabel(undefined, "@inline/r-1")).toBeUndefined();
   });
 
   describe("sums a run up", () => {

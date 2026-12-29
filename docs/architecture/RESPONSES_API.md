@@ -122,8 +122,8 @@ later run of the conversation finds the results where the loop reads its history
 
 **Which calls wait for an answer** is read from the transcript by one function, `pendingCalls`: the
 client calls and the question of the last assistant message that nothing answers, for a run that
-succeeded or ended `input_required`. A run that failed, timed out or
-was cancelled handed nothing over: its response shows no `function_call`, and the next request
+succeeded or ended `input_required`. A message that failed or was stopped has none: the loop runs no
+call of it. A run that failed, timed out or was cancelled handed nothing over: its response shows no `function_call`, and the next request
 brings no result. The projection and the launch both use it, so a response never shows a call that
 could not be answered.
 

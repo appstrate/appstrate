@@ -429,6 +429,34 @@ describe("a question asked by a run that is no message", () => {
     ]);
   });
 
+  describe("whose message was cut", () => {
+    const cutThen = (
+      finish_reason: "error" | "cancelled",
+      ...then: Parameters<typeof inTurn>[1][]
+    ) =>
+      threadOf([
+        userEntry("1", "fais le bilan"),
+        assistantEntry("2", [questionPart("c0", { question: "Quel for" })], { finish_reason }),
+        ...then,
+        turnEndEntry("9"),
+      ]);
+
+    it("was never asked: the reply that went on in plain text waits for nothing", () => {
+      for (const reason of ["error", "cancelled"] as const) {
+        const messages = cutThen(reason, assistantEntry("3", "fait"));
+        expect(questions(messages)).toEqual([]);
+        expect(questionsWaiting(messages)).toBe(0);
+      }
+    });
+
+    it("leaves the one asked after it waiting", () => {
+      const real = assistantEntry("3", [questionPart("c1", FORMAT, { question: "Pour qui ?" })]);
+      const messages = cutThen("error", real);
+      expect(questions(messages)).toMatchObject([{ phase: "open" }]);
+      expect(questionsWaiting(messages)).toBe(2);
+    });
+  });
+
   it("answered, keeps the same messages while the reply is written", () => {
     const build = createChatThread();
     const input = { entries: [...asking, ...opened], live: [], pending: [], running: true };

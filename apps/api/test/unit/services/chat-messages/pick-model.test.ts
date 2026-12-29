@@ -72,4 +72,10 @@ describe("pickModel liveness", () => {
       /No chat-usable model is configured/,
     );
   });
+
+  it("codes an organization without any model, or with none enabled, so the chat can word it", () => {
+    const refusal = expect.objectContaining({ status: 409, code: "no_enabled_model" });
+    expect(() => pickModel([])).toThrow(refusal);
+    expect(() => pickModel([model("preset_off", { enabled: false })])).toThrow(refusal);
+  });
 });

@@ -16,16 +16,17 @@
  *   what the agent did itself (its words, a file it published, its output) are a line each;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
- * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
- *   a step telling runs ended gives that call how its run ended;
+ * - a `run_launched` step gives the call that launched the run its run, and a step telling runs ended
+ *   gives that call how its run ended. It is a line, that run's, only once its transcript settled
+ *   with no call that can carry the run;
  * - a call that wrote a step of its own is no line, the step says it: the platform's `log` (its
  *   words), `publish_file` (the file's name), `output`. One that failed wrote none, and is drawn;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
  * - a question the agent asks is a block of its own too, and the step opening the run its answer
- *   starts is no line: the answer says it. One refused in its own message was never asked, and is
- *   nothing.
+ *   starts is no line: the answer says it. One refused in its own message, or cut with it, was
+ *   never asked, and is nothing.
  *
  * A run's Trace draws the items themselves, each a block of its own.
  */
@@ -371,6 +372,13 @@ export function transcriptItems(
       return !call;
     });
   }
+  // While it runs, the call of a launch may only be stored after it.
+  if (!progress.running) {
+    for (const { data, at } of launches) {
+      const alone = { launches: true, at, from: at, until: at, launched: data };
+      held.set(partItemId(entries[at]!.id, 0), alone);
+    }
+  }
 
   const items: TranscriptItem[] = [];
   const toolItem = (
@@ -406,7 +414,16 @@ export function transcriptItems(
 
   for (const entry of entries) {
     if (entry.kind === "step") {
-      if (entry.type !== "turn_end" && entry.type !== "run_launched" && !opensOnAnswer(entry)) {
+      const alone = held.get(partItemId(entry.id, 0))?.launched;
+      if (alone) {
+        // No call carries the run: which tool launched it is unknown.
+        const lost = { id: alone.tool_call_id, name: "start_run", arguments: undefined };
+        items.push({ ...toolItem(lost, entry.id, 0), state: "success" });
+      } else if (
+        entry.type !== "turn_end" &&
+        entry.type !== "run_launched" &&
+        !opensOnAnswer(entry)
+      ) {
         items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
       }
       continue;
@@ -471,8 +488,10 @@ export function transcriptItems(
               return;
             case "tool_call": {
               const item = toolItem(part, entry.id, index);
-              // An error cut its message short: the call was never made, nothing will answer it.
-              const cut = entry.finish_reason === "error" && !item.response;
+              // An error or a stop cut its message short: the call was never made, nothing will
+              // answer it.
+              const ended = entry.finish_reason;
+              const cut = (ended === "error" || ended === "cancelled") && !item.response;
               items.push({
                 ...item,
                 message: entry.message,
@@ -595,9 +614,11 @@ function isRoutineStep(item: TranscriptItem): boolean {
   );
 }
 
-/** A question its own message answers: refused, since a person's answer opens the next one. */
-function neverAsked(item: TranscriptItem): boolean {
-  return item.kind === "tool" && !!item.question && !!item.response;
+/** A question refused (its own message answers it: a person's answer opens the next one) or cut. */
+export function neverAsked(item: TranscriptItem): boolean {
+  return (
+    item.kind === "tool" && !!item.question && (!!item.response || item.state === "interrupted")
+  );
 }
 
 /** What a thread draws of `items` (the module's rule). */

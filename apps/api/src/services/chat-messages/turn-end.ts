@@ -27,7 +27,10 @@ export function turnEndStep(data: Record<string, unknown>): TranscriptStep {
   return { kind: "step", type: "turn_end", level: "info", data };
 }
 
-/** The end of a message its loop did not close: stopped from outside, or its process gone. */
+/**
+ * The end of a message its loop did not close as its run ended: stopped from outside, its process
+ * gone, or its question not stored.
+ */
 export function cutMessageEnd(
   run: Pick<RunSinkContext, "modelId" | "modelLabel" | "modelConnectionLabel">,
   status: TerminalRunStatus,

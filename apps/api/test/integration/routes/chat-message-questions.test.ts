@@ -11,6 +11,7 @@ import { assistantProposals, chatSessions, runs } from "@appstrate/db/schema";
 import { platformToolName } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
+import { QUESTION_LOST } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
 import { refuseProposal } from "../../../src/services/assistant/proposals.ts";
@@ -149,6 +150,29 @@ describe("a question of the assistant", () => {
     const read = await getTestApp().request(`/api/responses/${run.id}`, { headers });
     expect(read.status).toBe(404);
   });
+
+  it("fails its message when it could not be stored, and the next one is answered", async () => {
+    let first = true;
+    script(() => {
+      if (!first) return "Bien.";
+      first = false;
+      return ask(COUNTRY);
+    });
+    await failTranscriptInsert("Canada", "40001");
+    const run = await chat.say(id, "prépare la facture");
+    await clearTranscriptFault();
+    expect(run.status).toBe("failed");
+    expect(run.error).toBe(QUESTION_LOST);
+    expect(await entriesOf(run.id)).toMatchObject([
+      { role: "user" },
+      { type: "warning", data: { code: "events_lost", count: 1 } },
+      { type: "turn_end", data: { finish_reason: "error", model_id: expect.any(String) } },
+    ]);
+
+    const next = await chat.say(id, "reprends");
+    expect(next).toMatchObject({ status: "success", previousRunId: run.id });
+    expect((await entriesOf(next.id))[0]).toMatchObject({ role: "user" });
+  }, 20_000);
 
   it("is not abandoned by a cancel of its message, which is over", async () => {
     const { run } = await asked(COUNTRY);

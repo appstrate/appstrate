@@ -3,7 +3,7 @@
 /**
  * What an agent asks the person its run acts for (`ask_user`), in a chat message or in any other run
  * this platform hosts. The call ends its run, `input_required`, with no response; the run that
- * continues it opens on the response.
+ * continues it opens on the response. A question that could not be stored fails its run.
  */
 
 import { z } from "zod";
@@ -117,6 +117,8 @@ export function pendingCalls(
   for (const entry of entries) {
     if (entry.kind !== "message") continue;
     if (entry.role === "assistant") {
+      // The loop runs no call of a message that failed or was stopped: nobody is waited for.
+      if (entry.finish_reason === "error" || entry.finish_reason === "cancelled") continue;
       for (const part of entry.parts) {
         if (part.type === "tool_call" && counts(part)) pending.set(part.id, part);
       }

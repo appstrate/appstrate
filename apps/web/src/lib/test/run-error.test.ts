@@ -3,13 +3,13 @@
 /**
  * A run keeps whatever ended it verbatim; `runErrorText` says it in the reader's language from
  * what the server classified — the run's `status` and its `model_error` — and shows the stored
- * text as written when nothing classified it. It reads that text only for the platform's own mark
- * of a member's cancellation.
+ * text as written when nothing classified it. It reads that text only for the platform's own marks:
+ * a member's cancellation, a question abandoned or lost.
  */
 
 import { describe, expect, it } from "bun:test";
 import type { TFunction } from "i18next";
-import { CANCELLED_BY_USER, QUESTION_ABANDONED } from "@appstrate/core/run-status";
+import { CANCELLED_BY_USER, QUESTION_ABANDONED, QUESTION_LOST } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { findRunErrorReason, runErrorText } from "../run-error.ts";
 
@@ -56,6 +56,15 @@ describe("runErrorText", () => {
       const run = { status: "cancelled", root_run_id, error: QUESTION_ABANDONED };
       expect(runErrorText(run, t)).toBe("agents:run.questionAbandoned");
     }
+  });
+
+  it("tells a question that could not be recorded, whatever model error came before it", () => {
+    expect(failed(QUESTION_LOST)).toBe("agents:run.questionLost");
+    expect(failed(QUESTION_LOST, modelError("rate_limited", 429, "slow down"))).toBe(
+      "agents:run.questionLost",
+    );
+    const run = { status: "failed", error: QUESTION_LOST };
+    expect(runErrorText(run, t, "quota_exhausted")).toBe("agents:run.questionLost");
   });
 
   it("names a refused credential or a rate limit by its category", () => {
