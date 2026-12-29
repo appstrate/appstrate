@@ -45,13 +45,13 @@ function results(
 ): string {
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
+    packageId: "@inline/reporter",
     file_counts: { input: 0, output: extra.producedCount ?? files.length },
     final_message: extra.finalMessage ?? null,
   });
   return renderInSpace(
     <RunResultsContent
       run={run}
-      packageId="@inline/reporter"
       output={null}
       outputCall={undefined}
       hasRunMemory={false}

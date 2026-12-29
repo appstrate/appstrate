@@ -361,7 +361,6 @@ describe("the conversation panel", () => {
       answered(
         inPanel(
           <ConversationAgentPage
-            conversationId="chs_1"
             id="run_a"
             nav={NAV}
             missing={false}

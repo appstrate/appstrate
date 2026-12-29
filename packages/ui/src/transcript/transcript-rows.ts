@@ -784,8 +784,8 @@ export function stepText(
       detail = key ? t(key) : (stringOf(data.message) ?? stringOf(data.code));
       break;
     }
-    case "output":
     case "compaction":
+    case "output":
     case "runtime_ready":
       detail = undefined;
       break;

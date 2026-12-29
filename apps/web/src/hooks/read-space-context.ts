@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The space a page of « Tous les espaces » names itself; `useCurrentSpaceId` answers it below. */
+/** The space of what is read below, where the address does not name it; `useCurrentSpaceId` answers it. */
 
 import { createContext, useContext } from "react";
 

@@ -58,12 +58,15 @@ export function toolPart(
   {
     state = "answered",
     durationMs,
+    spaceId,
     name = "invoke_operation",
     args = { operation_id: id },
     response = { ok: true },
   }: {
     state?: "answered" | "failed" | "unanswered";
     durationMs?: number;
+    /** Where it acted. */
+    spaceId?: string;
     name?: string;
     args?: Record<string, unknown>;
     response?: unknown;
@@ -79,6 +82,7 @@ export function toolPart(
       response: state === "failed" ? "boom" : response,
       is_error: state === "failed",
       ...(durationMs === undefined ? {} : { duration_ms: durationMs }),
+      ...(spaceId === undefined ? {} : { acted_space_ids: [spaceId] }),
     },
   };
 }
@@ -131,7 +135,7 @@ export function withLiveConversation(turns: StoredTurn[], body: () => void) {
     pending: [],
     running: true,
   });
-  publishLiveConversation("chs_1", { messages: thread, running: true });
+  publishLiveConversation("chs_1", { messages: thread, whole: true });
   try {
     body();
   } finally {

@@ -82,7 +82,7 @@ export function PanelListToolbar<F extends string>({
 }
 
 /** A group's heading, on one line, in view while its rows scroll: under the list's toolbar if it has one. */
-function PanelGroupHeading({ id, children }: { id?: string; children: ReactNode }) {
+function PanelGroupHeading({ id, children }: { id: string; children: ReactNode }) {
   return (
     <h3
       id={id}

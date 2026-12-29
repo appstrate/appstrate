@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A page of the stack; `back` names what is under it (absent: the page's or the tab's name). */
+/** A page of the stack; `back` names the page under it (absent: the tab is). */
 export interface StackedPage<P> {
   page: P;
   back?: string | undefined;

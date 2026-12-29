@@ -519,7 +519,6 @@
   "context.trace.calls_one": "{{count}} call",
   "context.trace.calls_other": "{{count}} calls",
   "context.trace.empty": "The assistant has not answered anything in this conversation yet.",
-  "context.trace.unknown": "This call is not in the conversation, or not yet.",
   "context.trace.notInThread": "This call is not shown in the thread.",
   "context.trace.agent": "Agent launched",
   "context.showInThread": "See in the thread",

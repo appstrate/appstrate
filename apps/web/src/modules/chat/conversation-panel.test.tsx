@@ -22,7 +22,6 @@ const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, makeSubRuns } =
   await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { inPanel } = await import("../../test/panel-frame.tsx");
-const { withLiveConversation } = await import("../../test/conversation-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
@@ -431,7 +430,7 @@ describe("an agent's page", () => {
   });
 
   it("leads to the thread and to its run, under the way back", () => {
-    const html = agentPage({});
+    const html = agentPage({ origin_chat_session_id: "chs_1" });
     expect(html).toContain(`aria-label="${i18n.t("chat:context.showInThread")}"`);
     expect(html).toMatch(
       /<a[^>]*aria-label="Ouvrir la page"[^>]*href="[^"]*\/runs\/run_1"|<a[^>]*href="[^"]*\/runs\/run_1"[^>]*aria-label="Ouvrir la page"/,
@@ -440,15 +439,8 @@ describe("an agent's page", () => {
   });
 
   it("has no line in the thread for an agent another one launched", () => {
-    withLiveConversation([{}], () => {
-      const shown = (origin_run_id: string) =>
-        agentPage({ origin_run_id, root_run_id: "trn_0" }).includes(
-          i18n.t("chat:context.showInThread"),
-        );
-      expect(shown("run_0")).toBe(false);
-      // A message is a run too: the thread draws those it launched.
-      expect(shown("trn_0")).toBe(true);
-    });
+    const html = agentPage({ origin_run_id: "run_0", root_run_id: "trn_0" });
+    expect(html).not.toContain(i18n.t("chat:context.showInThread"));
   });
 
   it("says why it failed or timed out, not what a cancelled one was told", () => {
@@ -460,7 +452,7 @@ describe("an agent's page", () => {
   });
 
   it("holds the three tabs of its run's page, on the overview", () => {
-    const html = agentPage({ version_label: "1.2.0" });
+    const html = agentPage({});
     expect(tabsOf(html)).toEqual([
       { text: "Vue d’ensemble", selected: true },
       { text: "Résultats", selected: false },

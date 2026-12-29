@@ -13,22 +13,22 @@ import { transcriptReadHint } from "../lib/transcript-read-hint";
  */
 export function TranscriptReadError({
   error,
-  onRetry,
-  partial,
+  retry,
+  partial = false,
   retrying = false,
   compact,
 }: {
   error: unknown;
-  onRetry: () => void;
+  retry: () => void;
   /** Some entries were read: the failure is a line above them. */
-  partial: boolean;
+  partial?: boolean;
   /** A retry is under way. */
   retrying?: boolean;
   compact?: boolean;
 }) {
   const { t } = useTranslation(["agents", "common"]);
-  const retry = (
-    <Button variant="outline" size="sm" onClick={onRetry} disabled={retrying} aria-busy={retrying}>
+  const again = (
+    <Button variant="outline" size="sm" onClick={retry} disabled={retrying} aria-busy={retrying}>
       {t("common:btn.retry")}
     </Button>
   );
@@ -40,7 +40,7 @@ export function TranscriptReadError({
       >
         <TriangleAlert aria-hidden className="size-4 shrink-0" />
         <span className="min-w-0 flex-1">{t("agents:log.partial")}</span>
-        {retry}
+        {again}
       </div>
     );
   }
@@ -52,7 +52,7 @@ export function TranscriptReadError({
       tone="danger"
       compact={compact}
     >
-      {retry}
+      {again}
     </EmptyState>
   );
 }

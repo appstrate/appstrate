@@ -22,6 +22,7 @@ import {
   PanelSection,
 } from "../../components/side-panel/panel-section";
 import { SkeletonLine } from "../../components/skeleton-line";
+import { TranscriptReadError } from "../../components/transcript-read-error";
 import { formatDateField } from "../../lib/format-date";
 import { errorMessage } from "../../lib/mutation-error";
 import { countRights } from "./chat-access";
@@ -214,7 +215,7 @@ export function ConversationOverview({
 }) {
   const { t, i18n } = useTranslation("chat");
   const { data: session, error } = useSessionDetail(conversationId);
-  const { messages, error: unreadable } = useConversationMessages(conversationId);
+  const { messages, failure } = useConversationMessages(conversationId);
   const openAccess = () => dispatch({ type: "open-page", page: { kind: "access" } });
 
   if (!conversationId) {
@@ -227,7 +228,7 @@ export function ConversationOverview({
   }
   // A refetch that fails keeps what is already read.
   if (session === undefined && error) return <ErrorState error={error} compact />;
-  if (unreadable) return <ErrorState error={unreadable} compact />;
+  if (failure) return <TranscriptReadError {...failure} compact />;
   if (session === undefined || messages === undefined) return <OverviewSkeleton />;
   // The server holds no such conversation.
   if (session === null || messages === null) return <ErrorState compact />;

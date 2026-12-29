@@ -22,10 +22,12 @@ const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/drop
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { continuing } = await import("../../../test/run-fixture.ts");
+const { ApiError } = await import("../../../api/errors.ts");
 const { message, runPage, said } = await import("../../../test/run-page.tsx");
 const { nameOf } = await import("../../../test/mount-node.tsx");
 const { findElement } = await import("../../../test/testid-walker.tsx");
 const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
+const { ThreadScroller } = await import("../../run-thread/thread-scroller.tsx");
 const { RunActionDetail } = await import("../run-action-detail.tsx");
 const { JsonView } = await import("@appstrate/ui/transcript/json-view");
 
@@ -231,6 +233,27 @@ describe("a run's Trace", () => {
       "Ce run n’a encore rien écrit.",
     );
   });
+
+  it("says that it could not be read, and reads it again", async () => {
+    let answers = false;
+    const page = inPanel(
+      await view([message(1, null, { input: null })], {
+        rest: "#trace",
+        transcripts: {
+          run_1: () => {
+            if (!answers) throw new ApiError("forbidden", "no", 403);
+            return { object: "list", data: TRANSCRIPT, hasMore: false };
+          },
+        },
+      }),
+    );
+    expect(lines(page)).toEqual([]);
+    expect(page.said()).toContain("Une erreur est survenue.");
+    answers = true;
+    await page.press(i18n.t("common:btn.retry"));
+    await page.settle();
+    expect(lines(page)).toHaveLength(8);
+  });
 });
 
 describe("a search of the Trace", () => {
@@ -319,7 +342,7 @@ describe("the line an address names", () => {
       expect(marked(page)).toEqual(["tool:c1"]);
     }
     const gone = await trace("?entry=5&action=gone");
-    expect(gone.text()).toContain("Aucune entrée correspondante");
+    expect(gone.text()).toContain("Cette entrée n’est pas dans la Trace");
     await gone.press("Retour : Trace");
     expect(lines(gone)).toHaveLength(8);
   });
@@ -396,7 +419,10 @@ describe("the detail of a line", () => {
 
   it("goes from a call to the next, the last one read marked on the way back", async () => {
     const page = await trace("", {}, CALLS);
+    const brought = () => page.propsOf(ThreadScroller).find(({ inPanel }) => inPanel)!.itemId;
     await page.press("crm__note");
+    // The Trace is as it was left on the line pressed there, not on one it was turned to.
+    expect(brought()).toBeNull();
     expect([shownCall(page), ...at(page)]).toEqual(["c2", "Appel 2 sur 3"]);
     await page.press("Appel suivant");
     expect([shownCall(page), ...at(page)]).toEqual(["c3", "Appel 3 sur 3"]);
@@ -406,9 +432,36 @@ describe("the detail of a line", () => {
     await page.press("Appel précédent");
     await page.press("Appel précédent");
     expect([shownCall(page), ...at(page)]).toEqual(["c1", "Appel 1 sur 3"]);
+    expect(brought()).toBe("tool:c1");
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
     expect(marked(page)).toEqual(["tool:c1"]);
+  });
+
+  it("says that a call goes until it is answered", async () => {
+    const facts = async (status: EnrichedRun["status"]) => {
+      const page = await trace("", { status }, CALLS);
+      await page.press("crm__note");
+      return page.text();
+    };
+    expect(await facts("running")).toContain("Run #1 · en cours");
+    expect(await facts("success")).not.toContain("en cours");
+  });
+
+  it("copies the address of an answer given to the run before, by its entry alone", async () => {
+    const answer = {
+      ...said("", "3"),
+      role: "tool",
+      parts: [
+        { type: "tool_call_response", id: "c0", name: "quote", response: "42", is_error: false },
+      ],
+    };
+    const page = await trace("", {}, [answer, said("Fini.", "4")]);
+    await detailOf(page, "client_result:c0");
+    const [copied] = page
+      .propsOf(CopyButton)
+      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
+    expect(copied).toMatch(/\/runs\/run_1\?entry=3#trace$/);
   });
 
   it("goes through the calls a search kept alone, and nowhere from the only one", async () => {

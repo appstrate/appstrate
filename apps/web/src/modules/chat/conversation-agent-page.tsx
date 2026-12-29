@@ -9,13 +9,13 @@ import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { AgentFacts, AgentTile } from "../../components/agent-line";
-import { RunTabSkeleton, TextSkeleton, Waiting } from "../../components/loading-skeletons";
+import { RunTabSkeleton, Waiting } from "../../components/loading-skeletons";
 import { ErrorState } from "../../components/page-states";
-import { RunLinePage } from "../../components/run-detail/line-page";
+import { MissingLinePage, RunLinePage } from "../../components/run-detail/line-page";
 import { useRunTabs } from "../../components/run-detail/use-run-panel";
 import { RunTab } from "../../components/run-detail/run-tab";
-import type { LeftLine } from "../../components/run-detail/trace-view";
 import { useRunView } from "../../components/run-detail/use-run-view";
 import { PanelPage, PanelPageTitle, type PanelNav } from "../../components/side-panel/panel-page";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -27,12 +27,11 @@ import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-
 import type { TreeRun } from "../../hooks/use-run-tree";
 import { useRun } from "../../hooks/use-runs";
 import type { RunPanelTab } from "../../lib/run-panel";
-import type { TraceOpening } from "../../lib/run-trace";
+import type { LeftLine } from "../../lib/run-trace";
 import { runReference } from "../../lib/run-title";
 import type { ConversationSidebarAction, PanelPage as Page } from "./conversation-sidebar-state";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import { useConversationAgent, useConversationAgentNames } from "./use-conversation-lists";
-import { useConversationMessages } from "./use-conversation-messages";
 
 /** Its page, and stopping it while it goes and the reader may. */
 function AgentActions({ run }: { run: TreeRun }) {
@@ -67,7 +66,6 @@ function AgentActions({ run }: { run: TreeRun }) {
 }
 
 function AgentPageSkeleton() {
-  const [tab] = useRunTabs();
   return (
     <>
       <Waiting className="flex items-start gap-3 px-4 pt-4 pb-14">
@@ -77,41 +75,47 @@ function AgentPageSkeleton() {
           <SkeletonLine className="w-1/2 text-xs" />
         </div>
       </Waiting>
-      <RunTabSkeleton tab={tab!.id} />
+      <RunTabSkeleton tab="overview" />
     </>
   );
 }
+
+/** Opens a page over the agent's. `turned`: its Trace, under the page of a line, opens on that line. */
+type OpenPage = (page: Page, turned?: boolean) => void;
 
 /** What `tab` holds of the agent, read in its own space: the page's of the run. */
 function AgentTab({
   run,
   tab,
-  opening,
+  filter,
   left,
   onSelectTab,
   onOpen,
 }: {
   run: EnrichedRun;
   tab: RunPanelTab;
-  opening: TraceOpening;
+  /** What the Trace opens on. */
+  filter: TranscriptFilter | undefined;
   left: LeftLine;
-  onSelectTab: (tab: RunPanelTab, opening?: TraceOpening) => void;
-  onOpen: (page: Page) => void;
+  onSelectTab: (tab: RunPanelTab, filter?: TranscriptFilter) => void;
+  onOpen: OpenPage;
 }) {
   const view = useRunView(run, { memories: true });
   const [turns, setTurns] = useState(false);
   useRefreshOnPublishedFiles(view.transcript, run.id, run.spaceId);
-  const openLine = (id: string, among?: string[]) =>
-    onOpen({ kind: "line", runId: run.id, id, among });
+  const line = { kind: "line", runId: run.id } as const;
   return (
     <RunTab
       tab={tab}
       view={view}
       turnsDetail={{ open: turns, onOpen: () => setTurns(true), onClose: () => setTurns(false) }}
-      trace={{ key: run.id, opening, left }}
-      onSelectTab={(next, filter) => onSelectTab(next, { filter })}
-      onOpenLine={openLine}
-      onOpenOutput={openLine}
+      trace={{ key: run.id, opening: { filter }, left }}
+      onSelectTab={onSelectTab}
+      onOpenLine={(id, among) => onOpen({ ...line, id, among })}
+      onOpenOutput={(id) => {
+        onSelectTab("trace");
+        onOpen({ ...line, id }, true);
+      }}
       onOpenRun={({ id }) => onOpen({ kind: "agent", id })}
       onOpenFile={(file) => onOpen({ kind: "file", file })}
     />
@@ -128,19 +132,23 @@ function AgentTabs({
   agent: TreeRun;
   label: string;
   left: LeftLine;
-  onOpen: (page: Page) => void;
+  onOpen: OpenPage;
 }) {
   const tabs = useRunTabs();
-  const [{ tab, opening }, setShown] = useState<{ tab: RunPanelTab; opening: TraceOpening }>({
-    tab: "overview",
-    opening: {},
-  });
+  // `since`: the line left before the tab opened, which its Trace starts afresh from.
+  const [{ tab, filter, since }, setShown] = useState<{
+    tab: RunPanelTab;
+    filter?: TranscriptFilter | undefined;
+    since: LeftLine;
+  }>({ tab: "overview", since: left });
+  const select = (next: RunPanelTab, filter?: TranscriptFilter) =>
+    setShown({ tab: next, filter, since: left });
   // The run as its page reads it, which the live figures are written into.
   const { data: run, error } = useRun(id, { inSpace: spaceId });
   return (
     <Tabs
       value={tab}
-      onValueChange={(next) => setShown({ tab: next as RunPanelTab, opening: {} })}
+      onValueChange={(next) => select(next as RunPanelTab)}
       className="flex min-h-0 flex-1 flex-col"
     >
       <TabsList
@@ -164,9 +172,9 @@ function AgentTabs({
             <AgentTab
               run={run}
               tab={tab}
-              opening={opening}
-              left={left}
-              onSelectTab={(next, opened = {}) => setShown({ tab: next, opening: opened })}
+              filter={filter}
+              left={left === since ? null : left}
+              onSelectTab={select}
               onOpen={onOpen}
             />
           </ReadSpaceProvider>
@@ -182,7 +190,6 @@ function AgentTabs({
 
 /** An agent of the conversation, of any level: what became of it, over the tabs of its run. */
 export function ConversationAgentPage({
-  conversationId,
   id,
   nav,
   missing,
@@ -190,7 +197,6 @@ export function ConversationAgentPage({
   left,
   dispatch,
 }: {
-  conversationId: string | null;
   id: string;
   nav: PanelNav;
   /** "See in the thread" found no line for it. */
@@ -203,7 +209,6 @@ export function ConversationAgentPage({
   const { t } = useTranslation("chat");
   const { query, run } = useConversationAgent(id);
   const names = useConversationAgentNames();
-  const { messages } = useConversationMessages(conversationId);
   if (!run) {
     return (
       <PanelPage nav={nav}>
@@ -213,11 +218,9 @@ export function ConversationAgentPage({
   }
   const title = runReference(names.agentName(run), run);
   // The thread draws the agents its own messages launched, not those of another agent.
-  const parent = run.origin_run_id;
-  const inThread =
-    parent === null ||
-    messages?.some((message) => message.role === "assistant" && message.turnId === parent);
-  const open = (page: Page) => dispatch({ type: "open-page", page, back: title });
+  const inThread = run.origin_chat_session_id !== null;
+  const open: OpenPage = (page, turned) =>
+    dispatch({ type: "open-page", page, back: title, turned });
   return (
     <PanelPage
       nav={nav}
@@ -251,17 +254,17 @@ export function ConversationAgentPage({
 function AgentLinePage({
   run,
   ...line
-}: Pick<Parameters<typeof RunLinePage>[0], "nav" | "title" | "id" | "turn"> & { run: TreeRun }) {
-  return <RunLinePage run={run} transcript={useRunTranscriptIn(run)} {...line} />;
+}: Pick<Parameters<typeof RunLinePage>[0], "nav" | "title" | "id" | "among" | "onTurn"> & {
+  run: TreeRun;
+}) {
+  return <RunLinePage run={run} transcript={useRunTranscriptIn(run)} overTrace {...line} />;
 }
 
 /** The page of line `id` of the Trace of agent `runId`, as on the page of its run. */
 export function ConversationAgentLinePage({
   runId,
-  id,
-  among,
   nav,
-  onTurn,
+  ...line
 }: {
   runId: string;
   id: string;
@@ -272,21 +275,9 @@ export function ConversationAgentLinePage({
   const { query, run } = useConversationAgent(runId);
   const { agentName } = useConversationAgentNames();
   if (!run) {
-    return (
-      <PanelPage nav={nav}>
-        <div className="p-4">
-          {query.error ? <ErrorState error={query.error} compact /> : <TextSkeleton lines={3} />}
-        </div>
-      </PanelPage>
-    );
+    const { error, refetch, isFetching } = query;
+    const failure = error ? { error, retry: () => void refetch(), retrying: isFetching } : null;
+    return <MissingLinePage nav={nav} waits failure={failure} />;
   }
-  return (
-    <AgentLinePage
-      run={run}
-      title={runReference(agentName(run), run)}
-      nav={nav}
-      id={id}
-      turn={{ among, onTurn }}
-    />
-  );
+  return <AgentLinePage run={run} title={runReference(agentName(run), run)} nav={nav} {...line} />;
 }

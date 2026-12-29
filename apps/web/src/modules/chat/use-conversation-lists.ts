@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -20,9 +20,8 @@ import { useFilesPaged, type FileDto, type FileListFilters } from "../../hooks/u
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
 import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
-import type { TreeRun } from "../../hooks/use-run-tree";
+import { RUN_TREE_FIELDS, type TreeRun } from "../../hooks/use-run-tree";
 import { runTreeKeys } from "../../lib/query-keys";
-import { toggleValue } from "../../lib/toggle-value";
 
 type Run = components["schemas"]["Run"];
 
@@ -139,37 +138,25 @@ export function useConversationRunsSummary(conversationId: string | null, level?
   );
 }
 
-const REPLY_RUN_FIELDS = [
-  "id",
-  "packageId",
-  "spaceId",
-  "status",
-  "started_at",
-  "duration",
-] as const;
-
-/** The run that wrote a reply: what dates, times and links the reply. */
-export type ReplyRun = Pick<EnrichedRun, (typeof REPLY_RUN_FIELDS)[number]>;
-
 /** As many as one read names, and one page holds. */
 const RUNS_NAMED = 100;
 
-const NO_REPLY_RUNS: ReadonlyMap<string, ReplyRun> = new Map();
-const byRunId = (runs: readonly ReplyRun[]): ReadonlyMap<string, ReplyRun> =>
+/** The reads of the runs a transcript names, kept apart from the lists by their marker. */
+const NAMED_RUNS = ["get", "/api/orgs/{orgId}/runs", "named"] as const;
+
+const NO_RUNS: ReadonlyMap<string, TreeRun> = new Map();
+const byRunId = (runs: readonly TreeRun[]): ReadonlyMap<string, TreeRun> =>
   new Map(runs.map((run) => [run.id, run]));
 
-/** The runs `runIds` that wrote the replies of a conversation, by id: those read so far. */
-export function useReplyRuns(
-  conversationId: string | null,
-  runIds: readonly string[],
-): ReadonlyMap<string, ReplyRun> {
+/**
+ * The runs `runIds` a conversation's transcript names, those that wrote its replies and those they
+ * launched, by id. One missing is not the reader's to read, unless some are still `reading`.
+ */
+export function useNamedRuns(conversationId: string | null, runIds: readonly string[]) {
   const { path, enabled } = useRunsScope(conversationId);
-  const query = { include_messages: true, limit: RUNS_NAMED, fields: REPLY_RUN_FIELDS.join(",") };
-  const { queryKey } = $api.queryOptions("get", "/api/orgs/{orgId}/runs", {
-    params: { path, query: { ...query, id: [...runIds] } },
-  });
-  const { data } = useQuery({
-    queryKey,
+  const query = { include_messages: true, limit: RUNS_NAMED, fields: RUN_TREE_FIELDS.join(",") };
+  const read = useQuery({
+    queryKey: [...NAMED_RUNS, { params: { path, query: { id: runIds } } }],
     queryFn: async ({ signal }) => {
       const parts = Array.from({ length: Math.ceil(runIds.length / RUNS_NAMED) }, (_, part) =>
         runIds.slice(part * RUNS_NAMED, (part + 1) * RUNS_NAMED),
@@ -182,25 +169,28 @@ export function useReplyRuns(
           }),
         ),
       );
-      // The list schema types a row as optional-keyed; every field of `ReplyRun` is asked for.
-      return reads.flatMap((read) => read.data!.data as ReplyRun[]);
+      // The list schema types a row as optional-keyed; every field of `TreeRun` is asked for.
+      return reads.flatMap(({ data }) => data!.data as TreeRun[]);
     },
     select: byRunId,
     enabled: enabled && runIds.length > 0,
     placeholderData: keepPreviousData,
   });
-  return data ?? NO_REPLY_RUNS;
+  return { runs: read.data ?? NO_RUNS, reading: read.isLoading || read.isPlaceholderData };
 }
 
-/** The row a list or a tree already holds of a run. */
+/** The row another read already holds of a run. */
 function heldRun(qc: QueryClient, runId: string): TreeRun | undefined {
   const lists = qc.getQueriesData<InfiniteData<{ data: TreeRun[] }>>({
     queryKey: ["get", "/api/orgs/{orgId}/runs", "paged"],
   });
-  const trees = qc.getQueriesData<TreeRun[]>({ queryKey: runTreeKeys.all });
-  const pages = lists.flatMap(([, list]) => list?.pages ?? []);
-  const rows = [...pages.map((page) => page.data), ...trees.map(([, tree]) => tree ?? [])];
-  return rows.flat().find((run) => run.id === runId);
+  const rows = [NAMED_RUNS, runTreeKeys.all].flatMap((queryKey) =>
+    qc.getQueriesData<TreeRun[]>({ queryKey }),
+  );
+  return [
+    ...lists.flatMap(([, list]) => list?.pages ?? []).flatMap(({ data }) => data),
+    ...rows.flatMap(([, held]) => held ?? []),
+  ].find((run) => run.id === runId);
 }
 
 /** One agent, of any level and space: the row a list holds of it until its own read answers. */
@@ -229,17 +219,6 @@ export function useConversationAgentNames() {
     spanning: useAdmittingSpaces("runs", "chat").length > 1,
     agentName: useRunAgentName({ spanning: true }),
     identityOf: useRunAgentIdentity(true),
-  };
-}
-
-/** What the lines of one list of agents share, none unfolded at first. */
-export function useConversationAgentLines() {
-  const [unfolded, setUnfolded] = useState<string[]>([]);
-  return {
-    names: useConversationAgentNames(),
-    /** Whose sub-agents show. Held by the list: a line that changes group keeps its own. */
-    isUnfolded: (runId: string) => unfolded.includes(runId),
-    onToggle: (runId: string) => setUnfolded((current) => toggleValue(current, runId)),
   };
 }
 

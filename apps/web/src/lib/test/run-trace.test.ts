@@ -40,9 +40,10 @@ describe("transcriptExport", () => {
         data: { message: "x" },
       },
     ];
-    const { filename, json } = transcriptExport("run_1", entries);
-    expect(filename).toBe("run-run_1-transcript.json");
-    expect(JSON.parse(json)).toEqual({ runId: "run_1", entries });
+    expect(transcriptExport("run_1", entries)).toEqual({
+      filename: "run-run_1-transcript.json",
+      content: { runId: "run_1", entries },
+    });
   });
 });
 

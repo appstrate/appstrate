@@ -11,12 +11,12 @@ import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
 import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
-import { toolCallText, transcriptItems, type TranscriptItem } from "@appstrate/ui/transcript/rows";
+import { transcriptItems, type TranscriptItem } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { IN_PLACE, useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
-import { callIds } from "../../lib/run-trace";
+import { callIds, callTitle } from "../../lib/run-trace";
 import { TextSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
 import {
@@ -85,7 +85,7 @@ export function LinePage({
   facts: readonly (string | null | undefined)[];
   actions?: ReactNode;
   /** A call leads to the others of `among`. */
-  turn?: { among: readonly string[]; onTurn: (id: string) => void } | undefined;
+  turn: { among: readonly string[]; onTurn: (id: string) => void };
   /** Copied from here. */
   entry?: PublicTranscriptEntry | undefined;
   /** Its address in the Trace of its run, copied beside the entry. */
@@ -93,11 +93,11 @@ export function LinePage({
   /** Under its title, edge to edge. */
   children?: ReactNode;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const words = useTranscriptWords();
   const action = item.kind === "tool" ? item : undefined;
   const duration = action?.response?.duration_ms;
-  const named = action && toolCallText(action, words.t);
+  const lasted = duration === undefined ? null : formatDuration(duration);
   return (
     <PanelPage
       nav={nav}
@@ -105,18 +105,12 @@ export function LinePage({
       actions={
         <>
           {actions}
-          {action && turn ? (
-            <CallSteps ids={turn.among} shown={item.id} onTurn={turn.onTurn} />
-          ) : null}
+          {action && <CallSteps ids={turn.among} shown={item.id} onTurn={turn.onTurn} />}
         </>
       }
     >
-      <PanelPageTitle
-        title={
-          named ? [named.label, named.idText].filter(Boolean).join(" · ") : t("log.inspectorTitle")
-        }
-      >
-        {[...facts, duration === undefined ? null : formatDuration(duration)]
+      <PanelPageTitle title={action ? callTitle(action, words.t) : t("log.inspectorTitle")}>
+        {[...facts, action?.state === "running" ? t("common:status.running") : lasted]
           .filter(Boolean)
           .join(" · ")}
       </PanelPageTitle>
@@ -148,17 +142,47 @@ export function LinePage({
   );
 }
 
-/**
- * The page of line `id` of a run's transcript. `turn`: over the Trace, it is copied from there and a
- * call leads to the others (`among` these alone); else, from the Journal, it leads to its line there.
- */
+/** The page of a line that is not at hand: it is still read, could not be, or is not in the Trace. */
+export function MissingLinePage({
+  nav,
+  waits,
+  failure,
+}: {
+  nav: PanelNav;
+  waits: boolean;
+  failure: Pick<TranscriptReading, "error" | "retry" | "retrying"> | null;
+}) {
+  const { t } = useTranslation("agents");
+  return (
+    <PanelPage nav={nav}>
+      <div className="p-4">
+        {failure ? (
+          <TranscriptReadError
+            error={failure.error}
+            retry={failure.retry}
+            retrying={failure.retrying}
+            compact
+          />
+        ) : waits ? (
+          <TextSkeleton lines={3} />
+        ) : (
+          <EmptyState compact icon={SearchX} message={t("log.unknownLine")} />
+        )}
+      </div>
+    </PanelPage>
+  );
+}
+
+/** The page of line `id` of a run's transcript. Not `overTrace`, it leads to its line there. */
 export function RunLinePage({
   nav,
   run,
   title,
   transcript,
   id,
-  turn,
+  among,
+  overTrace,
+  onTurn,
 }: {
   nav: PanelNav;
   run: Pick<EnrichedRun, "id" | "spaceId" | "packageId" | "status">;
@@ -166,7 +190,10 @@ export function RunLinePage({
   title: string;
   transcript: TranscriptReading;
   id: string;
-  turn?: { among: readonly string[] | undefined; onTurn: (id: string) => void } | undefined;
+  /** The calls it leads to; all of the run's by default. */
+  among: readonly string[] | undefined;
+  overTrace: boolean;
+  onTurn: (id: string) => void;
 }) {
   const { t } = useTranslation("agents");
   const trace = useTraceLink();
@@ -180,22 +207,11 @@ export function RunLinePage({
   const item = items.find((each) => each.id === id);
   if (!item) {
     return (
-      <PanelPage nav={nav}>
-        <div className="p-4">
-          {status === "loading" ? (
-            <TextSkeleton lines={3} />
-          ) : status === "error" ? (
-            <TranscriptReadError
-              error={transcript.error}
-              onRetry={transcript.retry}
-              retrying={transcript.retrying}
-              partial={entries.length > 0}
-            />
-          ) : (
-            <EmptyState compact icon={SearchX} message={t("log.noMatches")} />
-          )}
-        </div>
-      </PanelPage>
+      <MissingLinePage
+        nav={nav}
+        waits={status === "loading"}
+        failure={status === "error" ? transcript : null}
+      />
     );
   }
   const href = trace(run, item);
@@ -205,21 +221,19 @@ export function RunLinePage({
       item={item}
       run={run}
       facts={[title]}
-      {...(turn
-        ? {
-            turn: { among: turn.among ?? callIds(items), onTurn: turn.onTurn },
-            entry: entries.find((each) => each.id === item.entryId),
-            link: href,
-          }
-        : {
-            actions: href && (
-              <ArtifactAction
-                icon={ExternalLinkIcon}
-                label={t("run.viewInTrace")}
-                render={<Link to={href} state={IN_PLACE} />}
-              />
-            ),
-          })}
+      actions={
+        href &&
+        !overTrace && (
+          <ArtifactAction
+            icon={ExternalLinkIcon}
+            label={t("run.viewInTrace")}
+            render={<Link to={href} state={IN_PLACE} />}
+          />
+        )
+      }
+      turn={{ among: among ?? callIds(items), onTurn }}
+      entry={entries.find((each) => each.id === item.entryId)}
+      link={href}
     />
   );
 }

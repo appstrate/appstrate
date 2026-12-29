@@ -35,8 +35,6 @@ type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
 interface RunResultsProps {
   run: EnrichedRun;
-  /** `null` once its agent is deleted. */
-  packageId: string | null;
   output: Record<string, unknown> | null;
   /** The call that recorded it, when the transcript holds one. */
   outputCall: ToolCallItem | undefined;
@@ -95,7 +93,6 @@ export function RunResultsView(props: RunResultsProps) {
 /** The results, fed an already-resolved file list: testable without a query harness. */
 export function RunResultsContent({
   run,
-  packageId,
   output,
   outputCall,
   hasRunMemory,
@@ -124,6 +121,7 @@ export function RunResultsContent({
   filesDenied: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const { packageId } = run;
   const filesRefusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, filesDenied);
   const [requestedSection, setRequestedSection] = useState<ResultsSectionId>("production");
   // The labels of the structured output: an inline run carries its manifest,

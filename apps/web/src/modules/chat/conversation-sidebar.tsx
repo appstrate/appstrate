@@ -95,7 +95,6 @@ function OpenPage({
     case "agent":
       return (
         <ConversationAgentPage
-          conversationId={conversationId}
           id={page.id}
           nav={nav}
           missing={missing}
@@ -116,7 +115,9 @@ function OpenPage({
           missing={missing}
           onShowInThread={onShowInThread}
           onTurn={onTurn}
-          onOpenAgent={(id) => dispatch({ type: "open-page", page: { kind: "agent", id } })}
+          onOpenAgent={(id, back) =>
+            dispatch({ type: "open-page", page: { kind: "agent", id }, back })
+          }
         />
       ) : (
         <ConversationAgentLinePage

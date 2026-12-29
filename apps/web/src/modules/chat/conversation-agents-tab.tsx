@@ -7,7 +7,7 @@ import { cn } from "@appstrate/ui/cn";
 import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { AgentLine } from "../../components/agent-line";
+import { AgentLine, type AgentNames } from "../../components/agent-line";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -18,12 +18,12 @@ import { UnfoldLead } from "../../components/unfold-lead";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { runsBelow, useRunTree, type TreeRun } from "../../hooks/use-run-tree";
 import { AGENT_LINE_CLASS, agentGoes, agentLinePadding } from "../../lib/agent-line";
+import { toggleValue } from "../../lib/toggle-value";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
 import { LARGE_LIST, PanelGroups, PanelListFooter, PanelListToolbar } from "./panel-list-toolbar";
 import {
   readShown,
   useConversationAgent,
-  useConversationAgentLines,
   useConversationAgentNames,
   useConversationRuns,
   useConversationRunsSummary,
@@ -39,9 +39,13 @@ const HEAD_CLASS =
 const UNFOLDED_LINES = 5;
 
 /** What every line of a list of agents is drawn with. */
-type AgentLines = ReturnType<typeof useConversationAgentLines> & {
+interface AgentLines {
+  names: AgentNames;
+  /** Whose sub-agents show. Held by the list: a line that changes group keeps its own. */
+  isUnfolded: (runId: string) => boolean;
+  onToggle: (runId: string) => void;
   onOpen: (run: Pick<TreeRun, "id">) => void;
-};
+}
 
 /** An agent's line, over its first sub-agents once unfolded. */
 function AgentBranch({
@@ -321,8 +325,11 @@ function SavedConversationAgents({
   // Without its toolbar, nothing would show or undo a search.
   const asked = large ? { search: typed && settled, filter } : EVERY_LAUNCH;
   const read = useConversationRuns(conversationId, asked);
+  const [unfolded, setUnfolded] = useState<string[]>([]);
   const lines: AgentLines = {
-    ...useConversationAgentLines(),
+    names: useConversationAgentNames(),
+    isUnfolded: (runId) => unfolded.includes(runId),
+    onToggle: (runId) => setUnfolded((current) => toggleValue(current, runId)),
     onOpen: ({ id }) => dispatch({ type: "open-page", page: { kind: "agent", id } }),
   };
   const shown = readShown(read.query);

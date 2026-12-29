@@ -2,9 +2,9 @@
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { toolItemId } from "@appstrate/ui/transcript/rows";
-import type { LeftLine } from "../../components/run-detail/trace-view";
 import type { PanelFile } from "../../components/side-panel/file-page";
 import { shownPage, type StackedPage } from "../../components/side-panel/stacked-page";
+import type { LeftLine } from "../../lib/run-trace";
 
 const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation", "trace"] as const;
 
@@ -67,8 +67,8 @@ export type ConversationSidebarAction =
   | { type: "close" }
   | { type: "enlarge"; enlarged: boolean }
   | { type: "select-tab"; tab: ConversationSidebarTab }
-  /** From inside the panel: over what it shows, whose title is `back`. */
-  | ({ type: "open-page" } & StackedPage<PanelPage>)
+  /** From inside the panel: over what it shows, whose title is `back`. `turned`: as {@link LeftLine}. */
+  | ({ type: "open-page"; turned?: boolean | undefined } & StackedPage<PanelPage>)
   /** From the thread: over its own tab. */
   | { type: "show-page"; page: PanelPage }
   /** The page of a line gives its place to that of another. */
@@ -176,7 +176,7 @@ export function conversationSidebarReducer(
         ...state,
         pages: [...state.pages, { page: action.page, back: action.back }],
         revealMissed: false,
-        left: leaving(state, action.page, false),
+        left: leaving(state, action.page, action.turned ?? false),
       };
     case "turn-page": {
       const shown = state.pages[state.pages.length - 1];

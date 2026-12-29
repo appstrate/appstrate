@@ -891,6 +891,7 @@
   "log.search": "Search the Trace…",
   "log.filterType": "Type",
   "log.noMatches": "No matching entry",
+  "log.unknownLine": "This entry is not in the Trace, or not yet.",
   "log.noMatchesHint": "Change the search or clear filters to restore the other entries.",
   "log.partial": "This run could not be read in full: what you see is partial.",
   "log.streamRefused": "Live updates of this run were refused: reload the page or check your access.",

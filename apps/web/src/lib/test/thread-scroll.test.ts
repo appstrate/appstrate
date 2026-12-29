@@ -114,8 +114,10 @@ beforeAll(() => {
     document: {
       body: "body",
       get activeElement() {
-        if (focused === "link") return { tagName: "A" };
-        return focused === "tab" ? { role: "tab" } : focused || "body";
+        const lends = { link: "a,", tab: "[role=tab]", back: "[data-panel-back]" }[focused];
+        return focused
+          ? { matches: (selector: string) => !!lends && selector.includes(lends) }
+          : "body";
       },
       // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
       getElementById: (elementId: string) =>
@@ -456,12 +458,14 @@ describe("a thread opened on an entry", () => {
     expect(scrollTop).toBe(2060);
   });
 
-  it("gives it the focus the tab of its panel has for want of a line", () => {
-    const scroll = attached({ a: 1000, b: 2000 });
-    entries = { "7": { part: "b", at: 1000, height: 100 } };
-    focused = "tab";
-    scroll.open("b", "7", "end");
-    expect(focused).toBe("line 7");
+  it("gives it the focus the head of its panel has for want of a line", () => {
+    for (const head of ["tab", "back"]) {
+      const scroll = attached({ a: 1000, b: 2000 });
+      entries = { "7": { part: "b", at: 1000, height: 100 } };
+      focused = head;
+      scroll.open("b", "7", "end");
+      expect(focused).toBe("line 7");
+    }
   });
 
   it("holds the line whose detail is opened, whatever folds above it", () => {

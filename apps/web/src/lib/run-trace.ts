@@ -4,11 +4,14 @@
 
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
+  toolCallText,
   toolItemId,
   TRANSCRIPT_FILTERS,
+  type ToolCallItem,
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
+import type { TranscriptTranslate } from "@appstrate/ui/transcript/transcript-text";
 import type { TranscriptStatus } from "@appstrate/ui/transcript/use-transcript";
 import { RUN_TRACE_HASH } from "./addresses";
 
@@ -41,6 +44,15 @@ export function traceOpening(search: string): TraceOpening {
   };
 }
 
+/** The line whose page was last over a Trace; `turned`: the Trace opens where it is. */
+export type LeftLine = { id: string; turned: boolean } | null;
+
+/** The title of a call's page: what it did, and on what. */
+export function callTitle(call: ToolCallItem, t: TranscriptTranslate): string {
+  const { label, idText } = toolCallText(call, t);
+  return [label, idText].filter(Boolean).join(" · ");
+}
+
 /** The ids of the calls of `items`. */
 export const callIds = (items: readonly TranscriptItem[]): string[] =>
   items.flatMap((item) => (item.kind === "tool" ? [item.id] : []));
@@ -48,7 +60,7 @@ export const callIds = (items: readonly TranscriptItem[]): string[] =>
 /** What a Trace is exported as. */
 export interface TraceExport {
   filename: string;
-  json: string;
+  content: unknown;
 }
 
 /** The transcript export: its entries as the API returns them, and the file it downloads as. */
@@ -56,10 +68,7 @@ export function transcriptExport(
   runId: string,
   entries: readonly PublicTranscriptEntry[],
 ): TraceExport {
-  return {
-    filename: `run-${runId}-transcript.json`,
-    json: `${JSON.stringify({ runId, entries }, null, 2)}\n`,
-  };
+  return { filename: `run-${runId}-transcript.json`, content: { runId, entries } };
 }
 
 /**

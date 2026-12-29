@@ -117,12 +117,14 @@ export function createThreadScroll() {
 
   /**
    * What led here went away with the focus: `el` takes it. `fromLink`: from the link that is about to
-   * go, or from the tab of a panel, which has it for want of a line.
+   * go, or from the head of a panel (its tab, its page's way back), which has it for want of a line.
    */
   const takeFocus = (el: Element | null, fromLink = false) => {
     const active = document.activeElement;
-    const lent = active?.tagName === "A" || active?.role === "tab";
-    if (active === document.body || (fromLink && lent)) {
+    if (
+      active === document.body ||
+      (fromLink && active?.matches("a, [role=tab], [data-panel-back]"))
+    ) {
       (el as HTMLElement | null)?.focus({ preventScroll: true });
     }
   };

@@ -6,12 +6,12 @@ import type { LocalStorageEntry } from "@appstrate/ui/local-storage";
 import { createPanelWidthStore } from "../../stores/panel-width-store";
 import { SIDEBAR_WIDTH } from "../../stores/sidebar-store";
 
-/** Its three tabs side by side, and a line of the Trace that still says what it did. */
+/** Its tabs side by side, a run's three or the chat's four, and a line of the Trace that still says what it did. */
 const MIN_WIDTH = 360;
 const MAX_RATIO = 0.6;
 /** At most this share of the row until someone sizes it: the page keeps the larger one. */
 const INITIAL_RATIO = 0.45;
-/** What the page keeps beside the panel, whatever its width: the measure of a text, or of a list. */
+/** What the page keeps beside a panel wider than {@link MIN_WIDTH}: the measure of a text, or of a list. */
 const PAGE_WIDTH = 480;
 
 /** The windows that hold the sidebar, the page and the panel side by side; narrower, it is a sheet. */

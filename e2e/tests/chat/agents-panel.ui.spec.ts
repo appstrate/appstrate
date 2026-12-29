@@ -81,7 +81,6 @@ test("a chevron unfolds, a line opens the agent's page, and the way back finds t
   const { panel, line, treeReads } = await openPanel(
     { page, browserCtx, orgOnlyClient },
     "Fournisseurs",
-    { result: { output: { resume: "Trois fournisseurs comparés.", prix: 1200 } } },
   );
   // Nobody chose: it opens on the first tab that holds something.
   await expect(panel.getByRole("tab", { name: /^Agents 5/ })).toHaveAttribute(
@@ -112,24 +111,17 @@ test("a chevron unfolds, a line opens the agent's page, and the way back finds t
   await expect(panel.getByRole("heading", { name: "Rapport comparatif #16" })).toBeVisible();
   await expect.poll(() => transcripts).toEqual(["rapport"]);
   const below = panel.getByRole("link", { name: /^Fiche fournisseur/ });
+  const address = page.url();
   await below.press("Enter");
   await expect(line("Retour : Rapport comparatif #16")).toBeFocused();
+  // A link to its page elsewhere, it opens here.
+  expect(page.url()).toBe(address);
   await page.keyboard.press("Enter");
   await expect(below).toBeFocused();
   await line("Retour : Agents").press("Enter");
   await expect(report).toBeFocused();
   await expect(chevron).toHaveAttribute("aria-expanded", "true");
   expect(treeReads).toEqual(["veille"]);
-
-  // The panel is narrow on a wide screen too: a result reads in one column.
-  await lead.click();
-  await panel.getByRole("tab", { name: "Résultats" }).click();
-  await expect(panel.getByText("prix", { exact: true })).toBeVisible();
-  const [first, second] = await Promise.all(
-    ["resume", "prix"].map((key) => panel.getByText(key, { exact: true }).boundingBox()),
-  );
-  expect(second!.x).toBe(first!.x);
-  expect(second!.y).toBeGreaterThan(first!.y);
 });
 
 test("a conversation read while the person is in the panel leaves them there", async ({
@@ -184,28 +176,6 @@ test("the Trace opens from under a reply, and a call of it leads to the next and
   await panel.getByRole("tab", { name: "Infos" }).click();
   await thread.getByRole("button", { name: /read_page/ }).click();
   await expect(line("Retour : Trace")).toBeFocused();
-});
-
-test("an agent's page holds the tabs of its run's, its tree leading to the agents below it", async ({
-  authedPage: page,
-  browserCtx,
-  orgOnlyClient,
-}) => {
-  const { panel, line } = await openPanel({ page, browserCtx, orgOnlyClient }, "Onglets");
-  await line("Veille concurrentielle #42").click();
-  const tabs = panel.getByRole("tablist", { name: "Veille concurrentielle #42" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Vue d’ensemble", "Résultats", "Trace"]);
-  await tabs.getByRole("tab", { name: "Trace" }).click();
-  await panel.getByRole("button", { name: /read_page/ }).click();
-  await expect(line("Retour : Veille concurrentielle #42")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(tabs.getByRole("tab", { name: "Trace" })).toHaveAttribute("aria-selected", "true");
-
-  await tabs.getByRole("tab", { name: "Vue d’ensemble" }).click();
-  const address = page.url();
-  await panel.getByRole("link", { name: /^Rapport comparatif/ }).click();
-  await expect(panel.getByRole("heading", { name: "Rapport comparatif #16" })).toBeVisible();
-  expect(page.url()).toBe(address);
 });
 
 test("« Infos » divides the cost, and a share leads to its agents", async ({

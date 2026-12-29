@@ -577,9 +577,10 @@ export function useConversationRuntime({
     [getPending, deliver],
   );
 
+  const whole = transcript.status === "ready";
   useEffect(() => {
-    publishLiveConversation(id, { messages, running });
-  }, [id, messages, running]);
+    publishLiveConversation(id, { messages, whole });
+  }, [id, messages, whole]);
   useEffect(() => () => withdrawLiveConversation(id), [id]);
   // LOCAL-FIRST sidebar state: the server's round trip (NOTIFY → SSE → refetch) would leave the
   // spinner blind for seconds. A turn that starts patches this conversation's row, or creates it

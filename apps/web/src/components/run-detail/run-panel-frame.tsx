@@ -3,12 +3,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
-import {
-  NO_PAGES,
-  type RunPanelPage,
-  type RunPanelState,
-  type RunPanelTab,
-} from "../../lib/run-panel";
+import type { RunPanelPage, RunPanelState, RunPanelTab } from "../../lib/run-panel";
 import { PanelContent } from "../side-panel/panel-content";
 import type { PanelNav } from "../side-panel/panel-page";
 import { createPanelWidth } from "../side-panel/panel-width";
@@ -21,8 +16,7 @@ const RUN_PANEL_ID = "run-panel";
 const PANEL_WIDTH = createPanelWidth(LOCAL_STORAGE_KEYS.runPanelWidth, 440);
 
 /** The lines of a Trace turn from one to the next. */
-const pageKey = (page: RunPanelPage) =>
-  page.kind === "file" ? `file:${page.file.id}` : page.kind === "line" ? page.kind : page.id;
+const pageKey = (page: RunPanelPage) => (page.kind === "file" ? `file:${page.file.id}` : page.kind);
 
 /** The header's button for the closed panel. */
 export function RunPanelToggle({ panel }: { panel: RunPanel }) {
@@ -45,7 +39,7 @@ export function RunPanelFrame({
   panel,
   runId,
   subject,
-  pages = NO_PAGES,
+  pages,
   renderPage,
   renderTab,
 }: {
@@ -54,8 +48,8 @@ export function RunPanelFrame({
   runId?: string;
   /** The page's title, for the enlarged panel that covers it. */
   subject: ReactNode;
-  pages?: RunPanelState["pages"];
-  renderPage?: (page: RunPanelPage, nav: PanelNav) => ReactNode;
+  pages: RunPanelState["pages"];
+  renderPage: (page: RunPanelPage, nav: PanelNav) => ReactNode;
   renderTab: (tab: RunPanelTab) => ReactNode;
 }) {
   const { t } = useTranslation("agents");
@@ -82,7 +76,7 @@ export function RunPanelFrame({
         onTabChange={panel.selectTab}
         pages={pages}
         pageKey={pageKey}
-        renderPage={(page, { nav }) => renderPage?.(page, nav)}
+        renderPage={(page, { nav }) => renderPage(page, nav)}
         onBack={() => dispatch({ type: "back" })}
       >
         {renderTab(tab)}

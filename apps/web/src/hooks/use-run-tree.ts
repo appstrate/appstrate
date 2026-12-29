@@ -16,6 +16,7 @@ export const RUN_TREE_FIELDS = [
   "id",
   "origin_run_id",
   "origin_run",
+  "origin_chat_session_id",
   "root_run_id",
   "previous_response_id",
   "previous_run",

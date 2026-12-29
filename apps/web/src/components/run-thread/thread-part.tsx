@@ -198,7 +198,7 @@ export function ThreadPart({
     />
   );
   const { onOpen, page } = panel;
-  const openAction = onOpen && ((id: string) => onOpen({ kind: "action", id }));
+  const openAction = onOpen && ((id: string) => onOpen({ kind: "line", id }));
   const openFile: OpenFile | undefined = onOpen && ((file) => onOpen({ kind: "file", file }));
   const slots: TranscriptSlots = {
     text: (item) => <MessageText item={item} />,
@@ -206,7 +206,7 @@ export function ThreadPart({
       <ToolCallLine
         {...props}
         onOpen={openAction && (() => openAction(props.item.id))}
-        current={page?.kind === "action" && page.id === props.item.id}
+        current={page?.kind === "line" && page.id === props.item.id}
       />
     ),
     question,
@@ -280,7 +280,7 @@ export function ThreadPart({
               failure={(partial) => (
                 <TranscriptReadError
                   error={work.reading.error}
-                  onRetry={work.reading.retry}
+                  retry={work.reading.retry}
                   retrying={work.reading.retrying}
                   partial={partial}
                   compact

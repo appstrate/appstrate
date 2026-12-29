@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { RelatedRun } from "@appstrate/shared-types";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
-import type { TreeRun } from "../../hooks/use-run-tree";
 import type { RunPanelTab } from "../../lib/run-panel";
-import type { TraceOpening } from "../../lib/run-trace";
+import type { LeftLine, TraceOpening } from "../../lib/run-trace";
 import type { OpenFile } from "../side-panel/file-page";
 import { RunResultsView } from "./run-results-view";
 import { RunSnapshotInspector, type TurnsDetail } from "./run-snapshot-inspector";
 import { RunTrace } from "./run-trace";
-import type { LeftLine } from "./trace-view";
 import type { RunView } from "./use-run-view";
 
 /** What one of a run's three tabs holds, on its page as in the chat. */
@@ -33,8 +32,8 @@ export function RunTab({
   onOpenLine: (id: string, among: string[] | undefined) => void;
   /** Opens the page of the call that recorded the output. Default: a link to it. */
   onOpenOutput?: (id: string) => void;
-  /** Opens a run it launched, whose link keeps the address. Default: the run's page. */
-  onOpenRun?: (run: TreeRun) => void;
+  /** Opens a run it launched, or the one it continues. Default: the run's page. */
+  onOpenRun?: (run: Pick<RelatedRun, "id">) => void;
   onOpenFile: OpenFile;
 }) {
   const { run, transcript, launched } = view;
@@ -66,7 +65,6 @@ export function RunTab({
       return (
         <RunResultsView
           run={run}
-          packageId={run.packageId}
           output={view.output}
           outputCall={view.outputCall}
           hasRunMemory={view.memoryCount > 0}
@@ -87,6 +85,7 @@ export function RunTab({
           opening={trace.opening}
           left={trace.left}
           onOpenLine={onOpenLine}
+          onOpenRun={onOpenRun}
           onOpenFile={onOpenFile}
         />
       );

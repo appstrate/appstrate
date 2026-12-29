@@ -198,6 +198,15 @@ describe("the parts of a thread", () => {
     expect(pick.mock.calls).toEqual([["run_1"]]);
   });
 
+  it("holds a place for the words of a person, not for those its agent has no field for", async () => {
+    const places = async (message_field: string | null) => {
+      const runs = [message(1, null, { message_field }), message(2, 1, { message_field })];
+      const page = await view(runs, { whole: true, held: { run_1: new Promise(() => {}) } });
+      return page.skeletons();
+    };
+    expect(await places(null)).toBeLessThan(await places("message"));
+  });
+
   it("are the agent's side alone, when no field of its input holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
     expect(page.said()).toBe("Message de l’agentRéponse 1");
@@ -290,7 +299,7 @@ describe("the parts of a thread", () => {
     expect(page.said()).toContain("Question 2");
     expect(page.parts()[0]).toBe(first);
     const panel = panelOf(page)!;
-    expect(panel.page).toEqual({ kind: "action", id: expect.any(String) });
+    expect(panel.page).toEqual({ kind: "line", id: expect.any(String) });
     const line = () =>
       page.elements().find((at) => at.tagName === "BUTTON" && nameOf(at).includes("crm__find"))!;
     expect(line().attributes.get("aria-current")).toBe("true");

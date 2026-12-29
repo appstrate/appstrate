@@ -34,7 +34,7 @@ import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { triggerBlobDownload } from "../../lib/blob-download";
-import type { TraceExport } from "../../lib/run-trace";
+import { callIds, type LeftLine, type TraceExport } from "../../lib/run-trace";
 import { createThreadScroll, threadPartId, type ThreadStart } from "../../lib/thread-scroll";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 import { HeaderActionButton } from "../header-action-button";
@@ -55,9 +55,6 @@ const opensAsPage = (item: TranscriptItem) =>
 /** A line with a text to unfold. */
 const unfolds = (item: TranscriptItem) =>
   item.kind === "reasoning" || (item.kind === "message" && item.role !== "assistant");
-
-/** The line whose page was last over a Trace; `turned`: reached from another one's. */
-export type LeftLine = { id: string; turned: boolean } | null;
 
 /** The lines of one run, or of one reply of a conversation. */
 export interface TraceGroup {
@@ -196,14 +193,11 @@ export function TraceView({
   ];
   const exportJson = () => {
     if (!exported) return;
-    const { filename, json } = exported();
+    const { filename, content } = exported();
+    const json = `${JSON.stringify(content, null, 2)}\n`;
     triggerBlobDownload(json, filename);
   };
-  const openLine = (id: string) =>
-    onOpenLine(
-      id,
-      everything ? undefined : shown.flatMap((item) => (item.kind === "tool" ? [item.id] : [])),
-    );
+  const openLine = (id: string) => onOpenLine(id, everything ? undefined : callIds(shown));
   const itemActions = (item: TranscriptItem) =>
     item.entryId && !opensAsPage(item) ? (
       <Button

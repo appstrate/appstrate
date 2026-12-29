@@ -891,6 +891,7 @@
   "log.search": "Rechercher dans la Trace…",
   "log.filterType": "Type",
   "log.noMatches": "Aucune entrée correspondante",
+  "log.unknownLine": "Cette entrée n’est pas dans la Trace, ou pas encore.",
   "log.noMatchesHint": "Modifiez la recherche ou effacez les filtres pour retrouver les autres entrées.",
   "log.partial": "Ce run n’a pas pu être lu en entier : ce que vous voyez est partiel.",
   "log.streamRefused": "Le suivi en direct de ce run a été refusé : rechargez la page ou vérifiez votre accès.",

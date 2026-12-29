@@ -49,6 +49,7 @@ export function RunSidePanel({
           run={run}
           title={title}
           transcript={transcript}
+          overTrace={panel.tab === "trace"}
           onTurn={(id) => panel.dispatch({ type: "turn-page", id })}
         />
       )}
@@ -59,7 +60,6 @@ export function RunSidePanel({
 
 function RunPage({
   page,
-  onTurn,
   ...of
 }: {
   page: RunPanelPage;
@@ -67,15 +67,14 @@ function RunPage({
   run: EnrichedRun;
   title: string;
   transcript: TranscriptReading;
+  overTrace: boolean;
   /** Has the page of a line give its place to that of line `id`. */
   onTurn: (id: string) => void;
 }) {
   switch (page.kind) {
     case "file":
       return <FilePage file={page.file} nav={of.nav} />;
-    case "action":
-      return <RunLinePage id={page.id} {...of} />;
     case "line":
-      return <RunLinePage id={page.id} turn={{ among: page.among, onTurn }} {...of} />;
+      return <RunLinePage id={page.id} among={page.among} {...of} />;
   }
 }

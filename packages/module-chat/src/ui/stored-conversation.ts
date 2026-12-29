@@ -77,5 +77,10 @@ export function useStoredConversation(id: string | null, enabled: boolean) {
     if (entries === undefined || entries === null) return entries;
     return createChatThread()({ entries, live: [], pending: [], running: false });
   }, [entries]);
-  return { messages, error: query.error };
+  return {
+    messages,
+    error: query.error,
+    retry: () => void query.refetch(),
+    retrying: query.isFetching,
+  };
 }

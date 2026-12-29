@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
+import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { runRest } from "../lib/addresses";
 import { tabHash, type RunPanelTab } from "../lib/run-panel";
 import { entryLink } from "../lib/run-trace";
@@ -47,16 +47,15 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
   return useRunPageLink()(run);
 }
 
-/** What a link to a line of a Trace names: its entry, and the call when it is one of its calls. */
-type TraceTarget = Pick<TranscriptItem, "entryId"> & Partial<Pick<ToolCallItem, "callId">>;
-
 /** A line of a run in the run's Trace: its page, or the line with {@link IN_PLACE}. None until it is stored. */
-export function useTraceLink(): (run: RunPageTarget, line: TraceTarget) => string | undefined {
+export function useTraceLink(): (run: RunPageTarget, line: TranscriptItem) => string | undefined {
   const runPage = useRunPageLink();
   return useCallback(
-    (run, { entryId, callId }) => {
+    (run, line) => {
+      const { entryId } = line;
       const page = entryId && runPage(run, "overview");
-      return page ? entryLink(page, entryId, callId) : undefined;
+      if (!page) return undefined;
+      return entryLink(page, entryId, line.kind === "tool" ? line.callId : undefined);
     },
     [runPage],
   );

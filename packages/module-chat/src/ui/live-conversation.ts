@@ -10,8 +10,8 @@ import type { ChatThreadMessage } from "./chat-thread.ts";
 
 export interface LiveConversation {
   readonly messages: readonly ChatThreadMessage[];
-  /** Its last message is in flight. */
-  readonly running: boolean;
+  /** Its transcript is read in full. */
+  readonly whole: boolean;
 }
 
 const conversations = new Map<string, LiveConversation>();

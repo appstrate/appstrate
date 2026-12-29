@@ -57,7 +57,8 @@ type Query = Record<string, unknown>;
 /** What the API answers: the runs launched, those below them, a transcript, the files produced. */
 let api: {
   runs: EnrichedRun[];
-  tree?: EnrichedRun[];
+  /** Null unread. */
+  tree?: EnrichedRun[] | null;
   /** The conversation's agents of every level: as many as it launched by default, null unread. */
   total?: number | null;
   /** Those a search or a filter keeps. */
@@ -89,6 +90,7 @@ beforeEach(() => {
       return pageOf(api.files ?? [], query);
     }
     if (path === "/api/orgs/{orgId}/runs") {
+      if (query.root_run_id && api.tree === null) throw new Error("boom");
       if (query.root_run_id) return list(api.tree ?? []);
       return pageOf(query.chat_session_id ? api.runs : await api.matching!(query), query);
     }
@@ -129,8 +131,9 @@ const asked = () =>
     });
 
 /** Mounts `node`, answered. */
-async function mountNode(node: ReactNode) {
-  const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read", "agents:read"])];
+async function mountNode(node: ReactNode, ids = ["spc_a"]) {
+  const grants = ["chat:read", "runs:read", "files:read", "agents:read"];
+  const spaces = ids.map((id) => testSpace(id, grants));
   const tab = await mountPanel(container(), node, spaces);
   unmount = tab.unmount;
   return {
@@ -189,6 +192,53 @@ describe("an agent's page", () => {
     await tab.press("Retour");
     // As it was left, on the call read last.
     expect(current(tab)).toEqual(["tool:call_1"]);
+  });
+
+  it("starts its Trace afresh each time its tab opens", async () => {
+    const tab = await open({}, () => page([{ ...CALL, parts: PARTS }]));
+    await tab.press("Trace");
+    await tab.press("read_page");
+    await tab.press("Retour");
+    expect(current(tab)).toEqual(["tool:call_0"]);
+    await tab.press("Vue d’ensemble");
+    await tab.press("Trace");
+    expect(current(tab)).toEqual([]);
+  });
+
+  it("leads from a count to its Trace on that filter, from its output to the call's page", async () => {
+    const output = { type: "tool_call" as const, id: "call_o", name: "output", arguments: {} };
+    const recorded: PublicTranscriptEntry[] = [
+      { ...CALL, parts: [PARTS[0]!, output] },
+      {
+        ...{ id: "2", turn_id: "run_a", kind: "step", type: "output", level: "info" },
+        data: { output: { total: 42 } },
+      },
+      {
+        ...{ id: "3", turn_id: "run_a", kind: "message", role: "tool" },
+        parts: [{ type: "tool_call_response", id: "call_o", response: "ok", is_error: false }],
+      },
+    ];
+    const tab = await open({ file_counts: { input: 0, output: 0 } }, () => page(recorded));
+    await tab.press("Appels d’outils");
+    expect(items(tab)).toEqual(["tool:call_0", "tool:call_o"]);
+    await tab.press("Résultats");
+    await tab.press("Voir le JSON");
+    await tab.press("Retour : @acme/reporter #42");
+    // The Trace is under it, on its line.
+    expect(current(tab)).toEqual(["tool:call_o"]);
+  });
+
+  it("is read in its own space, whichever the reader is in", async () => {
+    api = { runs: [agentRun({ id: "run_a", spaceId: "spc_b" })] };
+    const tab = await mountNode(<Panel agent="run_a" />, ["spc_a", "spc_b"]);
+    await tab.press("Résultats");
+    const calls = get.mock.calls as unknown as [string, { params: { header?: object } }][];
+    const spaces = calls.flatMap(([, { params }]) =>
+      params.header && "X-Space-Id" in params.header ? [params.header["X-Space-Id"]] : [],
+    );
+    expect(calls.map(([path]) => path)).toContain("/api/runs/{id}/transcript");
+    expect(calls.map(([path]) => path)).toContain("/api/files");
+    expect(new Set(spaces)).toEqual(new Set(["spc_b"]));
   });
 
   it("goes while the agent does: its call without an answer in progress, then cut", async () => {
@@ -279,6 +329,28 @@ describe("a branch of the Agents tab", () => {
     expect(tab.lines()).toEqual(["lead #42", ...ids.slice(0, 5)]);
     await tab.press("Voir les 7 sous-agents");
     expect(rows(tab)).toEqual(ids);
+  });
+
+  it("puts first those that go, then those that failed, the page keeping their order", async () => {
+    const status = { c: "failed", f: "running" } as Record<string, EnrichedRun["status"]>;
+    const ids = ["a", "b", "c", "d", "e", "f", "g"];
+    api = branch(ids.map((id) => child(id, { status: status[id] ?? "success" })));
+    const tab = await mountNode(<Panel />);
+    await tab.press(`${UNFOLD}lead`);
+    expect(tab.lines()).toEqual(["lead #42", "f", "c", "a", "b", "d"]);
+    await tab.press("Voir les 7 sous-agents");
+    expect(rows(tab)).toEqual(ids);
+  });
+
+  it("says that they could not be read, with a way to try again", async () => {
+    const below = [child("a")];
+    api = { ...branch(below), tree: null };
+    const tab = await mountNode(<Panel />);
+    await tab.press(`${UNFOLD}lead`);
+    expect(tab.text()).toContain(i18n.t("chat:context.agents.subAgentsError"));
+    api.tree = below;
+    await tab.press(i18n.t("common:btn.retry"));
+    expect(tab.lines()).toEqual(["lead #42", "a"]);
   });
 
   it("leads to no page when its first level is whole, whatever is below it", async () => {
