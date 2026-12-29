@@ -212,7 +212,7 @@ const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF
  * that was already not valid UTF-16, and it leaves every well-formed name —
  * emoji and CJK included — byte-identical.
  */
-function toWellFormedName(name: string): string {
+export function toWellFormedName(name: string): string {
   return name.replace(LONE_SURROGATE_RE, "\uFFFD");
 }
 

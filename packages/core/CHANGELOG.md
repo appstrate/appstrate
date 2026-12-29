@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `@appstrate/core/mcp-result-file` (new subpath): the file a remote MCP tool answers as base64 inside its JSON, at the paths an integration declares in `_meta["dev.appstrate/files"]`. `resultFileTools` reads the declaration (`ResultFilePaths` per tool), `findInvalidFilesMeta` is its write rule, `embedResultFile` turns the answer into an embedded resource. `IntegrationSpawnSpec` (`@appstrate/core/sidecar-types`) gains the optional `resultFiles`.
+- `@appstrate/core/naming` exports `toWellFormedName`: a name `encodeURIComponent` takes, its unpaired surrogates replaced.
 - `SchemaWrapper` (`@appstrate/core/form`) takes `message_field`, the property that holds what a person says to the agent, and `mapAfpsToRjsf` gives it a `textarea` when it is a plain string (#2903).
 - `@appstrate/core/run-branch` (new subpath): `branchEnd`, the run a branch ends on when several runs continue the same one, which the chat and the Journal of a run both follow (#2892).
 - `@appstrate/core/transcript` exports `PROPOSAL_ACCEPTED_REASON`: the `reason` of the `reprompt` step a chat turn opens on when the platform starts it because the person accepted a change of settings that gives their assistant more on an integration (#2884).

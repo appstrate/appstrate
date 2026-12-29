@@ -50,6 +50,11 @@ describe("embedResultFile", () => {
     });
   });
 
+  it("names a file whose name holds an unpaired surrogate", () => {
+    const file = fileOf(embedResultFile(answer({ content: "AQ==", title: "a\ud83d.bin" }), PATHS));
+    expect(file.uri).toBe("tool-result:///a%EF%BF%BD.bin");
+  });
+
   it("gives a UTF-8 text as text, its byte order mark kept", () => {
     const csv = "\uFEFFnom,été\n";
     const file = fileOf(

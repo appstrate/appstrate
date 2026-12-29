@@ -21,6 +21,7 @@ import {
 } from "./integration.ts";
 import { assistantVisibleMcpResult, mirrorStructuredContent } from "./mcp-result.ts";
 import { isTextShapedContentType } from "./mime.ts";
+import { toWellFormedName } from "./naming.ts";
 import { isPlainObject } from "./safe-json.ts";
 
 /** Integration-level `_meta` key `{ tools: { <tool>: { result } } }`, read for a remote source. */
@@ -173,7 +174,7 @@ function fileResource(bytes: Buffer, answer: unknown, paths: ResultFilePaths) {
   const mimeType = said(paths.mime_type);
   const name = said(paths.name) ?? "file";
   const named = {
-    uri: `tool-result:///${encodeURIComponent(name.toWellFormed())}`,
+    uri: `tool-result:///${encodeURIComponent(toWellFormedName(name))}`,
     ...(mimeType === undefined ? {} : { mimeType }),
   };
   if (isTextShapedContentType(mimeType)) {
