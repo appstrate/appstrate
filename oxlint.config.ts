@@ -397,6 +397,8 @@ export default defineConfig({
     ".claude/",
     // Generated OpenAPI types — managed by scripts/generate-api-types.ts
     "apps/web/src/api/schema.d.ts",
+    // node-postgres, bundled by scripts/vendor-pg.ts
+    "scripts/system-packages/*/server/vendor/pg.js",
   ],
   overrides: [
     // One rule set for application source, scripts and root config files alike:

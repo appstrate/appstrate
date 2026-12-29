@@ -31,6 +31,7 @@ Per sandbox, a microVM gets the run size's memory plus 512 MiB for the sidecar a
 
 Limits to know before you choose it:
 
+- One run binds one connection of the SSH integration and one of the SQL integration. A second connection of the same integration is not started, as it would share the first one's credential files. The Docker backend has no such limit.
 - Every sandbox pays a microVM boot and a cold start of the sidecar inside the guest. There are no snapshots yet.
 - The backend's own documentation says it suits single-tenant and trusted workloads for production, and that for hostile multi-tenant workloads you should weigh the residual risks and commission an independent security review first, because this backend has not had one. See [FIRECRACKER.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/FIRECRACKER.md).
 

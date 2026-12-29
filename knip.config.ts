@@ -361,7 +361,11 @@ const config: KnipConfig = {
    * `.github/workflows/docs-site.yml`; `lint` and `verify:license-headers`
    * still cover its tracked sources here.
    */
-  ignore: ["docs/web/**"],
+  ignore: [
+    "docs/web/**",
+    // node-postgres, bundled by scripts/vendor-pg.ts, and its hand-written types.
+    "scripts/system-packages/*/server/vendor/**",
+  ],
 
   workspaces: {
     // The root manifest is private and declares no `exports`, `bin` or
@@ -380,11 +384,15 @@ const config: KnipConfig = {
         // System-package sources: `build:system-packages` reads them off disk
         // and bundles them, so nothing imports them.
         "scripts/system-packages/**/server/index.ts",
-        // The SSH server's ProxyCommand helper. `index.ts` imports one function
-        // from it, but the file is ALSO a program in its own right: OpenSSH
-        // execs `bun …/proxy-connect.ts %h %p` from an option string, which is
-        // a string literal and not an import edge. Listed as an entry so its
-        // subprocess surface is judged as reachable, which is what it is.
+        // Its tests import it by a path that carries the package version.
+        "scripts/system-packages/integration-sql-*/server/postgresql.ts",
+        // The HTTP CONNECT tunnel helper, the same in each system package that
+        // needs it. A package's `index.ts` may import from it, but the file is
+        // ALSO a program in its own right, run as `bun …/proxy-connect.ts
+        // <host> <port>` from a command string (the SSH server's OpenSSH
+        // `ProxyCommand`), which is a string literal and not an import edge.
+        // Listed as an entry so its subprocess surface is judged as reachable,
+        // which is what it is.
         "scripts/system-packages/**/server/proxy-connect.ts",
         // Browser-side instrumentation of the chat bench's `ui` scenario:
         // `scripts/bench/chat/ui.ts` reads it off disk and injects its text

@@ -35,7 +35,11 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * Liveness is checked against the git INDEX, not the working tree: the one entry
  * is a generated file, and `rm` + regenerate must not fail the gate in between.
  */
-export const KNOWN_IGNORED: readonly string[] = ["apps/web/src/api/schema.d.ts"];
+export const KNOWN_IGNORED: readonly string[] = [
+  "apps/web/src/api/schema.d.ts",
+  // node-postgres, bundled by scripts/vendor-pg.ts
+  "scripts/system-packages/integration-sql-1.0.0/server/vendor/pg.js",
+];
 
 /** The ignored set is exactly `KNOWN_IGNORED` — no more, no fewer. */
 export function assertIgnoredSetIsExact(ignored: readonly string[]): void {
