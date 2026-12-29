@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeEach } from "bun:test";
+import { and, eq } from "drizzle-orm";
+import { auditEvents } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
-import { truncateAll } from "../../../../../../test/helpers/db.ts";
+import { db, truncateAll } from "../../../../../../test/helpers/db.ts";
 import {
   createTestContext,
   memberContext,
@@ -16,6 +18,7 @@ import {
   seedSpace,
   seedUnreachableSpace,
 } from "../../../../../../test/helpers/seed.ts";
+import { ensurePersonalSpaceFor } from "../../../../../../test/helpers/personal-space.ts";
 
 const app = getTestApp();
 
@@ -302,7 +305,9 @@ describe("Webhooks API", () => {
       });
       expect(await read(untouched[1]!)).toMatchObject({ packageId: null, enabled: true });
 
+      // A client that sends the whole webhook back sends the filter it read.
       const reenabled = await write(`/api/webhooks/${following[0]!.id}`, "PATCH", {
+        packageId: AGENT,
         enabled: true,
       });
       expect(await reenabled.json()).toMatchObject({ packageId: AGENT, enabled: true });
@@ -312,6 +317,11 @@ describe("Webhooks API", () => {
       await seedPackage({ id: "@appstrate/shipped", orgId: null, source: "system" });
       const wh = await createWebhook({ packageId: "@appstrate/shipped" });
       expect(wh.packageId).toBe("@appstrate/shipped");
+      const [created] = await db
+        .select({ after: auditEvents.after })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.action, "webhook.created"), eq(auditEvents.resourceId, wh.id)));
+      expect(created!.after).toMatchObject({ packageId: "@appstrate/shipped" });
 
       for (const packageId of [AGENT, null]) {
         const res = await write(`/api/webhooks/${wh.id}`, "PATCH", { packageId });
@@ -320,12 +330,15 @@ describe("Webhooks API", () => {
       }
     });
 
-    it("answers another organization's package like one that does not exist", async () => {
+    it("answers a package the caller cannot see like one that does not exist", async () => {
       const elsewhere = await createTestContext({ orgSlug: "elsewhere" });
       await seedPackage({ id: "@elsewhere/agent", orgId: elsewhere.orgId });
+      const member = await memberContext(ctx, "member");
+      const { id: homeSpaceId } = await ensurePersonalSpaceFor(ctx.orgId, member.user.id);
+      await seedPackage({ id: "@testorg/private", orgId: ctx.orgId, homeSpaceId });
       const wh = await createWebhook({ packageId: AGENT });
 
-      for (const packageId of ["@elsewhere/agent", "@testorg/missing", ""]) {
+      for (const packageId of ["@elsewhere/agent", "@testorg/private", "@testorg/missing", ""]) {
         for (const res of [
           await write("/api/webhooks", "POST", webhookPayload({ packageId })),
           await write(`/api/webhooks/${wh.id}`, "PATCH", { packageId }),

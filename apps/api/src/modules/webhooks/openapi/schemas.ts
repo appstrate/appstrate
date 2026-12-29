@@ -9,7 +9,7 @@ export const eventItems = { type: "string", enum: webhookEventSchema.options } a
 export const packageFilter = {
   type: ["string", "null"],
   description:
-    "Only the events of this package, one of the organization's or the system's (`404` otherwise). `null`: every package.",
+    "Only the events of this package, which the caller must be able to see (`404` otherwise). `null`: every package.",
 } as const;
 
 /** Shared webhook creation properties (DRY across oneOf variants). */

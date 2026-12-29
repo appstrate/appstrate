@@ -41,7 +41,6 @@ import type {
 } from "@appstrate/core/module";
 import { createQueue, PermanentJobError } from "../../infra/queue/index.ts";
 import type { JobQueue, QueueJob } from "../../infra/queue/index.ts";
-import { getPackage } from "../../services/package-catalog.ts";
 import { isDevEnvironment, LOCALHOST_HOSTS } from "../../services/redirect-validation.ts";
 import { prefixedId } from "@appstrate/db/ids";
 
@@ -181,12 +180,6 @@ function validateWebhookUrl(url: string): void {
   }
 }
 
-/** Refuse a package filter that names none of the organization's or the system's packages. */
-async function assertPackageFilter(orgId: string, packageId?: string | null): Promise<void> {
-  if (packageId == null || (await getPackage(packageId, orgId))) return;
-  throw notFound(`Package '${packageId}' not found`);
-}
-
 // ---------------------------------------------------------------------------
 // Standard Webhooks signing
 // ---------------------------------------------------------------------------
@@ -292,7 +285,6 @@ export async function createWebhook(params: CreateWebhookInput): Promise<Webhook
   }
 
   validateWebhookUrl(params.url);
-  await assertPackageFilter(params.scope.orgId, params.packageId);
 
   const id = prefixedId("wh");
   const secret = generateSecret();
@@ -403,7 +395,6 @@ export async function updateWebhook(
   await getWebhook(scope, webhookId);
 
   if (params.url) validateWebhookUrl(params.url);
-  await assertPackageFilter(scope.orgId, params.packageId);
 
   // Keys of `updateWebhookSchema` (routes.ts).
   const updates = buildUpdateSet(params, ["url", "events", "packageId", "payloadMode", "enabled"]);

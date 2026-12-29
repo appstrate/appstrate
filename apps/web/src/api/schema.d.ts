@@ -10744,7 +10744,7 @@ export interface components {
             url: string;
             /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: https://docs.appstrate.com/features/webhooks */
             events: ("run.started" | "run.success" | "run.input_required" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
-            /** @description Only the events of this package, one of the organization's or the system's (`404` otherwise). `null`: every package. */
+            /** @description Only the events of this package, which the caller must be able to see (`404` otherwise). `null`: every package. */
             packageId?: string | null;
             /**
              * @default full
@@ -12432,7 +12432,7 @@ export interface components {
             url: string;
             /** @description `credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: https://docs.appstrate.com/features/webhooks */
             events: ("run.started" | "run.success" | "run.input_required" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
-            /** @description Only the events of this package, one of the organization's or the system's (`404` otherwise). `null`: every package. */
+            /** @description Only the events of this package, which the caller must be able to see (`404` otherwise). `null`: every package. */
             packageId?: string | null;
             /**
              * @default full
@@ -44357,7 +44357,7 @@ export interface operations {
                     /** Format: uri */
                     url?: string;
                     events?: ("run.started" | "run.success" | "run.input_required" | "run.failed" | "run.timeout" | "run.cancelled" | "run.connection_missing" | "credential.needs_reconnection")[];
-                    /** @description Only the events of this package, one of the organization's or the system's (`404` otherwise). `null`: every package. */
+                    /** @description Only the events of this package, which the caller must be able to see (`404` otherwise). `null`: every package. */
                     packageId?: string | null;
                     /** @enum {string} */
                     payloadMode?: "full" | "summary";
