@@ -972,8 +972,9 @@ picks a model uses this component.
     or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
     wrote, one line each and nothing to act on.
-  - The row under the reply (`TurnFooter`) is always there, at one height: « Réflexion en cours… 12 s »
-    while the run goes, « Copier » and the model once it ended, as in the chat.
+  - The row under the reply (`TurnFooter`) is always there, at one height, with « Copier » and the
+    model once the run ended, as in the chat. The loader and its clock follow the chat's rule (§ « The
+    thread »); until the run's loop opens, that row says « Démarrage… ».
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
     nor the chat (`transcriptBlocks`); a warning and an error are in both.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its
@@ -1592,21 +1593,41 @@ fold for good. The line has neither box nor lead: its label starts on the column
 first frame (the steps inside keep their icons).
 
 While it ends the running turn it names the step in progress, in shimmering text (`.shimmer-text`,
-plain under reduced motion). Settled, or while the model thinks after a call, it counts its calls,
+plain under reduced motion): of several calls, the last one that runs. Settled, it counts its calls,
 one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after them (« ·
-1 erreur »); reasoning alone reads its first line. The thread names, the context panel details: a reasoning reads in place, once
-clicked, a call never unfolds in the thread.
+1 erreur »); while the model thinks after a call, the count stays (« 1 consultation · réflexion… »).
+Reasoning alone reads its first line. The thread names, the context panel details: a reasoning reads
+in place, once clicked, a call never unfolds in the thread.
+
+A running turn has at most ONE loader, the spark (`Spark`, four coral balls swapping diagonals, pure
+CSS, `.spark` in `styles.css`, still under reduced motion), and the clock with it, from 1 s, counted
+from the person's message (`turn-loader.tsx`). It says that the assistant itself works, where it
+works, and is absent when what is drawn already says so (`workPlace`, `transcript-rows.ts`):
+
+| The turn                                                                       | Loader                                                |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Thinks, writes calls, runs calls, thinks after them                            | At the end of the activity's line                     |
+| Has drawn nothing yet, goes on from an ended agent, a message or an error      | In the row under the reply, « Réflexion en cours… »   |
+| Writes its text                                                                | None; in that row once the text has not grown for 2 s |
+| Waits for agents, for an answer to its question, for an external tool's result | None: their line or their card says it                |
+
+A call running beside an agent keeps the loader on its own line. A run nested in the thread has none:
+its lines shimmer. The loader comes after everything on its line and the clock last, so nothing moves
+as it counts or leaves. The clock is the turn's, not the step's: an entry carries no time.
 
 Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
-from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`: the spark
-(four coral balls swapping diagonals, pure CSS, `.spark` in `styles.css`, still under reduced
-motion), « Réflexion en cours… » and the clock from 1 s, counted from the person's message. Whatever
-the turn is on, that is its only spark and its only status region; assistive tech hears the step in
-progress there. Settled, the row holds the model that answered, « Copier » and « Trace », which opens
-the panel's Trace on that reply and is tinted while it is open there (`useReplyTrace`). So nothing in
-the thread appears to go away: during a turn it only grows, and its end moves nothing. A reply keeps
-its row when a turn its ended agents start follows it. While the conversation waits for them,
-« L’assistant reprendra quand l’agent aura terminé. » stands where that turn's row will.
+from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
+only status region: the loader when it stands there, else nothing to see; assistive tech hears the
+step in progress there, wherever the loader is. Settled, the row holds the model that answered,
+« Copier » and « Trace », which opens the panel's Trace on that reply and is tinted while it is open
+there (`useReplyTrace`). So the end of a turn moves nothing.
+
+When the assistant goes on by itself, on ended agents or on the answer to a change it proposed, the
+two replies read as one. The row of the first stays, at its height, and says why (« Reprise ·
+Rédacteur · succès », « Reprise · Réponse à la modification ») in place of the model: the
+last reply signs for all, unless another model answered it. While the conversation waits for its
+agents, « L’assistant reprendra quand l’agent aura terminé. » stands where the row to come will. A
+run's Journal has no such line: each run there has its own line and signs for itself.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the
@@ -1627,9 +1648,11 @@ structured value named by its key alone, « Supprimer » beside a memory the lat
 change the assistant proposes.
 
 The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
-model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
-answer replaces the two buttons by a badge in place; a card read already answered is folded to its
-reason and « Voir le détail ».
+model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». Answered,
+the card stays as it was, on a later visit too: the same lines, the two buttons `disabled`, and a badge
+beside its title in a row that already had its height. The thread does not move, and the conversation
+goes on under the card. Only an answer that did not count adds a line, under the buttons (out of date,
+or given in another tab).
 
 A question of the assistant is a card in its reply (`question-card.tsx`): « L’assistant vous pose une
 question », one bordered list per question (real radios or checkboxes, the person's own words as its

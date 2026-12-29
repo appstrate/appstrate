@@ -177,7 +177,8 @@ degraded (`runGoesWithout`, `services/run-tools-mcp.ts`). An assistant's run tha
   difference makes the whole card `out_of_date` and writes nothing, except an integration switched on
   meanwhile. When something moves between the plan and its write, another card applied at the same
   moment for one, it is planned and compared again, three times at most. A missing right answers 403
-  and leaves the card open. An applied card can open the conversation's next message
+  and leaves the card open.
+- **Any answer opens the conversation's next message**, a refusal and an `out_of_date` card included
   ([CHAT.md](CHAT.md#a-message-the-platform-opens)).
 - A proposal names the message that made it and nothing else: whose it is, its conversation and its
   assistant are that run's. Once the assistant is deleted, it is out of date. Accepting it while the

@@ -401,7 +401,7 @@ async function lockForEnds(
 
 /**
  * Append notices to a conversation whose row `tx` holds, each a turn of its own whose `turn_end`
- * step carries it, on the path of its head `headRunId`: one per run, and one for the accepted
+ * step carries it, on the path of its head `headRunId`: one per run, and one for the answered
  * changes of settings.
  */
 export async function appendNotices(
@@ -409,7 +409,7 @@ export async function appendNotices(
   conversation: ConversationRef,
   headRunId: string | null,
   ended: readonly RunNotice[],
-  accepted?: ProposalNotice,
+  answered?: ProposalNotice,
 ): Promise<void> {
   const { orgId, sessionId } = conversation;
   const notices = [
@@ -417,11 +417,11 @@ export async function appendNotices(
       turnId: `run_notice_${notice.runId}`,
       data: { run_notice: notice },
     })),
-    ...(accepted
+    ...(answered
       ? [
           {
-            turnId: `proposal_notice_${accepted.proposal_ids[0]}`,
-            data: { proposal_notice: accepted },
+            turnId: `proposal_notice_${answered.proposal_ids[0]}`,
+            data: { proposal_notice: answered },
           },
         ]
       : []),

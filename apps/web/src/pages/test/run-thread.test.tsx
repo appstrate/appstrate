@@ -344,12 +344,30 @@ describe("the parts of a thread", () => {
     expect(mute.names()).not.toContain("Copy");
   });
 
-  it("say of a run that has written nothing yet that it works, not that it is empty", async () => {
+  it("say of a run that has written nothing yet that it starts, then thinks, not that it is empty", async () => {
+    const run = [message(1, null, { status: "running" })];
+    const ready = { id: "1", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info" };
+    for (const [entries, says] of [
+      [[], "Démarrage…"],
+      [[{ ...ready, data: {} }], "Réflexion en cours…"],
+    ] as const) {
+      const page = await view(run, { transcripts: { run_1: [...entries] } });
+      const [status, ...more] = page.byTestId("turn-status");
+      expect(more).toEqual([]);
+      expect(status!.textContent).toContain(says);
+      expect(page.said()).not.toContain("encore rien écrit");
+    }
+  });
+
+  it("show that a run works on the line it is on, not in the row under it", async () => {
     const page = await view([message(1, null, { status: "running" })], {
-      transcripts: { run_1: [] },
+      transcripts: { run_1: ACTS.slice(0, 1) },
     });
-    expect(page.byTestId("turn-status")).toHaveLength(1);
-    expect(page.said()).not.toContain("encore rien écrit");
+    const sparks = page.elements().filter((at) => at.attributes.get("class") === "spark");
+    expect(sparks).toHaveLength(1);
+    const [status] = page.byTestId("turn-status");
+    expect(elementsOf(status!)).not.toContain(sparks[0]!);
+    expect(status!.textContent).toContain("crm__find");
   });
 
   it("open one stream, for the run in progress", async () => {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The message the platform opens when the person accepts a card that gives their assistant more on
- * an integration: when it opens, what it tells, and what leaves it closed. Cards are accepted
- * through the API, by which the conversation goes on; only the model provider is scripted.
+ * The message the platform opens when the person answers a change of settings their assistant
+ * proposed: when it opens, what it tells, and what leaves it closed. Cards are answered through
+ * the API, by which the conversation goes on; only the model provider is scripted.
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -94,7 +94,7 @@ const tellings = (request: ModelRequest, card: ProposalWire) =>
 
 const later = () => new Date(Date.now() + 1_000);
 
-describe("a card accepted that gives the assistant more on an integration", () => {
+describe("a card the person answered", () => {
   let ctx: TestContext;
   let assistant: Assistant;
   let chat: ReturnType<typeof chatOf>;
@@ -148,16 +148,31 @@ describe("a card accepted that gives the assistant more on an integration", () =
       { runId: runId ?? (await head()), chatSessionId: id },
       proposeSettingsSchema.parse({ changes, reason: "To read the clients" }),
     );
-  async function decide(card: ProposalWire, answer: "accept" | "refuse") {
+  async function decide(
+    card: ProposalWire,
+    answer: "accept" | "refuse",
+    outcome: ProposalWire["status"] = answer === "accept" ? "applied" : "refused",
+  ) {
     const response = await getTestApp().request(
       `/api/orgs/${ctx.orgId}/assistant/proposals/${card.id}/${answer}`,
       { method: "POST", headers: orgOnlyHeaders(ctx) },
     );
     expect(response.status, await response.clone().text()).toBe(200);
     const { status } = (await response.json()) as ProposalWire;
-    expect(status).toBe(answer === "accept" ? "applied" : "refused");
+    expect(status).toBe(outcome);
   }
   const accept = (card: ProposalWire) => decide(card, "accept");
+  /** The one message `answer` opens, which tells `card` once. */
+  async function opensOn(card: ProposalWire, answer: () => Promise<void>) {
+    const { requests } = script(() => "Vu.");
+    const before = await head();
+    await answer();
+    await next(before);
+    await nothingOpens();
+    expect(requests).toHaveLength(1);
+    expect(tellings(requests[0]!, card)).toBe(1);
+    return requests[0]!;
+  }
   /** Accepted by a process that dies before the conversation goes on. */
   async function acceptAndDie(...cards: ProposalWire[]) {
     // No seat for the wake: it leaves the card owed, as a death would.
@@ -214,11 +229,11 @@ describe("a card accepted that gives the assistant more on an integration", () =
     expect(platformTextOf(request!)).toContain(`${card.id} (integration:${CRM})`);
     expect(tellings(request!, card)).toBe(1);
     expect(lastUserText(request!)).toContain(
-      "You hold the tools it gives you from this message on",
+      "What they accepted holds from this message on: you have the tools it gives you",
     );
     const [step, ...others] = opened(await chat.transcript(id));
     expect(others).toEqual([]);
-    expect(step!.data).toMatchObject({ reason: "proposal_accepted" });
+    expect(step!.data).toMatchObject({ reason: "proposal_answered" });
     expect(step!.data).not.toHaveProperty("runs");
 
     // The next message does not hear of it again.
@@ -250,7 +265,7 @@ describe("a card accepted that gives the assistant more on an integration", () =
     expect(toolNames(held.requests[1]!)).toContain("acme_books__api_call");
     const prompt = lastUserText(held.requests[1]!);
     expect(prompt).toContain(runId);
-    expect(prompt).toContain("The user accepted a change of your settings");
+    expect(prompt).toContain("The user answered a change of your settings");
     const steps = opened(await chat.transcript(id));
     expect(steps.map(({ data }) => data)).toMatchObject([
       { reason: "runs_ended", runs: [{ id: runId }] },
@@ -294,7 +309,7 @@ describe("a card accepted that gives the assistant more on an integration", () =
     expect(requests).toHaveLength(1);
   });
 
-  it("opens nothing once the person wrote after accepting: their message tells it", async () => {
+  it("opens nothing once the person wrote after answering: their message tells it", async () => {
     const card = await propose([give()]);
     await acceptAndDie(card);
     const { requests } = script(() => "Vu.");
@@ -319,7 +334,7 @@ describe("a card accepted that gives the assistant more on an integration", () =
     expect(tellings(requests[0]!, card)).toBe(1);
   });
 
-  it("opens one when they stopped the message before accepting", async () => {
+  it("opens one when they stopped the message before answering", async () => {
     const card = await propose([give()]);
     const held = script.held();
     const stopped = await chat.accepted(id, "et les factures ?");
@@ -351,63 +366,39 @@ describe("a card accepted that gives the assistant more on an integration", () =
     await nothingOpens();
   });
 
-  it("opens nothing on a refused card", async () => {
-    await decide(await propose([give()]), "refuse");
-    await nothingOpens();
+  it("opens one on a refused card, which gives nothing", async () => {
+    const card = await propose([give()]);
+    const request = await opensOn(card, () => decide(card, "refuse"));
+    expect(platformTextOf(request)).toContain(
+      `${card.id} (integration:${CRM}): the person refused it`,
+    );
+    expect(lastUserText(request)).toContain("What they refused stays as it was");
+    expect(toolNames(request)).not.toContain("acme_crm__api_call");
   });
 
-  it("opens nothing on a card that holds a schedule", async () => {
-    await accept(await propose([give(), DAILY]));
+  it("opens one on a card that holds a schedule", async () => {
+    const card = await propose([give(), DAILY]);
+    const request = await opensOn(card, () => accept(card));
     expect(await db.$count(schedules)).toBe(1);
-    await nothingOpens();
+    expect(lastUserText(request)).toContain("a schedule does its work at its own time, not now");
   });
 
-  it("opens nothing on a card that changes no integration", async () => {
-    await accept(await propose([{ kind: "instructions", text: "Be brief." }]));
-    await nothingOpens();
+  it("opens one on a card that changes no integration, and on one accepted too late", async () => {
+    const card = await propose([{ kind: "instructions", text: "Be brief." }]);
+    const late = await propose([{ kind: "instructions", text: "Be thorough." }]);
+    await opensOn(card, () => accept(card));
+    const request = await opensOn(late, () => decide(late, "accept", "out_of_date"));
+    expect(platformTextOf(request)).toContain("accepted it too late");
   });
 
-  describe("with the integration on the list already", () => {
-    /** Accepted, and told by the person's own message. */
-    async function given(change = give({ access: "write" })) {
-      await acceptAndDie(await propose([change]));
-      await chat.say(id, "merci");
-    }
-
-    it("opens nothing when it narrows to reading, or takes it away", async () => {
-      await given();
-      await accept(await propose([give({ access: "read" })]));
-      await nothingOpens();
-      await accept(await propose([{ kind: "integration", action: "remove", id: CRM }]));
-      await nothingOpens();
-    });
-
-    it("opens one when it may now write", async () => {
-      await given(give());
-      const card = await propose([give({ access: "write" })]);
-      const { requests } = script(() => "Vu.");
-      const before = await head();
-      await accept(card);
-      await next(before);
-      expect(tellings(requests[0]!, card)).toBe(1);
-    });
-
-    it("opens one when it is given an account", async () => {
-      await given();
-      const connectionId = await seedProxyConnection(
-        { ...ctx, defaultSpaceId: assistant.scope.spaceId },
-        CRM,
-        "primary",
-        { token: "other" },
-        "other@acme.test",
-      );
-      const card = await propose([give({ access: "write", connection_id: connectionId })]);
-      const { requests } = script(() => "Vu.");
-      const before = await head();
-      await accept(card);
-      await next(before);
-      expect(tellings(requests[0]!, card)).toBe(1);
-    });
+  it("opens one on a card that narrows an integration, or takes it away", async () => {
+    await acceptAndDie(await propose([give({ access: "write" })]));
+    await chat.say(id, "merci");
+    const narrowed = await propose([give({ access: "read" })]);
+    await opensOn(narrowed, () => accept(narrowed));
+    const removed = await propose([{ kind: "integration", action: "remove", id: CRM }]);
+    const request = await opensOn(removed, () => accept(removed));
+    expect(toolNames(request)).not.toContain("acme_crm__api_call");
   });
 
   it("opens nothing for a card on a path left behind, until the person comes back to it", async () => {
@@ -435,7 +426,7 @@ describe("a card accepted that gives the assistant more on an integration", () =
     expect(tellings(requests[0]!, card)).toBe(1);
   });
 
-  it("opens one for an old card accepted after later messages", async () => {
+  it("opens one for an old card answered after later messages", async () => {
     const card = await propose([give()]);
     for (const text of ["un", "deux"]) await chat.say(id, text);
     const { requests } = script(() => "Vu.");
@@ -487,7 +478,7 @@ describe("a card accepted that gives the assistant more on an integration", () =
     expect(steps.slice(-3).map(({ data }) => data.reason)).toEqual([
       "runs_ended",
       "runs_ended",
-      "proposal_accepted",
+      "proposal_answered",
     ]);
     await nothingOpens();
   });

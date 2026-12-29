@@ -273,6 +273,21 @@ describe("published catalogs", () => {
     expect(names("@appstrate/airtable-mcp", page)).toEqual(["delete_automation"]);
   });
 
+  it("reads the tools tables of Stripe, in any language, and of Vapi", () => {
+    const stripe = [
+      "| Ressource | Outil | Description |",
+      "| **[Atlas](https://docs.stripe.com/atlas.md)** (Aperçu) | `atlas_company_formation` | Prépare |",
+      "| `stripe_api_read` | Lit avec toute méthode `GET` |",
+      "- `stripe_old` n'existe plus",
+    ].join("\n");
+    expect(names("@appstrate/stripe-mcp", stripe)).toEqual([
+      "atlas_company_formation",
+      "stripe_api_read",
+    ]);
+    const vapi = "| Tool | Description |\n| `get_call`    | Use `list_calls` first |\n`load_skill`";
+    expect(names("@appstrate/vapi-mcp", vapi)).toEqual(["get_call"]);
+  });
+
   it("reads the tables of Notion, Canva and Composio, not the names in their text", () => {
     expect(
       names("@appstrate/notion-mcp", "Use `notion-old`.\n| [`notion-fetch`](x) | Read |"),

@@ -320,7 +320,7 @@ describe("TranscriptBlocks", () => {
     expect(sent).not.toContain('<div data-markdown="">## ');
   });
 
-  it("names an activity by its calls while the model thinks after them, by its first title", () => {
+  it("says after an activity's calls that the model thinks, names it by its first title", () => {
     const line = (parts: { type: "reasoning"; content: string }[], calls = entries.slice(1, 3)) => {
       const live = {
         turn_id: "trn_1",
@@ -333,12 +333,44 @@ describe("TranscriptBlocks", () => {
         blocks: transcriptBlocks(transcriptItems(calls, parts.length ? [live] : [], running)),
         ...running,
       });
-      return html.match(/shimmer-text">([^<]*)</)?.[1];
+      return html
+        .match(/([^<>]*)(?:<span class=")?[^"]*shimmer-text">([^<]*)</)
+        ?.slice(1)
+        .join("");
     };
-    expect(line([])).toBe("tool.actions.done:1");
-    expect(line([{ type: "reasoning", content: "Look for" }])).toBe("tool.actions.done:1");
+    const after = "tool.actions.done:1 · reasoning.next";
+    expect(line([])).toBe(after);
+    expect(line([{ type: "reasoning", content: "Look for" }])).toBe(after);
     expect(line([{ type: "reasoning", content: "**Sort.**\nBy date" }])).toBe("Sort.");
     expect(line([{ type: "reasoning", content: "Look for" }], [])).toBe("reasoning.done");
+  });
+
+  it("ends the line at work with the loader where its host asks for one, and that line alone", () => {
+    const call = (id: string, callId: string): PublicTranscriptEntry => ({
+      id,
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "text", content: `Before ${callId}.` },
+        { type: "tool_call", id: callId, name: "search", arguments: {} },
+      ],
+    });
+    const loader = <b>loader</b>;
+    const draw = (props: { running: boolean; loader?: React.ReactNode }) =>
+      render({
+        blocks: transcriptBlocks(
+          transcriptItems([call("1", "a"), call("2", "b")], [], {
+            running: props.running,
+          }),
+        ),
+        ...props,
+      });
+    const html = draw({ running: true, loader });
+    expect(html.split("loader")).toHaveLength(2);
+    // Last on the line, past its control: nothing on it moves as the loader leaves or its clock widens.
+    expect(html.slice(html.indexOf("Before b."))).toContain("</button><b>loader</b></div>");
+    expect(draw({ running: false, loader })).not.toContain("loader");
   });
 
   it("leads an activity with an icon where its host asks for one", () => {

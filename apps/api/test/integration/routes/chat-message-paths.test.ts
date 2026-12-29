@@ -55,6 +55,7 @@ import {
   seedLaunchedRun,
   seedMessage,
 } from "../../helpers/message-fixtures.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
 
 /** What a request holds of the conversation: who said what, in order. */
@@ -655,8 +656,9 @@ describe("a conversation that goes back", () => {
     expect(left).toMatchObject({ status: "open" });
     await shown(b);
     expect((await accept()).status).toBe(200);
-    // Its answer is told on that path, not on the other.
-    await said("alors ?");
+    // Its answer is told on that path, by the message it opens, not on the other.
+    await waitUntil("the message it opens", async () => (await headOf()) !== b);
+    expect((await runEnded(await headOf())).previousRunId).toBe(b);
     expect(platformTextOf(requests.at(-1)!)).toContain(card.id);
     await shown(b2);
     await said("et là ?");

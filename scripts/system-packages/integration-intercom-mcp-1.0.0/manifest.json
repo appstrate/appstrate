@@ -1,0 +1,109 @@
+{
+  "name": "@appstrate/intercom-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Intercom",
+  "icon": "logos:intercom-icon",
+  "description": "Intercom's hosted MCP server: conversations, contacts, companies, teammates, teams, Fin audiences and Help Center articles. It serves the workspaces hosted in the US (mcp.intercom.com) and in the EU (mcp.eu.intercom.com), chosen with a connection variable; those hosted in Australia are not supported. Connect with the access token of an Intercom app: Intercom's OAuth accepts only the clients it has approved. The token's permissions bound what an agent can do. The default selection only reads; adding an internal note, changing a conversation and writing an article are selected per agent, and no tool sends a message to a customer. The Fin Operator tools, which Intercom serves over OAuth only, are not available.",
+  "keywords": ["customer-support", "messaging"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "{$variable.base_url}/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "variables": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://mcp(\\.eu)?\\.intercom\\.com/?$",
+          "title": "Adresse du serveur Intercom",
+          "description": "Gardez https://mcp.intercom.com si votre espace s'ouvre sur app.intercom.com (hébergé aux États-Unis). S'il s'ouvre sur app.eu.intercom.com (hébergé en Europe), saisissez https://mcp.eu.intercom.com.",
+          "default": "https://mcp.intercom.com"
+        }
+      },
+      "required": ["base_url"]
+    }
+  },
+  "auths": {
+    "access_token": {
+      "type": "api_key",
+      "authorized_uris": ["{$variable.base_url}/**"],
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "access_token": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Jeton d'accès",
+              "description": "Jeton d'une application de votre espace Intercom : Developer Hub, votre application, puis Configure → Authentication. Donnez à l'application les droits de lecture utiles : utilisateurs et entreprises, conversations, articles, audiences et administrateurs. Ajoutez l'écriture des conversations pour les notes internes et le suivi, et l'écriture des articles pour le centre d'aide."
+            }
+          },
+          "required": ["access_token"]
+        }
+      },
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "fetch",
+    "get_article",
+    "get_company",
+    "get_contact",
+    "get_conversation",
+    "list_admins",
+    "list_articles",
+    "list_audiences",
+    "list_companies",
+    "list_teams",
+    "search",
+    "search_articles",
+    "search_contacts",
+    "search_conversations"
+  ],
+  "tools_policy": {
+    "add_internal_note": {},
+    "create_article": {},
+    "fetch": {},
+    "get_article": {},
+    "get_company": {},
+    "get_contact": {},
+    "get_conversation": {},
+    "list_admins": {},
+    "list_articles": {},
+    "list_audiences": {},
+    "list_companies": {},
+    "list_teams": {},
+    "search": {},
+    "search_articles": {},
+    "search_contacts": {},
+    "search_conversations": {},
+    "submit_mcp_feedback": {},
+    "update_article": {},
+    "update_conversation": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
