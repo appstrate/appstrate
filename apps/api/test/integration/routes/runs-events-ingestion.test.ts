@@ -43,7 +43,7 @@ import { db } from "@appstrate/db/client";
 import { runs, llmUsage, packages, transcriptEntries } from "@appstrate/db/schema";
 import { and } from "drizzle-orm";
 import { encrypt } from "@appstrate/connect";
-import { getEnv } from "@appstrate/env";
+import { _resetCacheForTesting, getEnv } from "@appstrate/env";
 import {
   sign,
   TRANSCRIPT_ENTRY_EVENT,
@@ -587,6 +587,42 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(await told()).toEqual(["#1", 2, "#4", "#5", "#6", "#7"]);
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row).toMatchObject({ status: "running", lastEventSequence: 7 });
+  });
+
+  it("waits, by default, for a request held until a gateway's 60 s timeout", async () => {
+    const flushMs = process.env.REMOTE_RUN_BUFFER_FLUSH_MS;
+    delete process.env.REMOTE_RUN_BUFFER_FLUSH_MS;
+    _resetCacheForTesting();
+    try {
+      const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+      const start = Date.now();
+      const post = async (sequence: number, sinceStartMs: number) => {
+        const res = await postEvent(runId, {
+          ...buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(`#${sequence}`), sequence),
+          time: new Date(start + sinceStartMs).toISOString(),
+        });
+        return ((await res.json()) as { outcome: string }).outcome;
+      };
+      const told = async () =>
+        (await runTranscriptRows(runId)).map(
+          ({ entry }) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
+        );
+
+      await post(1, 0);
+      expect(await post(3, 200)).toBe("buffered");
+      expect(await post(4, 61_000)).toBe("buffered");
+      expect(await post(2, 100)).toBe("persisted");
+      expect(await told()).toEqual(["#1", "#2", "#3", "#4"]);
+
+      // Held longer than that, it is lost, and said to be.
+      expect(await post(6, 61_200)).toBe("buffered");
+      expect(await post(7, 126_000)).toBe("persisted");
+      expect(await post(5, 61_100)).toBe("replay");
+      expect(await told()).toEqual(["#1", "#2", "#3", "#4", 1, "#6", "#7"]);
+    } finally {
+      process.env.REMOTE_RUN_BUFFER_FLUSH_MS = flushMs;
+      _resetCacheForTesting();
+    }
   });
 
   it("keeps what waits for a missing event through a long silence", async () => {

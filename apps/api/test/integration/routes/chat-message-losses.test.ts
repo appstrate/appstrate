@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { logger } from "../../../src/lib/logger.ts";
 import * as ingestion from "../../../src/services/run-event-ingestion.ts";
+import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
 import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
 import type { TestContext } from "../../helpers/auth.ts";
 import { chatOf, seedChat, useChatScript, type ModelRequest } from "../../helpers/chat.ts";
@@ -198,6 +200,25 @@ describe("a message whose entries the database refuses", () => {
         "turn_end",
       ]);
       expect(await warningSteps(run.id, "events_lost")).toMatchObject([{ data: { count: 1 } }]);
+    },
+    GIVEN_UP_MS,
+  );
+
+  it(
+    "for good, its end among them, is logged without what the query held",
+    async () => {
+      answering("ENFIN");
+      await failTranscriptInsert("turn_end", "40001");
+      const errors = spyOn(logger, "error");
+      try {
+        const runId = await chat.accepted(id, "bonjour");
+        await hostedRunReleased(runId);
+        expect(errors.mock.calls).toEqual([
+          ["chat message end failed", { runId, err: "injected transcript fault" }],
+        ]);
+      } finally {
+        errors.mockRestore();
+      }
     },
     GIVEN_UP_MS,
   );

@@ -39,7 +39,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { runNamed, sendTogether, type DbOrTx } from "../../lib/db-helpers.ts";
+import { runNamed, sendTogether, writeFailure, type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
@@ -85,10 +85,7 @@ export function eventRejectedStep(eventType: string, message: string): Transcrip
   return warningStep("event_rejected", message, { event_type: eventType });
 }
 
-/**
- * The step that stands where `count` consecutive events of the run are missing, transcript entries or
- * not: they were numbered by the run's loop and never stored.
- */
+/** Stands where `count` consecutive events are missing, transcript entries or not. */
 export function eventsLostStep(count: number): TranscriptStep {
   return warningStep(
     "events_lost",
@@ -232,7 +229,7 @@ export async function recordRunStep(
     logger.warn("failed to record a run's transcript step", {
       runId,
       type: step.type,
-      error: err instanceof Error ? err.message : String(err),
+      error: writeFailure(err),
     });
   }
 }

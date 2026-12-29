@@ -9,21 +9,19 @@
  * re-reads it per request), a transient failure retried with the `HttpSink` schedule on the same
  * sequence, and a finalize that closes the sink once (the ingestion CAS on `sink_closed_at`).
  * Events are ingested one at a time in emission order, so a retried event holds the ones behind it.
- * One refused for good holds nothing: the next is stored over the gap, or the run's close states it
- * (`TerminalRunResult.lastSequence`), whoever closes it, and the transcript says how many are missing.
+ * One refused for good holds nothing: the next event, or the run's end, records how many are missing.
  */
 
 import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
-import { DrizzleQueryError } from "drizzle-orm";
 import { SINK_EVENT_BACKOFF, SINK_EVENT_MAX_ATTEMPTS } from "@appstrate/afps-runtime/sinks";
 import { computeBackoffDelayMs, isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
 import type { RuntimeEventEmitter } from "@appstrate/runner-pi";
 import { ApiError, gone, notFound } from "@appstrate/core/api-errors";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import { getErrorMessage } from "@appstrate/core/errors";
 import { bounded } from "../../lib/bounded.ts";
+import { writeFailure } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import type { RunSinkContext } from "../../types/run-sink.ts";
 import { assertSinkOpen } from "../../lib/run-signature.ts";
@@ -39,10 +37,7 @@ import { registerHostedSink } from "../run-tracker.ts";
 const SETTLE_MS = 5_000;
 
 export interface InProcessEventSink extends EventSink {
-  /**
-   * Rejects for an event that was not stored, which the sink has logged. `beforeEntry`: what the
-   * event's entry settles, in its transaction.
-   */
+  /** Rejects for an event that was not stored, which the sink has logged. */
   handle(event: RunEvent, beforeEntry?: BeforeEntry): Promise<EventReceipt | void>;
   /** `closing`: the entry a chat message's transcript ends on (`FinalizeRunInput.closing`). */
   finalize(result: TerminalRunResult, closing?: TranscriptEntryBody): Promise<void>;
@@ -81,18 +76,16 @@ export async function withSinkRetry<T>(
   }
 }
 
-/** A run that takes no more events: closed, whoever closed it, or deleted. */
+/** Closed, whoever closed it, or deleted. */
 export const isRunGone = (err: unknown): boolean =>
   err instanceof ApiError && (err.status === 410 || err.status === 404);
 
 function reportLost(runId: string, eventType: string, sequence: number, err: unknown): void {
-  // The message of a failed query quotes its parameters, the entry among them: its cause does not.
-  const cause = err instanceof DrizzleQueryError ? (err.cause ?? "query failed") : err;
   logger[isRunGone(err) ? "debug" : "error"]("in-process sink lost an event", {
     runId,
     eventType,
     sequence,
-    error: getErrorMessage(cause),
+    error: writeFailure(err),
   });
 }
 

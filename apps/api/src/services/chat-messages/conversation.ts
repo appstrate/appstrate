@@ -332,9 +332,8 @@ export async function tellEnds(
 }
 
 /**
- * {@link markEndsTold} for the run whose end an entry of a message tells, in the transaction `tx`
- * storing that entry, which holds the message's run. The conversation is held before the run told, as
- * the append would hold it after.
+ * {@link markEndsTold} in the transaction `tx` storing the entry that tells the end of `runId`: the
+ * conversation, which the append would lock after the run, is locked first.
  */
 export async function tellEndWithEntry(
   tx: Tx,

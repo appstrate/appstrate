@@ -594,7 +594,7 @@ describe("a conversation and its author's assistant", () => {
       expect(last).toHaveLength(3);
     });
 
-    it("leaves no live channel behind when that cannot be stored", async () => {
+    it("is still answered when that cannot be stored, which the transcript says", async () => {
       const { requests } = script(() => "Oui.");
       const id = chat.newId();
       const first = await chat.say(id, "un", { modelId: other });
@@ -603,9 +603,18 @@ describe("a conversation and its author's assistant", () => {
       const left = spyOn(await getPubSub(), "unsubscribe");
       await failTranscriptInsert("model_fallback", "40001");
       try {
-        await hostedRunReleased(await chat.accepted(id, "deux"));
+        const run = await chat.say(id, "deux");
+        await hostedRunReleased(run.id);
+        expect(run).toMatchObject({ status: "success", modelId });
+        expect(requests).toHaveLength(2);
+        expect(
+          (await chat.transcript(id)).flatMap((entry) =>
+            entry.turn_id === run.id && entry.kind === "step" && entry.type === "warning"
+              ? [entry.data]
+              : [],
+          ),
+        ).toMatchObject([{ code: "events_lost", count: 1 }]);
         expect(left.mock.calls).toEqual([[`transcript:snapshot:chat:${id}`]]);
-        expect(requests).toHaveLength(1);
       } finally {
         await clearTranscriptFault();
         left.mockRestore();

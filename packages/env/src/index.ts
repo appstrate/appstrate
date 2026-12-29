@@ -323,10 +323,9 @@ export const envSchema = z
     // cannot slip through after its cache entry expires.
     REMOTE_RUN_REPLAY_WINDOW_SECONDS: z.coerce.number().int().positive().default(600),
     // How long a remote runner's later events wait for a missing one, past the longest the runner
-    // waits between its own attempts at it: this margin is for the requests themselves. Measured on
-    // the runner's clock, when an event arrives out of order. A terminal event, and the end of the
-    // run, wait for nothing.
-    REMOTE_RUN_BUFFER_FLUSH_MS: z.coerce.number().int().positive().default(5000),
+    // waits between its own attempts at it: this margin is for a request held until a gateway's
+    // timeout, 60 s as a rule. Measured on the runner's clock; the end of the run waits for nothing.
+    REMOTE_RUN_BUFFER_FLUSH_MS: z.coerce.number().int().positive().default(60_000),
     // Fallback DB-poll cadence for `GET /runs/:id?wait=` long-polls — the
     // safety net when the realtime NOTIFY path doesn't deliver. Tuning
     // knob only; the test preload shrinks it to 50ms so route tests don't

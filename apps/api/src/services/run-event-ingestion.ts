@@ -9,8 +9,7 @@
  * `verifyRunSignature` middleware authenticates (it populates `c.get("run")`).
  * They delegate to:
  *
- *   - {@link ingestHostedEvent} (hosted) — one event, in order → sequence counter advance
- *                                   → `persistRunEvent`, on the database alone
+ *   - {@link ingestHostedEvent} (hosted) — sequence counter advance → `persistRunEvent`
  *   - {@link ingestRunEvent} (remote) — single CloudEvent → replay check
  *                                   → ordering buffer → sequence counter advance
  *                                   → `persistRunEvent`
@@ -118,10 +117,7 @@ interface IngestRunEventInput {
   webhookId: string;
 }
 
-/**
- * Run in the transaction storing an event's transcript entry, before it; not for an entry that is
- * refused. The run's row is held then, and the transcript's advisory lock is not yet.
- */
+/** Runs in the transaction storing an event's entry, the run's row held, before the append's locks. */
 export type BeforeEntry = (tx: Tx) => Promise<void>;
 
 interface FinalizeRunInput {
@@ -213,7 +209,7 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
 /**
  * Re-read `runs.last_event_sequence` from the DB and, if it advanced past
  * the caller's in-memory snapshot, update `run.lastEventSequence` in place.
- * Returns whether the value advanced.
+ * `closed`: the run takes no more events, its row deleted included.
  *
  * Concurrent POSTs each load their own snapshot in the verify-signature
  * middleware before any of them persists, so a parallel burst sees the
@@ -222,17 +218,16 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
  * `next` against actual DB state instead of stranding buffered events
  * until finalize's gap_fill.
  */
-async function refreshSequence(run: RunSinkContext): Promise<boolean> {
+async function refreshSequence(run: RunSinkContext): Promise<"advanced" | "unchanged" | "closed"> {
   const [fresh] = await db
-    .select({ s: runs.lastEventSequence })
+    .select({ closed: runs.sinkClosedAt, seq: runs.lastEventSequence })
     .from(runs)
     .where(eq(runs.id, run.id))
     .limit(1);
-  if (fresh && fresh.s > run.lastEventSequence) {
-    run.lastEventSequence = fresh.s;
-    return true;
-  }
-  return false;
+  if (!fresh || fresh.closed !== null) return "closed";
+  if (fresh.seq <= run.lastEventSequence) return "unchanged";
+  run.lastEventSequence = fresh.seq;
+  return "advanced";
 }
 
 // ---------------------------------------------------------------------------
@@ -244,10 +239,7 @@ function closedInFlight({ id }: RunSinkContext) {
   return gone("run_sink_closed", `run ${id} sink was closed while the event was in flight`);
 }
 
-/**
- * Store one event of a run this process hosts, whose emitter sends them one at a time, on a `run`
- * read again for each attempt: a sequence missing before this one never comes and is claimed over.
- */
+/** Store one event of a hosted run, whose emitter sends them one at a time: a missing one never comes. */
 export async function ingestHostedEvent(
   run: RunSinkContext,
   event: RunEvent,
@@ -320,16 +312,21 @@ async function ingestInner(
   // 3. Out of order — buffer.
   await bufferEvent(run.id, sequence, event);
 
+  // Refresh the in-memory snapshot from DB and try a drain. Without this
+  // refresh + drain attempt, buffered events sit until finalize's gap_fill
+  // — collapsing real-time activity into a single visual burst.
+  if ((await refreshSequence(run)) === "closed") {
+    // Finalize may have emptied the buffer before this event entered it.
+    await (await getEventBuffer()).clear(run.id);
+    throw closedInFlight(run);
+  }
+
   // Terminal events flush unconditionally (accept gaps).
   if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) {
     await drainBufferedEvents(run, Infinity);
     return { status: "persisted", sequence };
   }
 
-  // Refresh the in-memory snapshot from DB and try a drain. Without this
-  // refresh + drain attempt, buffered events sit until finalize's gap_fill
-  // — collapsing real-time activity into a single visual burst.
-  await refreshSequence(run);
   const waitMs = SINK_EVENT_RETRY_WAIT_MS + getEnv().REMOTE_RUN_BUFFER_FLUSH_MS;
   await drainBufferedEvents(run, event.timestamp - waitMs);
 
@@ -359,8 +356,7 @@ async function ingestInner(
  *      CAS-update the run row (status, result, cost, sink_closed_at), then
  *      build the terminal params of the broadcast.
  *      Idempotent: zero rows affected = already finalized.
- *      The same transaction records, as steps, the events the emitter handed out and the platform
- *      never stored, and an output validation failure.
+ *      The same transaction records, as steps, the events lost and an output validation failure.
  *   7. Emit `onRunStatusChange` (modules react asynchronously).
  *
  * Idempotent by CAS on `sink_closed_at IS NULL`: concurrent finalize retries
@@ -698,7 +694,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         // over, and a run-detail page marks the run read on that signal.
         await recordRunFinished(scope, run.id, tx, asked?.questions);
       }
-      // Events its emitter handed out after the last one stored: nothing else shows them missing.
       lost = Math.max(0, (result.lastSequence ?? 0) - closed[0]!.lastEventSequence);
       // The run's last transcript entries commit with its terminal status: a run's transcript
       // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
@@ -832,7 +827,7 @@ export async function synthesiseFinalize(
     durationMs?: number;
   },
 ): Promise<boolean> {
-  // Before the run is read: it stores what the loop had handed out.
+  // Before the run is read: this stores events.
   const lastSequence = await settleHostedSink(runId);
   const run = await getRunSinkContext(runId);
   if (!run) {
@@ -981,9 +976,7 @@ async function persistEventAndAdvance(
   // means whoever loses the CAS observes zero affected rows and skips
   // dispatch entirely.
   //
-  // The CAS is on the exact snapshot, whether the event follows it or jumps
-  // over sequences that never came: those between the two are then lost, and
-  // their number is exact whatever races this claim.
+  // The CAS is on the exact snapshot, so this count holds whatever races it.
   const missing = sequence - run.lastEventSequence - 1;
 
   // Wrap the CAS + dispatch in a single transaction so a transient
@@ -1099,16 +1092,8 @@ async function persistEventAndAdvance(
     // in-memory snapshot so the caller's drain loop recomputes `next`
     // against actual DB state — otherwise it bails out on a false
     // gap-at-head and strands every subsequent buffered event until
-    // finalize's gap_fill). A vanished row (deleted mid-flight) is
-    // reported as closed — the run can't accept events either way.
-    const [fresh] = await db
-      .select({ closed: runs.sinkClosedAt, seq: runs.lastEventSequence })
-      .from(runs)
-      .where(eq(runs.id, run.id))
-      .limit(1);
-    if (!fresh || fresh.closed !== null) return "sink_closed";
-    if (fresh.seq > run.lastEventSequence) run.lastEventSequence = fresh.seq;
-    return "lost_race";
+    // finalize's gap_fill).
+    return (await refreshSequence(run)) === "closed" ? "sink_closed" : "lost_race";
   }
 
   if (missing > 0) logEventsLost(run.id, missing, sequence);
@@ -1136,7 +1121,6 @@ async function persistEventAndAdvance(
   return claimed;
 }
 
-/** `before`: the sequence stored after the gap, or the run's end. */
 function logEventsLost(runId: string, count: number, before: number | "end"): void {
   logger.warn("run events lost: never stored, the run went on without them", {
     runId,
@@ -1202,12 +1186,11 @@ async function drainBufferedEvents(run: RunSinkContext, overGapsBefore = -Infini
       const outcome = await persistEventAndAdvance(run, head.event, head.sequence);
       if (outcome === "sink_closed") {
         // Finalize won mid-drain: the run is terminal, nothing more can be
-        // persisted. Stop without removing — the buffered rows expire via
-        // TTL and must never land as writes on a closed sink.
+        // persisted. Its finalize empties the buffer once the sink is closed.
         logger.debug("drain stopped — sink closed mid-drain", { runId: run.id });
         return;
       }
-      // The winner of the race stopped short of this event: judged again on the refreshed snapshot.
+      // The race's winner stopped short of this event: judged again.
       if (outcome === "lost_race" && run.lastEventSequence < head.sequence) continue;
       // `claimed` persisted the event; `lost_race` means another drainer
       // went past this sequence — in both cases the buffered copy is spent.
@@ -1221,7 +1204,7 @@ async function drainBufferedEvents(run: RunSinkContext, overGapsBefore = -Infini
     // before giving up; otherwise concurrent buffer-path drainers (one
     // per bursty parallel-call event) all observe a false gap, exit
     // early, and the buffer sits until finalize.
-    if (await refreshSequence(run)) continue;
+    if ((await refreshSequence(run)) === "advanced") continue;
     return;
   }
 }

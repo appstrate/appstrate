@@ -19,7 +19,7 @@ const inFlight = new Map<string, AbortController>();
  * platform stop finalises these, and the shutdown gate lets their model calls through.
  */
 const hosted = new Map<string, Promise<void>>();
-/** Closes a hosted run's sink from outside its loop, gives it time to store, answers its last sequence. */
+/** Closes a run's sink from outside its loop; answers the last sequence it gave. */
 type SettleSink = () => Promise<number>;
 const sinks = new Map<string, SettleSink>();
 /** Whoever stopped a loop closes its run after the release, the watchdog at worst. */

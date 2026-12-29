@@ -27,8 +27,8 @@
  * - **stamp** applies any extra terminal fields after usage — Pi stamps
  *   `cost`.
  *
- * The abort-rethrow MUST stay first, and the drain MUST be best-effort
- * (a dead drain cannot be allowed to mask the failure), so this helper
+ * The abort-rethrow MUST stay first, and the sink writes MUST be
+ * best-effort (a dead one cannot be allowed to mask the failure), so this helper
  * owns both invariants for the runner.
  */
 
@@ -116,6 +116,7 @@ export async function finalizeThrownFailure(opts: FinalizeThrownFailureOptions):
   //    `context` rides in the step's data: the finalize body's RunError is
   //    persisted by its `message` alone (`runs.error` is a text column), so
   //    the step is the only path by which that context reaches storage.
+  //    Best-effort: a refused step must not take the failure's place.
   await emit(
     transcriptEntryEvent(
       runId,
@@ -128,7 +129,7 @@ export async function finalizeThrownFailure(opts: FinalizeThrownFailureOptions):
       ).entry,
       now,
     ),
-  );
+  ).catch(() => {});
 
   // 3. Best-effort wait for the in-flight sink writes, so they land before
   //    `finalize`; every event is already captured. A failed wait must NOT

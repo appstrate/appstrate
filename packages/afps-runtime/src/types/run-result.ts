@@ -74,9 +74,8 @@ export interface TerminalRunResult extends RunResult {
    */
   cutAtDeadline?: true;
   /**
-   * The sequence of the last event the emitter handed out, stored or not. Past the last one the
-   * platform stored, the events between were lost and the run's transcript says so. Stated by the
-   * sink that numbers the events; absent from an emitter that does not know it.
+   * The last event the sink numbered, stored or not: the platform counts as lost those between the
+   * last one it stored and this. Absent from an emitter that does not know it.
    */
   lastSequence?: number;
 }

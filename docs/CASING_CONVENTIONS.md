@@ -297,7 +297,7 @@ When adding a JSONB column, decide up front which of the three it is. If a route
 
 **Rule**: the event envelope is camelCase — the `RunEvent` envelope (`@afps-spec/types`, re-exported by `packages/afps-runtime/src/types/index.ts`): `type`, `runId`, `timestamp`. A runner reports its transcript as `appstrate.transcript.entry` events whose `entry` is a transcript entry, snake_case as stored (4g, `transcript_entries.entry`); `appstrate.metric` carries the usage snapshot.
 
-The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this vocabulary, which is why the finalize body (`POST /api/runs/{id}/events/finalize`, `TerminalRunResult`) declares `durationMs` in the OpenAPI spec.
+The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this vocabulary, which is why the finalize body (`POST /api/runs/{id}/events/finalize`, `TerminalRunResult`) declares `durationMs` and `lastSequence` in the OpenAPI spec.
 
 **Why**: CloudEvents spec uses camelCase for context attributes; consistent producer/consumer across the runtime, the sidecar and the platform.
 

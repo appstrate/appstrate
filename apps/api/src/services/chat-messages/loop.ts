@@ -49,6 +49,7 @@ import {
 import { fileDelivery } from "@appstrate/runner-pi/file-input";
 import { largeResults, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
 import { createTurnPdfInput } from "@appstrate/runner-pi/pdf-input";
+import { writeFailure } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import {
   classifyClientTurnError,
@@ -380,7 +381,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
           : {}),
       })
       .catch((err) => {
-        logger.error("chat message end failed", { runId: input.runId, err: String(err) });
+        logger.error("chat message end failed", { runId: input.runId, err: writeFailure(err) });
       });
   };
 

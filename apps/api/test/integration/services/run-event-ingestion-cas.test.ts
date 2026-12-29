@@ -30,6 +30,7 @@ import { runTranscript } from "../../helpers/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { getRunSinkContext, ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
+import { getEventBuffer } from "../../../src/infra/index.ts";
 import { updateRun } from "../../../src/services/state/runs.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import {
@@ -139,6 +140,31 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
 
     expect(await runTranscript(runId)).toHaveLength(0); // no event row leaked past the closed sink
   });
+
+  it.each([
+    ["an entry", TRANSCRIPT_ENTRY_EVENT],
+    ["the run's end", "run.success"],
+  ])(
+    "an event out of order, %s, that finalize overtakes leaves nothing buffered",
+    async (_, type) => {
+      const runId = await seedSinkRun(ctx);
+      const run = (await getRunSinkContext(runId))!;
+      await db
+        .update(runs)
+        .set({ status: "success", sinkClosedAt: new Date() })
+        .where(eq(runs.id, runId));
+
+      const err = await ingestRunEvent({
+        run,
+        envelope: { ...buildEnvelope(runId, 3), type },
+        webhookId: `msg_${crypto.randomUUID()}`,
+      }).catch((e: unknown) => e);
+
+      expect(err).toMatchObject({ status: 410, code: "run_sink_closed" });
+      expect(await (await getEventBuffer()).peekLowest(runId)).toBeNull();
+      expect(await runTranscript(runId)).toHaveLength(0);
+    },
+  );
 
   it("updateRun refuses to set an ACTIVE status on a terminal run (monotone status)", async () => {
     const runId = await seedSinkRun(ctx, { status: "success" });

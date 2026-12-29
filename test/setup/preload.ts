@@ -94,9 +94,8 @@ process.env.LOG_LEVEL = "error"; // Suppress logs during tests
 // Round-trip semantics are unchanged, so auth coverage is preserved. NEVER set
 // in production.
 process.env.AUTH_FAST_TEST_HASH = "1";
-// Shrink the out-of-order event buffer flush window (prod default 5s). Tests
-// that wait on a non-terminal event flush would otherwise pay up to 5s each;
-// 50ms keeps ordering semantics intact while removing the dead wait.
+// Shrink the out-of-order event buffer flush window (prod default 60s): 50ms
+// keeps ordering semantics intact.
 process.env.REMOTE_RUN_BUFFER_FLUSH_MS = process.env.REMOTE_RUN_BUFFER_FLUSH_MS ?? "50";
 // Shrink the run-wait fallback DB poll cadence (prod default 2s). Long-poll
 // tests that flip a run mid-wait would otherwise pay up to 2s per wakeup when
