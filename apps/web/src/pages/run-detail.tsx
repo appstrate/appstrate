@@ -45,7 +45,7 @@ import {
 import { RunStatusBadge } from "../components/status-badge";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
-import { lineShown, OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
+import { lineRead, OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
 import { traceOpening } from "../lib/run-trace";
 import { isQueryInFlight } from "../lib/query-state";
 import { useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
@@ -270,7 +270,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           trace={{
             key: location.search,
             opening: traceOpening(location.search),
-            over: lineShown(state, runId),
+            over: lineRead(state, runId),
           }}
           onSelectTab={panel.selectTab}
           onOpenLine={(id, among) =>

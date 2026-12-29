@@ -49,6 +49,8 @@ export interface ConversationSidebarState {
   activeTab: ConversationSidebarTab | null;
   /** The pages open over the tab, the shown one last. */
   pages: readonly StackedPage<PanelPage>[];
+  /** The page the reader is back from, until another opens. */
+  leftPage: PanelPage | null;
   /** "See in the thread" looked for the shown page's item in the thread and did not find it. */
   revealMissed: boolean;
   /** The reply whose Trace was asked for, and how many were since the panel holds one. */
@@ -71,6 +73,8 @@ export type ConversationSidebarAction =
   | { type: "open-trace"; reply: string }
   /** To the first `left` pages; by default, the page shown alone goes. */
   | { type: "back"; left?: number }
+  /** Another tab of agent `runId`'s page: the line read beside its Trace goes, and its mark. */
+  | { type: "leave-trace"; runId: string }
   | { type: "revealed"; item: ThreadItem; found: boolean }
   | { type: "conversation-change" };
 
@@ -79,12 +83,13 @@ export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
   enlarged: false,
   activeTab: null,
   pages: [],
+  leftPage: null,
   revealMissed: false,
   reply: null,
 };
 
 /** No page open: the tab shows. */
-const ON_TAB = { pages: [], revealMissed: false } as const;
+const ON_TAB = { pages: [], leftPage: null, revealMissed: false } as const;
 
 const TAB_OF: Record<PanelPage["kind"], ConversationSidebarTab> = {
   agent: "agents",
@@ -116,11 +121,18 @@ export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
   return kind === "run" ? { kind: "agent", id } : { kind: "line", runId: null, id };
 }
 
+const lineOf = (page: PanelPage | null, runId: string | null) =>
+  page?.kind === "line" && page.runId === runId ? page.id : null;
+
 /** The line whose page shows, of the Trace of run `runId`, or of the conversation's own (null). */
-export function lineOver({ pages }: ConversationSidebarState, runId: string | null): string | null {
-  const page = shownPage(pages);
-  return page?.kind === "line" && page.runId === runId ? page.id : null;
-}
+export const lineOver = (
+  { pages }: ConversationSidebarState,
+  runId: string | null,
+): string | null => lineOf(shownPage(pages), runId);
+
+/** The line that Trace marks: the one that shows, else the one the reader is back from (`lib/run-panel.ts`). */
+export const lineRead = (state: ConversationSidebarState, runId: string | null): string | null =>
+  lineOver(state, runId) ?? lineOf(state.leftPage, runId);
 
 /** The reply the panel shows the Trace of, opened from under it. */
 export const shownReply = (state: ConversationSidebarState): string | null =>
@@ -133,6 +145,7 @@ function showPage(state: ConversationSidebarState, page: PanelPage): Conversatio
     open: true,
     activeTab: TAB_OF[page.kind],
     pages: [{ page }],
+    leftPage: null,
     revealMissed: false,
     reply: null,
   };
@@ -162,6 +175,7 @@ export function conversationSidebarReducer(
       return {
         ...state,
         pages: turns ? turnedTo(state.pages, page) : [...state.pages, { page, back }],
+        leftPage: null,
         revealMissed: false,
       };
     }
@@ -176,7 +190,17 @@ export function conversationSidebarReducer(
     case "show-page":
       return showPage(state, action.page);
     case "back":
-      return { ...state, pages: state.pages.slice(0, action.left ?? -1), revealMissed: false };
+      return {
+        ...state,
+        pages: state.pages.slice(0, action.left ?? -1),
+        leftPage: shownPage(state.pages),
+        revealMissed: false,
+      };
+    case "leave-trace": {
+      const beside = lineOver(state, action.runId) !== null;
+      const left = beside ? { pages: state.pages.slice(0, -1), revealMissed: false } : {};
+      return { ...state, ...left, leftPage: null };
+    }
     case "revealed": {
       if (action.found) return { ...state, revealMissed: false };
       const page = threadItemPage(action.item);

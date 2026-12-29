@@ -220,6 +220,9 @@ describe("the Trace of a conversation", () => {
     expect(panel.text()).toContain("Réponse 2");
     await panel.press("Retour : Trace");
     expect(marked(panel)).toEqual(["6:1"]);
+    // However fast its reader goes back.
+    await panel.pressAtOnce(RECEIVED, "Ligne suivante", "Retour : Trace");
+    expect(marked(panel)).toEqual([all[1]]);
   });
 
   it("opens each of two calls that bear the same id on its own page", async () => {

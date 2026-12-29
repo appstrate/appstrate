@@ -8,6 +8,7 @@
 
 import { afterAll, afterEach, beforeAll, spyOn } from "bun:test";
 import { act, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { createMemoryRouter } from "react-router";
@@ -61,14 +62,15 @@ export function within(root: () => HTMLElement) {
   const elements = () => elementsOf(root());
   const buttons = () => elements().filter(({ tagName }) => tagName === "BUTTON");
   const field = () => elements().find(({ tagName }) => tagName === "INPUT");
-  const pressed = (tag: string, label: string) => {
+  const click = (tag: string, label: string) => {
     const target = elements().find(
       (each) => each.tagName === tag && nameOf(each).startsWith(label),
     )!;
     const nativeEvent = { preventDefault() {}, stopPropagation() {} };
     const event = { ...nativeEvent, nativeEvent, currentTarget: target, button: 0 };
-    return act(async () => propsOf(target).onClick(event));
+    return propsOf(target).onClick(event);
   };
+  const pressed = (tag: string, label: string) => act(async () => click(tag, label));
   return {
     elements,
     buttons,
@@ -79,6 +81,11 @@ export function within(root: () => HTMLElement) {
       act(async () => propsOf(at).onChange({ target: { value } })),
     /** Presses the first button whose name starts with `label`. */
     press: (label: string) => pressed("BUTTON", label),
+    /** Presses one after the other, each as soon as it is drawn: React draws what is hidden after them. */
+    pressAtOnce: (...labels: string[]) =>
+      act(async () => {
+        for (const label of labels) flushSync(() => void click("BUTTON", label));
+      }),
     /** Follows the first link whose name starts with `label`. */
     follow: (label: string) => pressed("A", label),
   };

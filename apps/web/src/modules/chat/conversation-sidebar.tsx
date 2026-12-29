@@ -24,7 +24,7 @@ import { ConversationFiles } from "./conversation-files-tab";
 import { ConversationLinePage } from "./conversation-line-page";
 import { ConversationOverview } from "./conversation-overview";
 import {
-  lineOver,
+  lineRead,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type PanelPage as Page,
@@ -98,7 +98,7 @@ function OpenPage({
           nav={nav}
           missing={missing}
           onShowInThread={() => onShowInThread({ kind: "run", id: page.id })}
-          over={lineOver(state, page.id)}
+          over={lineRead(state, page.id)}
           dispatch={dispatch}
         />
       );
