@@ -6,7 +6,7 @@
  * `conversation-agents-tab.test.tsx`.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useReducer } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -29,15 +29,16 @@ const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDateField } = await import("../../lib/format-date.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { entryLink } = await import("../../lib/run-trace.ts");
 const { entriesOf, storedConversation, toolPart, TRANSCRIPT_KEY, withLiveConversation } =
   await import("../../test/conversation-fixture.ts");
+const { inAcme } = await import("../../test/mount-node.tsx");
 const { mountPanel } = await import("../../test/mount-panel.tsx");
 const { inPanel } = await import("../../test/panel-frame.tsx");
 const { makeRun, STARTED_AT } = await import("../../test/run-fixture.ts");
 const { failRead, memberSpaceClient, renderInSpace, testSpace } =
   await import("../../test/space-context.ts");
+const { TraceView } = await import("../../components/run-detail/trace-view.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer } =
@@ -101,14 +102,20 @@ const line = (id: string): ConversationSidebarAction => ({
 const stateAfter = (actions: ConversationSidebarAction[]) =>
   actions.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
 
-/** What the panel says after `actions`, its markup left out, on one line. */
-function said(queryClient: QueryClient, actions = [ON_TRACE], id: string | null = "chs_1") {
-  const html = renderInSpace(
+const drawn = (
+  queryClient: QueryClient,
+  actions: ConversationSidebarAction[] = [ON_TRACE],
+  id: string | null = "chs_1",
+) =>
+  renderInSpace(
     inPanel(
       <ConversationContext conversationId={id} state={stateAfter(actions)} dispatch={() => {}} />,
     ),
     { queryClient, spanning: false },
   );
+/** What the panel says after `actions`, its markup left out, on one line. */
+function said(queryClient: QueryClient, actions = [ON_TRACE], id: string | null = "chs_1") {
+  const html = drawn(queryClient, actions, id);
   const shown = html.slice(html.lastIndexOf('role="tabpanel"'));
   return (actions.length > 1 ? html : shown)
     .replace(/<[^>]*>/g, " ")
@@ -116,20 +123,13 @@ function said(queryClient: QueryClient, actions = [ON_TRACE], id: string | null 
     .replace(/\s+/g, " ");
 }
 
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
+const { mount, unmount, spies } = inAcme(container);
 let get: ReturnType<typeof spyOn>;
-let unmount = () => {};
 beforeEach(() => {
   get = spyOn(client, "GET").mockImplementation(async () => {
     throw new Error("unread");
   });
-});
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  get.mockRestore();
+  spies.push(get);
 });
 
 /** The panel on `queryClient`, after `actions`. */
@@ -139,13 +139,12 @@ async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
     return <ConversationContext conversationId="chs_1" state={state} dispatch={dispatch} />;
   }
   const panel = await mountPanel(
-    container(),
+    mount,
     <QueryClientProvider client={queryClient}>
       <Panel />
     </QueryClientProvider>,
     SPACES,
   );
-  unmount = panel.unmount;
   return {
     ...panel,
     lines: () => panel.elements().flatMap(({ attributes }) => attributes.get("data-item-id") ?? []),
@@ -270,18 +269,7 @@ describe("the Trace of a conversation", () => {
   it("draws the call itself of an agent the reader cannot read, once the others are", async () => {
     const turns: Turns = [{ calls: [launch("a", "run_1"), launch("b", "run_2")] }];
     const queryClient = conversation(turns);
-    const wait = () =>
-      renderInSpace(
-        inPanel(
-          <ConversationContext
-            conversationId="chs_1"
-            state={stateAfter([ON_TRACE])}
-            dispatch={() => {}}
-          />,
-        ),
-        { queryClient, spanning: false },
-      );
-    expect(wait()).not.toContain("@acme/bot");
+    expect(drawn(queryClient)).not.toContain("@acme/bot");
     // `run_2` is not among those that came.
     get.mockImplementation(async () => ({
       data: { data: [wrote(0), launched({ id: "run_1", agent_name: "Relire le plan" })] },
@@ -294,23 +282,13 @@ describe("the Trace of a conversation", () => {
 
   it("follows the open chat: the turn in flight is in it, its call in progress", () => {
     withLiveConversation([{}, { calls: [toolPart("x", { state: "unanswered" })] }], () => {
-      const queryClient = memberSpaceClient(SPACES);
-      const html = renderInSpace(
-        inPanel(
-          <ConversationContext
-            conversationId="chs_1"
-            state={stateAfter([ON_TRACE])}
-            dispatch={() => {}}
-          />,
-        ),
-        { queryClient, spanning: false },
-      );
+      const html = drawn(memberSpaceClient(SPACES));
       expect(html).toContain("Réponse 2");
       expect(html).toContain("shimmer-text");
     });
   });
 
-  it("leaves the replies already written as they are while the next is", async () => {
+  it("opens at the end of the reply being written, those before it left as they are", async () => {
     const calls = ["b", "c"].map((id) => toolPart(id));
     const entries = entriesOf([{ calls: [toolPart("a")] }, { calls }], { open: true });
     const thread = createChatThread();
@@ -321,6 +299,7 @@ describe("the Trace of a conversation", () => {
     write(entries.length - 1);
     try {
       const panel = await open(memberSpaceClient(SPACES));
+      expect(panel.propsOf(ThreadScroller)[0]!.start).toBe("end");
       const [first, second] = panel.propsOf(ToolCallLine);
       await act(async () => write(entries.length));
       const lines = panel.propsOf(ToolCallLine);
@@ -329,6 +308,33 @@ describe("the Trace of a conversation", () => {
       expect(lines[1]).not.toBe(second!);
     } finally {
       unmount();
+      withdrawLiveConversation("chs_1");
+    }
+  });
+
+  it("is exported with what each reply answers, once the conversation is read whole", async () => {
+    const exported = async (queryClient: QueryClient) => {
+      const panel = await open(queryClient);
+      const held = panel.propsOf(TraceView)[0]!.exported;
+      unmount();
+      return held;
+    };
+    const entries = entriesOf(TURNS);
+    const [asked, ...recorded] = entries.filter((entry) => entry.turn_id === "trn_0");
+    const { filename, content } = (await exported(conversation(TURNS)))!();
+    expect(filename).toBe("conversation-chs_1-transcript.json");
+    expect(content).toMatchObject({
+      conversationId: "chs_1",
+      replies: [
+        { runId: "trn_0", asked: (asked as { parts: unknown }).parts, entries: recorded },
+        { runId: "trn_1" },
+      ],
+    });
+    const messages = createChatThread()({ entries, live: [], pending: [], running: false });
+    publishLiveConversation("chs_1", { messages, whole: false });
+    try {
+      expect(await exported(memberSpaceClient(SPACES))).toBeNull();
+    } finally {
       withdrawLiveConversation("chs_1");
     }
   });

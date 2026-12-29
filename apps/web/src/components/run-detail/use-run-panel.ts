@@ -16,7 +16,6 @@ import {
   type RunPanelState,
   type RunPanelTab,
 } from "../../lib/run-panel";
-import type { StoredPanelFile } from "../side-panel/file-page";
 import type { PanelTab } from "../side-panel/panel-content";
 import { PANEL_DOCKS } from "../side-panel/panel-width";
 
@@ -95,9 +94,6 @@ export function useRunPanel(runId: string) {
     onOpen: choose("open"),
     onClose: choose("close"),
     onClosed,
-    /** From inside the panel, over what it shows. */
-    openFile: (file: StoredPanelFile) =>
-      dispatch({ type: "open-page", page: { kind: "file", file } }),
   };
 }
 

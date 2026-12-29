@@ -41,7 +41,6 @@ describe("the tab of an address", () => {
 
 const CALL: RunPanelPage = { kind: "line", id: "a" };
 const LINE: RunPanelPage = { kind: "line", id: "l" };
-const FILE: RunPanelPage = { kind: "file", file: { id: "f", name: "a.csv" } };
 
 describe("the panel as a page opens", () => {
   it.each([
@@ -66,7 +65,6 @@ describe("the panel as a page opens", () => {
 describe("the panel of a run's page", () => {
   const state = (over: Partial<RunPanelState> = {}): RunPanelState => ({
     ...{ open: true, enlarged: false, entry: "e1", runId: "r1", pages: [], pagesOf: "r1" },
-    line: null,
     ...over,
   });
   const after = (from: RunPanelState, ...actions: RunPanelAction[]) => {
@@ -96,6 +94,12 @@ describe("the panel of a run's page", () => {
       [{ type: "open-page", page: CALL }, { type: "back" }],
       { page: LINE },
     ],
+    [
+      "a page turned into another keeps its way back",
+      state(over),
+      [{ type: "open-page", page: CALL }, { type: "turn-page", page: CALL }, { type: "back" }],
+      { page: LINE },
+    ],
     ["the last back shows the tab", state(over), [{ type: "back" }], { page: null }],
     ["a page of another run waits for it", state(), [show("r2")], { runId: "r1", page: null }],
     ["and is there with it", state(), [show("r2"), arrive()], { runId: "r2", page: CALL }],
@@ -119,12 +123,6 @@ describe("the panel of a run's page", () => {
       [arrive({ runId: "r1", named: true, line: "l" }), { type: "back" }],
       { page: null },
     ],
-    [
-      "and until the way back",
-      state(),
-      [arrive({ runId: "r1", named: true, line: "l" })],
-      { page: LINE },
-    ],
     ["another run leaves it closed", state({ open: false }), [arrive()], { open: false }],
     [
       "unless its address names a tab",
@@ -147,33 +145,5 @@ describe("the panel of a run's page", () => {
     ],
   ])("%s", (_what, from, actions, expected) => {
     expect(after(from, ...actions)).toMatchObject(expected);
-  });
-
-  it("turns the page of a line into another's, among the same, and keeps the last one read", () => {
-    const among = ["l", "m"];
-    const opened = runPanelReducer(state(), { type: "open-page", page: { ...LINE, among } });
-    expect(opened.line).toEqual({ id: "l", turned: false });
-    const turned = runPanelReducer(opened, { type: "turn-page", id: "m" });
-    expect(turned.pages).toEqual([{ page: { kind: "line", id: "m", among } }]);
-    const back = runPanelReducer(turned, { type: "back" });
-    expect([shownPage(back.pages), back.line]).toEqual([null, { id: "m", turned: true }]);
-    // The Trace of another address starts afresh.
-    expect(runPanelReducer(back, arrive({ runId: "r1", named: true })).line).toBeNull();
-  });
-
-  it("leaves the Trace on the line the Journal opened, another run's once it is there", () => {
-    const line = { id: "a", turned: true };
-    expect(runPanelReducer(state(), show("r1")).line).toEqual(line);
-    const awaited = runPanelReducer(state(), show("r2"));
-    expect(runPanelReducer(awaited, arrive()).line).toEqual(line);
-    expect(runPanelReducer(awaited, arrive({ runId: "r3" })).line).toBeNull();
-    const file = { type: "show-page", runId: "r1", page: FILE } as const;
-    expect(runPanelReducer(state(), file).line).toBeNull();
-  });
-
-  it("turns no page but a line's", () => {
-    for (const from of [state(), state({ pages: [{ page: FILE }] })]) {
-      expect(runPanelReducer(from, { type: "turn-page", id: "m" })).toBe(from);
-    }
   });
 });

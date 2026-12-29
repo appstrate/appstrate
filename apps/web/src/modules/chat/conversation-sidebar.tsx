@@ -24,7 +24,7 @@ import { ConversationFiles } from "./conversation-files-tab";
 import { ConversationLinePage } from "./conversation-line-page";
 import { ConversationOverview } from "./conversation-overview";
 import {
-  leftLine,
+  lineOver,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type PanelPage as Page,
@@ -90,7 +90,6 @@ function OpenPage({
   /** "See in the thread": bring a call's or an agent's line into view. */
   onShowInThread: (item: ThreadItem) => void;
 } & ConversationContextProps) {
-  const onTurn = (id: string) => dispatch({ type: "turn-page", id });
   switch (page.kind) {
     case "agent":
       return (
@@ -99,35 +98,34 @@ function OpenPage({
           nav={nav}
           missing={missing}
           onShowInThread={() => onShowInThread({ kind: "run", id: page.id })}
-          left={leftLine(state, page.id)}
+          over={lineOver(state, page.id)}
           dispatch={dispatch}
         />
       );
     case "file":
       return <FilePage file={page.file} nav={nav} />;
-    case "line":
-      return page.runId === null ? (
+    case "line": {
+      const { runId, id, among } = page;
+      const line = {
+        id,
+        among,
+        nav,
+        onTurn: (next: string) => dispatch({ type: "turn-page", page: { ...page, id: next } }),
+      };
+      return runId === null ? (
         <ConversationLinePage
+          {...line}
           conversationId={conversationId}
-          id={page.id}
-          among={page.among}
-          nav={nav}
           missing={missing}
           onShowInThread={onShowInThread}
-          onTurn={onTurn}
-          onOpenAgent={(id, back) =>
-            dispatch({ type: "open-page", page: { kind: "agent", id }, back })
+          onOpenAgent={(agent, back) =>
+            dispatch({ type: "open-page", page: { kind: "agent", id: agent }, back })
           }
         />
       ) : (
-        <ConversationAgentLinePage
-          runId={page.runId}
-          id={page.id}
-          among={page.among}
-          nav={nav}
-          onTurn={onTurn}
-        />
+        <ConversationAgentLinePage {...line} runId={runId} />
       );
+    }
     case "access":
       return <ConversationAccessPage conversationId={conversationId} nav={nav} />;
   }

@@ -55,7 +55,7 @@ const PAGE_PROPS = {
   nav: NAV,
   missing: false,
   onShowInThread: noop,
-  left: null,
+  over: null,
   dispatch: noop,
 };
 
@@ -231,6 +231,8 @@ describe("a page over the tabs", () => {
 
   it("names what is under it: the tab, or the page it was opened from", () => {
     expect(wayBack(panel([{ type: "show-page", page: agentPage }]))).toBe("Retour : Agents");
+    // Opened while the tab to show is not known.
+    expect(wayBack(panel([OPEN, { type: "open-page", page: agentPage }]))).toBe("Retour : Agents");
     const over: Action[] = [
       { type: "select-tab", tab: "agents" },
       { type: "open-page", page: agentPage },

@@ -516,8 +516,8 @@ describe("the side panel of the page", () => {
       await page.go(-1);
       expect(page.address()).toBe("POP run_2");
     }
-    const { onOpenTrace } = page.propsOf(RunSnapshotInspector)[0]!;
-    await act(async () => onOpenTrace("errors"));
+    const { onSelectTab } = page.propsOf(RunSnapshotInspector)[0]!;
+    await act(async () => onSelectTab("trace", "errors"));
     expect(page.address()).toBe("PUSH run_2#trace");
     expect(window.location.search).toBe("?traceFilter=errors");
   });

@@ -30,22 +30,12 @@ import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { FileArtifact } from "../file-artifact";
 import type { OpenFile } from "../side-panel/file-page";
 import { PANEL_TEXT_CLASS } from "../side-panel/panel-page";
+import type { RunView } from "./use-run-view";
 
 type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
 interface RunResultsProps {
-  run: EnrichedRun;
-  output: Record<string, unknown> | null;
-  /** The call that recorded it, when the transcript holds one. */
-  outputCall: ToolCallItem | undefined;
-  hasRunMemory: boolean;
-  isRunning: boolean;
-  /** The run ended on the call of an external tool. */
-  handedOver: boolean;
-  /** The transcript (the structured output rides in it) is still being read. */
-  outputLoading: boolean;
-  /** The run's memory rows are still being read. */
-  memoryLoading: boolean;
+  view: RunView;
   /** Opens one of the files beside the run. */
   onOpenFile: OpenFile;
   /** Opens the page of the call that recorded the output. Default: a link to it, in the run's Trace. */
@@ -72,7 +62,7 @@ function RunDeliverable({ fileId }: { fileId: string }) {
 /** Fetches the run's file container and hands it to the view. */
 export function RunResultsView(props: RunResultsProps) {
   const { data, isLoading, error, hasNextPage, isFetchingNextPage, fetchNextPage } = useFilesPaged({
-    runId: props.run.id,
+    runId: props.view.run.id,
     limit: 100,
   });
   const { can } = usePermissions();
@@ -92,14 +82,7 @@ export function RunResultsView(props: RunResultsProps) {
 
 /** The results, fed an already-resolved file list: testable without a query harness. */
 export function RunResultsContent({
-  run,
-  output,
-  outputCall,
-  hasRunMemory,
-  isRunning,
-  handedOver,
-  outputLoading,
-  memoryLoading,
+  view,
   onOpenFile,
   onOpenLine,
   files,
@@ -121,7 +104,9 @@ export function RunResultsContent({
   filesDenied: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const { run, output } = view;
   const { packageId } = run;
+  const hasRunMemory = view.memoryCount > 0;
   const filesRefusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, filesDenied);
   const [requestedSection, setRequestedSection] = useState<ResultsSectionId>("production");
   // The labels of the structured output: an inline run carries its manifest,
@@ -202,21 +187,21 @@ export function RunResultsContent({
 
   // The sections are told by the transcript, the memory and the file container:
   // until those that decide them answer, the frame is drawn and waits.
-  if (outputLoading || memoryLoading || (isLoading && !activeSection)) {
+  if (view.transcriptLoading || view.memoryLoading || (isLoading && !activeSection)) {
     return <RunResultsSkeleton />;
   }
 
   if (!hasProduction && !isLoading) {
-    const [message, hint] = isRunning
+    const [message, hint] = view.running
       ? [t("run.resultsPending"), t("run.resultsPendingHint")]
       : run.status === "input_required"
         ? [t("run.resultsAsks"), t("run.resultsAsksHint")]
-        : handedOver
+        : view.handedOver
           ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
           : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
     return (
       <div className="p-4">
-        <EmptyState icon={isRunning ? LoaderCircle : FileOutput} message={message} hint={hint} />
+        <EmptyState icon={view.running ? LoaderCircle : FileOutput} message={message} hint={hint} />
       </div>
     );
   }
@@ -273,7 +258,7 @@ export function RunResultsContent({
             run={run}
             output={output}
             schema={outputSchema}
-            call={outputCall}
+            call={view.outputCall}
             onOpenLine={onOpenLine}
           />
         </div>

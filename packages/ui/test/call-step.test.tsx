@@ -97,17 +97,12 @@ describe("ToolCallLine", () => {
       <ToolCallLine item={item} open={false} onOpenChange={() => {}} {...props} />,
     );
 
-  it("is a disclosure, or the button of what it opens elsewhere", () => {
-    expect(line({})).toContain('aria-expanded="false"');
-    expect(line({ onOpen: () => {} })).not.toContain("aria-expanded");
-  });
-
-  it("fills its list and says that it leads on", () => {
-    const chevron = "lucide-chevron-right";
-    expect(line({ onOpen: () => {} })).not.toContain(chevron);
-    const html = line({ onOpen: () => {}, inList: true });
-    expect(html).toContain(chevron);
-    expect(html).not.toContain("aria-expanded");
+  it("is a disclosure, or the button of what it opens elsewhere, said by a list's", () => {
+    const says = (props: Partial<ToolCallLineProps>) =>
+      ["aria-expanded", "lucide-chevron-right"].map((what) => line(props).includes(what));
+    expect(says({})).toEqual([true, true]);
+    expect(says({ onOpen: () => {} })).toEqual([false, false]);
+    expect(says({ onOpen: () => {}, inList: true })).toEqual([false, true]);
   });
 });
 

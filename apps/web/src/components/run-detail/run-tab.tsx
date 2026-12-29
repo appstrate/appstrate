@@ -3,7 +3,7 @@
 import type { RelatedRun } from "@appstrate/shared-types";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { RunPanelTab } from "../../lib/run-panel";
-import type { LeftLine, TraceOpening } from "../../lib/run-trace";
+import type { TraceOpening } from "../../lib/run-trace";
 import type { OpenFile } from "../side-panel/file-page";
 import { RunResultsView } from "./run-results-view";
 import { RunSnapshotInspector, type TurnsDetail } from "./run-snapshot-inspector";
@@ -25,8 +25,8 @@ export function RunTab({
   tab: RunPanelTab;
   view: RunView;
   turnsDetail: TurnsDetail;
-  /** What the Trace opens on, afresh for another `key`. */
-  trace: { key: string; opening: TraceOpening; left: LeftLine };
+  /** What the Trace opens on, afresh for another `key`, and its line whose page is `over` it. */
+  trace: { key: string; opening: TraceOpening; over: string | null };
   /** Goes to another tab, the Trace on `filter`. */
   onSelectTab: (tab: RunPanelTab, filter?: TranscriptFilter) => void;
   onOpenLine: (id: string, among: string[] | undefined) => void;
@@ -36,54 +36,27 @@ export function RunTab({
   onOpenRun?: (run: Pick<RelatedRun, "id">) => void;
   onOpenFile: OpenFile;
 }) {
-  const { run, transcript, launched } = view;
-  const transcriptLoading = transcript.status === "loading";
   switch (tab) {
     case "overview":
       return (
         <RunSnapshotInspector
-          run={run}
-          turns={view.turnRows}
-          counts={view.counts}
-          below={view.below}
-          mcpLaunches={launched && launched.mcpRuns}
-          externalResults={view.externalResults}
-          structuredOutput={view.output}
-          memoryChangeCount={view.memoryCount}
-          transcriptLoading={transcriptLoading}
-          memoryLoading={view.memoryLoading}
-          modelFallback={view.modelFallback}
-          errorReason={view.errorReason}
+          view={view}
           turnsDetail={turnsDetail}
-          onOpenTrace={(filter) => onSelectTab("trace", filter)}
-          onOpenResults={() => onSelectTab("results")}
+          onSelectTab={onSelectTab}
           onOpenRun={onOpenRun}
           onOpenFile={onOpenFile}
         />
       );
     case "results":
-      return (
-        <RunResultsView
-          run={run}
-          output={view.output}
-          outputCall={view.outputCall}
-          hasRunMemory={view.memoryCount > 0}
-          isRunning={view.running}
-          handedOver={view.handedOver}
-          outputLoading={transcriptLoading}
-          memoryLoading={view.memoryLoading}
-          onOpenFile={onOpenFile}
-          onOpenLine={onOpenOutput}
-        />
-      );
+      return <RunResultsView view={view} onOpenFile={onOpenFile} onOpenLine={onOpenOutput} />;
     case "trace":
       return (
         <RunTrace
           key={trace.key}
-          run={run}
-          transcript={transcript}
+          run={view.run}
+          transcript={view.transcript}
           opening={trace.opening}
-          left={trace.left}
+          over={trace.over}
           onOpenLine={onOpenLine}
           onOpenRun={onOpenRun}
           onOpenFile={onOpenFile}

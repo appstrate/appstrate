@@ -18,7 +18,7 @@ const { RunSnapshotInspector } =
 const { useRunInTree } = await import("../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../hooks/use-run-tree.ts");
 const { runKeys } = await import("../../lib/query-keys.ts");
-const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { makeRun, makeRunView, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 
 await i18nReady;
@@ -137,21 +137,9 @@ describe("the cost on a run's page", () => {
       const { run, below } = useRunInTree(shown, { subRuns: 0, mcpRuns: [] });
       return (
         <RunSnapshotInspector
-          run={run}
-          turns={[]}
-          counts={{ messages: 0, steps: 0, warnings: 0, errors: 0, tools: 0 }}
-          below={below}
-          mcpLaunches={null}
-          externalResults={[]}
-          structuredOutput={null}
-          memoryChangeCount={0}
-          transcriptLoading={false}
-          memoryLoading={false}
-          modelFallback={null}
-          errorReason={null}
+          view={makeRunView(run, { below, launched: null })}
           turnsDetail={{ open: false, onOpen: () => {}, onClose: () => {} }}
-          onOpenTrace={() => {}}
-          onOpenResults={() => {}}
+          onSelectTab={() => {}}
           onOpenFile={() => {}}
         />
       );

@@ -21,13 +21,12 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { TranscriptReadError } from "../../components/transcript-read-error";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import type { TreeRun } from "../../hooks/use-run-tree";
-import type { LeftLine, TraceExport } from "../../lib/run-trace";
+import type { TraceExport } from "../../lib/run-trace";
 import type { ThreadStart } from "../../lib/thread-scroll";
 import {
-  leftLine,
+  lineOver,
   type ConversationSidebarAction,
   type ConversationSidebarState,
-  type PanelPage,
 } from "./conversation-sidebar-state";
 import { useConversationAgentNames } from "./use-conversation-lists";
 import { useConversationReplies } from "./use-conversation-messages";
@@ -128,22 +127,17 @@ function Trace({
   whole,
   runs,
   reading,
-  spaced,
+  spanning,
   asked,
-  left,
+  over,
   dispatch,
-}: {
+}: Omit<ReturnType<typeof useConversationReplies>, "replies" | "failure"> & {
   conversationId: string;
   replies: readonly TracedReply[];
-  whole: boolean;
-  runs: ReadonlyMap<string, TreeRun>;
-  /** Some of `runs` are on their way. */
-  reading: boolean;
-  /** Each call names its space. */
-  spaced: boolean;
   /** The reply it was asked for. */
   asked: string | undefined;
-  left: LeftLine;
+  /** The line whose page is over it. */
+  over: string | null;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
@@ -164,25 +158,22 @@ function Trace({
     [replies, runs],
   );
   // Stable, for the replies already written to be left as they are at each piece of the next.
-  const openPage = useCallback(
-    (page: PanelPage) => dispatch({ type: "open-page", page }),
+  const openLine = useCallback(
+    (id: string, among: string[] | undefined) =>
+      dispatch({ type: "open-page", page: { kind: "line", runId: null, id, among } }),
     [dispatch],
   );
-  const openLine = useCallback(
-    (id: string, among: string[] | undefined) => openPage({ kind: "line", runId: null, id, among }),
-    [openPage],
-  );
   const trailing = useCallback(
-    (item: ToolCallItem) => (spaced ? <RowSpaceName spaceId={callSpaceOf(item)} /> : null),
-    [spaced],
+    (item: ToolCallItem) => (spanning ? <RowSpaceName spaceId={callSpaceOf(item)} /> : null),
+    [spanning],
   );
   const runLine = useCallback(
     (props: NestedRunBlockProps) => {
       const { runId } = props.call;
       const run = runId === null ? undefined : runs.get(runId);
       if (run) {
-        const open = () => openPage({ kind: "agent", id: run.id });
-        return <LaunchedAgentLine run={run} spaced={spaced} onOpen={open} />;
+        const open = () => dispatch({ type: "open-page", page: { kind: "agent", id: run.id } });
+        return <LaunchedAgentLine run={run} spaced={spanning} onOpen={open} />;
       }
       return runId !== null && reading ? (
         <div className="desktop-pointer:h-8 flex h-10 items-center">
@@ -192,14 +183,14 @@ function Trace({
         <NestedRunBlock {...props} />
       );
     },
-    [runs, reading, spaced, openPage],
+    [runs, reading, spanning, dispatch],
   );
   return (
     <TranscriptTextContext value={words}>
       <TraceView
         groups={groups}
         opensOn={opensOn}
-        left={left}
+        over={over}
         empty={<EmptyState message={t("context.trace.empty")} icon={ListTreeIcon} compact />}
         exported={whole ? () => conversationExport(conversationId, replies) : null}
         onOpenLine={openLine}
@@ -221,8 +212,7 @@ export function ConversationTrace({
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const { replies, whole, runs, reading, spanning, failure } =
-    useConversationReplies(conversationId);
+  const { replies, failure, ...read } = useConversationReplies(conversationId);
   if (conversationId === null) {
     return <EmptyState message={t("context.unsaved")} icon={ListTreeIcon} compact />;
   }
@@ -235,12 +225,9 @@ export function ConversationTrace({
       key={`${conversationId}:${state.reply?.opening ?? 0}`}
       conversationId={conversationId}
       replies={replies}
-      whole={whole}
-      runs={runs}
-      reading={reading}
-      spaced={spanning}
+      {...read}
       asked={state.reply?.id}
-      left={leftLine(state, null)}
+      over={lineOver(state, null)}
       dispatch={dispatch}
     />
   );

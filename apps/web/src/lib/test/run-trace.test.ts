@@ -3,14 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
-import {
-  addressedCall,
-  entryLink,
-  lineOf,
-  traceOpening,
-  transcriptExport,
-  transcriptIsWhole,
-} from "../run-trace";
+import { addressedCall, entryLink, lineOf, traceOpening, transcriptExport } from "../run-trace";
 
 describe("traceOpening", () => {
   it("reads a filter the Trace offers, nothing else", () => {
@@ -86,14 +79,5 @@ describe("entryLink", () => {
   it("names which of the entry's actions, whatever its id holds", () => {
     const link = entryLink(RUN, "42", "call_a|fc&b");
     expect(link).toBe(`${RUN}?entry=42&action=call_a%7Cfc%26b#trace`);
-  });
-});
-
-describe("transcriptIsWhole", () => {
-  it("hands the transcript out only once read whole, never while loading, failed or retrying", () => {
-    expect(transcriptIsWhole("ready")).toBe(true);
-    expect(transcriptIsWhole("loading")).toBe(false);
-    expect(transcriptIsWhole("error")).toBe(false);
-    expect(transcriptIsWhole("missing")).toBe(false);
   });
 });

@@ -429,22 +429,16 @@ describe("its width", () => {
     expect(page.widthOf(page.room())).toBe("405px");
   });
 
-  it("is the one a person chose, which may pass that share", async () => {
-    row.clientWidth = 900;
-    act(() => width.store.getState().commit(415));
-    const page = await mount(true);
-    expect(page.widthOf(page.panel())).toBe("415px");
-  });
-
   it.each([
-    [2000, "1200px"],
-    [900, "420px"],
-    [800, "360px"],
+    [900, 415, "415px"],
+    [2000, 1900, "1200px"],
+    [900, 1900, "420px"],
+    [800, 1900, "360px"],
   ])(
-    "leaves the page its room in a row of %p, whatever was chosen: %p",
-    async (rowWidth, expected) => {
+    "is the one a person chose past that share, the page left its room: in %p, %p is %p",
+    async (rowWidth, chosen, expected) => {
       row.clientWidth = rowWidth;
-      act(() => width.store.getState().commit(1900));
+      act(() => width.store.getState().commit(chosen));
       const page = await mount(true);
       expect(page.widthOf(page.panel())).toBe(expected);
     },

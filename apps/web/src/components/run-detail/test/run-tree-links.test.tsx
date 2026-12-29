@@ -114,7 +114,7 @@ describe("a child's line in its parent's transcript", () => {
     return inAtelier(
       <RunTrace
         opening={{}}
-        left={null}
+        over={null}
         onOpenLine={() => {}}
         onOpenFile={() => {}}
         run={published({ id: "run_p", status: "success", ...over })}

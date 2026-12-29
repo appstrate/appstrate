@@ -155,7 +155,8 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   useReadShownRun(run);
 
   // The panel alone draws its memory.
-  const { state, dispatch, openFile } = panel;
+  const { state, dispatch } = panel;
+  const shown = state.pagesOf === runId ? shownPage(state.pages) : null;
   const view = useRunView(run, { memories: state.open });
   const { run: enrichedRun, ancestors, transcript } = view;
   const runHref = useRunPageLink();
@@ -262,7 +263,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         agentName={agent?.display_name || knownAgentName || packageId}
         panel={{
           tab: state.open ? panel.tab : null,
-          page: (state.open && state.pagesOf === runId && shownPage(state.pages)) || null,
+          page: state.open ? shown : null,
           onOpen: (opened, page) => {
             dispatch({ type: "show-page", runId: opened.id, page });
             const href = opened.id !== addressed && runHref(opened);
@@ -278,34 +279,28 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           },
         }}
       />
-      <RunSidePanel
-        panel={panel}
-        run={enrichedRun}
-        title={title}
-        transcript={transcript}
-        renderTab={(tab) => (
-          <RunTab
-            tab={tab}
-            view={view}
-            turnsDetail={{
-              open: turns.value !== null,
-              onOpen: () => turns.open(),
-              onClose: turns.close,
-            }}
-            // It starts afresh on the line or the filter an address names.
-            trace={{
-              key: location.search,
-              opening: traceOpening(location.search),
-              left: state.line,
-            }}
-            onSelectTab={panel.selectTab}
-            onOpenLine={(id, among) =>
-              dispatch({ type: "open-page", page: { kind: "line", id, among } })
-            }
-            onOpenFile={openFile}
-          />
-        )}
-      />
+      <RunSidePanel panel={panel} run={enrichedRun} title={title}>
+        <RunTab
+          tab={panel.tab}
+          view={view}
+          turnsDetail={{
+            open: turns.value !== null,
+            onOpen: () => turns.open(),
+            onClose: turns.close,
+          }}
+          // It starts afresh on the line or the filter an address names.
+          trace={{
+            key: location.search,
+            opening: traceOpening(location.search),
+            over: shown?.kind === "line" ? shown.id : null,
+          }}
+          onSelectTab={panel.selectTab}
+          onOpenLine={(id, among) =>
+            dispatch({ type: "open-page", page: { kind: "line", id, among } })
+          }
+          onOpenFile={(file) => dispatch({ type: "open-page", page: { kind: "file", file } })}
+        />
+      </RunSidePanel>
     </div>
   );
 }

@@ -6,7 +6,7 @@
  * tab kept while counts move. What each line and each page says is in `conversation-panel.test.tsx`.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useEffect, useReducer, useState, type ReactNode } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -23,8 +23,7 @@ installSpaStorage({
 
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const { nameOf } = await import("../../test/mount-node.tsx");
+const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
 const { mountPanel } = await import("../../test/mount-panel.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { continuing, makeRun, makeRunsSummary, makeSubRuns } =
@@ -77,10 +76,7 @@ const pageOf = (rows: { id: string }[], { startingAfter, limit }: Query) => {
 
 let get: ReturnType<typeof spyOn>;
 const realFetch = globalThis.fetch;
-let unmount = () => {};
-const slugs = orgSlugStore.getState();
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
+const { mount, unmount, spies } = inAcme(container);
 beforeEach(() => {
   // The transcript's stream stays open, silent.
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
@@ -113,13 +109,9 @@ beforeEach(() => {
     data: await answer(path, params.query ?? {}, params.path?.id),
     response: new Response(),
   })) as never);
+  spies.push(get);
 });
-afterEach(() => {
-  unmount();
-  unmount = () => {};
-  get.mockRestore();
-  globalThis.fetch = realFetch;
-});
+afterEach(() => void (globalThis.fetch = realFetch));
 
 /** The queries the runs of the organization were asked with, what is not set left out. */
 const asked = () =>
@@ -134,8 +126,7 @@ const asked = () =>
 async function mountNode(node: ReactNode, ids = ["spc_a"]) {
   const grants = ["chat:read", "runs:read", "files:read", "agents:read"];
   const spaces = ids.map((id) => testSpace(id, grants));
-  const tab = await mountPanel(container(), node, spaces);
-  unmount = tab.unmount;
+  const tab = await mountPanel(mount, node, spaces);
   return {
     ...tab,
     waits: () => tab.elements().some(({ attributes }) => attributes.get("aria-busy") === "true"),
@@ -180,7 +171,7 @@ describe("an agent's page", () => {
       .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"))
       .map(({ attributes }) => attributes.get("data-item-id"));
 
-  it("reads a call of its Trace on a page over it, one leading to the next", async () => {
+  it("reads a call of its Trace on a page over it, and starts afresh each time its tab opens", async () => {
     const tab = await open({}, () => page([{ ...CALL, parts: PARTS }]));
     await tab.press("Trace");
     expect(items(tab)).toEqual(["tool:call_0", "tool:call_1", "tool:call_2"]);
@@ -192,14 +183,6 @@ describe("an agent's page", () => {
     await tab.press("Retour");
     // As it was left, on the call read last.
     expect(current(tab)).toEqual(["tool:call_1"]);
-  });
-
-  it("starts its Trace afresh each time its tab opens", async () => {
-    const tab = await open({}, () => page([{ ...CALL, parts: PARTS }]));
-    await tab.press("Trace");
-    await tab.press("read_page");
-    await tab.press("Retour");
-    expect(current(tab)).toEqual(["tool:call_0"]);
     await tab.press("Vue d’ensemble");
     await tab.press("Trace");
     expect(current(tab)).toEqual([]);
@@ -281,6 +264,18 @@ describe("an agent's page", () => {
     await tab.press("Retour : @acme/reporter #42");
     expect(tab.text()).toContain("annexe.md");
   });
+
+  it("holds all its files, a page at a time", async () => {
+    const files = Array.from({ length: 130 }, (_, i) =>
+      fileFixture({ name: `fiche-${i}.md`, runId: "run_a" }),
+    );
+    api = { runs: [agentRun({ id: "run_a", file_counts: { input: 0, output: 130 } })], files };
+    const tab = await mountNode(<Panel agent="run_a" />);
+    await tab.press("Résultats");
+    expect(tab.text()).not.toContain("fiche-129.md");
+    await tab.press(i18n.t("common:pagination.loadMore"));
+    expect(tab.text()).toContain("fiche-129.md");
+  });
 });
 
 describe("a branch of the Agents tab", () => {
@@ -315,9 +310,10 @@ describe("a branch of the Agents tab", () => {
       .filter(({ tagName, attributes }) => tagName === "A" && !attributes.has("aria-hidden"))
       .map(({ attributes }) => attributes.get("href")!.split("/").pop());
 
-  it("unfolds five sub-agents under its line, then leads to the page that lists them all", async () => {
+  it("unfolds five sub-agents under its line, those that go or failed first, then leads to the page of them all", async () => {
+    const status = { c: "failed", f: "running" } as Record<string, EnrichedRun["status"]>;
     const ids = ["a", "b", "c", "d", "e", "f", "g"];
-    api = branch(ids.map((id) => child(id)));
+    api = branch(ids.map((id) => child(id, { status: status[id] ?? "success" })));
     const tab = await mountNode(<Panel />);
     const treeReads = () => asked().filter((query) => "root_run_id" in query).length;
     expect(treeReads()).toBe(0);
@@ -325,17 +321,6 @@ describe("a branch of the Agents tab", () => {
     expect(treeReads()).toBe(1);
     await tab.press(`${UNFOLD}lead`);
     expect(tab.lines()).toEqual(["lead #42"]);
-    await tab.press(`${UNFOLD}lead`);
-    expect(tab.lines()).toEqual(["lead #42", ...ids.slice(0, 5)]);
-    await tab.press("Voir les 7 sous-agents");
-    expect(rows(tab)).toEqual(ids);
-  });
-
-  it("puts first those that go, then those that failed, the page keeping their order", async () => {
-    const status = { c: "failed", f: "running" } as Record<string, EnrichedRun["status"]>;
-    const ids = ["a", "b", "c", "d", "e", "f", "g"];
-    api = branch(ids.map((id) => child(id, { status: status[id] ?? "success" })));
-    const tab = await mountNode(<Panel />);
     await tab.press(`${UNFOLD}lead`);
     expect(tab.lines()).toEqual(["lead #42", "f", "c", "a", "b", "d"]);
     await tab.press("Voir les 7 sous-agents");
@@ -515,7 +500,7 @@ describe("a large list of agents", () => {
     const tab = await mountNode(<Panel />);
     const answered = async (runs: EnrichedRun[]) => {
       await act(async () => answer(runs));
-      await tab.settled();
+      await tab.settle();
     };
     await tab.search("run");
     expect(tab.lines()).toHaveLength(11);
@@ -543,7 +528,7 @@ describe("a large list of agents", () => {
     api.runs = [lead({ status: "success" }), ...launched(10)];
     const queryKey = ["get", "/api/orgs/{orgId}/runs"];
     await act(() => tab.queryClient.invalidateQueries({ queryKey }));
-    await tab.settled();
+    await tab.settle();
     expect(tab.text()).not.toContain("en cours ·");
     expect(tab.lines().slice(0, 2)).toEqual(["lead", "commune"]);
   });
@@ -561,7 +546,7 @@ describe("a large list of agents", () => {
     const tab = await mountNode(<Shown />);
     await tab.press(failed);
     await act(async () => show("chs_2"));
-    await tab.settled();
+    await tab.settle();
     expect(asked().slice(2)).toEqual([{ ...LAUNCHES, chat_session_id: "chs_2" }]);
     expect(tab.lines()).toHaveLength(11);
   });
@@ -602,7 +587,7 @@ describe("the tab the panel opened on", () => {
     api = { runs: [agentRun({})], files };
     const queryKey = ["get", "/api/orgs/{orgId}/runs/summary"];
     await act(() => tab.queryClient.invalidateQueries({ queryKey }));
-    await tab.settled();
+    await tab.settle();
     expect(tab.text()).toBe("filesRouvrir");
     await tab.press("Rouvrir");
     expect(tab.text()).toBe("agentsRouvrir");
@@ -617,7 +602,7 @@ describe("the tab the panel opened on", () => {
     setSessionAwaitingCreation("chs_2", true);
     act(() => show("chs_2"));
     act(() => setSessionAwaitingCreation("chs_2", false));
-    await tab.settled();
+    await tab.settle();
     expect(tab.text()).toBe("conversation");
     act(() => show("chs_1"));
     expect(tab.text()).toBe("agents");

@@ -548,8 +548,9 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
             <TextSkeleton lines={3} className="p-4" />
           </PanelPage>
         )}
-        renderTab={(tab) => <RunTabSkeleton tab={tab} />}
-      />
+      >
+        <RunTabSkeleton tab={panel.tab} />
+      </RunPanelFrame>
     </div>
   );
 }

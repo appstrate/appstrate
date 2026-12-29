@@ -365,7 +365,7 @@ describe("the conversation panel", () => {
             nav={NAV}
             missing={false}
             onShowInThread={noop}
-            left={null}
+            over={null}
             dispatch={noop}
           />,
         ),

@@ -18,13 +18,14 @@ installSpaStorage({
   matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
 });
 
-const { DropdownMenuCheckboxItem } = await import("@appstrate/ui/components/dropdown-menu");
+const { DropdownMenuCheckboxItem, DropdownMenuItem } =
+  await import("@appstrate/ui/components/dropdown-menu");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { continuing } = await import("../../../test/run-fixture.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { message, runPage, said } = await import("../../../test/run-page.tsx");
-const { nameOf } = await import("../../../test/mount-node.tsx");
+const { nameOf, within } = await import("../../../test/mount-node.tsx");
 const { findElement } = await import("../../../test/testid-walker.tsx");
 const { PageActionsMenu } = await import("../../page-actions-menu.tsx");
 const { ThreadScroller } = await import("../../run-thread/thread-scroller.tsx");
@@ -66,28 +67,11 @@ const TRANSCRIPT = [
 
 /** What is drawn in the side panel, pressed and read there: the Journal beside it draws the same run. */
 const inPanel = (page: Awaited<ReturnType<typeof view>>) => {
-  const elements = () =>
-    elementsOf(page.elements().find(({ attributes }) => attributes.get("id") === "run-panel")!);
-  const buttons = () => elements().filter(({ tagName }) => tagName === "BUTTON");
-  return {
-    ...page,
-    elements,
-    buttons,
-    names: () => buttons().map(nameOf),
-    said: () => elements().find(({ attributes }) => attributes.get("role") === "log")!.textContent,
-    text: () => elements()[0]!.textContent,
-    press: (label: string) =>
-      act(async () => {
-        const button = buttons().find((each) => nameOf(each).startsWith(label))!;
-        const nativeEvent = { preventDefault() {}, stopPropagation() {} };
-        propsOf(button).onClick({ ...nativeEvent, nativeEvent, currentTarget: button });
-      }),
-    type: (value: string) =>
-      page.type(
-        value,
-        elements().find(({ tagName }) => tagName === "INPUT"),
-      ),
-  };
+  const panel = within(() =>
+    page.elements().find(({ attributes }) => attributes.get("id") === "run-panel")!,
+  );
+  const log = () => panel.elements().find(({ attributes }) => attributes.get("role") === "log")!;
+  return { ...page, ...panel, said: () => log().textContent };
 };
 /** The Trace of `run_1`, at `search`. */
 const trace = async (
@@ -249,10 +233,18 @@ describe("a run's Trace", () => {
     );
     expect(lines(page)).toEqual([]);
     expect(page.said()).toContain("Une erreur est survenue.");
+    // Its copy and its export wait for all of it.
+    const copy = () =>
+      findElement<ComponentProps<typeof DropdownMenuItem>>(
+        page.propsOf(PageActionsMenu)[0]!.children,
+        (el) => el.type === DropdownMenuItem,
+      )!.props;
+    expect(copy().disabled).toBe(true);
     answers = true;
     await page.press(i18n.t("common:btn.retry"));
     await page.settle();
     expect(lines(page)).toHaveLength(8);
+    expect(copy().disabled).toBe(false);
   });
 });
 
@@ -347,6 +339,32 @@ describe("the line an address names", () => {
     expect(lines(gone)).toHaveLength(8);
   });
 
+  it("waits on its page for the transcript, says that it could not be read, and reads it again", async () => {
+    let answer = () => {};
+    let answers = false;
+    const page = inPanel(
+      await view([message(1, null, { input: null })], {
+        rest: "?entry=5&action=c1#trace",
+        held: { run_1: new Promise<void>((resolve) => (answer = resolve)) },
+        transcripts: {
+          run_1: () => {
+            if (!answers) throw new ApiError("forbidden", "no", 403);
+            return { object: "list", data: TRANSCRIPT, hasMore: false };
+          },
+        },
+      }),
+    );
+    expect(detailed(page)).toBe(true);
+    expect(page.text()).not.toContain("n’est pas dans la Trace");
+    await act(async () => answer());
+    await page.settle();
+    expect(page.text()).toContain("Une erreur est survenue.");
+    answers = true;
+    await page.press(i18n.t("common:btn.retry"));
+    await page.settle();
+    expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
+  });
+
   it("is that of a call alone when it is read already where the link is", async () => {
     const page = await trace();
     await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1?entry=5&action=c1#trace", {
@@ -421,8 +439,7 @@ describe("the detail of a line", () => {
     const page = await trace("", {}, CALLS);
     const brought = () => page.propsOf(ThreadScroller).find(({ inPanel }) => inPanel)!.itemId;
     await page.press("crm__note");
-    // The Trace is as it was left on the line pressed there, not on one it was turned to.
-    expect(brought()).toBeNull();
+    expect(brought()).toBe("tool:c2");
     expect([shownCall(page), ...at(page)]).toEqual(["c2", "Appel 2 sur 3"]);
     await page.press("Appel suivant");
     expect([shownCall(page), ...at(page)]).toEqual(["c3", "Appel 3 sur 3"]);

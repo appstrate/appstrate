@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
-import type { RunPanelPage, RunPanelState, RunPanelTab } from "../../lib/run-panel";
+import type { RunPanelPage, RunPanelState } from "../../lib/run-panel";
 import { PanelContent } from "../side-panel/panel-content";
 import type { PanelNav } from "../side-panel/panel-page";
 import { createPanelWidth } from "../side-panel/panel-width";
@@ -32,8 +32,8 @@ export function RunPanelToggle({ panel }: { panel: RunPanel }) {
 }
 
 /**
- * The side panel of a run's page, the run read or on its way: its three tabs over what `renderTab`
- * draws of the shown one, and the `pages` over them.
+ * The side panel of a run's page, the run read or on its way: its three tabs over the shown one's
+ * content (`children`), and the `pages` over them.
  */
 export function RunPanelFrame({
   panel,
@@ -41,7 +41,7 @@ export function RunPanelFrame({
   subject,
   pages,
   renderPage,
-  renderTab,
+  children,
 }: {
   panel: RunPanel;
   /** The run drawn: another one starts afresh. */
@@ -50,7 +50,7 @@ export function RunPanelFrame({
   subject: ReactNode;
   pages: RunPanelState["pages"];
   renderPage: (page: RunPanelPage, nav: PanelNav) => ReactNode;
-  renderTab: (tab: RunPanelTab) => ReactNode;
+  children: ReactNode;
 }) {
   const { t } = useTranslation("agents");
   const { state, dispatch, tab } = panel;
@@ -79,7 +79,7 @@ export function RunPanelFrame({
         renderPage={(page, { nav }) => renderPage(page, nav)}
         onBack={() => dispatch({ type: "back" })}
       >
-        {renderTab(tab)}
+        {children}
       </PanelContent>
     </SidePanel>
   );

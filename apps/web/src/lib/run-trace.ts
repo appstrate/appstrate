@@ -12,7 +12,6 @@ import {
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
 import type { TranscriptTranslate } from "@appstrate/ui/transcript/transcript-text";
-import type { TranscriptStatus } from "@appstrate/ui/transcript/use-transcript";
 import { RUN_TRACE_HASH } from "./addresses";
 
 /** The search parameter naming an entry: the Trace opens on its line. */
@@ -44,9 +43,6 @@ export function traceOpening(search: string): TraceOpening {
   };
 }
 
-/** The line whose page was last over a Trace; `turned`: the Trace opens where it is. */
-export type LeftLine = { id: string; turned: boolean } | null;
-
 /** The title of a call's page: what it did, and on what. */
 export function callTitle(call: ToolCallItem, t: TranscriptTranslate): string {
   const { label, idText } = toolCallText(call, t);
@@ -69,14 +65,6 @@ export function transcriptExport(
   entries: readonly PublicTranscriptEntry[],
 ): TraceExport {
   return { filename: `run-${runId}-transcript.json`, content: { runId, entries } };
-}
-
-/**
- * Copy and export hand out the transcript: only once it is read whole, never a part of it (pages
- * still on their way, a failed read, a retry under way).
- */
-export function transcriptIsWhole(status: TranscriptStatus): boolean {
-  return status === "ready";
 }
 
 /** The line of entry `entryId` among `items`, the one of its action `callId` when it holds it. */

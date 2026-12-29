@@ -5,7 +5,8 @@ import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { LinePage, MissingLinePage } from "../../components/run-detail/line-page";
-import { PanelPageSection, type PanelNav } from "../../components/side-panel/panel-page";
+import type { PanelNav } from "../../components/side-panel/panel-page";
+import { PanelSection } from "../../components/side-panel/panel-section";
 import { useTraceLink } from "../../hooks/use-run-page-href";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
@@ -78,14 +79,12 @@ export function ConversationLinePage({
     >
       {missing ? <NotInThreadNote label={t("context.trace.notInThread")} /> : null}
       {launched ? (
-        <div className="pt-4">
-          <PanelPageSection title={t("context.trace.agent")}>
-            <AgentLineOf
-              runId={launched}
-              onOpen={(agent) => onOpenAgent(agent.id, callTitle(call, words.t))}
-            />
-          </PanelPageSection>
-        </div>
+        <PanelSection title={t("context.trace.agent")} quiet flush>
+          <AgentLineOf
+            runId={launched}
+            onOpen={(agent) => onOpenAgent(agent.id, callTitle(call, words.t))}
+          />
+        </PanelSection>
       ) : null}
     </LinePage>
   );

@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMemo } from "react";
-import { ListTreeIcon } from "lucide-react";
+import { ListTreeIcon, TextCursorInputIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { asRecord } from "@appstrate/core/safe-json";
-import { ACTIVE_RUN_STATUSES, type EnrichedRun, type RelatedRun } from "@appstrate/shared-types";
-import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
-import { transcriptItems } from "@appstrate/ui/transcript/rows";
-import { InputFold } from "@appstrate/ui/transcript/turn";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
+import { FoldedLine } from "@appstrate/ui/transcript/folded-line";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useFiles } from "../../hooks/use-files";
 import { openingAnswer, useGivenAnswerFacts } from "../../hooks/use-given-answer";
-import {
-  lineOf,
-  transcriptExport,
-  transcriptIsWhole,
-  type LeftLine,
-  type TraceOpening,
-} from "../../lib/run-trace";
+import { useRunItems } from "../../hooks/use-run-transcript";
+import { isInFlight } from "../../lib/run-timeline";
+import { lineOf, transcriptExport, type TraceOpening } from "../../lib/run-trace";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
 import { TranscriptReadError } from "../transcript-read-error";
@@ -33,7 +27,7 @@ export function RunTrace({
   run,
   transcript,
   opening: { filter, entryId = null, callId = null },
-  left,
+  over,
   onOpenLine,
   onOpenRun,
   onOpenFile,
@@ -42,7 +36,8 @@ export function RunTrace({
   transcript: TranscriptReading;
   /** Read as it is mounted: mounted anew for another. */
   opening: TraceOpening;
-  left: LeftLine;
+  /** The line whose page is over it. */
+  over: string | null;
   onOpenLine: (id: string, among: string[] | undefined) => void;
   /** Opens the run it continues. Default: a link to its page. */
   onOpenRun?: ((run: RelatedRun) => void) | undefined;
@@ -50,15 +45,12 @@ export function RunTrace({
 }) {
   const { t } = useTranslation(["agents", "chat"]);
   const { entries, live, status } = transcript;
-  const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
-  const handsOver = handsOverCalls(run);
+  const running = isInFlight(run);
+  const items = useRunItems(run, entries, live);
   const groups = useMemo(
-    (): TraceGroup[] => [
-      { id: run.id, items: transcriptItems(entries, live, { running, handsOver }), running },
-    ],
-    [run.id, entries, live, running, handsOver],
+    (): TraceGroup[] => [{ id: run.id, items, running }],
+    [run.id, items, running],
   );
-  const { items } = groups[0]!;
 
   // Never said to go on: the next run's half of an external call is told in the Journal.
   const externalToolFacts = useExternalToolFacts(run, { turns: [], total: undefined });
@@ -78,17 +70,20 @@ export function RunTrace({
         opensOn={{ id: run.id, start: running ? "end" : "top" }}
         filter={filter}
         focus={lineOf(items, entryId, callId)}
-        left={left}
-        unfoldsMessage
+        over={over}
         lead={{
           unfolds: inputCount > 0,
           draw: (fold) => (
             <>
               <PreviousRunLine run={run} onOpen={onOpenRun} />
               {inputCount > 0 && (
-                <InputFold label={t("run.thread.input", { count: inputCount })} {...fold}>
+                <FoldedLine
+                  lead={<TextCursorInputIcon aria-hidden />}
+                  label={t("run.thread.input", { count: inputCount })}
+                  {...fold}
+                >
                   <RunInput run={run} files={files} onOpenFile={onOpenFile} />
-                </InputFold>
+                </FoldedLine>
               )}
             </>
           ),
@@ -116,7 +111,7 @@ export function RunTrace({
             )
           )
         }
-        exported={transcriptIsWhole(status) ? () => transcriptExport(run.id, entries) : null}
+        exported={status === "ready" ? () => transcriptExport(run.id, entries) : null}
         onOpenLine={onOpenLine}
         externalTool={(item) =>
           item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item)

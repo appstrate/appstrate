@@ -14,7 +14,7 @@ import agentsFr from "../../../locales/fr/agents.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
 import { render } from "../../../test/render.tsx";
-import { makeRun } from "../../../test/run-fixture.ts";
+import { makeRun, makeRunView } from "../../../test/run-fixture.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
@@ -26,25 +26,13 @@ await i18n.loadNamespaces("chat");
 
 const inspector = (
   run: EnrichedRun,
-  turns: RunTurnRow[] = [],
+  turnRows: RunTurnRow[] = [],
   errorReason: ModelErrorReason | null = null,
 ) => (
   <RunSnapshotInspector
-    run={run}
-    turns={turns}
-    counts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
-    below={null}
-    mcpLaunches={[]}
-    externalResults={[]}
-    structuredOutput={null}
-    transcriptLoading={false}
-    memoryChangeCount={0}
-    memoryLoading={false}
-    modelFallback={null}
-    errorReason={errorReason}
+    view={makeRunView(run, { turnRows, errorReason })}
     turnsDetail={{ open: false, onOpen: () => {}, onClose: () => {} }}
-    onOpenTrace={() => {}}
-    onOpenResults={() => {}}
+    onSelectTab={() => {}}
     onOpenFile={() => {}}
   />
 );

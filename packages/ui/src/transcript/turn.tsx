@@ -7,9 +7,7 @@
  */
 
 import * as React from "react";
-import { TextCursorInputIcon } from "lucide-react";
 import { cn } from "../cn.ts";
-import { FoldedLine } from "./folded-line.tsx";
 
 /** The column a thread is read in. */
 export const THREAD_WIDTH_CLASS = "w-full max-w-2xl";
@@ -35,11 +33,6 @@ export function UserBubble({ children }: { children: React.ReactNode }) {
       {children}
     </div>
   );
-}
-
-/** What a run was given, on one line that unfolds its values. */
-export function InputFold(props: Omit<React.ComponentProps<typeof FoldedLine>, "lead">) {
-  return <FoldedLine {...props} lead={<TextCursorInputIcon aria-hidden />} />;
 }
 
 /** The agent's side: what it did and answered ({@link AgentTurnBody}), then its row (`turn-footer.tsx`). */

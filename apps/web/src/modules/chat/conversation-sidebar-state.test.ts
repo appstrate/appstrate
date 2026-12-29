@@ -8,7 +8,7 @@ import {
   conversationSidebarReducer,
   firstTab,
   heldLocalUrl,
-  leftLine,
+  lineOver,
   readContextTab,
   shownReply,
   threadItemPage,
@@ -76,42 +76,12 @@ describe("the context panel's state", () => {
     }
   });
 
-  it("turns the page of a line into another's, the way back as it was", () => {
-    const state = after([
-      { type: "select-tab", tab: "agents" },
-      open(agent("a")),
-      open({ ...line("c", "a"), among: ["c", "d"] } as PanelPage, "Agent A"),
-      { type: "turn-page", id: "d" },
-    ]);
-    expect(state.pages.slice(1)).toEqual([
-      { page: { kind: "line", runId: "a", id: "d", among: ["c", "d"] }, back: "Agent A" },
-    ]);
-    expect(leftLine(state, "a")).toEqual({ id: "d", turned: true });
-    // Only the page of a line leads to others.
-    const agents = after([show(agent("a"))]);
-    expect(after([{ type: "turn-page", id: "d" }], agents)).toBe(agents);
-  });
-
-  it("knows the line left of each Trace, until another is opened", () => {
-    const state = after([
-      { type: "select-tab", tab: "trace" },
-      open(line("c")),
-      { type: "back" },
-      open(agent("a")),
-      open(line("x", "a")),
-    ]);
-    expect(leftLine(state, null)).toEqual({ id: "c", turned: false });
-    expect(leftLine(state, "a")).toEqual({ id: "x", turned: false });
-    expect(leftLine(state, "b")).toBeNull();
-    // Shown from the thread, the Trace under it was never where the line is.
-    expect(leftLine(after([show(line("c"))]), null)).toEqual({ id: "c", turned: true });
-    for (const action of [
-      { type: "select-tab", tab: "trace" },
-      { type: "open-trace", reply: "msg_1" },
-      { type: "conversation-change" },
-    ] as const) {
-      expect(leftLine(after([action], state), null)).toBeNull();
-    }
+  it("turns a page into another, the way back as it was, over the Trace of its run", () => {
+    const state = after([open(agent("a")), open(line("c", "a"), "Agent A")]);
+    const turned = after([{ type: "turn-page", page: line("d", "a") }], state);
+    expect(turned.pages.slice(1)).toEqual([{ page: line("d", "a"), back: "Agent A" }]);
+    expect([lineOver(turned, "a"), lineOver(turned, null)]).toEqual(["d", null]);
+    expect(lineOver(after([{ type: "back" }], turned), "a")).toBeNull();
   });
 
   it("opens the Trace on a reply, afresh each time, which is the one shown while its tab is", () => {

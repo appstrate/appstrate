@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import { ArtifactAction } from "@appstrate/ui/components/artifact";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
-import { handsOverCalls } from "@appstrate/ui/transcript/run-call";
-import { transcriptItems, type TranscriptItem } from "@appstrate/ui/transcript/rows";
+import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { IN_PLACE, useTraceLink } from "../../hooks/use-run-page-href";
-import { useTranscriptWords } from "../../hooks/use-run-transcript";
+import {
+  useRunItems,
+  useRunTranscriptIn,
+  useTranscriptWords,
+} from "../../hooks/use-run-transcript";
 import { formatDuration } from "../../lib/format-duration";
 import { callIds, callTitle } from "../../lib/run-trace";
 import { TextSkeleton } from "../loading-skeletons";
@@ -178,7 +181,6 @@ export function RunLinePage({
   nav,
   run,
   title,
-  transcript,
   id,
   among,
   overTrace,
@@ -188,7 +190,6 @@ export function RunLinePage({
   run: Pick<EnrichedRun, "id" | "spaceId" | "packageId" | "status">;
   /** The run's own. */
   title: string;
-  transcript: TranscriptReading;
   id: string;
   /** The calls it leads to; all of the run's by default. */
   among: readonly string[] | undefined;
@@ -197,13 +198,9 @@ export function RunLinePage({
 }) {
   const { t } = useTranslation("agents");
   const trace = useTraceLink();
+  const transcript = useRunTranscriptIn(run);
   const { entries, live, status } = transcript;
-  const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
-  const handsOver = handsOverCalls(run);
-  const items = useMemo(
-    () => transcriptItems(entries, live, { running, handsOver }),
-    [entries, live, running, handsOver],
-  );
+  const items = useRunItems(run, entries, live);
   const item = items.find((each) => each.id === id);
   if (!item) {
     return (

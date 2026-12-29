@@ -1015,7 +1015,7 @@ picks a model uses this component.
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
   platform wrote to the agent and the system's steps included. What it was launched with comes
   before them: the run it continues (`PreviousRunLine`), a link to that run's Trace, then its input,
-  values as the overview draws them (`InputFold`, `RunInput`), whether or not the agent names a
+  values as the overview draws them (`FoldedLine`, `RunInput`), whether or not the agent names a
   message field; a search or a filter leaves it out, and finds it in the message received. What the
   model was given, the system instructions and that message, is verbatim, in the box of a tool's
   values (`JsonView`), which scrolls past 320 px; what the agent wrote is in `TRACE_PROSE_CLASS`,

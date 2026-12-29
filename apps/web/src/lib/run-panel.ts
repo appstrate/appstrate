@@ -4,8 +4,8 @@
 
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { StoredPanelFile } from "../components/side-panel/file-page";
-import { shownPage, type StackedPage } from "../components/side-panel/stacked-page";
-import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM, type LeftLine } from "./run-trace";
+import { turnedTo, type StackedPage } from "../components/side-panel/stacked-page";
+import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "./run-trace";
 import { searchOf } from "./url-search";
 
 const RUN_PANEL_TABS = ["overview", "results", "trace"] as const;
@@ -72,8 +72,6 @@ export interface RunPanelState {
   /** The pages open over the tab, the shown one last, and the run they are of. */
   pages: Pages;
   pagesOf: string;
-  /** The line whose page was last over the tab. */
-  line: LeftLine;
 }
 
 interface Arrival {
@@ -97,8 +95,8 @@ export type RunPanelAction =
   | { type: "show-page"; runId: string; page: RunPanelPage }
   /** From inside the panel: over what it shows. */
   | { type: "open-page"; page: RunPanelPage }
-  /** The page shown gives its place to that of another line. */
-  | { type: "turn-page"; id: string }
+  /** In the place of the page shown. */
+  | { type: "turn-page"; page: RunPanelPage }
   | { type: "back" }
   | ({ type: "arrive" } & Arrival);
 
@@ -118,13 +116,8 @@ export function initialRunPanel({
     runId,
     pages: pageOfLine(line),
     pagesOf: runId,
-    line: null,
   };
 }
-
-/** The Trace under the page of a line: on that line, unless the reader pressed it there (`turned`). */
-const leftBy = (page: RunPanelPage, turned: boolean, line: LeftLine): LeftLine =>
-  page.kind === "line" ? { id: page.id, turned } : line;
 
 /** Closing keeps the pages, drawn while the panel slides out: the next opening drops them. */
 export function runPanelReducer(state: RunPanelState, action: RunPanelAction): RunPanelState {
@@ -135,23 +128,12 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
       return { ...state, open: false, enlarged: false };
     case "enlarge":
       return { ...state, enlarged: action.enlarged };
-    case "show-page": {
-      const { page, runId } = action;
-      const line = leftBy(page, true, state.line);
-      return { ...state, open: true, pages: [{ page }], pagesOf: runId, line };
-    }
-    case "open-page": {
-      const { page } = action;
-      const line = leftBy(page, false, state.line);
-      return { ...state, pages: [...state.pages, { page }], line };
-    }
-    case "turn-page": {
-      const page = shownPage(state.pages);
-      if (page?.kind !== "line") return state;
-      const { id } = action;
-      const pages = [...state.pages.slice(0, -1), { page: { ...page, id } }];
-      return { ...state, pages, line: { id, turned: true } };
-    }
+    case "show-page":
+      return { ...state, open: true, pages: [{ page: action.page }], pagesOf: action.runId };
+    case "open-page":
+      return { ...state, pages: [...state.pages, { page: action.page }] };
+    case "turn-page":
+      return { ...state, pages: turnedTo(state.pages, action.page) };
     case "back":
       return { ...state, pages: state.pages.slice(0, -1) };
     case "arrive": {
@@ -167,7 +149,6 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
         runId,
         pages: awaited || !open ? state.pages : pageOfLine(line),
         pagesOf: awaited || !open ? state.pagesOf : runId,
-        line: awaited ? state.line : null,
       };
     }
   }

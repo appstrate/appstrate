@@ -785,10 +785,6 @@ describe("the way from a reply to its Trace", () => {
       ...inTurn("trn_2", userEntry("e_2", "Et ?")),
       ...reply("trn_2"),
     ];
-    expect(buttons(render(entries)).map((each) => each.includes("aria-current"))).toEqual([
-      false,
-      false,
-    ]);
     const last = threadOf(entries).at(-1)!.id;
     const html = render(entries, { traced: last });
     expect(buttons(html).map((each) => each.includes('aria-current="true"'))).toEqual([

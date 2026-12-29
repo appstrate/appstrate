@@ -68,7 +68,7 @@ export function PanelContent<T extends string, P>({
   /** Names the tab list for screen readers. */
   label: string;
   tabs: readonly PanelTab<T>[];
-  /** Null while the tab to show is not known: `children` stands for it. */
+  /** Null while the tab to show is not known, one of the first: `children` stands for it. */
   tab: T | null;
   onTabChange: (tab: T) => void;
   children: ReactNode;
@@ -83,7 +83,7 @@ export function PanelContent<T extends string, P>({
   const layers = useRef<HTMLDivElement>(null);
   const { enlarged, onEnlargedChange } = usePanelFrame();
   usePageFocus(layers, pages, tab, !!onEnlargedChange && !enlarged);
-  const tabLabel = (shownTab ?? tabs[tabs.length - 1]!).label;
+  const tabLabel = (shownTab ?? tabs[0]!).label;
 
   return (
     // `isolate`: what sticks inside stays under the panel's edge.

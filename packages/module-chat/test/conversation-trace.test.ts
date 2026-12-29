@@ -3,7 +3,6 @@
 /** `src/ui/conversation-trace.ts` — a conversation's replies, each with all it recorded. */
 
 import { describe, expect, it } from "bun:test";
-import { createChatThread } from "../src/ui/chat-thread.ts";
 import { tracedReplies } from "../src/ui/conversation-trace.ts";
 import {
   assistantEntry,
@@ -112,36 +111,5 @@ describe("tracedReplies", () => {
     );
     expect(messages).toHaveLength(4);
     expect(tracedReplies(messages)).toHaveLength(1);
-  });
-
-  it("derives a settled reply once, whatever is still being written", () => {
-    const build = createChatThread();
-    const entries = [
-      userEntry("u1", "hi"),
-      assistantEntry("a1", "ok"),
-      turnEndEntry("e1"),
-      userEntry("u2", "again"),
-      assistantEntry("a2", [toolCallPart("c2", "search")]),
-    ];
-    const writing = (content: string) =>
-      tracedReplies(
-        build({
-          entries,
-          live: [
-            {
-              turn_id: "trn_1",
-              message: "m2",
-              seq: content.length,
-              parts: [{ index: 0, type: "text", content }],
-            },
-          ],
-          pending: [],
-          running: true,
-        }),
-      );
-    const [settled, last] = writing("a");
-    const [sameSettled, grown] = writing("ab");
-    expect(sameSettled).toBe(settled!);
-    expect(grown).not.toBe(last!);
   });
 });

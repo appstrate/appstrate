@@ -213,15 +213,18 @@ export function createThreadScroll() {
         !!before && (picked === runId || ((start === "head" || start === "top") && inView(runId)));
       if (itemId !== null) {
         if (another || before?.itemId !== itemId) {
-          const line = `[data-item-id="${CSS.escape(itemId)}"]`;
-          const find = () => scroller?.querySelector(line) ?? null;
-          let at: number | "center" = "center";
-          if (!another) {
-            settle();
-            at = heightInView(find()) ?? at;
+          const selector = `[data-item-id="${CSS.escape(itemId)}"]`;
+          const find = () => scroller?.querySelector(selector) ?? null;
+          if (!another) settle();
+          const line = find();
+          const at = another ? null : heightInView(line);
+          // Nothing moves for who pressed it, nor for who follows the end and has it in view.
+          if (!another && line && (stand === "end" ? at !== null : stand.find() === line)) {
+            takeFocus(line, true);
+          } else {
+            place({ find, at: at ?? "center" });
+            named = true;
           }
-          place({ find, at });
-          named = true;
         }
       } else if (another ? !version && !seen : stops) place(standOf(start, runId));
       settle();

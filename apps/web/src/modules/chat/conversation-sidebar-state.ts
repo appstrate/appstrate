@@ -3,8 +3,7 @@
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { toolItemId } from "@appstrate/ui/transcript/rows";
 import type { PanelFile } from "../../components/side-panel/file-page";
-import { shownPage, type StackedPage } from "../../components/side-panel/stacked-page";
-import type { LeftLine } from "../../lib/run-trace";
+import { shownPage, turnedTo, type StackedPage } from "../../components/side-panel/stacked-page";
 
 const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation", "trace"] as const;
 
@@ -43,9 +42,6 @@ export type PanelPage =
   | { kind: "line"; runId: string | null; id: string; among?: readonly string[] | undefined }
   | { kind: "access" };
 
-/** How {@link ConversationSidebarState.left} names a Trace. */
-const traceKey = (runId: string | null) => runId ?? "";
-
 export interface ConversationSidebarState {
   open: boolean;
   /** Over the whole page, thread included; the desktop's alone. */
@@ -58,8 +54,6 @@ export interface ConversationSidebarState {
   revealMissed: boolean;
   /** The reply whose Trace was asked for, and how many were since the panel holds one. */
   reply: { id: string; opening: number } | null;
-  /** By Trace ({@link leftLine}), the line whose page was last over it. */
-  left: Readonly<Record<string, LeftLine>>;
 }
 
 export type ConversationSidebarAction =
@@ -67,12 +61,12 @@ export type ConversationSidebarAction =
   | { type: "close" }
   | { type: "enlarge"; enlarged: boolean }
   | { type: "select-tab"; tab: ConversationSidebarTab }
-  /** From inside the panel: over what it shows, whose title is `back`. `turned`: as {@link LeftLine}. */
-  | ({ type: "open-page"; turned?: boolean | undefined } & StackedPage<PanelPage>)
+  /** From inside the panel: over what it shows, whose title is `back`. */
+  | ({ type: "open-page" } & StackedPage<PanelPage>)
   /** From the thread: over its own tab. */
   | { type: "show-page"; page: PanelPage }
-  /** The page of a line gives its place to that of another. */
-  | { type: "turn-page"; id: string }
+  /** In the place of the page shown. */
+  | { type: "turn-page"; page: PanelPage }
   /** The conversation's Trace, on the reply of message `reply`. */
   | { type: "open-trace"; reply: string }
   | { type: "back" }
@@ -86,13 +80,10 @@ export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
   pages: [],
   revealMissed: false,
   reply: null,
-  left: {},
 };
 
 /** No page open: the tab shows. */
 const ON_TAB = { pages: [], revealMissed: false } as const;
-/** The Trace starts afresh. */
-const FRESH_TRACE = { reply: null, left: {} } as const;
 
 const TAB_OF: Record<PanelPage["kind"], ConversationSidebarTab> = {
   agent: "agents",
@@ -124,23 +115,17 @@ export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
   return kind === "run" ? { kind: "agent", id } : { kind: "line", runId: null, id: toolItemId(id) };
 }
 
-/** The line whose page was last over the Trace of run `runId`, or of the conversation (null). */
-export const leftLine = ({ left }: ConversationSidebarState, runId: string | null): LeftLine =>
-  left[traceKey(runId)] ?? null;
+/** The line whose page shows, of the Trace of run `runId`, or of the conversation's own (null). */
+export function lineOver({ pages }: ConversationSidebarState, runId: string | null): string | null {
+  const page = shownPage(pages);
+  return page?.kind === "line" && page.runId === runId ? page.id : null;
+}
 
 /** The reply the panel shows the Trace of, opened from under it. */
 export const shownReply = (state: ConversationSidebarState): string | null =>
   state.open && state.activeTab === "trace" ? (state.reply?.id ?? null) : null;
 
-/** `left` once the page of a line is over its Trace. */
-const leaving = (
-  { left }: ConversationSidebarState,
-  page: PanelPage,
-  turned: boolean,
-): ConversationSidebarState["left"] =>
-  page.kind === "line" ? { ...left, [traceKey(page.runId)]: { id: page.id, turned } } : left;
-
-/** The panel open on `page` alone. The Trace under a call's opens where the call is. */
+/** The panel open on `page` alone. */
 function showPage(state: ConversationSidebarState, page: PanelPage): ConversationSidebarState {
   return {
     ...state,
@@ -149,7 +134,6 @@ function showPage(state: ConversationSidebarState, page: PanelPage): Conversatio
     pages: [{ page }],
     revealMissed: false,
     reply: null,
-    left: leaving(state, page, true),
   };
 }
 
@@ -170,25 +154,15 @@ export function conversationSidebarReducer(
     case "enlarge":
       return { ...state, enlarged: action.enlarged };
     case "select-tab":
-      return { ...state, ...ON_TAB, ...FRESH_TRACE, open: true, activeTab: action.tab };
+      return { ...state, ...ON_TAB, reply: null, open: true, activeTab: action.tab };
     case "open-page":
       return {
         ...state,
         pages: [...state.pages, { page: action.page, back: action.back }],
         revealMissed: false,
-        left: leaving(state, action.page, action.turned ?? false),
       };
-    case "turn-page": {
-      const shown = state.pages[state.pages.length - 1];
-      if (shown?.page.kind !== "line") return state;
-      const page = { ...shown.page, id: action.id };
-      return {
-        ...state,
-        pages: [...state.pages.slice(0, -1), { ...shown, page }],
-        revealMissed: false,
-        left: leaving(state, page, true),
-      };
-    }
+    case "turn-page":
+      return { ...state, pages: turnedTo(state.pages, action.page), revealMissed: false };
     case "open-trace":
       return {
         ...state,
@@ -196,7 +170,6 @@ export function conversationSidebarReducer(
         open: true,
         activeTab: "trace",
         reply: { id: action.reply, opening: (state.reply?.opening ?? 0) + 1 },
-        left: {},
       };
     case "show-page":
       return showPage(state, action.page);
@@ -215,7 +188,7 @@ export function conversationSidebarReducer(
     }
     case "conversation-change":
       // The thread is what was asked for: the panel no longer covers it.
-      return { ...state, ...ON_TAB, ...FRESH_TRACE, enlarged: false };
+      return { ...state, ...ON_TAB, reply: null, enlarged: false };
   }
 }
 

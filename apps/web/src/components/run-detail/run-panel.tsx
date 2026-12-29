@@ -2,33 +2,26 @@
 
 import type { ReactNode } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
-import { NO_PAGES, type RunPanelPage, type RunPanelTab } from "../../lib/run-panel";
+import { NO_PAGES } from "../../lib/run-panel";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { FilePage } from "../side-panel/file-page";
-import type { PanelNav } from "../side-panel/panel-page";
 import { RunStatusBadge } from "../status-badge";
 import { RunLinePage } from "./line-page";
 import { RunPanelFrame } from "./run-panel-frame";
 import type { RunPanel } from "./use-run-panel";
 
-/**
- * The side panel of a run's page: its Overview, its Results and its Trace (`renderTab`), and the pages
- * over them. It says nothing of another run than the page's.
- */
+/** The side panel of a run's page: its shown tab (`children`) and the pages over it, of that run alone. */
 export function RunSidePanel({
   panel,
   run,
   title,
-  transcript,
-  renderTab,
+  children,
 }: {
   panel: RunPanel;
   run: EnrichedRun;
   /** The page's own, for the enlarged panel that covers it. */
   title: string;
-  transcript: TranscriptReading;
-  renderTab: (tab: RunPanelTab) => ReactNode;
+  children: ReactNode;
 }) {
   const { state } = panel;
   return (
@@ -42,39 +35,23 @@ export function RunSidePanel({
         </>
       }
       pages={state.pagesOf === run.id ? state.pages : NO_PAGES}
-      renderPage={(page, nav) => (
-        <RunPage
-          page={page}
-          nav={nav}
-          run={run}
-          title={title}
-          transcript={transcript}
-          overTrace={panel.tab === "trace"}
-          onTurn={(id) => panel.dispatch({ type: "turn-page", id })}
-        />
-      )}
-      renderTab={renderTab}
-    />
+      renderPage={(page, nav) =>
+        page.kind === "file" ? (
+          <FilePage file={page.file} nav={nav} />
+        ) : (
+          <RunLinePage
+            id={page.id}
+            among={page.among}
+            nav={nav}
+            run={run}
+            title={title}
+            overTrace={panel.tab === "trace"}
+            onTurn={(id) => panel.dispatch({ type: "turn-page", page: { ...page, id } })}
+          />
+        )
+      }
+    >
+      {children}
+    </RunPanelFrame>
   );
-}
-
-function RunPage({
-  page,
-  ...of
-}: {
-  page: RunPanelPage;
-  nav: PanelNav;
-  run: EnrichedRun;
-  title: string;
-  transcript: TranscriptReading;
-  overTrace: boolean;
-  /** Has the page of a line give its place to that of line `id`. */
-  onTurn: (id: string) => void;
-}) {
-  switch (page.kind) {
-    case "file":
-      return <FilePage file={page.file} nav={of.nav} />;
-    case "line":
-      return <RunLinePage id={page.id} among={page.among} {...of} />;
-  }
 }

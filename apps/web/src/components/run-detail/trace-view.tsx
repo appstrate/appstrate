@@ -34,7 +34,7 @@ import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { triggerBlobDownload } from "../../lib/blob-download";
-import { callIds, type LeftLine, type TraceExport } from "../../lib/run-trace";
+import { callIds, type TraceExport } from "../../lib/run-trace";
 import { createThreadScroll, threadPartId, type ThreadStart } from "../../lib/thread-scroll";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 import { HeaderActionButton } from "../header-action-button";
@@ -98,8 +98,7 @@ export function TraceView({
   opensOn,
   filter,
   focus,
-  left,
-  unfoldsMessage = false,
+  over,
   lead,
   notice,
   empty,
@@ -116,10 +115,8 @@ export function TraceView({
   filter?: TranscriptFilter | undefined;
   /** The line it opens on, marked, its text unfolded. */
   focus?: TranscriptItem | undefined;
-  /** The line whose page the reader comes back from: marked, and in view if they turned to it. */
-  left: LeftLine;
-  /** The message received reads unfolded. */
-  unfoldsMessage?: boolean;
+  /** The line whose page is open over it: once back, the reader finds it marked, in view. */
+  over: string | null;
   lead?: TraceLead | undefined;
   /** Over the lines, whatever is searched. */
   notice?: ReactNode;
@@ -140,6 +137,10 @@ export function TraceView({
   const { copied, copy } = useCopyToClipboard();
   const [scroll] = useState(createThreadScroll);
   const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
+
+  const [left, setLeft] = useState(over);
+  if (over !== null && over !== left) setLeft(over);
+  const marked = left ?? focus?.id ?? null;
 
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<string[]>(filter ? [filter] : []);
@@ -196,10 +197,11 @@ export function TraceView({
       // A run it launched is read once open: only its reader, or the address, opens it.
       if (item.kind === "tool" && isRunCall(item)) return item === focus && all !== false;
       if (all !== null) return all;
-      const received = item.kind === "message" && item.role === "user";
-      return item === focus || (unfoldsMessage && received) || found(item);
+      // What the run was sent; a reply's heading says what it answers.
+      const received = item.kind === "message" && item.role === "user" && !item.toAssistant;
+      return item === focus || received || found(item);
     },
-    [focus, all, unfoldsMessage, found],
+    [focus, all, found],
   );
 
   const filterSpecs: FilterSpec[] = [
@@ -304,7 +306,7 @@ export function TraceView({
       <ThreadScroller
         runId={opensOn.id}
         scroll={scroll}
-        itemId={left ? (left.turned ? left.id : null) : (focus?.id ?? null)}
+        itemId={marked}
         inPanel
         start={opensOn.start}
         grows={grows}
@@ -330,7 +332,7 @@ export function TraceView({
                   chosen={chosen}
                   onOpenChange={choose}
                   running={running}
-                  focusItemId={left?.id ?? focus?.id}
+                  focusItemId={marked}
                   itemActions={itemActions}
                   externalTool={externalTool}
                   slots={slots}

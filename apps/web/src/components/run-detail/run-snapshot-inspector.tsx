@@ -5,14 +5,13 @@ import { Link } from "react-router";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
-import type { ModelErrorReason } from "@appstrate/core/model-error";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { RunTurnsDetail } from "./run-turns-detail";
-import type { RunTurnRow } from "../../lib/run-transcript-facts";
+import type { RunPanelTab } from "../../lib/run-panel";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
-import type { RunsBelow, TreeRun } from "../../hooks/use-run-tree";
+import type { TreeRun } from "../../hooks/use-run-tree";
 import { useFiles } from "../../hooks/use-files";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
@@ -20,7 +19,7 @@ import { runErrorText } from "../../lib/run-error";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
 import { TargetArrow, TargetLink } from "../action-target";
 import { OperationalStat } from "../operational-stat";
-import type { ClientResultItem, TranscriptFilter } from "@appstrate/ui/transcript/rows";
+import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import type { OpenFile } from "../side-panel/file-page";
 import { PANEL_SECTIONS_CLASS, PanelSection } from "../side-panel/panel-section";
@@ -29,7 +28,7 @@ import { SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
-import type { RunModelFallback } from "../../lib/run-model-fallback";
+import type { RunView } from "./use-run-view";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
 import { packageRest, scheduleRest } from "../../lib/addresses";
@@ -64,51 +63,23 @@ export interface TurnsDetail {
 }
 
 export function RunSnapshotInspector({
-  run,
-  turns,
-  counts,
-  below,
-  mcpLaunches,
-  externalResults,
-  structuredOutput,
-  transcriptLoading,
-  memoryChangeCount,
-  memoryLoading,
-  modelFallback,
-  errorReason,
+  view,
   turnsDetail,
-  onOpenTrace,
-  onOpenResults,
+  onSelectTab,
   onOpenRun,
   onOpenFile,
 }: {
-  run: EnrichedRun;
-  turns: RunTurnRow[];
-  /** The Trace's lines, counted by kind (`transcriptCounts`). */
-  counts: Record<TranscriptFilter, number>;
-  /** The runs below it (`useRunInTree`). */
-  below: RunsBelow | null;
-  /** The runs its transcript says it launched through MCP; `null` when it could not be read. */
-  mcpLaunches: readonly string[] | null;
-  /** The results of external tools its transcript opens on. */
-  externalResults: readonly ClientResultItem[];
-  structuredOutput: Record<string, unknown> | null;
-  /** The transcript is still being read: what is counted from it is not known yet. */
-  transcriptLoading: boolean;
-  memoryChangeCount: number;
-  /** The run's memory rows are still being read. */
-  memoryLoading: boolean;
-  /** The run's `model_fallback` warning, when it has one. */
-  modelFallback: RunModelFallback | null;
-  /** The structured reason of the run's model refusal, read off its error step, when it names one. */
-  errorReason: ModelErrorReason | null;
+  view: RunView;
   /** The dialog of its turns one by one. */
   turnsDetail: TurnsDetail;
-  onOpenTrace: (filter?: TranscriptFilter) => void;
-  onOpenResults: () => void;
+  /** Goes to another tab, the Trace on `filter`. */
+  onSelectTab: (tab: RunPanelTab, filter?: TranscriptFilter) => void;
   onOpenRun?: ((run: TreeRun) => void) | undefined;
   onOpenFile: OpenFile;
 }) {
+  const { run, turnRows: turns, counts, transcriptLoading, memoryCount } = view;
+  const onOpenTrace = (filter?: TranscriptFilter) => onSelectTab("trace", filter);
+  const onOpenResults = () => onSelectTab("results");
   const { t } = useTranslation("agents");
   const studio = useStudioPath();
   const linkInSpace = useReachableSpaceLink();
@@ -132,7 +103,7 @@ export function RunSnapshotInspector({
     (run.runOrigin === "remote" ? t("run.infoRunnerRemote") : t("run.infoRunnerPlatform"));
   // Counted by the Trace's own filters: each count opens its filter there.
   const entryCount = counts.messages + counts.tools + counts.steps;
-  const structuredFieldCount = Object.keys(structuredOutput ?? {}).length;
+  const structuredFieldCount = Object.keys(view.output ?? {}).length;
   // What ended the run, and what it lost on the way (`RunWarnings`), is part of
   // its story, so it is told here, not in a banner over every tab: a failure or a
   // timeout opens the overview as its problem card (the agent page's Diagnostic
@@ -150,7 +121,7 @@ export function RunSnapshotInspector({
     ? {
         title: t("run.overview.problem"),
         tone: "blocking",
-        itemTitle: runErrorText(run, t, errorReason),
+        itemTitle: runErrorText(run, t, view.errorReason),
         actions: (
           <HealthAction onClick={() => onOpenTrace("errors")}>{t("run.viewInTrace")}</HealthAction>
         ),
@@ -181,7 +152,7 @@ export function RunSnapshotInspector({
               </ul>
             </HealthCard>
           )}
-          <RunWarnings run={run} modelFallback={modelFallback} />
+          <RunWarnings run={run} modelFallback={view.modelFallback} />
         </div>
         <div className={COLUMNS_CLASS}>
           <div className={COLUMN_CLASS}>
@@ -272,8 +243,7 @@ export function RunSnapshotInspector({
               title={t("run.overview.results")}
               quiet
               headerAction={
-                run.final_message ||
-                run.file_counts.output + structuredFieldCount + memoryChangeCount > 0
+                run.final_message || run.file_counts.output + structuredFieldCount + memoryCount > 0
                   ? {
                       label: t("run.overview.openResults"),
                       onClick: onOpenResults,
@@ -290,12 +260,7 @@ export function RunSnapshotInspector({
                     onOpenResults,
                     transcriptLoading,
                   ],
-                  [
-                    t("run.overview.memoryChanges"),
-                    memoryChangeCount,
-                    onOpenResults,
-                    memoryLoading,
-                  ],
+                  [t("run.overview.memoryChanges"), memoryCount, onOpenResults, view.memoryLoading],
                 ]}
               />
             </PanelSection>
@@ -304,7 +269,7 @@ export function RunSnapshotInspector({
           <div className={SECOND_COLUMN_CLASS}>
             <PanelSection title={t("run.infoUsage")} quiet>
               {/* Live metrics patch the totals until the run settles. */}
-              {(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) && (
+              {view.running && (
                 <p className="bg-primary/15 text-primary inline-flex items-center gap-1.5 self-start rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
                   <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
                   {t("run.usageLive")}
@@ -364,7 +329,7 @@ export function RunSnapshotInspector({
               <RunInput
                 run={run}
                 files={filesQuery}
-                results={externalResults}
+                results={view.externalResults}
                 resultsLoading={transcriptLoading}
                 onOpenFile={onOpenFile}
               />
@@ -450,8 +415,8 @@ export function RunSnapshotInspector({
           {/* The runs it launched arrive after the page: last at every width, they move nothing. */}
           <RunTreeCard
             run={run}
-            below={below}
-            mcpLaunches={mcpLaunches}
+            below={view.below}
+            mcpLaunches={view.launched && view.launched.mcpRuns}
             onOpenRun={onOpenRun}
             className="@3xl/overview:col-span-2 @3xl/overview:border-t"
           />
