@@ -21,7 +21,7 @@ Le module tient la conversation : ses routes, ses réglages, ses espaces, son é
 
 ## Conversations et espaces
 
-Il n'y a qu'un type de conversation. Elle appartient à l'organisation et à son auteur.
+Une conversation avec l'assistant appartient à l'organisation et à son auteur. La liste et la lecture d'une conversation servent aussi celles tenues avec un agent (`named_conversation`), que la plateforme écrit : [`CHAT.md`](../../docs/architecture/CHAT.md#the-list-holds-two-kinds). La suite ne concerne que la première.
 
 - **Espace d'origine** (`chat_sessions.space_id`, nullable) : l'espace sélectionné à la création, `NULL` depuis « Tous les espaces ». Ce n'est pas un propriétaire : il désigne l'espace d'une demande qui n'en nomme pas. Les règles de choix sont celles du serveur MCP (l'espace personnel passe d'abord pour certains actes ; sans destination, le modèle demande).
 - **Limiter à cet espace** (`restricted`) : la conversation passe toujours par le MCP de l'organisation, mais le bearer du message n'autorise que cet espace. Une conversation sans origine en reçoit une en étant limitée (`PATCH …/sessions/{id}` avec `spaceId` et `restricted: true`), et l'origine ne change plus ensuite.

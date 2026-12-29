@@ -5,7 +5,7 @@
  * whom, how its person changes it, and what takes it away (what erases a person's data takes theirs:
  * `integration/services/assistant-erase.test.ts`). Two at once:
  * `integration/services/named-conversation-concurrency.test.ts`; the chat's own routes:
- * `packages/module-chat/test/named-conversations-closed.test.ts`.
+ * `packages/module-chat/test/chat-sessions.test.ts`.
  */
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -116,6 +116,14 @@ describe("named conversations", () => {
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+  /** The conversations of the person's chat list, by id. */
+  const listed = async () => {
+    const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions`, {
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { data: { id: string }[] }).data.map(({ id }) => id);
+  };
   const refusal = async (res: Response) =>
     `${res.status} ${((await res.json()) as { code: string }).code}`;
 
@@ -179,21 +187,26 @@ describe("named conversations", () => {
       ["another run of theirs", async () => runHeaders(ctx, (await wrote("Elsewhere")).id)],
       ["a message of their chat", async () => chatHeaders(ctx, await seedConversation(ctx))],
     ];
-    it.each(others)("is none of %s, which may neither rename one", async (_, headersOf) => {
-      const headers = await headersOf();
-      const first = await wrote("Hello");
-      await reply(first, "Go on", headers);
-      const isNamed = eq(chatSessions.exchangeId, first.id);
-      expect(await stored(isNamed)).toEqual([]);
-      // The same exchange, once its person replies: that credential then changes nothing of it.
-      await reply(first);
-      const [row] = await stored(isNamed);
-      await waitForRunPipelineSettled();
-      expect(await refusal(await rename(row!.id, { title: "Mine" }, headers))).toBe(
-        "403 dashboard_session_required",
-      );
-      expect((await stored(isNamed))[0]!.title).toBe("Hello");
-    });
+    it.each(others)(
+      "is none of %s, which may neither rename one nor hide it",
+      async (_, headersOf) => {
+        const headers = await headersOf();
+        const first = await wrote("Hello");
+        await reply(first, "Go on", headers);
+        const isNamed = eq(chatSessions.exchangeId, first.id);
+        expect(await stored(isNamed)).toEqual([]);
+        // The same exchange, once its person replies: that credential then changes nothing of it.
+        await reply(first);
+        const [row] = await stored(isNamed);
+        await waitForRunPipelineSettled();
+        for (const change of [{ title: "Mine" }, { listed: false }]) {
+          expect(await refusal(await rename(row!.id, change, headers))).toBe(
+            "403 dashboard_session_required",
+          );
+        }
+        expect((await stored(isNamed))[0]).toMatchObject({ title: "Hello", unlisted: false });
+      },
+    );
 
     it("is none of the Responses API, even signed in at the dashboard", async () => {
       const first = await wrote("Hello");
@@ -456,6 +469,111 @@ describe("named conversations", () => {
     });
   });
 
+  describe("the search of the run lists", () => {
+    const orgRuns = () => `/api/orgs/${ctx.orgId}/runs`;
+    const agentRuns = () => `/api/agents/${agent}/runs`;
+    /** The runs `path` finds by `q`, latest first; its total says no more. */
+    const found = async (q: string, headers = authHeaders(ctx), path = "/api/runs", more = "") => {
+      const res = await app.request(`${path}?q=${encodeURIComponent(q)}${more}`, { headers });
+      expect(res.status, await res.clone().text()).toBe(200);
+      const page = (await res.json()) as { data: { id: string }[]; total: number };
+      expect(page.total).toBe(page.data.length);
+      return page.data.map(({ id }) => id);
+    };
+    const counted = async (q: string, who = ctx) => {
+      const path = `${orgRuns()}/summary?q=${encodeURIComponent(q)}`;
+      const res = await app.request(path, { headers: orgOnlyHeaders(who) });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { total: number }).total;
+    };
+
+    it("finds every run of an exchange by its name, in every list", async () => {
+      const { id: scheduleId } = await seedSchedule({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        packageId: agent,
+        userId: ctx.user.id,
+      });
+      const opener = await wrote("Invoices of November", { scheduleId });
+      const second = await reply(opener, "And the others");
+      await wrote("Invoices, once");
+      const both = [second.id, opener.id];
+      for (const path of ["/api/runs", orgRuns(), agentRuns()]) {
+        expect(await found("inVOICES", undefined, path)).toEqual(both);
+        expect(await found("invoices", undefined, path, "&fold=conversation")).toEqual([second.id]);
+        expect(await found("others", undefined, path)).toEqual([]);
+      }
+      expect(await found("invoices", undefined, `/api/schedules/${scheduleId}/runs`)).toEqual([
+        opener.id,
+      ]);
+      expect(await counted("invoices")).toBe(2);
+    });
+
+    it("finds it for who is shown the name, and for nobody else, the total included", async () => {
+      const opener = await wrote("Between us");
+      const second = await reply(opener);
+      const both = [second.id, opener.id];
+      const reader = await memberContext(ctx, "admin");
+      const counting = await memberHolding(ctx, ["runs:read", "runs:read-all"]);
+      const keyOf = async (scopes: string[]) => {
+        const { rawKey } = await seedApiKey({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          createdBy: reader.user.id,
+          scopes,
+        });
+        return { Authorization: `Bearer ${rawKey}` };
+      };
+      const everyRun = ["runs:read", "runs:read-all"];
+      for (const [headers, runs] of [
+        [authHeaders(ctx), both],
+        [authHeaders(reader), both],
+        [await keyOf([...everyRun, "agents:read"]), both],
+        [authHeaders(counting), []],
+        [await keyOf(everyRun), []],
+      ] as const) {
+        expect(await found("between", headers)).toEqual([...runs]);
+        // They read the runs all the same.
+        expect((await found("", headers)).toSorted()).toEqual(both.toSorted());
+      }
+      for (const [who, total] of [
+        [reader, 2],
+        [counting, 0],
+      ] as const) {
+        expect(await found("between", orgOnlyHeaders(who), orgRuns())).toHaveLength(total);
+        expect(await counted("between", who)).toBe(total);
+      }
+    });
+
+    it("finds nothing by a name beside a run that shows none", async () => {
+      const opener = await wrote("Between us");
+      const second = await reply(opener);
+      await waitForRunPipelineSettled();
+      // Of the exchange, only its opener is left: no conversation, hence no name.
+      await db.delete(runs).where(eq(runs.id, second.id));
+      expect(await stored()).toMatchObject([{ title: "Between us" }]);
+      expect(await conversationOf(opener.id)).toBeNull();
+      expect(await found("between")).toEqual([]);
+      expect(await found("")).toEqual([opener.id]);
+    });
+
+    it("leaves an exchange without a name as it was, and takes % and _ as typed", async () => {
+      const unnamed = await given("Discount");
+      const other = await given("Discount", { previous: unnamed });
+      const opener = await wrote("50%_off");
+      const second = await reply(opener);
+      expect(await found("discount")).toEqual([]);
+      expect((await found("")).toSorted()).toEqual(
+        [unnamed.id, other.id, opener.id, second.id].toSorted(),
+      );
+      for (const q of ["%", "_", "50%_"]) {
+        expect(await found(q)).toEqual([second.id, opener.id]);
+      }
+      expect(await found("5%off")).toEqual([]);
+      expect(await found("50__off")).toEqual([]);
+    });
+  });
+
   describe("PATCH /api/conversations/{id}", () => {
     let id: string;
     let opener: { id: string };
@@ -476,8 +594,36 @@ describe("named conversations", () => {
       expect(await conversationOf(opener.id)).toMatchObject({ title: after!.title });
     });
 
-    it("takes a title, and nothing else", async () => {
-      for (const body of [{}, { title: "" }, { title: "   " }, { title: "a".repeat(201) }]) {
+    it("takes it off the chat list and puts it back, in its place, as the next reply does", async () => {
+      const [before] = await stored();
+      const change = async (body: object) => {
+        const res = await rename(id, body);
+        expect(res.status, await res.clone().text()).toBe(204);
+      };
+      expect(await listed()).toEqual([id]);
+      await change({ listed: false });
+      expect(await listed()).toEqual([]);
+      // Renamed, it stays off.
+      await change({ title: "Invoices" });
+      expect(await listed()).toEqual([]);
+      await change({ listed: true, title: "Hello" });
+      expect(await listed()).toEqual([id]);
+      expect(await stored()).toEqual([before!]);
+
+      await change({ listed: false });
+      await reply(opener, "Once more");
+      expect(await listed()).toEqual([id]);
+    });
+
+    it("takes a title or its place in the list, and nothing else", async () => {
+      for (const body of [
+        {},
+        { listed: "no" },
+        { listed: null },
+        { title: "" },
+        { title: "   " },
+        { title: "a".repeat(201) },
+      ]) {
         expect(await refusal(await rename(id, body))).toBe("400 validation_failed");
       }
       expect((await rename(id, { title: "a", modelId: "b" })).status).toBe(400);

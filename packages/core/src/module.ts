@@ -19,7 +19,12 @@ import type { ModuleResource, ModuleResources, OrgRole, SpaceRolePreset } from "
 import type { ModulePrincipalPermissions } from "./principal-permissions.ts";
 import type { ModelPayer } from "./model-payer.ts";
 import type { CredentialDeathCause, ModelApiShape } from "./sidecar-types.ts";
-import type { ChatConversationState, ChatPath, ChatSendBody } from "./chat-contract.ts";
+import type {
+  ChatConversationState,
+  ChatPath,
+  ChatSendBody,
+  NamedConversationState,
+} from "./chat-contract.ts";
 import type { ModelGenerationSettings } from "./model-generation.ts";
 import type { SandboxBackendRegistration } from "./platform-types.ts";
 import type { RunIntegrationUnbound } from "./integration.ts";
@@ -1618,6 +1623,12 @@ export interface PlatformServices {
       orgId: string,
       chatSessionIds: readonly string[],
     ): Promise<ReadonlyMap<string, ChatConversationState>>;
+    /** By exchange (`chat_sessions.exchange_id`), for `userId`, whose named conversations they are. */
+    namedStates(
+      orgId: string,
+      userId: string,
+      exchangeIds: readonly string[],
+    ): Promise<ReadonlyMap<string, NamedConversationState>>;
     /** Refuse, naming `model_id`, a model the person cannot have a conversation answered by. */
     judgeModelChoice(
       orgId: string,

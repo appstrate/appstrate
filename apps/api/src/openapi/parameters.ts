@@ -95,7 +95,7 @@ export const parameters = {
     in: "query" as const,
     required: false,
     description:
-      "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
+      "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
   },
   RunInConversation: {

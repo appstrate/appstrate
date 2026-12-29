@@ -841,7 +841,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "PATCH",
     path: "/api/conversations/{id}",
     jsonSchema: toJsonSchema(updateConversationSchema),
-    description: "Rename a conversation held with an agent",
+    description: "Rename a conversation held with an agent, or list it in the chat or not",
   },
 
   // ─── My assistant (routes/assistant.ts) ─────────────────────────────────

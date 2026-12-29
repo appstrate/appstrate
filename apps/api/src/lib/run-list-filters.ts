@@ -19,7 +19,12 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
-import { inConversation, runsOfConversation } from "./run-conversation.ts";
+import {
+  inConversation,
+  nameHolds,
+  runsOfConversation,
+  type NameReader,
+} from "./run-conversation.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
@@ -123,8 +128,9 @@ export interface RunListFilters {
   status?: RunStatus[];
   /**
    * Free text: the agent a run executed (its scope and name, as stamped on the
-   * run) and the error it ended on; digits also match the run number
-   * (`runSearchCondition`). A substring match, unindexed.
+   * run), the error it ended on, the name of its conversation (`nameHolds`);
+   * digits also match the run number (`runSearchCondition`). A substring match,
+   * unindexed.
    */
   search?: string;
   /** Only the messages of conversations, or only the other runs (`inConversation`). */
@@ -213,11 +219,18 @@ export function runSearchCondition(search: string): SQL {
 }
 
 /** The conditions of `parseRunListFilters`' result; an absent filter adds none. */
-export function runListConditions(filters: RunListFilters, readable: SQL): SQL[] {
+export function runListConditions(
+  filters: RunListFilters,
+  readable: SQL,
+  reader: NameReader,
+): SQL[] {
   const conditions: SQL[] = [];
   // An empty list would be `IN ()`, SQL for "nothing", where the caller meant no filter.
   if (filters.status?.length) conditions.push(inArray(runs.status, filters.status));
-  if (filters.search) conditions.push(runSearchCondition(filters.search));
+  if (filters.search) {
+    const named = nameHolds(filters.search, readable, reader);
+    conditions.push(or(runSearchCondition(filters.search), named)!);
+  }
   if (filters.inConversation !== undefined) {
     const message = inConversation(readable);
     conditions.push(filters.inConversation ? message : not(message));

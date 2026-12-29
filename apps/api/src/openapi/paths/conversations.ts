@@ -11,9 +11,9 @@ export const conversationsPaths = {
     patch: {
       operationId: "updateConversation",
       tags: ["Runs"],
-      summary: "Rename a conversation held with an agent",
+      summary: "Rename a conversation held with an agent, or take it off the chat list",
       description:
-        "Names the exchange of runs that `conversation.id` of a run stands for. Its person alone does: anyone else's id, one of another space and a conversation with the assistant (`PATCH /api/orgs/{orgId}/chat/sessions/{id}`) are a 404. The name never changes by itself, and renaming does not move the conversation in a list.\n\nRequires `runs:read`. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.",
+        "`title` names the exchange of runs that `conversation.id` of a run stands for; the name never changes by itself. `listed: false` takes the conversation off its person's chat list (`GET /api/orgs/{orgId}/chat/sessions`), which deletes nothing, and `true` puts it back, as their next reply does. Neither moves it in a list. Supply at least one.\n\nIts person alone does: anyone else's id, one of another space and a conversation with the assistant (`PATCH /api/orgs/{orgId}/chat/sessions/{id}`) are a 404.\n\nRequires `runs:read`. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -31,16 +31,22 @@ export const conversationsPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["title"],
+              minProperties: 1,
               additionalProperties: false,
-              properties: { title: { type: "string", minLength: 1, maxLength: 200 } },
+              properties: {
+                title: { type: "string", minLength: 1, maxLength: 200 },
+                listed: {
+                  type: "boolean",
+                  description: "Whether the conversation is in its person's chat list.",
+                },
+              },
             },
             example: { title: "Invoices of November" },
           },
         },
       },
       responses: {
-        "204": { description: "Conversation renamed", headers: STD_RESPONSE_HEADERS },
+        "204": { description: "Conversation updated", headers: STD_RESPONSE_HEADERS },
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },

@@ -42,6 +42,16 @@ A conversation is not a run, though each of its messages is one. The two share t
 - **What a platform tool returns** is finished in one place (`platform-result.ts`): the connect links come out first, before the budget step keeps a large text aside, so no store and no later read holds one; then images and files, the note on what a text left out, and the loop's budget. Connect cards and the outcome of a text kept aside are for a surface with a screen, which asks for them. A run that acts in Appstrate has its results finished there too ([RUN_TREES.md](RUN_TREES.md#a-run-that-acts-in-appstrate)).
 - **Shares, never one pool.** Each surface has its own share of the large-result store (`largeResults`: 256 MiB for the turns, 512 MiB for the runs) and its own gate (`createConcurrencyGate`). A full chat gate refuses, since a person is waiting and can send again; a full run gate queues. A turn the platform opened leaves the last chat seat free.
 
+## The list holds two kinds
+
+`GET /api/orgs/{orgId}/chat/sessions` lists a person's conversations with their assistant (`object: "chat_session"`) and those they hold with agents (`object: "named_conversation"`, [RUN_TREES.md](RUN_TREES.md#the-name-of-a-conversation)). `GET …/chat/sessions/{id}` opens both; every other route of the chat carries `withAssistant`, and answers a named one as an unknown id.
+
+- **One read of one table**: the order, the cursor, the title search, the space filter and the rule of access (`sessionVisible`) are the same for both. A named conversation touches one space, that of its runs, so it is listed there and under every space, and leaves the list with the access to that space.
+- **What a named one shows is read from its runs**, for the rows of the page, in one query (`namedStates` of `PlatformServices.chatMessages`, `services/state/run-conversations.ts`): its agent, the last run its person sent, whether that run is going, and whether they have an unread run on any branch. A sub-run, a run the assistant launched and a colleague's are none they sent.
+- **Its unread mark is the runs' own.** The Runs badge already counts it: a count of unread conversations is one of those with the assistant.
+- **Taken off the list** (`PATCH /api/conversations/{id}` with `listed: false`), it still opens, and opening it puts nothing back. The next reply does.
+- **What tells the list**: `chat_session_update`, for its person alone, at a reply, at the end of one of their runs, when they read a run of it, and when it is renamed, taken off the list or deleted. Marking every run read sends one, naming any of the conversations read: the list is read again whole. A run they start in it by another way than the dashboard is no reply: only its `run_update` tells it, with its `conversationId`.
+
 ## A message is a run
 
 A run with `message_session_id` is a message of that conversation: a run of the author's assistant, with its own status, cost, transcript and files. `isChatMessage` (`apps/api/src/services/chat-messages/is-chat-message.ts`) is the one test, as a loaded row and as SQL.

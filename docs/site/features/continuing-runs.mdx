@@ -169,7 +169,7 @@ The `conversation` field of a run (Preview) describes the whole conversation, wh
 - `unread`: whether you have not read one of them (see [Unread runs](/features/notifications#unread-runs)).
 - `cost` and `cost_pricing_status`: what they cost with every run below them, each run counted once.
 - `title`: its name, or `null`. A conversation gets one when you reply to your own run from the web app: the first message you wrote in it. You see it, and so does whoever may read the input of its runs.
-- `id`: what you rename it by, `null` for anyone else and until you reply from the web app. `PATCH /api/conversations/{id}` takes a `title` of 1 to 200 characters, from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`.
+- `id`: what you change it by, `null` for anyone else and until you reply from the web app. `PATCH /api/conversations/{id}` takes a `title` of 1 to 200 characters, and `listed`: `false` takes the conversation off [your chat list](/using-appstrate/chat#conversations-with-agents), `true` puts it back. It works from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`.
 
 It is `null` for a run that belongs to no conversation. The runs a chat launched are not messages of it: they are listed with `chat_session_id`.
 

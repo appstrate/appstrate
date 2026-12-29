@@ -149,16 +149,19 @@ export async function recordExchangeEnd(run: {
   announceConversations(moved);
 }
 
-/** Rename a named conversation of `userId`; anyone else's and the assistant's do not exist here. */
-export async function renameConversation(
+/**
+ * Rename a named conversation of `userId`, take it off their chat list or put it back; anyone else's
+ * and the assistant's do not exist here. It keeps its last activity.
+ */
+export async function updateNamedConversation(
   { orgId, spaceId }: SpaceScope,
   id: string,
   userId: string,
-  title: string,
+  { title, listed }: { title?: string | undefined; listed?: boolean | undefined },
 ): Promise<void> {
-  const renamed = await db
+  const updated = await db
     .update(chatSessions)
-    .set({ title })
+    .set({ title, unlisted: listed === undefined ? undefined : !listed })
     .where(
       and(
         eq(chatSessions.id, id),
@@ -169,8 +172,8 @@ export async function renameConversation(
       ),
     )
     .returning(named);
-  if (renamed.length === 0) throw notFound("Conversation not found");
-  announceConversations(renamed);
+  if (updated.length === 0) throw notFound("Conversation not found");
+  announceConversations(updated);
 }
 
 /** Delete the named conversations `which` keeps, locked in id order, before any of their runs is. */

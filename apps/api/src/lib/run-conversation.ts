@@ -6,11 +6,24 @@
  * though its messages, for the one reader of them, continue one another as any run does.
  */
 
-import { and, eq, exists, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Actor } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
-import { packages, runs } from "@appstrate/db/schema";
+import { likeContains } from "@appstrate/db/like-pattern";
+import { chatSessions, packages, runs } from "@appstrate/db/schema";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { actorOwns } from "./actor.ts";
 
@@ -97,6 +110,47 @@ export function inConversation(readable: SQL): SQL {
         .from(continuing)
         .where(eq(continuing.conversationId, runs.id)),
     ),
+  )!;
+}
+
+/** Who is told the name of a conversation. */
+export interface NameReader {
+  orgId: string;
+  actor: Actor | null;
+  /** The spaces where they read what a run was given, which a name may come from. */
+  inputSpaces: ReadonlySet<string>;
+}
+
+/** Whether the named conversation of a `chat_sessions` row is the actor's own. */
+export function ownName(actor: Actor | null): SQL {
+  return actor?.type === "user" ? eq(chatSessions.userId, actor.id) : sql`false`;
+}
+
+/** Whether the reader is told the name a `chat_sessions` row holds. */
+export function nameServed({ actor, inputSpaces }: NameReader): SQL {
+  return or(ownName(actor), inArray(chatSessions.spaceId, [...inputSpaces]))!;
+}
+
+/**
+ * Whether a run is a message of a conversation whose name holds `text`, for who is told that name
+ * beside the runs of `readable`.
+ */
+export function nameHolds(text: string, readable: SQL, reader: NameReader): SQL {
+  return and(
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(chatSessions)
+        .where(
+          and(
+            eq(chatSessions.exchangeId, conversationKey),
+            eq(chatSessions.orgId, reader.orgId),
+            nameServed(reader),
+            ilike(chatSessions.title, likeContains(text)),
+          ),
+        ),
+    ),
+    inConversation(readable),
   )!;
 }
 

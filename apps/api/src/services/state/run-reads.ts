@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, isNull, count, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, count, min, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { notifications, runs, runReads, organizationMembers, packages } from "@appstrate/db/schema";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import {
+  chatSessions,
+  notifications,
+  runs,
+  runReads,
+  organizationMembers,
+  packages,
+} from "@appstrate/db/schema";
 import { scopedWhere, type DbOrTx, type Tx } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -14,7 +22,7 @@ import { actorMatch, type Actor } from "../../lib/actor.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import type { SpaceGrant } from "../../lib/permissions.ts";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
-import { runsOfConversation } from "../../lib/run-conversation.ts";
+import { conversationKey, runsOfConversation } from "../../lib/run-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { askingColumns, type ExpectedAnswerer } from "../run-answer.ts";
 import { notifyRunAsked, notifyRunFinished } from "./notifications.ts";
@@ -284,7 +292,8 @@ function unreadToRead(executor: DbOrTx, scope: SpaceScope, actors: readonly Acto
 /**
  * With `runId`, that run, the messages before it, and the notice of that run alone. Without, every
  * run, and the notices of those this statement sees, read already or not: a run that fails meanwhile
- * takes over its agent's unread notice, which then stays unread with it.
+ * takes over its agent's unread notice, which then stays unread with it. The reader's chat list is
+ * told when a named conversation of theirs was read from.
  */
 async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string): Promise<number> {
   const which = runId ? or(eq(runReads.runId, runId), earlierMessages(runId)) : undefined;
@@ -316,7 +325,23 @@ async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string):
         }),
       ),
   );
-  const [row] = await db.with(held, reads, notices).select({ count: count() }).from(reads);
+  const [row] = await db
+    .with(held, reads, notices)
+    .select({ count: count(), conversationId: min(chatSessions.id) })
+    .from(reads)
+    .innerJoin(runs, eq(runs.id, reads.runId))
+    .leftJoin(
+      chatSessions,
+      and(
+        eq(chatSessions.exchangeId, conversationKey),
+        eq(chatSessions.orgId, scope.orgId),
+        eq(chatSessions.userId, actor.id),
+      ),
+    );
+  // One signal, whatever the number read from: any of them has the whole list read again.
+  if (row!.conversationId !== null) {
+    notifySessionUpdate(row!.conversationId, scope.orgId, actor.id);
+  }
   return row!.count;
 }
 

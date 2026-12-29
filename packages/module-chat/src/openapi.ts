@@ -168,6 +168,22 @@ const skillIds = {
   },
 } as const;
 
+/** The two kinds of a list of conversations, told apart by `object`. */
+const eitherKind = (session: "ChatSession" | "ChatSessionDetail") =>
+  ({
+    oneOf: [
+      { $ref: `#/components/schemas/${session}` },
+      { $ref: "#/components/schemas/NamedConversation" },
+    ],
+    discriminator: {
+      propertyName: "object",
+      mapping: {
+        chat_session: `#/components/schemas/${session}`,
+        named_conversation: "#/components/schemas/NamedConversation",
+      },
+    },
+  }) as const;
+
 export const chatComponentSchemas = {
   ChatSession: {
     type: "object",
@@ -260,6 +276,107 @@ export const chatComponentSchemas = {
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ChatSessionDetail: {
+    description: "A conversation with the assistant, its current path and what it consumed.",
+    allOf: [
+      { $ref: "#/components/schemas/ChatSession" },
+      chatPath,
+      {
+        type: "object",
+        required: ["usage", "cost", "cost_pricing_status"],
+        properties: {
+          usage: {
+            $ref: "#/components/schemas/TokenUsage",
+            description:
+              "Tokens of every model call metered for the conversation's messages. Runs launched from it are metered to the run.",
+          },
+          cost: {
+            type: ["number", "null"],
+            description:
+              "What those calls cost in USD, without the runs launched from the conversation (`GET /api/orgs/{orgId}/runs/summary` adds those up). Null while none was metered.",
+          },
+          cost_pricing_status: {
+            type: ["string", "null"],
+            enum: ["priced", "partial", "unpriced", null],
+            description:
+              "The worst pricing status among those calls, read as a run's `cost_pricing_status`. Null when none carries one.",
+          },
+        },
+      },
+    ],
+  },
+  NamedConversation: {
+    type: "object",
+    description:
+      "A conversation the caller holds with an agent: they replied from the dashboard to one of their own runs. It is made of runs (`GET /api/runs?conversation_id=`), and what it says of them is read there: no message, model, skill or limit is its own. `PATCH /api/conversations/{id}` renames it, or takes it off the list.",
+    required: [
+      "object",
+      "id",
+      "title",
+      "agent",
+      "spaceId",
+      "runId",
+      "runNumber",
+      "generating",
+      "unread",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      object: { type: "string", enum: ["named_conversation"] },
+      id: {
+        type: "string",
+        description: "`chs_` prefix: the `conversation.id` of each of its runs.",
+      },
+      title: {
+        type: ["string", "null"],
+        description: "Null when the caller wrote no text in it and gave it no name.",
+      },
+      agent: {
+        type: "object",
+        required: ["packageId", "display_name", "icon", "color"],
+        properties: {
+          packageId: {
+            type: ["string", "null"],
+            description: "Null once the agent is deleted.",
+          },
+          display_name: {
+            type: ["string", "null"],
+            description:
+              "The agent's current name; the one it had at the run `runId` when it is deleted or no longer in the space. Null when that run recorded none.",
+          },
+          icon: {
+            type: ["string", "null"],
+            description:
+              "The agent's `icon`. Null when it has none, is deleted or is no longer in the space.",
+          },
+          color: {
+            type: ["string", "null"],
+            description: "The palette key of the agent's color, null as `icon` is.",
+          },
+        },
+      },
+      spaceId: { type: "string", description: "The space of its runs." },
+      runId: {
+        type: "string",
+        description:
+          "The last run the caller sent in it, on whichever branch. A sub-run and a run the assistant launched are none.",
+      },
+      runNumber: { type: ["integer", "null"], description: "The number of `runId`." },
+      generating: { type: "boolean", description: "Whether `runId` is pending or running." },
+      unread: {
+        type: "boolean",
+        description:
+          "Whether the caller has an unread run in it, on any branch. Reading the runs clears it (`PUT /api/runs/{id}/read`).",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: {
+        type: "string",
+        format: "date-time",
+        description: "Moves when the caller replies and when one of their runs in it ends.",
+      },
     },
   },
   ChatCommands: {
@@ -393,7 +510,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "List chat sessions",
       description:
-        "List every conversation the caller can open in the organization, most recent activity (`updatedAt`) first: their own whose touched spaces they all reach with `chat:read`; with `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard's own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session's `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel=\"next\"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.",
+        'List the caller\'s conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "named_conversation"`), except those taken off the list. One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard\'s own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session\'s `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -435,7 +552,7 @@ export const chatPaths = {
                 required: ["object", "data", "hasMore"],
                 properties: {
                   object: { type: "string", enum: ["list"] },
-                  data: { type: "array", items: { $ref: "#/components/schemas/ChatSession" } },
+                  data: { type: "array", items: eitherKind("ChatSession") },
                   hasMore: {
                     type: "boolean",
                     description: "True when older sessions follow this page.",
@@ -523,43 +640,16 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Get a chat session",
       description:
-        "One conversation, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its `space_ids`.",
+        'One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "named_conversation"`), as the list serves it, on the list or not: every other operation of the chat answers its id with a 404. The caller\'s own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces.',
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "200": {
           description:
-            "The session, its usage and what that cost. Its entries: `getChatSessionTranscript`.",
+            "The conversation; one with the assistant with its usage and what that cost. Its entries: `getChatSessionTranscript`.",
           headers: stdHeaders,
           content: {
             "application/json": {
-              schema: {
-                allOf: [
-                  { $ref: "#/components/schemas/ChatSession" },
-                  chatPath,
-                  {
-                    type: "object",
-                    required: ["usage", "cost", "cost_pricing_status"],
-                    properties: {
-                      usage: {
-                        $ref: "#/components/schemas/TokenUsage",
-                        description:
-                          "Tokens of every model call metered for the conversation's messages. Runs launched from it are metered to the run.",
-                      },
-                      cost: {
-                        type: ["number", "null"],
-                        description:
-                          "What those calls cost in USD, without the runs launched from the conversation (`GET /api/orgs/{orgId}/runs/summary` adds those up). Null while none was metered.",
-                      },
-                      cost_pricing_status: {
-                        type: ["string", "null"],
-                        enum: ["priced", "partial", "unpriced", null],
-                        description:
-                          "The worst pricing status among those calls, read as a run's `cost_pricing_status`. Null when none carries one.",
-                      },
-                    },
-                  },
-                ],
-              },
+              schema: eitherKind("ChatSessionDetail"),
             },
           },
         },

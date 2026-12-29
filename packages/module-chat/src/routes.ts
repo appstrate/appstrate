@@ -3,7 +3,7 @@
 /**
  * Chat API: the conversations of a person, and the door of their messages.
  *
- * There is ONE kind of conversation: it belongs to the organization and its
+ * A conversation with the assistant belongs to the organization and its
  * author, under `/api/orgs/:orgId/chat/*`. Its nullable ORIGIN space
  * (`chat_sessions.space_id`) is not an owner; the TOUCHED set (the origin space
  * plus `chat_session_spaces`) is what spaces filter it by, and it is visible to its
@@ -12,6 +12,10 @@
  * origin takes it only by being limited there (PATCH), and keeps it once set.
  * Sessions are personal: every query filters by (orgId, userId), and only the dashboard's own
  * session reaches them (`requireDashboardSession`).
+ *
+ * The list and the read of one hold a second kind: the NAMED conversations, exchanges with an agent
+ * their person replied to. The platform writes them, and what they show is read from their runs
+ * (`ctx.services.chatMessages.namedStates`); every other route answers one as an unknown id.
  *
  * These routes write the conversation's own row and nothing it says: `POST /api/orgs/:orgId/chat`
  * hands the message to the platform, which answers it with a run (`ctx.services.chatMessages`),
@@ -30,7 +34,7 @@ import type {
   PlatformServices,
   ReachableSpaceGrant,
 } from "@appstrate/core/module";
-import type { ChatConversationState } from "@appstrate/core/chat-contract";
+import type { ChatConversationState, NamedConversationState } from "@appstrate/core/chat-contract";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
 import { chatQuestionReplySchema } from "@appstrate/core/question";
 import {
@@ -251,6 +255,27 @@ function toSessionDto(
   };
 }
 
+function toNamedDto(row: SessionRow, { agent, ...state }: NamedConversationState) {
+  return {
+    object: "named_conversation" as const,
+    id: row.id,
+    title: row.title,
+    agent: {
+      packageId: agent.packageId,
+      display_name: agent.displayName,
+      icon: agent.icon,
+      color: agent.color,
+    },
+    spaceId: row.spaceId,
+    runId: state.runId,
+    runNumber: state.runNumber,
+    generating: state.generating,
+    unread: state.unread,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 /**
  * What a session query is scoped to: the author alone (ownership is part of the
  * query, not a display filter), and the spaces they read with `chat:read` — a
@@ -262,20 +287,22 @@ interface SessionScope {
   readable: readonly string[];
 }
 
-/** The sessions the scope can OPEN, and list: its author's visible ones. */
-const openableBy = (scope: SessionScope): SQL =>
+/** The conversations of both kinds its author can see: what the list and the read of one take. */
+const visibleTo = (scope: SessionScope): SQL =>
   and(
     eq(chatSessions.orgId, scope.orgId),
     eq(chatSessions.userId, scope.userId),
-    withAssistant,
     sessionVisible(scope.readable),
   )!;
 
-async function findOwnedSession(id: string, scope: SessionScope): Promise<SessionRow | undefined> {
+/** Those with the assistant, which every other route takes. */
+const openableBy = (scope: SessionScope): SQL => and(visibleTo(scope), withAssistant)!;
+
+async function findSession(id: string, among: SQL): Promise<SessionRow | undefined> {
   const [session] = await db
     .select()
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, id), openableBy(scope)))
+    .where(and(eq(chatSessions.id, id), among))
     .limit(1);
   return session;
 }
@@ -285,17 +312,22 @@ async function findOwnedSession(id: string, scope: SessionScope): Promise<Sessio
  * when the session routes would.
  */
 export async function conversationReadable(params: ConversationAccessParams): Promise<boolean> {
-  const session = await findOwnedSession(params.chatSessionId, {
-    orgId: params.orgId,
-    userId: params.userId,
-    readable: readableSpaceIds(params.reach.spaces),
-  });
+  const session = await findSession(
+    params.chatSessionId,
+    openableBy({
+      orgId: params.orgId,
+      userId: params.userId,
+      readable: readableSpaceIds(params.reach.spaces),
+    }),
+  );
   return session !== undefined;
 }
 
+const SESSION_NOT_FOUND = "Chat session not found";
+
 async function getOwnedSession(id: string, scope: SessionScope): Promise<SessionRow> {
-  const session = await findOwnedSession(id, scope);
-  if (!session) throw notFound("Chat session not found");
+  const session = await findSession(id, openableBy(scope));
+  if (!session) throw notFound(SESSION_NOT_FOUND);
   return session;
 }
 
@@ -498,8 +530,25 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       toSessionDto(row, touched.get(row.id) ?? [], states.get(row.id) ?? QUIET),
     );
   };
+  /** Those of a list that holds both kinds. A named one whose runs went since is left out. */
+  const toRowDtos = async ({ orgId, userId }: SessionScope, rows: SessionRow[]) => {
+    const exchangeIds = rows.flatMap((row) => row.exchangeId ?? []);
+    const [sessions, named] = await Promise.all([
+      toSessionDtos(
+        orgId,
+        rows.filter((row) => row.exchangeId === null),
+      ),
+      messages.namedStates(orgId, userId, exchangeIds),
+    ]);
+    const sessionsById = new Map(sessions.map((dto) => [dto.id, dto]));
+    return rows.flatMap((row) => {
+      if (row.exchangeId === null) return sessionsById.get(row.id)!;
+      const state = named.get(row.exchangeId);
+      return state ? toNamedDto(row, state) : [];
+    });
+  };
   return {
-    // GET …/sessions — most recent activity first, keyset on `(updatedAt, id)`;
+    // GET …/sessions — both kinds, most recent activity first, keyset on `(updatedAt, id)`;
     // the bound is the cursor ROW, compared in SQL at full precision.
     list: async (c: Context<ChatEnv>) => {
       const scope = sessionScope(c);
@@ -511,7 +560,8 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         throw invalidRequest("spaceId must be a space you can read chats in", "spaceId");
       }
       const listed = and(
-        openableBy(scope),
+        visibleTo(scope),
+        eq(chatSessions.unlisted, false),
         spaceId === undefined ? undefined : touchedUnder(spaceId),
       )!;
       const conditions: SQL[] = [listed];
@@ -548,7 +598,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         hasMore,
         lastId: page.at(-1)?.id,
       });
-      return c.json(listResponse(await toSessionDtos(c.get("orgId"), page), { hasMore }));
+      return c.json(listResponse(await toRowDtos(scope, page), { hasMore }));
     },
 
     // POST …/sessions — start a new conversation, with its origin space and limit
@@ -577,9 +627,16 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
     },
 
     // GET …/sessions/:id — the conversation, its current path and what its turns consumed, those of
-    // every path
+    // every path; a named one as the list serves it, on the list or not
     get: async (c: Context<ChatEnv>) => {
-      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
+      const scope = sessionScope(c);
+      const session = await findSession(c.req.param("id")!, visibleTo(scope));
+      if (!session) throw notFound(SESSION_NOT_FOUND);
+      if (session.exchangeId !== null) {
+        const [named] = await toRowDtos(scope, [session]);
+        if (!named) throw notFound(SESSION_NOT_FOUND);
+        return c.json(named);
+      }
       const [[dto], path, spend] = await Promise.all([
         toSessionDtos(session.orgId, [session]),
         messages.path(session.orgId, session.id),
@@ -717,7 +774,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         and(eq(chatSessions.id, c.req.param("id")!), openableBy(sessionScope(c)))!,
         change,
       );
-      if (!row) throw notFound("Chat session not found");
+      if (!row) throw notFound(SESSION_NOT_FOUND);
       notifySessionUpdate(row.id, row.orgId, row.userId);
       const [dto] = await toSessionDtos(row.orgId, [row]);
       return c.json(dto);

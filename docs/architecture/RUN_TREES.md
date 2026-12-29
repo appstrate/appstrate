@@ -168,12 +168,16 @@ An exchange its person goes on with from the dashboard has a name: a row of `cha
   (`unlisted`) and moves its `updated_at`, as the end of a run of theirs does (`recordExchangeEnd`).
 - **Its first name is the person's own words**: the first message `runs.authored_fields` says they
   wrote, else the text they reply with. Never what a schedule, a colleague or the agent wrote; with
-  none, it has no name. `PATCH /api/conversations/{id}` renames it, from the dashboard alone.
+  none, it has no name. `PATCH /api/conversations/{id}` renames it, and takes it
+  off the chat list or puts it back (`listed`), from the dashboard alone, without moving it.
 - **The name is shown to its person and to whoever reads the input of the runs** it may come from;
   `id` to its person alone. An exchange without a name and one whose name is kept read the same.
-- **The chat does not know it.** Every reader of a conversation with the assistant asks for
-  `withAssistant` (`@appstrate/db/conversation-spaces`): on a named one, each route of the chat answers
-  as for an unknown id.
+  The search of the run lists matches it for them alone, by the same rule (`nameServed`,
+  `lib/run-conversation.ts`).
+- **The chat lists it and opens it, and does nothing else with it**
+  ([CHAT.md](CHAT.md#the-list-holds-two-kinds)). Every other reader of a conversation with the
+  assistant asks for `withAssistant` (`@appstrate/db/conversation-spaces`): on a named one, each other
+  route of the chat answers as for an unknown id.
 - **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
   and stays when its agent is deleted, as the runs do.
 

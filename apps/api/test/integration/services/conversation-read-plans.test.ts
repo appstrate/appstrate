@@ -13,7 +13,12 @@ import {
   listTranscriptEntries,
 } from "../../../src/services/state/transcript.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { rowsRead } from "../../helpers/query-plans.ts";
@@ -112,5 +117,61 @@ describe("a page of runs, on an instance that names many conversations", () => {
       Array.from({ length: 2 * LIMIT }, (_, n) => `Exchange ${Math.floor(n / 2) + 1}`),
     );
     expect(await rowsRead("chat_sessions", read)).toBe(LIMIT);
+
+    // Searched, each name is looked at a few times over (the page, its fold, the total), never once
+    // for each run.
+    for (const query of ["q=exchange+39", "q=exchange+39&fold=conversation"]) {
+      const search = async () => {
+        const res = await app.request(`/api/runs?limit=${LIMIT}&fields=status&${query}`, {
+          headers: authHeaders(ctx),
+        });
+        const { total } = (await res.json()) as { total: number };
+        // 39, 390 to 399, 3900 to 3999.
+        expect(total).toBe(query.includes("fold") ? 111 : 222);
+      };
+      expect(await rowsRead("chat_sessions", search)).toBeLessThanOrEqual(3 * ELSEWHERE);
+    }
+  });
+});
+
+describe("a page of the chat list, on an instance that names many conversations", () => {
+  it("reads the runs of its own exchanges, and no other", async () => {
+    await truncateAll();
+    const ctx = await createTestContext();
+    const colleague = await memberContext(ctx, "admin");
+    const TURNS = 3;
+    // One row in two is a colleague's, so that a page of the person's own is not a prefix of all.
+    const person = sql`CASE WHEN n % 2 = 0 THEN ${ctx.user.id} ELSE ${colleague.user.id} END`;
+    await db.execute(sql`INSERT INTO runs
+        (id, org_id, space_id, user_id, status, run_number, started_at, previous_run_id, conversation_id)
+      SELECT 'run_' || n || '_' || turn, ${ctx.orgId}::uuid, ${ctx.defaultSpaceId}, ${person},
+        'success', n * ${TURNS}::int + turn, now() - n * interval '1 minute' + turn * interval '1 second',
+        CASE WHEN turn > 1 THEN 'run_' || n || '_1' END,
+        CASE WHEN turn > 1 THEN 'run_' || n || '_1' END
+      FROM generate_series(1, ${ELSEWHERE}::int) n, generate_series(1, ${TURNS}::int) turn`);
+    await db.execute(sql`INSERT INTO chat_sessions
+        (id, org_id, user_id, space_id, exchange_id, title, updated_at)
+      SELECT 'chs_' || n, ${ctx.orgId}::uuid, ${person}, ${ctx.defaultSpaceId}, 'run_' || n || '_1',
+        'Exchange ' || n, now() - n * interval '1 minute'
+      FROM generate_series(1, ${ELSEWHERE}::int) n`);
+    const LIMIT = 20;
+    const app = getTestApp();
+    let page: { data: { title: string; runId: string }[] } = { data: [] };
+    const read = async () => {
+      const path = `/api/orgs/${ctx.orgId}/chat/sessions?limit=${LIMIT}&startingAfter=chs_${ELSEWHERE / 2}`;
+      const res = await app.request(path, { headers: authHeaders(ctx) });
+      page = (await res.json()) as typeof page;
+    };
+    await read();
+    const first = ELSEWHERE / 2 + 2;
+    expect(page.data.map(({ title, runId }) => ({ title, runId }))).toEqual(
+      Array.from({ length: LIMIT }, (_, at) => first + 2 * at).map((n) => ({
+        title: `Exchange ${n}`,
+        runId: `run_${n}_${TURNS}`,
+      })),
+    );
+    expect(await rowsRead("runs", read)).toBe(LIMIT * TURNS);
+    // The person's own rows, and nobody else's, give the order of the page.
+    expect(await rowsRead("chat_sessions", read)).toBeLessThanOrEqual(ELSEWHERE / 2 + LIMIT);
   });
 });

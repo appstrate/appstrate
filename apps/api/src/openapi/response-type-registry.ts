@@ -368,6 +368,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   // chat UI consumes via the generated spec type — not a Drizzle shared-type.
   ChatSession:
     "module-chat wire DTO; ISO timestamps, no shared-type (UI uses the generated spec type)",
+  ChatSessionDetail: "module-chat wire DTO; a ChatSession with its path and usage, no shared-type",
+  NamedConversation: "module-chat wire DTO; a conversation with an agent, no shared-type",
   ChatCommands: "module-chat wire DTO; the composer's `/` menu, no shared-type",
   ChatSessionIntegration:
     "module-chat wire DTO; an integration a conversation reached, no shared-type",

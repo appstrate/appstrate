@@ -13,13 +13,21 @@
 
 import { describe, expect, it, beforeEach, beforeAll } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import {
+  createTestContext,
+  authHeaders,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { seedRun } from "../../helpers/seed.ts";
 import { emitEvent } from "../../../src/lib/modules/module-loader.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { chatSessions, runReads } from "@appstrate/db/schema";
 import { chatOf, useChatScript } from "../../helpers/chat.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
 
@@ -161,6 +169,88 @@ describe("chat_session_update SSE fan-out", () => {
       await chat.ended(session.id);
     });
     expect(await ended).toContain("collected 1/2");
+  });
+
+  it("signals a conversation with an agent at each change of its row, to its person alone", async () => {
+    const agent = await seedServedAgent(ctx, "agent");
+    const reader = await memberContext(ctx, "admin");
+    const recipient = (runId: string, who: TestContext) => ({
+      runId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      recipientType: "user" as const,
+      recipientId: who.user.id,
+    });
+    const named = async () => {
+      const opener = await seedTurn(ctx, agent);
+      const last = await seedTurn(ctx, agent, { previous: opener });
+      const [row] = await db
+        .insert(chatSessions)
+        .values({
+          id: `chs_${crypto.randomUUID().replaceAll("-", "")}`,
+          orgId: ctx.orgId,
+          userId: ctx.user.id,
+          spaceId: ctx.defaultSpaceId,
+          exchangeId: opener.id,
+        })
+        .returning();
+      await db.insert(runReads).values([recipient(opener.id, ctx), recipient(last.id, ctx)]);
+      return { id: row!.id, last };
+    };
+    const [one, two, three] = [await named(), await named(), await named()];
+    const alone = await seedTurn(ctx, agent);
+    await db
+      .insert(runReads)
+      .values([
+        recipient(alone.id, ctx),
+        recipient(one.last.id, reader),
+        recipient(two.last.id, reader),
+      ]);
+
+    const call = async (method: string, path: string, body?: object, who = ctx) => {
+      const res = await app.request(path, {
+        method,
+        headers: { ...authHeaders(who), "Content-Type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+    };
+    /** The conversations the page of `who` is told of by `act`: those before a last signal. */
+    const told = async (act: () => Promise<unknown>, who = ctx) => {
+      const res = await openStream(who);
+      await wait();
+      await act();
+      await wait();
+      notifySessionUpdate("chs_last", ctx.orgId, who.user.id);
+      const idOf = ({ data }: { data: string }) =>
+        (JSON.parse(data) as { sessionId: string }).sessionId;
+      const events = await collectSSEEvents(res.body!, Infinity, {
+        timeoutMs: 3000,
+        ignoreEvents: ["ping", "run_update"],
+        until: (event) => idOf(event) === "chs_last",
+      });
+      return events.map(idOf).slice(0, -1).toSorted();
+    };
+    const read = (run: { id: string }, who = ctx) =>
+      call("PUT", `/api/runs/${run.id}/read`, undefined, who);
+
+    expect(await told(() => read(one.last, reader))).toEqual([]);
+    expect(await told(() => read(two.last, reader), reader)).toEqual([]);
+    // Two runs read at once, the last and the one before it: one signal.
+    expect(await told(() => read(one.last))).toEqual([one.id]);
+    expect(await told(() => read(one.last))).toEqual([]);
+    expect(await told(() => read(alone))).toEqual([]);
+    // Two conversations read from at once: one signal, naming either.
+    const all = await told(() => call("PUT", "/api/runs/read-all"));
+    expect(all).toHaveLength(1);
+    expect([two.id, three.id]).toContain(all[0]!);
+    for (const change of [{ title: "Invoices" }, { listed: false }, { listed: true }]) {
+      const path = `/api/conversations/${one.id}`;
+      expect(await told(() => call("PATCH", path, change))).toEqual([one.id]);
+    }
+    expect(await told(() => call("DELETE", `/api/agents/${agent}/runs`))).toEqual(
+      [one.id, two.id, three.id].toSorted(),
+    );
   });
 
   it("never delivers another user's session frame (exact-owner gate)", async () => {
