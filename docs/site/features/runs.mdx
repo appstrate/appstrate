@@ -201,7 +201,7 @@ Beside the Journal, a panel holds the rest in three tabs (Preview). You can resi
 
 In the **Journal**:
 
-- Consecutive tool calls are one line that counts them and unfolds on each. A call opens in the panel on its arguments and response, with **View in the Trace** (Preview). What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed.
+- Consecutive tool calls are one line that counts them and unfolds on each. A call opens in the panel on its arguments and response, at its line of the [Trace](#the-trace) (Preview). What the agent logged for its user is drawn as text, a file it published as a line with the file's name, and its structured output as one line. The call behind each shows only if it failed.
 - The call of an external tool, one of [the tools of the application](/api/responses-api#your-own-tools) that launched the run, is a frame that shows its arguments. It links the run that received the result, or says **Result awaited**. In the run that received it, a frame at the start of what the agent did shows the result, names the application's API key and links the run that made the call (Preview).
 - A launched run is one line named after its agent, with its status, duration, tool call count and number of runs below it. It carries the agent's icon, opens on that run's own transcript, and keeps the files that run published under it. Runs launched by one message are grouped under a line saying how many are over and how many failed (Preview).
 - While the last run of the conversation has child runs in progress, a band at the bottom counts them and says since when. **Details** lists the first three, each with a link to its page. When there are more, a link opens the [execution tree](#the-execution-tree) (Preview).
@@ -220,12 +220,13 @@ The cost and the context gauge are explained in [A zero is not always free](/fea
 
 The **Trace** tab reads one run from end to end, for whoever wants to know exactly what happened (Preview):
 
-- It starts with what the run was launched with: the run it [continues](/features/continuing-runs), with its id and a link to it, then its input, folded, field by field.
-- Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. The system instructions and the message received are the exact text sent to the model, ready to copy. Long texts are folded, except the message received; a click opens one, **Unfold all** opens them all.
-- A click on a tool call, here or in the Journal, opens its page: its arguments and its response, to copy. The arrows at the top lead to the previous and the next call of the run, or to those your filter or search kept. Back in the list, the last call you read is marked.
-- You can filter by kind and search. The search also reads the arguments and the responses of the tools: a call found there says **in the content** on its line. A response too long to be stored whole is searched as far as it was kept.
-- You can copy the transcript or export it as JSON. **Details** at the end of any other line opens its raw entry, to copy.
-- `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line, with the text unfolded or the page of the call open.
+- It starts with what the run was launched with: the run it [continues](/features/continuing-runs), with its id and a link to it, then its input.
+- Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. What the agent wrote is read in the list.
+- A click anywhere on a line shows what it holds: the arguments and the response of a tool call, the whole text of a reasoning, the input field by field, the exact text sent to the model for the system instructions and the message received. In a wide or enlarged panel it stands beside the list; in a narrower one it is a page over it. The arrows at the top lead to the previous and the next line of the run, or to those your filter or search kept. The line you read is marked in the list.
+- A run that the agent launched also has an arrow after its name, which unfolds its work under the line.
+- You can filter by kind and search. The search also reads what the lines hold: a line found there says **in the content**. A response too long to be stored whole is searched as far as it was kept.
+- You can copy the transcript or export it as JSON. Each line has its raw entry and its link to copy.
+- `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line.
 
 Whoever holds `integrations:configure` in the run's space also sees the calls a tool call made to the service, here and in the Journal. For an integration that runs in the sandbox, those calls name the run only.
 

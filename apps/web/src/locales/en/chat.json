@@ -578,6 +578,7 @@
   "transcript.runs.over_other": "{{count}} finished",
   "transcript.runs.waiting_one": "{{count}} waiting for an answer",
   "transcript.runs.waiting_other": "{{count}} waiting for an answer",
+  "transcript.run.unfold": "Show what {{agent}} did",
   "transcript.run.alreadyOpen": "This run is already open above.",
   "transcript.run.unreadable": "This run’s transcript could not be read.",
   "transcript.run.ended": "finished",

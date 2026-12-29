@@ -2,12 +2,17 @@
 
 /** A run's Trace: the address of one of its lines, the filter it opens on, the file it exports. Pure. */
 
+import { asRecord } from "@appstrate/core/safe-json";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import {
+  isUnwritten,
+  messageText,
+  preparingText,
+  stepText,
   toolCallText,
   toolItemId,
   TRANSCRIPT_FILTERS,
-  type ToolCallItem,
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
@@ -43,15 +48,37 @@ export function traceOpening(search: string): TraceOpening {
   };
 }
 
-/** The title of a call's page: what it did, and on what. */
-export function callTitle(call: ToolCallItem, t: TranscriptTranslate): string {
-  const { label, idText } = toolCallText(call, t);
-  return [label, idText].filter(Boolean).join(" · ");
+/** The page of what the run was launched with, which its Trace leads with: no line of its transcript. */
+export const INPUT_LINE = "input";
+
+/** How many fields it was launched with. */
+export const inputCount = ({ input }: Pick<EnrichedRun, "input">): number =>
+  Object.keys(asRecord(input)).length;
+
+/** The title of a line's page: what a call did, and on what; what any other line says that it is. */
+export function lineTitle(item: TranscriptItem, t: TranscriptTranslate): string {
+  switch (item.kind) {
+    case "tool": {
+      const { label, idText } = toolCallText(item, t);
+      return [label, idText].filter(Boolean).join(" · ");
+    }
+    case "message":
+      return messageText(item, t);
+    case "reasoning":
+      // Its line says its first words, which its page would say twice.
+      return t("reasoning.done");
+    case "client_result":
+      return item.answer ? t("transcript.question.answer") : item.name;
+    case "step":
+      return stepText(item.step, t).label;
+    case "preparing":
+      return preparingText(item, t);
+  }
 }
 
-/** The ids of the calls of `items`. */
-export const callIds = (items: readonly TranscriptItem[]): string[] =>
-  items.flatMap((item) => (item.kind === "tool" ? [item.id] : []));
+/** The ids of the lines of `items` that open as a page: all but what is still written. */
+export const lineIds = (items: readonly TranscriptItem[]): string[] =>
+  items.flatMap((item) => (isUnwritten(item) ? [] : [item.id]));
 
 /** What a Trace is exported as. */
 export interface TraceExport {
@@ -81,11 +108,16 @@ export function lineOf(
   return held.find((item) => item.kind === "tool" && item.callId === callId) ?? held[0];
 }
 
-/** The line of the call an address names: its page opens. Any other entry is read on its line. */
-export function addressedCall(search: string): string | undefined {
-  const callId = new URLSearchParams(search).get(ACTION_PARAM);
-  return callId === null ? undefined : toolItemId(callId);
+/** The line whose page an address opens, for {@link lineAt}: its call's, else its entry's. */
+export function addressedLine(search: string): string | undefined {
+  const params = new URLSearchParams(search);
+  const callId = params.get(ACTION_PARAM);
+  return callId === null ? (params.get(ENTRY_PARAM) ?? undefined) : toolItemId(callId);
 }
+
+/** Line `id` of `items`; an address that names an entry alone means the first line it holds. */
+export const lineAt = (items: readonly TranscriptItem[], id: string): TranscriptItem | undefined =>
+  items.find((item) => item.id === id) ?? lineOf(items, id, null);
 
 /** The Trace of the run page at `path`, open on entry `entryId`, or on its action `toolCallId`. */
 export function entryLink(path: string, entryId: string, toolCallId?: string): string {

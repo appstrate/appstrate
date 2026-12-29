@@ -79,7 +79,12 @@ export function ExternalToolBlock({
   awaited = false,
   questions,
   note,
-}: ExternalToolFacts & { item: ToolCallItem | ClientResultItem }) {
+  onOpen,
+}: ExternalToolFacts & {
+  item: ToolCallItem | ClientResultItem;
+  /** It opens elsewhere: its name is a button calling it. */
+  onOpen?: (() => void) | undefined;
+}) {
   const { t } = useTranscriptText();
   const { Icon, label } = showCall({ toolName: item.name, args: undefined, client: true }, t);
   const isResult = item.kind === "client_result";
@@ -87,6 +92,11 @@ export function ExternalToolBlock({
   const error = isResult ? undefined : toolCallOutcome(item).error;
   const answered = isResult ? item.answer : undefined;
   const answer = answered && t("transcript.question.answer");
+  const name = answer ?? (
+    <>
+      {t("common:externalTool")} · <code className="text-foreground">{label}</code>
+    </>
+  );
   return (
     <section
       aria-label={answer ?? `${t("common:externalTool")} ${label}`}
@@ -98,10 +108,12 @@ export function ExternalToolBlock({
             <Icon aria-hidden />
           </ActivityLead>
           <span className="min-w-0 break-words">
-            {answer ?? (
-              <>
-                {t("common:externalTool")} · <code className="text-foreground">{label}</code>
-              </>
+            {onOpen ? (
+              <button type="button" className="text-left" onClick={onOpen}>
+                {name}
+              </button>
+            ) : (
+              name
             )}
           </span>
         </div>

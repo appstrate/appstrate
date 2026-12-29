@@ -147,6 +147,7 @@ export function installPlainDocument(): () => HTMLElement {
       transitionDuration: "0s",
     }),
     requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    getSelection: () => null,
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
     addEventListener: noop,
     removeEventListener: noop,

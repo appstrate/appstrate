@@ -741,7 +741,7 @@ describe("filters, search, counts, text", () => {
     expect(keep([], "run_launched")).toEqual([]);
   });
 
-  describe("a search of what lines hold folded", () => {
+  describe("a search of what lines hold", () => {
     const mcp = (text: string) => ({ content: [{ type: "text", text }] });
     const held = transcriptItems(
       [
@@ -777,8 +777,8 @@ describe("filters, search, counts, text", () => {
       expect(kept("bergen")).toEqual(["tool:c3"]);
     });
 
-    it("says which lines are to open to show it: not those that say it", () => {
-      expect(inside("oslo")).toEqual(["tool:c1"]);
+    it("says which lines hold it: not those that say it", () => {
+      expect(inside("oslo")).toEqual(["1", "tool:c1"]);
       expect(inside("quota exhausted")).toEqual(["tool:c2"]);
       expect(inside('"q":"c1"')).toEqual(["tool:c1"]);
       expect(inside("verse")).toEqual(["0"]);
@@ -789,9 +789,9 @@ describe("filters, search, counts, text", () => {
       expect(inside("")).toEqual([]);
     });
 
-    it("opens neither a run, which shows its own work, nor a step, which holds nothing", () => {
+    it("says it of a step and of what the run was given to read, never of a run's line", () => {
       expect([kept("bergen"), inside("bergen")]).toEqual([["tool:c3"], []]);
-      expect([kept("slow_tool"), inside("slow_tool")]).toEqual([["9"], []]);
+      expect([kept("slow_tool"), inside("slow_tool")]).toEqual([["9"], ["9"]]);
     });
 
     it("reads a stored response once, however many keystrokes follow", () => {

@@ -12,7 +12,13 @@ import {
 import { cn } from "../cn.ts";
 import { GivenAnswer } from "./answer-lines.tsx";
 import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
-import { stepText, type MessageItem, type StepItem, type UserPart } from "./transcript-rows.ts";
+import {
+  messageText,
+  stepText,
+  type MessageItem,
+  type StepItem,
+  type UserPart,
+} from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 /** One part of a message the agent was given, beside its texts. */
@@ -75,11 +81,25 @@ export function TextBlock({
   );
 }
 
-/** What is said, under who speaks for a screen reader. */
-export function Said({ label, children }: { label: string; children: ReactNode }) {
+/** What is said, under who speaks for a screen reader: the button that opens it, given `onOpen`. */
+export function Said({
+  label,
+  onOpen,
+  children,
+}: {
+  label: string;
+  onOpen?: (() => void) | undefined;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
-      <span className="sr-only">{label}</span>
+      {onOpen ? (
+        <button type="button" className="sr-only" onClick={onOpen}>
+          {label}
+        </button>
+      ) : (
+        <span className="sr-only">{label}</span>
+      )}
       {children}
     </div>
   );
@@ -89,22 +109,34 @@ export function Said({ label, children }: { label: string; children: ReactNode }
  * A text the model wrote, under who wrote it: markdown, drawn by the host's renderer when it
  * provides one (`transcript-markdown.ts`).
  */
-export function MessageText({ item }: { item: MessageItem }) {
+export function MessageText({
+  item,
+  onOpen,
+}: {
+  item: MessageItem;
+  onOpen?: (() => void) | undefined;
+}) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
   const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
   return (
-    <Said label={t("transcript.role.assistant")}>
+    <Said label={messageText(item, t)} onOpen={onOpen}>
       {markdown ? markdown(text) : <p className="break-words whitespace-pre-wrap">{text}</p>}
     </Said>
   );
 }
 
 /** {@link MessageText} after the icon of who wrote it. */
-export function MessageBlock({ item }: { item: MessageItem }) {
+export function MessageBlock({
+  item,
+  onOpen,
+}: {
+  item: MessageItem;
+  onOpen?: (() => void) | undefined;
+}) {
   return (
     <TextBlock icon={BotIcon}>
-      <MessageText item={item} />
+      <MessageText item={item} onOpen={onOpen} />
     </TextBlock>
   );
 }
@@ -119,14 +151,14 @@ const LOG_LEVEL_ICONS: Record<string, { icon: LucideIcon; className: string }> =
  * What the agent told its user through its `log` tool: read whole, as the model's text is
  * (markdown through the host's renderer), under the icon of its level.
  */
-export function LogBlock({ item }: { item: StepItem }) {
+export function LogBlock({ item, onOpen }: { item: StepItem; onOpen?: (() => void) | undefined }) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
   const { label, detail = "" } = stepText(item.step, t);
   const level = LOG_LEVEL_ICONS[item.step.level];
   return (
     <TextBlock icon={level?.icon ?? BotIcon} iconClassName={level?.className}>
-      <Said label={label}>
+      <Said label={label} onOpen={onOpen}>
         {markdown ? markdown(detail) : <p className="break-words whitespace-pre-wrap">{detail}</p>}
       </Said>
     </TextBlock>

@@ -239,15 +239,16 @@ test("the Trace is the page's run alone, and its search draws the matching lines
   const search = page.getByPlaceholder("Rechercher dans la Trace…");
   await expect(search).toBeVisible();
   const trace = panel(page).getByRole("log");
-  await expect(trace).toContainText("Plus formel");
-  await expect(trace).not.toContainText("Résume la réunion");
+  await expect(trace).toContainText("Message reçu par l’agent");
+  await expect(trace).toContainText("Version formelle.");
+  await expect(trace).not.toContainText("Voici le résumé.");
   await search.fill("Paragraphe 24");
   await expect(trace).toContainText("Version formelle.");
-  await expect(trace).not.toContainText("Plus formel");
+  await expect(trace).not.toContainText("Message reçu par l’agent");
   await search.fill("Voici le résumé");
   await expect(trace).toContainText("Aucune entrée correspondante");
   await trace.getByRole("button", { name: "Tout effacer" }).click();
-  await expect(trace).toContainText("Plus formel");
+  await expect(trace).toContainText("Message reçu par l’agent");
   // The Journal beside it stands as it was.
   await expect(shown(page)).toHaveCount(2);
 });
@@ -282,9 +283,9 @@ test("another run is selected from the Journal, which stands still, and Back ret
   );
   const stood = await places();
 
-  // An action: its run is selected, and it is read in the panel, over the tab.
+  // An action: its run is selected, and it is read over the Trace, where its line is marked.
   await above.getByRole("button", { name: "take_note" }).click();
-  await expect(page).toHaveURL(new RegExp(`${studio(runPage("premier"))}$`));
+  await expect(page).toHaveURL(new RegExp(`${studio(runPage("premier"))}#trace$`));
   await expect(title).toHaveText("Run #51");
   await expect(panel(page)).toContainText("Budget");
   await expect(above.getByRole("button", { name: "take_note" })).toHaveAttribute(
@@ -292,7 +293,7 @@ test("another run is selected from the Journal, which stands still, and Back ret
     "true",
   );
   expect(await places()).toEqual(stood);
-  await panel(page).getByRole("link", { name: "Voir dans la Trace" }).click();
+  await panel(page).getByRole("button", { name: "Retour : Trace" }).click();
   await expect(panel(page).locator("[data-item-id][aria-current]")).toContainText("take_note");
   expect(await places()).toEqual(stood);
 
@@ -300,14 +301,13 @@ test("another run is selected from the Journal, which stands still, and Back ret
   await below.getByRole("link", { name: "Trace · Run #53", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("variante"))}#trace$`));
   await expect(title).toHaveText("Run #53");
-  await expect(panel(page).getByRole("log")).toContainText("Plus formel");
-  await expect(panel(page).getByRole("log")).not.toContainText("Résume la réunion");
+  await expect(panel(page).getByRole("log")).toContainText("Version formelle.");
+  await expect(panel(page).getByRole("log")).not.toContainText("Je note.");
   expect(await places()).toEqual(stood);
 
   await page.goBack();
   await expect(title).toHaveText("Run #51");
-  await expect(panel(page).getByRole("log")).toContainText("Résume la réunion");
-  await page.goBack();
+  await expect(panel(page).getByRole("log")).toContainText("Je note.");
   await page.goBack();
   await expect(title).toHaveText("Run #53");
   await expect(panel(page).getByRole("tab", { name: "Vue d’ensemble" })).toHaveAttribute(
@@ -315,6 +315,42 @@ test("another run is selected from the Journal, which stands still, and Back ret
     "true",
   );
   expect(await places()).toEqual(stood);
+});
+
+test("a wide panel reads the line of the Trace beside its list, a narrow one over it", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { studio } = addressesOf(browserCtx.org);
+  await stubConversation(page, browserCtx.org.defaultSpaceId);
+  await mockRunTranscript(page, "variante", [
+    userEntry(1, "Résume la réunion"),
+    toolCallEntry(2, { id: "call_1", name: "take_note", arguments: { title: "Budget" } }),
+    toolResultEntry(3, "call_1", { saved: true }),
+    assistantText(4, "C’est noté."),
+  ]);
+  await page.goto(studio(runPage("variante")));
+  await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
+  await panel(page).getByRole("tab", { name: "Trace" }).click();
+  const list = panel(page).getByRole("log");
+  const detail = panel(page).getByRole("region", { name: "Détail de la ligne" });
+  const marked = list.locator("[data-item-id][aria-current]");
+  // None was opened: the first one.
+  await expect(marked).toContainText("Entrée");
+  await expect(detail).toContainText("Entrée");
+
+  await list.getByText("take_note").click();
+  await expect(marked).toContainText("take_note");
+  await expect(detail).toContainText("Budget");
+  const [left, right] = [(await list.boundingBox())!, (await detail.boundingBox())!];
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
+  await detail.getByRole("button", { name: "Ligne suivante" }).click();
+  await expect(marked).toContainText("C’est noté.");
+
+  await panel(page).getByRole("button", { name: "Réduire" }).click();
+  await expect(detail).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Retour : Trace" }).click();
+  await expect(marked).toContainText("C’est noté.");
 });
 
 test("the panel is left as its reader wants it, whatever an address opens, and covers the page on demand", async ({
@@ -334,14 +370,14 @@ test("the panel is left as its reader wants it, whatever an address opens, and c
   await expect(panel(page)).toHaveAttribute("inert", "");
 
   await page.goto(studio(runPage("variante") + "#trace"));
-  await expect(panel(page).getByRole("log")).toContainText("Plus formel");
+  await expect(panel(page).getByRole("log")).toContainText("Version formelle.");
   await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
   // Nothing of the page under it is within reach, and it says what it covers: the agent, the run.
   await expect(page.getByRole("main")).toHaveAttribute("inert", "");
   const agent = panel(page).getByTitle("@acme/assistant", { exact: true });
   await expect(agent).toBeVisible();
   await expect(agent.locator(":scope > [aria-hidden]")).toBeVisible();
-  await expect(panel(page).getByText("Run #53", { exact: true })).toBeVisible();
+  await expect(panel(page).getByText("Run #53", { exact: true }).first()).toBeVisible();
   await panel(page).getByRole("button", { name: "Réduire" }).click();
   await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
   await panel(page).getByRole("button", { name: "Fermer le panneau" }).click();
@@ -462,7 +498,7 @@ test.describe("on a phone", () => {
     const { width, height } = (await trace.boundingBox())!;
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
     await trace.tap();
-    await expect(sheet.getByRole("log")).toContainText("Merci");
+    await expect(sheet.getByRole("log")).toContainText("Avec plaisir.");
     await sheet.getByRole("button", { name: "Fermer le panneau" }).tap();
     await expect(sheet).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`${studio(runPage("dernier"))}$`));

@@ -102,14 +102,19 @@ const unfolded = (page: Page) =>
     .map(nameOf);
 /** Whether a line is open over the Trace. */
 const detailed = (page: Page) => page.names().includes("Retour : Trace");
-/** Presses « Détails » of the line `at`. */
-const detailOf = (page: Page, at: string) => {
+/** Presses the line `at`, on its text: on no control of it. */
+const pressLine = (page: Page, at: string) => {
   const line = page.elements().find(({ attributes }) => attributes.get("data-item-id") === at)!;
-  const button = elementsOf(line).find(
-    ({ attributes }) => attributes.get("aria-label") === "Détails",
-  )!;
-  return act(async () => propsOf(button).onClick({ preventDefault() {}, currentTarget: button }));
+  const target = { closest: (asked: string) => (asked === "[data-item-id]" ? line : null) };
+  Object.assign(line, { contains: () => true });
+  return act(async () => propsOf(line).onClick({ target, currentTarget: line }));
 };
+
+/** « 2 / 3 », as it is named. */
+const positions = (page: Page) =>
+  page
+    .elements()
+    .flatMap(({ attributes }) => attributes.get("aria-label")?.match(/^Ligne \d.*/)?.[0] ?? []);
 
 const INSTRUCTIONS = "Instructions système";
 const RECEIVED = "Message reçu par l’agent";
@@ -119,44 +124,56 @@ const ANSWERED = "quarante-deux";
 const LAUNCHED = "Fiche faite.";
 
 describe("a run's Trace", () => {
-  it("draws each entry on its line, open on what was asked and said alone", async () => {
+  it("draws each entry on its line, what the agent said and what failed alone read there", async () => {
     const page = await trace();
     expect(lines(page)).toHaveLength(8);
-    for (const read of ["Résume la boîte", "Fini.", "quota dépassé"]) {
+    for (const read of [INSTRUCTIONS, RECEIVED, REASONING, "Fini.", "quota dépassé"]) {
       expect(page.said()).toContain(read);
     }
-    for (const folded of ["Tu es un agent.", REASONED, ANSWERED, LAUNCHED]) {
-      expect(page.said()).not.toContain(folded);
+    for (const held of ["Tu es un agent.", "Résume la boîte", REASONED, ANSWERED, LAUNCHED]) {
+      expect(page.said()).not.toContain(held);
     }
     expect(marked(page)).toEqual([]);
   });
 
-  it("unfolds every text, neither a call nor a run it launched, then folds them all", async () => {
+  it("opens every line the same way, pressed anywhere, on what it holds", async () => {
     const page = await trace();
-    expect(unfolded(page)).toEqual([RECEIVED]);
-    await page.press("Tout déplier");
-    await page.settle();
-    expect(unfolded(page)).toEqual([INSTRUCTIONS, RECEIVED, REASONING]);
-    for (const read of ["Tu es un agent.", REASONED]) expect(page.said()).toContain(read);
-    expect(page.said()).not.toContain(ANSWERED);
-    expect(page.reads).not.toContain("transcript run_c");
-    await page.press("Tout replier");
-    expect(unfolded(page)).toEqual([]);
-    expect(page.said()).toContain("Fini.");
-    // With no text among them, there is nothing to unfold.
-    const calls = await trace("?traceFilter=tools");
-    const all = calls.buttons().find((button) => nameOf(button) === "Tout déplier")!;
-    expect(all.attributes.has("disabled")).toBe(true);
+    const opened = [
+      ["1", INSTRUCTIONS, "Tu es un agent."],
+      ["2", RECEIVED, "Résume la boîte"],
+      ["3", "Contexte résumé", "compaction"],
+      ["4:0", "Réflexion", REASONED],
+      ["tool:c1", "crm__find", ANSWERED],
+      ["tool:c2", "", "fiche"],
+      ["9", "", "quota dépassé"],
+      ["10:0", "", "Fini."],
+    ] as const;
+    expect(lines(page)).toEqual(opened.map(([id]) => id));
+    for (const [at, [id, title, holds]] of opened.entries()) {
+      await pressLine(page, id);
+      expect(detailed(page)).toBe(true);
+      expect(positions(page)).toEqual([`Ligne ${at + 1} sur 8`]);
+      expect(page.text()).toContain(title);
+      expect(page.text()).toContain(holds);
+      await page.press("Retour : Trace");
+      expect(detailed(page)).toBe(false);
+      expect(marked(page)).toEqual([id]);
+    }
   });
 
-  it("keeps what the reader opened or closed until all are unfolded again", async () => {
+  it("unfolds nothing but a run it launched, by its chevron", async () => {
     const page = await trace();
-    await page.press("Tout déplier");
-    await page.press(INSTRUCTIONS);
-    expect(unfolded(page)).toEqual([RECEIVED, REASONING]);
-    await page.press("Tout replier");
-    await page.press("Tout déplier");
-    expect(unfolded(page)).toHaveLength(3);
+    const folding = page
+      .elements()
+      .filter((at) => at.attributes.has("data-item-id"))
+      .filter((line) => elementsOf(line).some((at) => at.attributes.has("aria-expanded")));
+    expect(folding.map((line) => line.attributes.get("data-item-id"))).toEqual(["tool:c2"]);
+    expect(page.reads).not.toContain("transcript run_c");
+    await page.press("Afficher ce qu’a fait");
+    await page.settle();
+    expect(unfolded(page)).toHaveLength(1);
+    expect(page.said()).toContain(LAUNCHED);
+    expect(detailed(page)).toBe(false);
   });
 
   it("starts with the input it was launched with, whatever field the agent names", async () => {
@@ -165,13 +182,12 @@ describe("a run's Trace", () => {
     for (const message_field of [null, "message"]) {
       const page = await trace("", { input, message_field });
       expect(page.said()).toStartWith(`${INPUT}Instructions système`);
-      expect(unfolded(page)).toEqual([RECEIVED]);
-      await page.press("Tout déplier");
-      await page.press("Tout replier");
-      expect(unfolded(page)).toEqual([]);
+      expect(page.said()).not.toContain("octobre");
       await page.press(INPUT);
-      expect(unfolded(page)).toEqual([INPUT]);
-      expect(page.said()).toMatch(/^Entrée · 2 champs.*Le bilan.*octobre.*Instructions système/);
+      expect(detailed(page)).toBe(true);
+      expect(page.text()).toMatch(/Entrée · 2 champs.*Le bilan.*octobre/);
+      await page.press("Retour : Trace");
+      expect(marked(page)).toEqual(["input"]);
       // Its message received is what a search finds.
       await page.type("quarante");
       expect(page.names()).not.toContain(INPUT);
@@ -249,21 +265,27 @@ describe("a run's Trace", () => {
 });
 
 describe("a search of the Trace", () => {
-  it("opens the texts found by what they hold, unless their reader closes them", async () => {
+  it("says of a line that what it holds is what was found, and leaves it to its page", async () => {
     const page = await trace();
-    await page.type("Au tri");
-    expect(lines(page)).toHaveLength(1);
-    expect(page.said()).toContain(REASONED);
-    await page.press(REASONING);
-    expect(unfolded(page)).toEqual([]);
+    for (const [query, id] of [
+      ["Au tri", "4:0"],
+      ["tu es un", "1"],
+      ["boîte", "2"],
+    ] as const) {
+      await page.type(query);
+      expect(lines(page)).toEqual([id]);
+      expect(page.said()).toContain("dans le contenu");
+      expect(page.said()).not.toContain(query);
+    }
+    // One found by what its line says is as it was.
+    await page.type("je réfléchis");
+    expect(lines(page)).toEqual(["4:0"]);
+    expect(page.said()).not.toContain("dans le contenu");
     await page.type("");
     expect(lines(page)).toHaveLength(8);
-    // Closed before, it is found again all the same.
-    await page.type("au tri");
-    expect(unfolded(page)).toEqual([REASONING]);
   });
 
-  it("says of a call that what it holds is what was found, and leaves it to its page", async () => {
+  it("says it of a call too", async () => {
     const page = await trace();
     await page.type("quarante");
     expect(lines(page)).toEqual(["tool:c1"]);
@@ -273,17 +295,6 @@ describe("a search of the Trace", () => {
     await page.type("crm__find");
     expect(lines(page)).toEqual(["tool:c1"]);
     expect(page.said()).not.toContain("dans le contenu");
-  });
-
-  it("opens what it finds once all lines were folded too", async () => {
-    const page = await trace();
-    await page.press("Tout déplier");
-    await page.press("Tout replier");
-    await page.type("au tri");
-    expect(unfolded(page)).toEqual([REASONING]);
-    await page.press("Tout déplier");
-    await page.press("Tout replier");
-    expect(unfolded(page)).toEqual([]);
   });
 
   it("says that nothing matches, with the way to see all again", async () => {
@@ -298,7 +309,7 @@ describe("a search of the Trace", () => {
 
   it("and its filter are one run's: the next starts whole", async () => {
     const page = inPanel(
-      await view([message(1, null), message(2, 1)], {
+      await view([message(1, null, { input: null }), message(2, 1, { input: null })], {
         at: "run_1",
         rest: "?traceFilter=errors#trace",
         transcripts: { run_1: TRANSCRIPT, run_2: TRANSCRIPT },
@@ -313,17 +324,21 @@ describe("a search of the Trace", () => {
 });
 
 describe("the line an address names", () => {
-  it("is marked, its text unfolded", async () => {
-    const page = await trace("?entry=4");
-    expect(marked(page)).toEqual([lines(page)[3]]);
-    expect(page.said()).toContain(REASONED);
-    expect(detailed(page)).toBe(false);
-    await page.press("Tout déplier");
-    await page.press("Tout replier");
-    expect(unfolded(page)).toEqual([]);
+  it("is under its page, which opens, whatever the line is", async () => {
+    for (const [entry, id, holds] of [
+      ["1", "1", "Tu es un agent."],
+      ["4", "4:0", REASONED],
+      ["10", "10:0", "Fini."],
+    ] as const) {
+      const page = await trace(`?entry=${entry}`);
+      expect(detailed(page)).toBe(true);
+      expect(page.text()).toContain(holds);
+      await page.press("Retour : Trace");
+      expect(marked(page)).toEqual([id]);
+    }
   });
 
-  it("is that of a call under its page, which opens", async () => {
+  it("is that of a call it names too", async () => {
     // Named by its response too.
     for (const entry of [5, 6]) {
       const page = await trace(`?entry=${entry}&action=c1`);
@@ -365,13 +380,18 @@ describe("the line an address names", () => {
     expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
   });
 
-  it("is that of a call alone when it is read already where the link is", async () => {
+  it("is alone when it is read already where the link is", async () => {
     const page = await trace();
-    await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1?entry=5&action=c1#trace", {
-      inPlace: true,
-    });
-    expect(detailed(page)).toBe(false);
-    expect(marked(page)).toEqual(["tool:c1"]);
+    for (const [line, id] of [
+      ["?entry=5&action=c1", "tool:c1"],
+      ["?entry=4", "4:0"],
+    ] as const) {
+      await page.go(`/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1${line}#trace`, {
+        inPlace: true,
+      });
+      expect(detailed(page)).toBe(false);
+      expect(marked(page)).toEqual([id]);
+    }
   });
 
   it("is that of a run it launched, opened", async () => {
@@ -391,16 +411,18 @@ describe("the line an address names", () => {
     const at = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
     await page.type("Fini");
     await page.go(`${at}?entry=4#trace`);
-    expect(marked(page)).toHaveLength(1);
-    expect(page.said()).toContain(REASONED);
+    await page.press("Retour : Trace");
+    expect(marked(page)).toEqual(["4:0"]);
     await page.go(`${at}?entry=gone#trace`);
+    expect(page.text()).toContain("Cette entrée n’est pas dans la Trace");
+    await page.press("Retour : Trace");
     expect(marked(page)).toEqual([]);
     expect(lines(page)).toHaveLength(8);
   });
 });
 
 describe("the detail of a line", () => {
-  it("is an action with its calls, or the entry as it is stored, each with its link", async () => {
+  it("is an action with its calls, its text, or the entry as it is stored, each with its link", async () => {
     const page = await trace();
     const link = () =>
       page.propsOf(CopyButton).find((props) => "getValue" in props && props.getValue)!.getValue!();
@@ -411,16 +433,18 @@ describe("the detail of a line", () => {
     expect(link()).toMatch(/\/runs\/run_1\?entry=5&action=c1#trace$/);
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
-    // The Trace is as it was left.
-    const last = lines(page)[7]!;
-    await detailOf(page, last);
-    expect(page.text()).toContain("Détail de l’événement");
-    expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
-      expect.objectContaining({ id: "10", role: "assistant" }),
+    // The text is drawn as the model wrote it, the entry it is stored as copied from here.
+    await pressLine(page, "10:0");
+    expect(page.text()).toContain("Message de l’agentRun #1");
+    expect(page.propsOf(CopyButton).map(({ value }) => value)).toContainEqual(
+      expect.stringContaining('"id": "10"'),
     );
     expect(link()).toMatch(/\/runs\/run_1\?entry=10#trace$/);
-    // A text leads to no call.
-    expect(page.names()).not.toContain("Appel suivant");
+    await page.press("Retour : Trace");
+    await pressLine(page, "9");
+    expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
+      expect.objectContaining({ id: "9", type: "error" }),
+    );
   });
 
   const CALLS = [
@@ -430,29 +454,25 @@ describe("the detail of a line", () => {
     called("4", "c3", "crm__find", { q: "clients" }),
   ];
   const shownCall = (page: Page) => page.propsOf(RunActionDetail)[0]!.action.callId;
-  const at = (page: Page) =>
-    page
-      .elements()
-      .flatMap(({ attributes }) => attributes.get("aria-label")?.match(/^Appel \d.*/)?.[0] ?? []);
-
-  it("goes from a call to the next, the last one read marked on the way back", async () => {
+  it("goes from a line to the next, the last one read marked on the way back", async () => {
     const page = await trace("", {}, CALLS);
     const brought = () => page.propsOf(ThreadScroller).find(({ inPanel }) => inPanel)!.itemId;
     await page.press("crm__note");
     expect(brought()).toBe("tool:c2");
-    expect([shownCall(page), ...at(page)]).toEqual(["c2", "Appel 2 sur 3"]);
-    await page.press("Appel suivant");
-    expect([shownCall(page), ...at(page)]).toEqual(["c3", "Appel 3 sur 3"]);
+    expect([shownCall(page), ...positions(page)]).toEqual(["c2", "Ligne 3 sur 4"]);
+    await page.press("Ligne suivante");
+    expect([shownCall(page), ...positions(page)]).toEqual(["c3", "Ligne 4 sur 4"]);
     // There is none after it.
-    await page.press("Appel suivant");
+    await page.press("Ligne suivante");
     expect(shownCall(page)).toBe("c3");
-    await page.press("Appel précédent");
-    await page.press("Appel précédent");
-    expect([shownCall(page), ...at(page)]).toEqual(["c1", "Appel 1 sur 3"]);
-    expect(brought()).toBe("tool:c1");
+    await page.press("Ligne précédente");
+    await page.press("Ligne précédente");
+    expect(page.text()).toContain("Je note.");
+    expect(positions(page)).toEqual(["Ligne 2 sur 4"]);
+    expect(brought()).toBe("2:0");
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
-    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(marked(page)).toEqual(["2:0"]);
   });
 
   it("says that a call goes until it is answered", async () => {
@@ -474,25 +494,128 @@ describe("the detail of a line", () => {
       ],
     };
     const page = await trace("", {}, [answer, said("Fini.", "4")]);
-    await detailOf(page, "client_result:c0");
+    await pressLine(page, "client_result:c0");
     const [copied] = page
       .propsOf(CopyButton)
       .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
     expect(copied).toMatch(/\/runs\/run_1\?entry=3#trace$/);
   });
 
-  it("goes through the calls a search kept alone, and nowhere from the only one", async () => {
+  it("goes through the lines a search kept alone, and nowhere from the only one", async () => {
     const page = await trace("", {}, CALLS);
     await page.type("crm__find");
     await page.press("crm__find");
-    expect(at(page)).toEqual(["Appel 1 sur 2"]);
-    await page.press("Appel suivant");
+    expect(positions(page)).toEqual(["Ligne 1 sur 2"]);
+    await page.press("Ligne suivante");
     expect(shownCall(page)).toBe("c3");
     await page.press("Retour : Trace");
     await page.type("rappeler");
     await page.press("crm__note");
-    expect(at(page)).toEqual([]);
-    expect(page.names()).not.toContain("Appel suivant");
+    expect(positions(page)).toEqual([]);
+    expect(page.names()).not.toContain("Ligne suivante");
+  });
+});
+
+describe("an action pressed in the Journal", () => {
+  it("is read over the Trace, where its line is marked, whatever the panel was on", async () => {
+    const whole = await view([message(1, null, { input: null })], {
+      rest: "?traceFilter=errors#trace",
+      transcripts: { run_1: [called("1", "c1", "crm__find", {}), said("Fini.", "2")] },
+    });
+    const panel = inPanel(whole);
+    await whole.press("1 action");
+    // The filter would hide it; then from another tab; then where it is already.
+    for (const tab of [null, "Résultats", null]) {
+      if (tab) await panel.press(tab);
+      await whole.press("crm__find");
+      await whole.settle();
+      expect(whole.address()).toBe("PUSH run_1#trace");
+      expect(detailed(panel)).toBe(true);
+      await panel.press("Retour : Trace");
+      expect(marked(panel)).toEqual(["tool:c1"]);
+      expect(lines(panel)).toHaveLength(2);
+    }
+    // Back goes to where it was pressed.
+    await whole.go(-1);
+    expect(whole.address()).toBe("POP run_1#results");
+    expect(detailed(panel)).toBe(false);
+  });
+});
+
+describe("a Trace in a wide panel", () => {
+  /** The row the panel is docked in has room; enlarged, the panel takes it all. */
+  const wide = async (search = "", run: Parameters<typeof trace>[1] = {}) => {
+    const node = Object.getPrototypeOf(container()) as object;
+    Object.defineProperty(node, "offsetParent", {
+      configurable: true,
+      value: { clientWidth: 1200 },
+    });
+    try {
+      const page = await trace(search, run);
+      await page.press("Agrandir le panneau");
+      return page;
+    } finally {
+      Reflect.deleteProperty(node, "offsetParent");
+    }
+  };
+  const read = (page: Page) =>
+    page.elements().find(({ attributes }) => attributes.get("aria-label") === "Détail de la ligne")!
+      .textContent;
+
+  it("reads its active line at its right, the first one until another is opened", async () => {
+    const page = await wide();
+    expect(marked(page)).toEqual(["1"]);
+    expect(read(page)).toContain("Tu es un agent.");
+    await pressLine(page, "4:0");
+    expect(detailed(page)).toBe(false);
+    expect(lines(page)).toHaveLength(8);
+    expect(marked(page)).toEqual(["4:0"]);
+    expect(read(page)).toContain(REASONED);
+    await page.press("Ligne suivante");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(read(page)).toContain(ANSWERED);
+    // Another tab leaves it.
+    await page.press("Résultats");
+    await page.press("Trace");
+    expect(marked(page)).toEqual(["1"]);
+  });
+
+  it("counts the input among its lines, the first of them", async () => {
+    const page = await wide("", { input: { message: "Le bilan" } });
+    expect(marked(page)).toEqual(["input"]);
+    expect(read(page)).toContain("Le bilan");
+    expect(positions(page)).toEqual(["Ligne 1 sur 9"]);
+    await page.press("Ligne suivante");
+    expect(marked(page)).toEqual(["1"]);
+    expect(positions(page)).toEqual(["Ligne 2 sur 9"]);
+    await page.press("Ligne précédente");
+    expect(marked(page)).toEqual(["input"]);
+  });
+
+  it("is on the line its address names", async () => {
+    const page = await wide("?entry=5&action=c1");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(read(page)).toContain(ANSWERED);
+  });
+
+  it("goes from the one a search keeps to the next, the one read staying until then", async () => {
+    const page = await wide();
+    await pressLine(page, "4:0");
+    await page.type("quarante");
+    expect(marked(page)).toEqual([]);
+    expect(read(page)).toContain(REASONED);
+    await page.press("crm__find");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(read(page)).toContain(ANSWERED);
+  });
+
+  it("goes back to one column with the line read over it", async () => {
+    const page = await wide();
+    await pressLine(page, "4:0");
+    await page.press("Réduire");
+    expect(detailed(page)).toBe(true);
+    await page.press("Retour : Trace");
+    expect(marked(page)).toEqual(["4:0"]);
   });
 });
 

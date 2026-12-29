@@ -24,6 +24,13 @@ const PanelFrameContext = createContext<PanelFrame | null>(null);
 
 export const PanelFrameProvider = PanelFrameContext.Provider;
 
+const PanelWideContext = createContext(false);
+
+export const PanelWideProvider = PanelWideContext.Provider;
+
+/** The panel holds a list and what is read of its active line side by side (`PanelColumns`). */
+export const usePanelWide = (): boolean => useContext(PanelWideContext);
+
 /** The frame around the panel's content. */
 export function usePanelFrame(): PanelFrame {
   const frame = useContext(PanelFrameContext);

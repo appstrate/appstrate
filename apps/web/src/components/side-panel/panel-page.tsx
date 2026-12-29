@@ -20,21 +20,40 @@ export interface PanelNav {
 
 /**
  * A page over a tab of the panel: the way back to what is under it and the page's own actions in the
- * band, then the page, which scrolls, edge to edge ({@link PanelPageTitle} first).
+ * band, then the page, which scrolls, edge to edge ({@link PanelPageTitle} first). With no `nav` it
+ * stands beside its list (`PanelColumns`), its actions at the end of its `title`.
  */
 export function PanelPage({
   nav,
   actions,
+  title,
   subject,
   children,
 }: {
-  nav: PanelNav;
+  nav: PanelNav | null;
   actions?: ReactNode;
+  /** A {@link PanelPageTitle}, which stays in view beside a list. */
+  title?: ReactNode;
   /** What the page is of, when it turns: another one starts afresh, at its top. */
   subject?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation("common");
+  if (!nav) {
+    return (
+      <>
+        {title && (
+          <div className="flex shrink-0 items-start pr-2">
+            <div className="min-w-0 flex-1">{title}</div>
+            <div className="flex shrink-0 items-center pt-3">{actions}</div>
+          </div>
+        )}
+        <div key={subject} className="min-h-0 flex-1 overflow-auto">
+          {children}
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <PanelBand actions={actions}>
@@ -51,6 +70,7 @@ export function PanelPage({
         </Button>
       </PanelBand>
       <div key={subject} className="min-h-0 flex-1 overflow-auto">
+        {title}
         {children}
       </div>
     </>

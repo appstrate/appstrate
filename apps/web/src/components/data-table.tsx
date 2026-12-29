@@ -41,7 +41,7 @@ import { ErrorState } from "./page-states";
 import { CellPlaceholder } from "./table-cells";
 import { identityColumnIndex } from "../lib/column-visibility";
 import { useColumnWidths } from "../stores/column-widths-store";
-import { handOver, plainPress } from "../lib/row-click";
+import { handOver, plainPress } from "@appstrate/ui/row-click";
 
 export interface DataColumn<T> {
   /** Stable handle, independent of the label — a column set is a list of these. */

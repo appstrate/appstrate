@@ -292,7 +292,8 @@ describe("the parts of a thread", () => {
     const [first] = page.parts();
     await page.press("crm__find");
     await page.settle();
-    expect(page.address()).toBe("PUSH run_1");
+    // It is read over the Trace of its run.
+    expect(page.address()).toBe("PUSH run_1#trace");
     expect(page.said()).toContain("Question 2");
     expect(page.parts()[0]).toBe(first);
     const panel = panelOf(page)!;
@@ -459,7 +460,7 @@ describe("the side panel of the page", () => {
     const chosen = remembered();
     expect(chosen).not.toBeNull();
     const page = await view(exchange(), { rest: "?entry=1#trace" });
-    expect(shows(page)).toEqual(["trace", null]);
+    expect(shows(page)).toEqual(["trace", "line"]);
     expect(remembered()).toBe(chosen);
     // Closed, nothing of the address would open it again.
     await panelOf(page)!.close();

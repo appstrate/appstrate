@@ -45,7 +45,7 @@ import {
 import { RunStatusBadge } from "../components/status-badge";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
-import { OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
+import { lineShown, OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
 import { traceOpening } from "../lib/run-trace";
 import { isQueryInFlight } from "../lib/query-state";
 import { useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
@@ -235,9 +235,11 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           tab: state.open ? panel.tab : null,
           page: state.open ? shown : null,
           onOpen: (opened, page) => {
-            dispatch({ type: "show-page", runId: opened.id, page });
-            const href = opened.id !== addressed && runHref(opened);
+            if (opened.id === addressed) return panel.showPage(page);
+            // A line is read over its run's Trace.
+            const href = runHref(opened, page.kind === "line" ? "trace" : undefined);
             if (!href) return;
+            dispatch({ type: "show-page", runId: opened.id, page, moves: true });
             void navigate(href, { state: { runNumber: opened.runNumber } });
           },
           onOpenTab: (opened, tab) => {
@@ -258,6 +260,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         <RunTab
           tab={panel.tab}
           view={view}
+          title={title}
           turnsDetail={{
             open: turns.value !== null,
             onOpen: () => turns.open(),
@@ -267,7 +270,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           trace={{
             key: location.search,
             opening: traceOpening(location.search),
-            over: shown?.kind === "line" ? shown.id : null,
+            over: lineShown(state, runId),
           }}
           onSelectTab={panel.selectTab}
           onOpenLine={(id, among) =>

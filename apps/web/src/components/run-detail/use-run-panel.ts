@@ -7,12 +7,14 @@ import { createLocalStore, flagCodec, LOCAL_STORAGE_KEYS } from "@appstrate/ui/l
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import type { RunPageState } from "../../hooks/use-run-page-href";
-import { addressedCall } from "../../lib/run-trace";
+import { addressedLine } from "../../lib/run-trace";
 import {
   initialRunPanel,
+  lineShown,
   namedTab,
   runPanelReducer,
   tabAddress,
+  type RunPanelPage,
   type RunPanelState,
   type RunPanelTab,
 } from "../../lib/run-panel";
@@ -48,7 +50,7 @@ export function useRunPanel(runId: string) {
   const entry = key + search + hash;
   const tab = namedTab(location);
   const inPlace = (location.state as RunPageState | null)?.inPlace;
-  const line = tab === "trace" && !inPlace ? addressedCall(search) : undefined;
+  const line = tab === "trace" && !inPlace ? addressedLine(search) : undefined;
   const arrival = { entry, runId, named: tab !== null, line, docked };
   const [state, dispatch] = useReducer(runPanelReducer, null, () =>
     shown?.entry === entry
@@ -72,6 +74,15 @@ export function useRunPanel(runId: string) {
     if (address.search === live.search && next === (namedTab(live) ?? "overview")) return;
     void navigate({ pathname, ...address });
   };
+  /** Opens `page` of the run on screen: a line over its Trace, on no filter that hides it. */
+  const showPage = (page: RunPanelPage) => {
+    const live = window.location;
+    const address = tabAddress(live, "trace");
+    const moves =
+      page.kind === "line" && (namedTab(live) !== "trace" || address.search !== live.search);
+    dispatch({ type: "show-page", runId, page, moves });
+    if (moves) void navigate({ pathname, ...address });
+  };
   /** The reader's own choice, which a docked panel remembers. */
   const choose = (type: "open" | "close") => () => {
     dispatch({ type });
@@ -89,8 +100,10 @@ export function useRunPanel(runId: string) {
   return {
     state,
     dispatch,
-    tab: tab ?? ("overview" as const),
+    // A line pressed in the Journal is over the Trace before the address says so.
+    tab: lineShown(state, runId) === null ? (tab ?? "overview") : "trace",
     selectTab,
+    showPage,
     onOpen: choose("open"),
     onClose: choose("close"),
     onClosed,
