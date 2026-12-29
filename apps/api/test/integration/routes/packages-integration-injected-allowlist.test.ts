@@ -7,7 +7,8 @@
  * The same gate refuses an expression the platform does not evaluate, a `default_tools` entry the
  * platform can prove the integration does not expose (`findUnexposedDefaultTools`), an
  * optional connection the manifest cannot honour (`findInvalidConnectionRequirement`), an unknown
- * `_meta["dev.appstrate/connect"]` key (`findInvalidConnectMeta`) and the SSE transport
+ * `_meta["dev.appstrate/connect"]` key (`findInvalidConnectMeta`), a misdeclared
+ * `_meta["dev.appstrate/files"]` (`findInvalidFilesMeta`) and the SSE transport
  * (`findUnsupportedRemoteTransport`).
  */
 
@@ -292,6 +293,10 @@ describe("a manifest the platform reads but no longer lets be written", () => {
     });
   const known = connectToolBlock({ tool: "login", produces: ["token"] });
   const misspelt = { tool: {}, _meta: { "dev.appstrate/connect": { outputs: ["token"] } } };
+  const answering = (data: string) => ({
+    ...remoteIntegrationManifest({ name: ID, auths }),
+    _meta: { "dev.appstrate/files": { tools: { get: { result: { data } } } } },
+  });
   const cases: [string, IntegrationManifest, string, IntegrationManifest][] = [
     [
       "the SSE transport",
@@ -304,6 +309,12 @@ describe("a manifest the platform reads but no longer lets be written", () => {
       login(misspelt),
       "manifest.auths.session.connect._meta.dev.appstrate/connect",
       login(known),
+    ],
+    [
+      "a file declared at no path of the answer",
+      answering("content"),
+      "manifest._meta.dev.appstrate/files.tools.get.result.data",
+      answering("$.content"),
     ],
   ];
 

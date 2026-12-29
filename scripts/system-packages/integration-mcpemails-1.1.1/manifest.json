@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/mcpemails",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "MCP Emails",
@@ -276,6 +276,17 @@
     }
   },
   "_meta": {
+    "dev.appstrate/files": {
+      "tools": {
+        "email_read": {
+          "result": {
+            "data": "$.data",
+            "mime_type": "$.mime_type",
+            "name": "$.filename"
+          }
+        }
+      }
+    },
     "dev.appstrate/package": {
       "author": "Appstrate"
     }

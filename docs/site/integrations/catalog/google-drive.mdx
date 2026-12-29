@@ -16,6 +16,8 @@ Both use Google OAuth 2.0 and need an OAuth client registered by an administrato
 
 An agent that selects no tool of the MCP integration can search and read files, not change them. Google asks for the user's approval before some actions, and Appstrate cannot relay that question: Google then refuses the call. This is the case for a change to a file shared outside the organization, and for every move to the trash. The MCP integration has no tool to share a file or to list shared drives. For all of these, use the direct API, which these approvals do not cover.
 
+With the MCP integration, a file that the agent downloads with `download_file_content` is written to its workspace, up to 10 MiB (Preview). Without a workspace, the agent reads a text file, and gets only the type and size of any other. Use the direct API for a larger file.
+
 On Google Workspace, reading a file that an account outside the organization owns or shared also needs that approval by default. A search leaves it out, and reading it is refused, until a Workspace administrator sets **External data access** to **Allow** ([Google's guide](https://developers.google.com/workspace/guides/mcp-elicitation#admin-policies)). A personal Google account has no such limit.
 
 By default the direct API integration asks for the `drive.file` scope, which covers only the files the app created or the user opened with it. To read the rest of the Drive, add `https://www.googleapis.com/auth/drive.readonly` under `scopes`.

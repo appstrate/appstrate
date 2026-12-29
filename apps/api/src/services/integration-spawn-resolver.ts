@@ -56,6 +56,7 @@ import type {
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import { effectiveMcpServerType, getMcpServerWorkspaceMount } from "@appstrate/core/mcp-server";
+import { resultFileTools } from "@appstrate/core/mcp-result-file";
 import type {
   IntegrationSpawnSpec,
   ApiCallSpec,
@@ -602,6 +603,7 @@ async function resolveOne(
       : null;
   // Past the bound a listing is read with, nothing is announced from the declaration.
   const declaredTools = declared && declared.length <= OBSERVED_TOOLS_MAX_COUNT ? declared : null;
+  const resultFiles = specSourceKind === "remote" ? resultFileTools(manifest) : undefined;
   // The run's size and a network, granted to a system package only.
   const grants = runnerGrants(integrationId, manifest);
   const networked = specSourceKind === "local" && grants.proxyNetwork;
@@ -618,6 +620,7 @@ async function resolveOne(
     },
     ...workspaceMount,
     ...(declaredTools ? { declaredTools } : {}),
+    ...(resultFiles ? { resultFiles } : {}),
     ...(networked ? networkUnder(sandboxEgress) : {}),
     ...(specSourceKind === "local" && grants.sized ? { sized: true as const } : {}),
   });

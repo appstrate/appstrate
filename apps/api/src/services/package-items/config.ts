@@ -20,6 +20,7 @@ import {
   findRuntimeBinding,
   findWorkspaceMountCollisions,
 } from "@appstrate/core/integration";
+import { findInvalidFilesMeta } from "@appstrate/core/mcp-result-file";
 import { PACKAGE_CONTENT_ENTRY, PACKAGE_MANIFEST_FILE } from "@appstrate/core/package-files";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
 import { validationFailed } from "../../lib/errors.ts";
@@ -93,6 +94,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
       ...findConnectionlessVariables(manifest),
       ...findInvalidConnectionRequirement(manifest),
       ...findInvalidConnectMeta(manifest),
+      ...findInvalidFilesMeta(manifest),
       ...findUnsupportedRemoteTransport(manifest),
       ...findUnexposedDefaultTools(manifest),
       ...findRuntimeBinding(manifest),

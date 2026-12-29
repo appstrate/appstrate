@@ -402,6 +402,7 @@ function sidecarLaunchSpec(
       ({
         apiCalls: _served,
         declaredTools: _declared,
+        resultFiles: _files,
         toolAllowlist: _selected,
         hiddenTools: _hidden,
         blockedTools: _blocked,

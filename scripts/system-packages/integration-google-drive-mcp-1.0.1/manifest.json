@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/google-drive-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Google Drive",
@@ -191,6 +191,17 @@
     }
   },
   "_meta": {
+    "dev.appstrate/files": {
+      "tools": {
+        "download_file_content": {
+          "result": {
+            "data": "$.content",
+            "mime_type": "$.mimeType",
+            "name": "$.title"
+          }
+        }
+      }
+    },
     "dev.appstrate/package": {
       "author": "Appstrate"
     }

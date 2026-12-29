@@ -65,7 +65,37 @@ A connection to choose or reconnect, an administrator's set (an empty one includ
 
 A server that asks for no credential at all is declared without `auths` (AFPS §7.2). The integration then binds no connection, a run starts it as is, and `required: true` asks nothing of it. Its URL is saved as package configuration exactly as entered, so anyone who can read the package sees it. An integration without `auths` cannot declare `variables`, since a connection would have to hold them.
 
+### A tool that answers a file
+
+Some servers answer a file as base64 inside their JSON, which the model cannot use. Say where it is in `_meta["dev.appstrate/files"]`, and a run receives a real file (Preview):
+
+```json
+{
+  "_meta": {
+    "dev.appstrate/files": {
+      "tools": {
+        "download_file": {
+          "result": { "data": "$.content", "mime_type": "$.mimeType", "name": "$.title" }
+        }
+      }
+    }
+  }
+}
+```
+
+| Field       | Meaning                                                                   |
+| ----------- | ------------------------------------------------------------------------- |
+| `data`      | Required. The path of the base64 in the answer, made of member names only |
+| `mime_type` | The path of the file's media type                                         |
+| `name`      | The path of the file's name                                               |
+
+The base64 leaves the answer, whose other fields stay. With a workspace, the file is written under `resources/` and the model gets its path. Without one, the model reads a text file, and gets the type and size of any other. A file can weigh 10 MiB, or 5 MiB when the server repeats its JSON in `structuredContent`, where any other answer is limited to 2 MiB.
+
+It applies to a `remote` source, in a run, a chat message and `appstrate run --local`. An application that calls the tool itself, outside a run, gets the server's answer unchanged.
+
 ### If you write the server
+
+To send a file, answer it as an embedded resource, the form MCP has for it: no declaration is needed then, and the answer is limited to 2 MiB.
 
 A parameter its tool declares with `x-mcp-header` (MCP 2026-07-28) is sent as a header too (Preview). Refuse a call that lacks a header you require with `HeaderMismatch` (`-32020`): Appstrate then lists your tools and sends the call again. Answer each `tools/call` with the tool's final result: Appstrate cannot answer a question from the server (elicitation) nor follow a task, and reports such a call as failed.
 

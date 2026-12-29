@@ -81,6 +81,11 @@ interface McpOperationInput {
    * on the call, and the origin of a run it launches through this instance's own MCP endpoint.
    */
   toolCallId?: () => string | null;
+  /**
+   * Whether the tool an exchange calls answers a file (`resultFileTools`), read as it starts: such an
+   * answer is read under a larger bound.
+   */
+  answersFile?: () => boolean;
 }
 
 type ProxiedMcpOperationInput = McpOperationInput & {
@@ -105,9 +110,15 @@ type ProxiedMcpOperationInput = McpOperationInput & {
  */
 const MAX_EXCHANGE_BYTES = 2 * 1024 * 1024;
 
+/** The bound of a call whose tool answers a file: 10 MiB of it in base64, and the JSON around it. */
+const MAX_FILE_EXCHANGE_BYTES = 14 * 1024 * 1024;
+
 /** The bound a remote server's MCP answer is read under, on every path. */
-function exchangeBound(): number {
-  return Math.min(MAX_EXCHANGE_BYTES, getCredentialProxyLimits().max_response_bytes);
+function exchangeBound(answersFile: boolean): number {
+  return Math.min(
+    answersFile ? MAX_FILE_EXCHANGE_BYTES : MAX_EXCHANGE_BYTES,
+    getCredentialProxyLimits().max_response_bytes,
+  );
 }
 
 /** An MCP exchange whose answer exceeded the bound it is read under: the server did answer. */
@@ -451,7 +462,7 @@ function mcpOperation(
  */
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
-    const maxResponseBytes = exchangeBound();
+    const maxResponseBytes = exchangeBound(input.answersFile?.() ?? false);
     // The run whose loop holds the session, or the one the platform request making it comes from.
     const runId = input.runId ?? input.caller.runId ?? null;
     // A run's exchange with this instance's own MCP endpoint is served in-process and carries what
@@ -649,7 +660,7 @@ export function directMcpOperation(
     if (isCleartextToUntrustedHost(target)) {
       throw failed(new SsrfBlockedError(target.hostname, "blocked-scheme", 0));
     }
-    const bound = exchangeBound();
+    const bound = exchangeBound(input.answersFile?.() ?? false);
     let res;
     try {
       res = await egressFetch(href, { ...init, signal });

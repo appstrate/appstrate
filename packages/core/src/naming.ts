@@ -212,7 +212,7 @@ const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF
  * that was already not valid UTF-16, and it leaves every well-formed name —
  * emoji and CJK included — byte-identical.
  */
-function toWellFormedName(name: string): string {
+export function toWellFormedName(name: string): string {
   return name.replace(LONE_SURROGATE_RE, "\uFFFD");
 }
 
@@ -237,6 +237,9 @@ const MIME_EXTENSIONS: ReadonlyMap<string, string> = new Map([
   ["application/x-yaml", "yaml"],
   ["application/yaml", "yaml"],
   ["application/pdf", "pdf"],
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+  ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"],
   ["image/png", "png"],
   ["image/jpeg", "jpg"],
   ["image/jpg", "jpg"],

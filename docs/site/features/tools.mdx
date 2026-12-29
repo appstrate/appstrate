@@ -213,7 +213,7 @@ Large tool results are not pushed into the model's context, for MCP tools and `a
 
 Room comes back once the context is summarized. With a workspace, the set-aside text is written to a file under `resources/`. The model gets the path, how the text starts and in what parts to read it, and is told it has not seen the rest. Without a workspace, it gets a link that it reads in chunks.
 
-With a workspace, an image returned by an MCP tool is also saved byte for byte under `resources/`, and the model gets the path next to the image. To keep requests small, older images are dropped from what is sent to the model, with a note saying how to see them again. The number of `api_call` calls running at once is capped per run.
+With a workspace, an image returned by an MCP tool is also saved byte for byte under `resources/`, and the model gets the path next to the image. The same goes for a file that a remote MCP server sends inside its answer, up to 10 MiB, when the integration [says where it is](/integrations/mcp-integrations#a-tool-that-answers-a-file), as those of Google Drive and MCP Emails do (Preview). To keep requests small, older images are dropped from what is sent to the model, with a note saying how to see them again. The number of `api_call` calls and of these downloads running at once is capped per run.
 
 For connections, scopes and the catalog, see [Integrations](/integrations/how-integrations-work).
 

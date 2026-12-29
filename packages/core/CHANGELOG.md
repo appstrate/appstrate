@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/mcp-result-file` (new subpath): the file a remote MCP tool answers as base64 inside its JSON, at the paths an integration declares in `_meta["dev.appstrate/files"]`. `resultFileTools` reads the declaration (`ResultFilePaths` per tool), `findInvalidFilesMeta` is its write rule, `embedResultFile` turns the answer into an embedded resource. `IntegrationSpawnSpec` (`@appstrate/core/sidecar-types`) gains the optional `resultFiles`.
+- `@appstrate/core/naming` exports `toWellFormedName`: a name `encodeURIComponent` takes, its unpaired surrogates replaced.
 - `SchemaWrapper` (`@appstrate/core/form`) takes `message_field`, the property that holds what a person says to the agent, and `mapAfpsToRjsf` gives it a `textarea` when it is a plain string (#2903).
 - `@appstrate/core/run-branch` (new subpath): `branchEnd`, the run a branch ends on when several runs continue the same one, which the chat and the Journal of a run both follow (#2892).
 - `@appstrate/core/transcript` exports `PROPOSAL_ANSWERED_REASON`: the `reason` of the `reprompt` step a chat turn opens on when the platform starts it because the person answered a change of settings their assistant proposed (#2884).
@@ -131,6 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `extensionForMime` (`@appstrate/core/naming`) knows the Office formats: `docx`, `xlsx` and `pptx`.
 - **BREAKING** — `PlatformServices` (`@appstrate/core/module`) gains a required member, `chatMessages` (`start`, `send`, `stop`, `remove`, `commands`, `transcript`, `path`, `showVersion`, `states`, `judgeModelChoice`, `replyOrigin` and its `ReplyOrigin`, `runStatusChanged`): a conversation's message is a run of its author's assistant, which the platform launches, records and closes (#2863). A test double or an implementation of `PlatformServices` must provide it.
 - **BREAKING** — `PlatformServices.http` (`@appstrate/core/module`) gains a required member, `requireDashboardSession`: the middleware that refuses every credential but the dashboard's own session with `403 dashboard_session_required` (#2863).
 - **BREAKING** — `BeforeUsageParams` (`@appstrate/core/module`): the `sessionId` of a chat call is a `string`, no longer `null`: every message belongs to a conversation (#2863).
