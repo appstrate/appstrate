@@ -266,8 +266,8 @@ export function RunLinePage({
 }) {
   const trace = useTraceLink();
   const transcript = useRunTranscriptIn(run);
-  const { entries, live, status } = transcript;
-  const items = useRunItems(run, entries, live);
+  const { entries, status } = transcript;
+  const items = useRunItems(run, transcript);
   // Read where its Trace has read it already.
   const { data: read } = useRun(run.id, { inSpace: run.spaceId });
   const input = read && inputCount(read) > 0 ? [INPUT_LINE] : [];

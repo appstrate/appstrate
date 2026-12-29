@@ -56,9 +56,9 @@ export function RunTrace({
   onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const { entries, live, status } = transcript;
+  const { entries, status } = transcript;
   const running = isInFlight(run);
-  const items = useRunItems(run, entries, live);
+  const items = useRunItems(run, transcript);
   const groups = useMemo(
     (): TraceGroup[] => [{ id: run.id, items, running }],
     [run.id, items, running],

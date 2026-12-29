@@ -52,9 +52,10 @@ export function useRunWork({
   const ended = over || reading.complete;
   const inFlight = goes && !ended;
   usePublishedFiles(reading, onFilesPublished, { firstReadIsNews: true });
+  const { entries, live, complete } = reading;
   const items = React.useMemo(
-    () => nestedRunItems(reading.entries, reading.live, { running: inFlight, handsOver }),
-    [reading.entries, reading.live, inFlight, handsOver],
+    () => nestedRunItems(entries, live, { running: inFlight, handsOver, unread: !complete }),
+    [entries, live, inFlight, handsOver, complete],
   );
   const blocks = React.useMemo(() => transcriptBlocks(items), [items]);
   return { runId, spaceId, alreadyOpen, reading, items, blocks, ended, inFlight, open, setOpen };

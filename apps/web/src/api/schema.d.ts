@@ -12862,7 +12862,7 @@ export interface components {
             /** @constant */
             kind: "step";
             /** @enum {string} */
-            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "child_run_ended" | "child_run_alert";
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "question_asked" | "child_run_ended" | "child_run_alert";
             /** @enum {string} */
             level: "debug" | "info" | "warn" | "error";
             data: {

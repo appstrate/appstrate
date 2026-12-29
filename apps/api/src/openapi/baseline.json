@@ -60954,6 +60954,7 @@
                   "runtime_ready",
                   "turn_end",
                   "run_launched",
+                  "question_asked",
                   "child_run_ended",
                   "child_run_alert"
                 ]

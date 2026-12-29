@@ -287,6 +287,7 @@ function messageSink(
       const result: TerminalRunResult = {
         ...emptyRunResult(),
         status: asked ? "input_required" : STATUS_OF[finishReason],
+        ...(asked ? { asked } : {}),
         ...(finishReason === "deadline" ? { cutAtDeadline: true } : {}),
         ...(error ? { error } : {}),
         ...(usage ? { usage } : {}),

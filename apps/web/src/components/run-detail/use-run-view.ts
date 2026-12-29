@@ -37,7 +37,7 @@ export function useRunView(run: EnrichedRun, { memories }: { memories: boolean }
 
   const transcript = useRunTranscriptIn(run);
   const { entries } = transcript;
-  const items = useRunItems(run, entries, RECORDED_ONLY);
+  const items = useRunItems(run, transcript, RECORDED_ONLY);
   const { launches, ...facts } = useMemo(
     () => ({
       output: transcriptOutput(entries),

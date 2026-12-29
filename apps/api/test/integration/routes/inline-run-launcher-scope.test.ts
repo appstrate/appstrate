@@ -22,7 +22,6 @@ import { dispatchEnv, internalDispatchHeader } from "../../../src/lib/internal-d
 import { defaultModel } from "../../../src/services/org-models.ts";
 import { holdRunTreeScope, specApiAccess, specTools } from "../../../src/services/run-tree.ts";
 import { upsertSpaceDefault } from "../../../src/services/space-integration-defaults-service.ts";
-import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { assistantOf, runHeaders, writeSkill } from "../../helpers/assistant.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -41,7 +40,12 @@ import {
 } from "../../helpers/integration-manifests.ts";
 import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 import { PERIOD } from "../../helpers/conversation-fixtures.ts";
-import { askedCall, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import {
+  appendAsking,
+  askedCall,
+  seedConversation,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
@@ -360,11 +364,7 @@ describe("an inline run launched by a request", () => {
     });
     await runEnded(asked!);
     await db.update(runs).set({ status: "input_required" }).where(eq(runs.id, asked!));
-    await appendTranscriptEntry(
-      { orgId: ctx.orgId },
-      { runId: asked! },
-      askedCall("call_ask", PERIOD),
-    );
+    await appendAsking({ orgId: ctx.orgId }, asked!, [askedCall("call_ask", PERIOD)]);
     const answer = async ({ headers, env }: Awaited<ReturnType<Door>>, extra = {}) => {
       const response = await app.request(
         `/api/runs/${asked}/answer`,

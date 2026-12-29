@@ -32,7 +32,7 @@ import { boundContent } from "@appstrate/core/bounded-content";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { ModelCost } from "@appstrate/core/module";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import type { RunError, TokenUsage } from "@appstrate/afps-runtime/runner";
+import type { RunError, TerminalRunResult, TokenUsage } from "@appstrate/afps-runtime/runner";
 import type { AssistantMessage, PiSdkAgentSessionEvent } from "../pi-sdk.ts";
 import { OUTPUT_TOOL_NAME } from "../harness-tools.ts";
 import { isOpeningMessage } from "../opening-call.ts";
@@ -101,10 +101,11 @@ export interface ToolResponseRecord {
 
 export interface TranscriptDriverOptions {
   /**
-   * Each settled entry, bounded, with the Pi message it settles for an assistant entry. A
-   * rejection is dropped: {@link TranscriptDriver.settle} waits.
+   * Each settled entry, bounded, with the Pi message it settles for an assistant entry. Resolves
+   * with the id it was stored under, if any. A rejection is dropped: {@link TranscriptDriver.settle}
+   * waits.
    */
-  onEntry: (entry: TranscriptEntryBody, source?: object) => void | Promise<void>;
+  onEntry: (entry: TranscriptEntryBody, source?: object) => void | Promise<string | void>;
   /** Each live delta. Absent: none is built. */
   onDelta?: (delta: TranscriptDelta) => void;
   /** The loop's usage, after each model request that reported tokens; at `agent_end`, if not yet. */
@@ -167,8 +168,11 @@ export interface TranscriptDriver {
   readonly completed: boolean;
   /** A call was handed over, to the calling application or to the person. */
   readonly handedOver: boolean;
-  /** One of the calls handed over asks the person a question. */
-  readonly asked: boolean;
+  /**
+   * The call handed over that asks the person a question; `"lost"`: its entry has no id. To be read
+   * once {@link settle} resolved.
+   */
+  readonly asked: TerminalRunResult["asked"];
   /**
    * Why the latest message's call `toolCallId` cannot be handed over: who answers it reads the
    * stored arguments, and the entry does not hold them whole; or it asks the person again.
@@ -369,20 +373,23 @@ export function createTranscriptDriver(
   const clientCalls = new Set<string>();
   /** The latest message's calls that ask the person again, beside the one handed over. */
   const furtherQuestions = new Set<string>();
-  /** The latest message's question, among {@link clientCalls}. */
-  let questionCall: string | undefined;
+  /** The latest message's first question, and the id its entry was stored under. */
+  let questionCall: { id: string; entryId?: string } | undefined;
   let handedOver = false;
-  let asked = false;
+  let asked: typeof questionCall;
   const completed = (): boolean => outputCompleted || handedOver;
   const loopSettled = (): boolean => completed() || outputExhausted !== undefined;
   // The loop's own early stop once settled is a requested stop too.
   const stopRequested = (): boolean => options.stopRequested?.() === true || loopSettled();
 
   const pending = new Set<Promise<void>>();
-  const track = (work: () => void | Promise<void>): Promise<void> => {
+  const track = (work: () => unknown): Promise<void> => {
     let promise: Promise<void>;
     try {
-      promise = Promise.resolve(work()).catch(() => {});
+      promise = Promise.resolve(work()).then(
+        () => {},
+        () => {},
+      );
     } catch {
       promise = Promise.resolve();
     }
@@ -391,8 +398,6 @@ export function createTranscriptDriver(
     return tracked;
   };
 
-  const record = (fitted: TranscriptEntryBody, source?: object): Promise<void> =>
-    track(() => options.onEntry(fitted, source));
   const emitEntry = (entry: TranscriptEntryBody): Promise<void> => {
     // The model was given news of its child runs, an alert at most once each.
     if (
@@ -401,7 +406,8 @@ export function createTranscriptDriver(
     ) {
       outputDeferrals = 0;
     }
-    return record(fitTranscriptEntry(entry).entry);
+    const { entry: fitted } = fitTranscriptEntry(entry);
+    return track(() => options.onEntry(fitted));
   };
   const emitStep = (
     type: TranscriptStepType,
@@ -547,9 +553,13 @@ export function createTranscriptDriver(
         if (part.type !== "tool_call" || !(part.client || part.question)) continue;
         if (part.question && questionCall !== undefined) furtherQuestions.add(part.id);
         else if (whole.has(part)) clientCalls.add(part.id);
-        if (part.question) questionCall ??= part.id;
+        if (part.question) questionCall ??= { id: part.id };
       }
-      void record(entry, message);
+      const question = questionCall;
+      void track(async () => {
+        const entryId = await options.onEntry(entry, message);
+        if (question && entryId) question.entryId = entryId;
+      });
     }
     latch(message);
     countRequest(message);
@@ -564,7 +574,7 @@ export function createTranscriptDriver(
       toolStarts.delete(event.toolCallId);
       if (!isError && clientCalls.has(event.toolCallId)) {
         handedOver = true;
-        asked ||= event.toolCallId === questionCall;
+        if (event.toolCallId === questionCall?.id) asked = questionCall;
         return; // Its response is the application's to give.
       }
       const kept =
@@ -709,7 +719,9 @@ export function createTranscriptDriver(
       return handedOver;
     },
     get asked() {
-      return asked;
+      if (!asked) return undefined;
+      const { id, entryId } = asked;
+      return entryId === undefined ? "lost" : { entry_id: entryId, tool_call_id: id };
     },
     clientCallRefusal: (toolCallId) =>
       clientCalls.has(toolCallId)

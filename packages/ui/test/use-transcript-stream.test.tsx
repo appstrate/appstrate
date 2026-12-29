@@ -471,6 +471,7 @@ describe("useRunWork's stream", () => {
       const run = follow({ status, goes: false });
       await until(() => run.read().reading.status === "ready");
       expect(run.read().ended).toBe(true);
+      expect(run.read().reading.complete).toBe(true);
       expect(run.read().reading.entries).toHaveLength(1);
       run.unmount();
     }
@@ -500,6 +501,43 @@ describe("useRunWork's stream", () => {
     expect(stream.opened()).toBe(1);
     expect(pages).toBe(1);
     run.unmount();
+  });
+
+  it("tells which question was asked, one it holds staying until then", async () => {
+    const base = { turn_id: "trn_1", kind: "message", role: "assistant" } as const;
+    const call = { type: "tool_call", id: "c1", name: "ask_user", arguments: {} } as const;
+    const asks: PublicTranscriptEntry = { ...base, id: "1", parts: [{ ...call, question: true }] };
+    const step = {
+      ...{ id: "2", turn_id: "trn_1", kind: "step", type: "question_asked", level: "info" },
+      data: { entry_id: "1", tool_call_id: "c1" },
+    };
+    const told = `event: entry\ndata: ${JSON.stringify(step)}\n\n`;
+    for (const [last, states] of [
+      [told, ["handed_over"]],
+      ["", []],
+    ] as const) {
+      let end: () => void = () => {};
+      globalThis.fetch = (async () => {
+        await new Promise<void>((resolve) => (end = resolve));
+        return new Response(`${last}event: end\ndata: {}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }) as unknown as typeof fetch;
+      const run = follow({ status: "running", goes: true }, async () => ({
+        data: [asks],
+        hasMore: false,
+      }));
+      const drawn = () =>
+        run.read().blocks.map((block) => (block.kind === "tool" ? block.state : block.kind));
+      await until(() => run.read().reading.status === "ready");
+      run.render({ status: "input_required", goes: false });
+      expect(run.read().inFlight).toBe(false);
+      expect(drawn()).toEqual(["running"]);
+      end();
+      await until(() => run.read().reading.complete);
+      expect(drawn()).toEqual([...states]);
+      run.unmount();
+    }
   });
 
   it("is opened by a run that ends while its first page is read, which may lack its last entries", async () => {

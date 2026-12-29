@@ -4,8 +4,9 @@
  * One transcript, as its reader shows it: the stored entries, read page by page, then the live
  * stream (`GET /api/realtime/transcript`) resuming after the last entry held, at every
  * reconnection too, until it ends: a run's stream sends `end` once the run is over, and the
- * transcript is then `complete`, with no connection left open. The same hook serves a run and a
- * conversation; the caller says where its pages and its stream are ({@link TranscriptSource}).
+ * transcript is then `complete`, with no connection left open. One without a stream is once its pages
+ * are read. The same hook serves a run and a conversation; the caller says where its pages and its
+ * stream are ({@link TranscriptSource}).
  *
  * A conversation that went back to an earlier message, or shows another version of one, follows
  * another path: its stream says so with a last `path_changed` frame, its pages by answering
@@ -43,7 +44,7 @@ export interface TranscriptSource {
   loadPage(
     after: string | null,
   ): Promise<{ data: readonly unknown[]; hasMore: boolean } | typeof PATH_CHANGED | null>;
-  /** The live stream's URL, resuming after `after`. Absent: the stored entries only. */
+  /** The live stream's URL, resuming after `after`. Absent: its owner is over, its pages hold it all. */
   streamUrl?: (after: string | null) => string;
   /** Every response the stream's request got that was not a stream, before it is retried or given up on (the host's: a refused persona). */
   onStreamRejected?: (res: Response) => unknown;
@@ -163,11 +164,9 @@ function createTranscriptStore() {
       stale = false;
       dispatch({ type: "replaced", entries: reread });
     }
+    if (!streamUrl) dispatch({ type: "ended" });
     settle("ready");
-    if (!streamUrl) {
-      whole = true;
-      return;
-    }
+    if (!streamUrl) return;
     await followSseStream(() => streamUrl(snapshot.lastId), signal, {
       onOpen: () => dispatch({ type: "reopened" }),
       onFrame: (frame) => {

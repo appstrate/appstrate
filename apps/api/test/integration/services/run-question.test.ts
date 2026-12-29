@@ -343,6 +343,33 @@ describe("an agent that asks a question", () => {
     expect(await read.json()).toMatchObject({ status: "failed", question: null });
   }, 20_000);
 
+  it("reads the question it accepted, not one whose refusal could not be stored", async () => {
+    const refused = { question: "Which year?" };
+    serveScripts({
+      "You are asker": [
+        () => ({ name: "ask_user", arguments: { questions: Array(5).fill(refused) } }),
+        () => [ASK, { name: "ask_user", arguments: { questions: [refused] } }],
+      ],
+    });
+    const agentId = await seedAsker("asker");
+    await failTranscriptInsert("tool_call_response", "40001");
+    const run = await runEnded(await launch(agentId));
+    await clearTranscriptFault();
+    expect(run).toMatchObject({ status: "input_required", error: null });
+    expect(await warningSteps(run.id, "events_lost")).toHaveLength(2);
+    const read = async () => {
+      const headers = authHeaders(ctx);
+      const response = await getTestApp().request(`/api/runs/${run.id}`, { headers });
+      return (await response.json()) as { status: string; question: { asked: unknown } };
+    };
+    const asked = { questions: QUESTIONS };
+    expect(await read()).toMatchObject({ status: "input_required", question: { asked } });
+
+    const abandoned = await postJson(ctx, `/api/runs/${run.id}/cancel`);
+    expect(abandoned.status).toBe(200);
+    expect(await read()).toMatchObject({ status: "cancelled", question: { asked } });
+  }, 30_000);
+
   it("runs the other tools of the step once, and ends", async () => {
     const turns = serveScripts({
       "You are asker": [

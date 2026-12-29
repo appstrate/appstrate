@@ -27,6 +27,7 @@ import {
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionAskedEntry,
   questionPart,
   toolCallPart,
   toolEntry,
@@ -73,6 +74,7 @@ const asks = inTurn(
   "trn_q",
   userEntry("7", "prépare"),
   assistantEntry("8", [questionPart("c1", FORMAT)]),
+  questionAskedEntry("8.5", "8", "c1"),
   turnEndEntry("9"),
 );
 const refuse = (status: number, code: string) => () => {

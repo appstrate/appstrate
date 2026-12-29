@@ -259,7 +259,7 @@ Two vocabularies of side stay distinct on purpose: `provided_by: organization|me
 `transcript_entries.entry`, a `json` column, holds a `TranscriptEntry` (`packages/core/src/transcript.ts`):
 
 - `kind`, `role`, `parts[]` (`type`, `content`, `mime_type`, `arguments`, `is_error`, `duration_ms`, `acted_space_ids`, …), `finish_reason`, `usage` (`input_tokens`, …), `time_to_first_token_ms`, `latency_ms`, `context_window`;
-- a step's `type`, `level`, `data` (`file_id` on `file_published`, `tool_call_id` on `run_launched`, …);
+- a step's `type`, `level`, `data` (`file_id` on `file_published`, `tool_call_id` on `run_launched`, `entry_id` on `question_asked`, …);
 - the 4b names stay camelCase: `spaceId` (a `file` part, a `run_launched` step), `packageId` (`integration_resumed`, a `run_launched` step) and `runId` (a `run_launched` step);
 - a `tool_call`'s `presentation` is the MCP wire object (`toolPresentationSchema`), its icon's `mimeType` MCP vocabulary;
 - `signature` and `effort` never leave the server (`toPublicTranscriptEntry`).

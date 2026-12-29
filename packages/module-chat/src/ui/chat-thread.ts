@@ -27,15 +27,16 @@ import {
 } from "@assistant-ui/react";
 import {
   PROPOSAL_ANSWERED_REASON,
+  questionAsked,
   RUNS_ENDED_REASON,
   type AgentAnswerPart,
   type PublicTranscriptEntry,
+  type Question,
 } from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
   agentAnswerText,
-  neverAsked,
   transcriptItems,
   type StepEntry,
   type TranscriptItem,
@@ -43,9 +44,7 @@ import {
 } from "@appstrate/ui/transcript/rows";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
-  askedQuestions,
   questionOutcome,
-  type AskedQuestion,
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
@@ -60,10 +59,9 @@ export interface QuestionState {
   runId: string;
   /**
    * `waiting`: the message that asked still runs; `answered`: by a message of this thread;
-   * `elsewhere`: without one; `closed`: nobody can answer any more, the message that asked was stopped
-   * or failed, or another followed it. The transcript does not say that a run was abandoned, or
-   * answered elsewhere: the card of an agent's reads its row too, and the refusal of an answer tells
-   * the rest.
+   * `elsewhere`: without one; `closed`: nobody can answer any more, another message followed the one
+   * that asked. The transcript does not say that a run was abandoned, or answered elsewhere: the card
+   * of an agent's reads its row too, and the refusal of an answer tells the rest.
    */
   phase: "waiting" | "open" | "answered" | "elsewhere" | "closed";
   /** The answer given on its card. */
@@ -166,30 +164,6 @@ const cameFirst = (
     new Set(),
   ) !== null;
 
-const questionIds = (entry: PublicTranscriptEntry): string[] =>
-  entry.kind === "message" && entry.role === "assistant"
-    ? entry.parts.flatMap((part) => (part.type === "tool_call" && part.question ? part.id : []))
-    : [];
-
-/** The question `entries`, of one message, end on: one refused or cut in it was never asked. */
-function askedCall(
-  entries: readonly PublicTranscriptEntry[],
-): { callId: string; questions: AskedQuestion[] } | undefined {
-  const ids = new Set(entries.flatMap(questionIds));
-  if (ids.size === 0) return undefined;
-  // Read again on every streamed piece: only what tells whether a question got its response.
-  const about = entries.filter(
-    (entry) =>
-      entry.kind === "message" && entry.parts.some((part) => "id" in part && ids.has(part.id)),
-  );
-  let asked: ReturnType<typeof askedCall>;
-  for (const item of transcriptItems(about, [], { running: false })) {
-    if (item.kind !== "tool" || !item.question || neverAsked(item)) continue;
-    asked = { callId: item.callId, questions: askedQuestions(item.arguments) };
-  }
-  return asked;
-}
-
 /** The message whose question the assistant waits on. */
 const openQuestion = (messages: readonly ChatThreadMessage[]) =>
   messages.find(
@@ -199,7 +173,7 @@ const openQuestion = (messages: readonly ChatThreadMessage[]) =>
 
 /** How many questions the card nobody has answered yet asks; `0` without one. */
 export const questionsWaiting = (messages: readonly ChatThreadMessage[]): number =>
-  askedCall(openQuestion(messages)?.entries ?? [])?.questions.length ?? 0;
+  questionAsked(openQuestion(messages)?.entries ?? [])?.questions.length ?? 0;
 
 /** The questions the agents launched by the calls of `entries` ask the person. */
 function agentsAsking(entries: readonly PublicTranscriptEntry[]): QuestionState[] {
@@ -299,23 +273,18 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
   };
   let reply: Reply | null = null;
   // The last message that asked, until another one follows it.
-  let asking: { runId: string; callId: string; questions: AskedQuestion[] } | undefined;
+  let asking: (Question & { runId: string }) | undefined;
   let previous = "start";
   const closeReply = () => {
     if (!reply) return;
-    const asked = askedCall(reply.entries);
+    const asked = questionAsked(reply.entries);
     const agentQuestions = agentsAsking(reply.entries);
-    // Without an end, a run that is no message, which the conversation goes on from.
-    const ended = reply.end?.finishReason ?? "stop";
-    const asks = ended === "stop" || ended === "deadline";
     messages.push({
       ...reply,
       role: "assistant",
       live: [],
       running: false,
-      ...(asked && {
-        question: { runId: reply.turnId, phase: asks ? "open" : "closed" },
-      }),
+      ...(asked && { question: { runId: reply.turnId, phase: "open" } }),
       ...(agentQuestions.length > 0 && { agentQuestions }),
     });
     // A notice posted since leaves the question open.

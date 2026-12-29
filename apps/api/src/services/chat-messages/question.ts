@@ -17,11 +17,15 @@ import {
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
-import { QUESTION_ANSWERED_REASON, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  QUESTION_ANSWERED_REASON,
+  type Question,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import { conflict } from "../../lib/errors.ts";
 import { storedOpening } from "../run-opening.ts";
-import { badAnswer, questionOf, type Question } from "../run-question.ts";
+import { badAnswer, questionOf } from "../run-question.ts";
 import { judgeAgentAnswer, type AgentReply } from "./agent-answer.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { headMoved, headOf, onPath, pathTo, turnInFlight } from "./path.ts";
@@ -121,7 +125,8 @@ async function answeredBefore(
     );
   if (!asking) throw noSuchQuestion();
   if (!TERMINAL_RUN_STATUSES.has(asking.status)) throw turnInFlight();
-  if (!(await questionOf({ orgId }, askedRunId))) throw noSuchQuestion();
+  // One that ended well asked nothing; one cut short may have been asking.
+  if (asking.status === "success") throw noSuchQuestion();
   if (asking.status !== "input_required") throw questionClosed();
   if (!asking.onPath) throw headMoved();
   const [next] = await db
