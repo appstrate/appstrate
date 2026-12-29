@@ -365,7 +365,7 @@
   "run.snapshotInputFilesUnavailable": "Les références de fichiers d’entrée ne sont plus disponibles.",
   "run.snapshotNoInput": "Aucune entrée fournie pour cette exécution.",
   "run.snapshotContinues": "Ce run en continue un autre : ce qui l’a lancé est dans Journal.",
-  "run.snapshotInputNoAccess": "Votre rôle {{role}} ne donne pas accès aux valeurs d’entrée de ce run",
+  "run.snapshotInputNoAccess": "Votre rôle {{role}} ne donne pas accès à toutes les valeurs d’entrée de ce run",
   "run.sourceAgent": "Agent exécuté",
   "run.resultsProduction": "Productions",
   "run.resultsProductionDescription": "Fichiers et livrables produits par cette exécution.",

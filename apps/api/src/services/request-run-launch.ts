@@ -31,11 +31,12 @@ import { issuingRun } from "../lib/run-bearer.ts";
 import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
+import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, type AskedRun } from "./asked-run.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
-import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
+import { requestInputCaller, resolveReplayedRun, type ReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
@@ -145,6 +146,19 @@ async function requestedContinuation(
   });
 }
 
+/**
+ * The input fields the person at the dashboard gives this run themselves; `null` for any other
+ * caller. On a replay, those they gave the run it replays.
+ */
+function authoredFields(
+  c: Context<AppEnv>,
+  input: Record<string, unknown> | undefined,
+  replayed?: ReplayedRun,
+): string[] | null {
+  if (!isDashboardSession(c)) return null;
+  return replayed ? replayed.authoredFields : Object.keys(input ?? {});
+}
+
 /** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
   const { agent, version, body, inputFor, launchedBy, application, answer } = launch;
@@ -213,6 +227,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   return launchForRequest(c, launchedFrom, definition, {
     input,
     replayed: replayed?.input,
+    authoredFields: application ? null : authoredFields(c, input, replayed),
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,
     launchedBy,
@@ -246,7 +261,7 @@ export async function launchInlineRun(
     c,
     requestLaunchedFrom(c),
     definition,
-    { input: body.input, continuation, answer },
+    { input: body.input, authoredFields: authoredFields(c, body.input), continuation, answer },
     parentScope,
   );
 }

@@ -84,8 +84,8 @@ export function RunActions({
         cancelPending={cancelRun.isPending}
         onRerun={() => {
           if (reviewsInput) setRerunRequested(true);
-          // The API conceals resolved input from runners, and an answer is given again as it was:
-          // replay that snapshot server-side, keeping its parameters.
+          // A runner is served only part of the input, which a form would send as the whole, and an
+          // answer is given again as it was: the server replays the run's own.
           else launcher.launch(replayLaunch(run, agent?.home_writable, null), spaceId);
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}

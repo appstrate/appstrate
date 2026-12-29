@@ -14,7 +14,7 @@ const TALK: Partial<EnrichedRun> = { message_field: "request" };
 
 const said = (text: string | null, over: Partial<RunSaid> = {}): RunSaid => ({
   text,
-  gone: null,
+  expired: false,
   inlineFileNames: [],
   ...over,
 });
@@ -51,18 +51,12 @@ const CASES: [name: string, run: EnrichedRun, expected: RunSaid | null][] = [
   [
     "an inline run past its retention",
     given({ message: "Trees" }, { ...INLINE, inline_prompt: null, inline_manifest: null }),
-    said(null, { gone: "expired" }),
+    said(null, { expired: true }),
   ],
 ];
 
 describe("runSaid", () => {
   for (const [name, run, expected] of CASES) {
-    it(`gives ${name}`, () => expect(runSaid(run, true)).toEqual(expected));
+    it(`gives ${name}`, () => expect(runSaid(run)).toEqual(expected));
   }
-
-  it("says that the reader's role withholds what a conversation agent was told", () => {
-    expect(runSaid(given(null, TALK), false)).toEqual(said(null, { gone: "withheld" }));
-    expect(runSaid(given(null), false)).toBeNull();
-    expect(runSaid(given(null, INLINE), false)).toEqual(said("Sum up"));
-  });
 });

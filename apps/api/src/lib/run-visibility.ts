@@ -127,7 +127,7 @@ export async function readableMessages(
 }
 
 /** The in-memory twin of `actorFilter` on a loaded run row: did this principal launch it? */
-function ownsRun(actor: Actor, row: Omit<JudgedRun, "messageSessionId">): boolean {
+export function ownsRun(actor: Actor, row: Omit<JudgedRun, "messageSessionId">): boolean {
   return actor.type === "end_user" ? row.endUserId === actor.id : row.userId === actor.id;
 }
 

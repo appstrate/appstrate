@@ -202,8 +202,14 @@ holders of `api-keys:create`; others are offered themselves and the field's star
 views hide write controls the caller lacks. The server decides; the SPA only shapes the UI.
 
 **Run visibility does not show an agent's imposed input values.** Without `agents:read`, responses for
-runs of a registered agent return `input: null` (launch, lists, cancellation, long polling), which
-also protects past values after locks change or an agent is reactivated. Inline inputs stay visible,
+runs of a registered agent hide the input (launch, lists, cancellation, long polling), which also
+protects past values after locks change or an agent is reactivated. The person's own words are the
+exception: `runs.authored_fields` records the top-level fields their dashboard request carried, and on
+their own run they are served those and nothing else (`readableInput`, `services/state/runs.ts`). It is
+NULL, hence `input: null`, for every other caller: an API key, an MCP client, the CLI, an application,
+a chat message, a schedule, a parent run. A `rerun_from` keeps the record of the caller's own run, less
+the fields locked since, and records nothing of another person's. The transcript's `user` message stays
+withheld: it mixes those words with the rest. Inline inputs stay visible,
 and execution and server-side reruns keep the full stored input. `rerun_from` hands that input to a
 new run, so replaying a run another launched takes `agents:read` beside `runs:read-all`, and replaying
 one's own takes a right to read runs (`continuesRun`, `lib/run-visibility.ts`).

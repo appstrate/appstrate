@@ -105,6 +105,8 @@ export interface RunPipelineParams {
    */
   payerUserId: string | null;
   input?: Record<string, unknown> | null;
+  /** The fields of `input` the person gave themselves, from the dashboard (`runs.authored_fields`). */
+  authoredFields?: string[] | null;
   files?: FileReference[];
   /**
    * Staged uploads to materialize into durable `files` rows once the run
@@ -610,6 +612,7 @@ export async function prepareAndExecuteRun(
         packageId: agent.id,
         actor,
         input: input ?? null,
+        authoredFields: params.authoredFields,
         scheduleId,
         versionLabel: versionLabel ?? undefined,
         versionRef,

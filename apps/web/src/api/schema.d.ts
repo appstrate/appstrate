@@ -5733,7 +5733,7 @@ export interface paths {
          * List runs across the organization's spaces
          * @description Read-only list of the runs of every space of the organization where the caller reads runs, in one page ordered by start time. Each space contributes what its own role grants there: every run where the caller holds `runs:read-all`, the caller's own runs where they hold `runs:read` only, nothing elsewhere.
          *
-         *     Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. `input` follows the row's space: it is `null` on a registered agent's run where the caller lacks `agents:read`. Takes the filters of `GET /api/runs`; any other query parameter is rejected with `400`. A caller who reads runs in no space gets an empty page.
+         *     Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. `input` follows the row's space: on a registered agent's run, a caller who lacks `agents:read` there receives at most the fields they gave themselves. Takes the filters of `GET /api/runs`; any other query parameter is rejected with `400`. A caller who reads runs in no space gets an empty page.
          *
          *     **Which spaces.** A space where the caller holds no role contributes nothing: a `closed` space they have not joined, a `private` space they are not a member of. A credential bound to one space reaches that space only. Send no `X-Space-Id`: the path names the organization. An end user is refused with `403`.
          */
@@ -5777,7 +5777,7 @@ export interface paths {
         };
         /**
          * Get a run in any space of the organization
-         * @description One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: any run with `runs:read-all` there, the caller's own with `runs:read` only. `input` is `null` on a registered agent's run where they lack `agents:read`.
+         * @description One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: any run with `runs:read-all` there, the caller's own with `runs:read` only. On a registered agent's run where they lack `agents:read`, `input` holds at most the fields they gave themselves.
          *
          *     The run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there.
          *
@@ -7044,7 +7044,7 @@ export interface paths {
          *
          *     Access, for a run: the space streams' authentication (`?token=apst_…`, or the session cookie with `orgId` and `spaceId`), `runs:read` or `runs:read-all` in the space (else 403), and the read rule of `GET /api/runs/{id}`: a run the caller may not read answers 404.
          *
-         *     Withheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.
+         *     Withheld messages: a caller without `agents:read` in the run's space is not sent the run's `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, not even the fields of `input` they gave (an inline run's caller keeps both); on a system agent's run nobody is sent the `system` or `user` message, a reader of its content included, whereas `input` stays served to one.
          *
          *     A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task.
          *
@@ -7581,7 +7581,7 @@ export interface paths {
          *     **Cuts.** What the assistant wrote is served whole. A tool call's `arguments` and `response` are cut at 2 KiB: a longer string, and the longest texts of a longer response, end in `…(truncated, N bytes)`; any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.
          *
          *     **Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.
-         *     - Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.
+         *     - Without `agents:read` in the run's space they are not served for a registered agent's run, not even the fields of `input` the caller gave. An inline run keeps them.
          *     - On a system agent's run nobody is served them, although `input` still is to a reader of agent content.
          *     - A caller not served the `user` message gets no `compaction` steps either, since their summary restates the task.
          *
@@ -11497,7 +11497,7 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
-            /** @description The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way. */
+            /** @description The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way. */
             input: {
                 [key: string]: unknown;
             } | null;
@@ -11834,7 +11834,7 @@ export interface components {
              * @enum {string}
              */
             status?: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
-            /** @description The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way. */
+            /** @description The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way. */
             input?: {
                 [key: string]: unknown;
             } | null;

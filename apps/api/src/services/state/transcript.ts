@@ -250,10 +250,10 @@ export const NOTHING_WITHHELD: TranscriptWithheld = new Set();
  * - `user` (the task): this run's data (the input with its editor-imposed values, files,
  *   checkpoint, pinned slots, memory), then the agent's `prompt.md` template, last.
  *
- * Both are the agent's content. On a registered agent's run they follow the rule `runs.input`
- * follows: a reader without `agents:read` in the run's space gets neither, and every reader of an
- * inline run gets both, whoever launched it (its package is that launch's own request, as its
- * input is). A `system` agent's run is stricter than
+ * Both are the agent's content. On a registered agent's run a reader without `agents:read` in the
+ * run's space gets neither, not even what `runs.input` serves them of their own words, and every
+ * reader of an inline run gets both, whoever launched it (its package is that launch's own request,
+ * as its input is). A `system` agent's run is stricter than
  * `input`, which an `agents:read` reader still gets: both messages are withheld from every reader,
  * `agents:read` included. A run with no row withholds both.
  *

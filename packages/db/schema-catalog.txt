@@ -640,6 +640,7 @@ column runs.agent_name text
 column runs.agent_scope text
 column runs.api_key_id text
 column runs.artifacts jsonb
+column runs.authored_fields text[]
 column runs.boot_deadline_at timestamp with time zone
 column runs.chat_end_owed boolean not null default false
 column runs.checkpoint jsonb

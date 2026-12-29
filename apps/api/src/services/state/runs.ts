@@ -70,6 +70,7 @@ import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { notifyRunMetric } from "@appstrate/db/notify";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { extractFileIds } from "@appstrate/core/file-uri";
+import { asRecord } from "@appstrate/core/safe-json";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -85,7 +86,7 @@ import {
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { ownConversation } from "../../lib/own-conversation.ts";
-import { runReadCondition, type MessageReader } from "../../lib/run-visibility.ts";
+import { ownsRun, runReadCondition, type MessageReader } from "../../lib/run-visibility.ts";
 import { inIds } from "../../lib/sql-lists.ts";
 import {
   isChatMessage,
@@ -212,6 +213,7 @@ const enrichedRunColumns = {
   scheduleId: runs.scheduleId,
   status: runs.status,
   input: runs.input,
+  authoredFields: runs.authoredFields,
   clientTools: runs.clientTools,
   result: runs.result,
   artifacts: runs.artifacts,
@@ -483,19 +485,35 @@ function projectIntegrationsUnbound(
   );
 }
 
+/**
+ * The input of a run as `actor` reads it. It holds what the author, the space or a schedule set, and
+ * the placement's current locks cannot protect past values after an unlock or a reinstall: without
+ * `agents:read` a registered agent's is hidden, but for what the person wrote themselves
+ * (`runs.authored_fields`). An inline run's is entirely its caller's.
+ */
+function readableInput(
+  { run, packageEphemeral }: EnrichedRunRow,
+  actor: Actor | null,
+  canReadAgentInput: boolean,
+): RunProjection["input"] {
+  if (canReadAgentInput || packageEphemeral === true) return run.input;
+  if (!actor || !ownsRun(actor, run)) return null;
+  const own = Object.entries(asRecord(run.input)).filter(([field]) =>
+    run.authoredFields?.includes(field),
+  );
+  return own.length > 0 ? Object.fromEntries(own) : null;
+}
+
 function mapEnrichedRun(
   r: EnrichedRunRow,
+  actor: Actor | null,
   canReadAgentInput: boolean,
   relatives: RunRelatives,
 ): EnrichedRun {
   const snapshot = readResolvedConnections(r.run.resolvedConnections);
   return {
     ...runRowToWireDto(r.run),
-    // Resolved input includes editor-imposed values. The placement's current locks
-    // cannot protect historical values after an unlock or reinstall, so readers
-    // without agents:read get no registered-agent input. Inline input is entirely
-    // caller-provided. Storage remains complete for execution and server-side rerun.
-    input: canReadAgentInput || r.packageEphemeral === true ? r.run.input : null,
+    input: readableInput(r, actor, canReadAgentInput),
     user_name: r.userName ?? null,
     end_user_name: r.endUserName ?? null,
     api_key_name: r.apiKeyName ?? null,
@@ -743,6 +761,8 @@ interface CreateRunParams {
   packageId: string;
   actor: Actor | null;
   input: Record<string, unknown> | null;
+  /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
+  authoredFields?: string[] | null;
   /**
    * Existing durable files referenced by the run input, locked, revalidated in
    * the org (each in its own space) and linked to the new run in the run
@@ -1138,6 +1158,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       status: "pending",
       toolCallCount: 0,
       input,
+      authoredFields: params.authoredFields ?? null,
       startedAt: new Date(),
       scheduleId: params.scheduleId,
       versionLabel: params.versionLabel,
@@ -2080,6 +2101,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       // Raw input snapshot (file fields keep their `upload://` URIs) — read
       // by the `rerun_from` path to replay the same input on a new run.
       input: runs.input,
+      authoredFields: runs.authoredFields,
       // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
       conversationId: runs.conversationId,
@@ -2274,7 +2296,7 @@ async function listRunsWithFilter(
   );
   const data = pageRows.map((row) =>
     projectFields(
-      mapEnrichedRun(row, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
+      mapEnrichedRun(row, actor, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
       fields,
       ["id"],
     ),
@@ -2444,8 +2466,9 @@ async function globalRunConditions(
 
 /**
  * One page of those runs. Powers `GET /api/runs` (one grant, the request's space) and
- * `GET /api/orgs/{orgId}/runs` (one per space the caller reaches): a row shows its `input` when its
- * space's grant reads agent content. No grant, no row. `messages`: whose messages are listed too.
+ * `GET /api/orgs/{orgId}/runs` (one per space the caller reaches): a row shows its whole `input` when
+ * its space's grant reads agent content ({@link readableInput}). No grant, no row. `messages`: whose
+ * messages are listed too.
  */
 export async function listGlobalRuns(
   orgId: string,
@@ -2547,6 +2570,7 @@ export async function getRunFull(
   return {
     ...mapEnrichedRun(
       row,
+      actor,
       grants.some((g) => g.spaceId === row.run.spaceId && readsAgentContent(g.permissions)),
       relativesOf(row.run),
     ),

@@ -71,7 +71,7 @@ import {
 import { getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
 import { callerPermissions } from "../lib/permissions.ts";
-import { continuesRun } from "../lib/run-visibility.ts";
+import { continuesRun, ownsRun } from "../lib/run-visibility.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { extensionForMime } from "@appstrate/core/naming";
@@ -85,6 +85,8 @@ import { getEnv } from "@appstrate/env";
 
 export interface ParsedInput {
   input?: Record<string, unknown>;
+  /** Those of {@link RunInputOptions.authoredFields} that this input still holds from the person. */
+  authoredFields: string[] | null;
   /** The files placed for the run: those of its input, then those it is given back. */
   uploadedFiles?: FileReference[];
   /**
@@ -369,6 +371,8 @@ export interface ReplayedRun {
   runId: string;
   /** `undefined`: it took none, the answer it opened on being all it was given. */
   input: Record<string, unknown> | undefined;
+  /** The fields of `input` the caller gave themselves; `null` when their own run recorded none. */
+  authoredFields: string[] | null;
   /** How it answered the run it continued, when that one asked. */
   answer: QuestionOutcome | undefined;
   /** `runId` is null once that run is deleted. */
@@ -405,8 +409,9 @@ export async function resolveReplayedRun(
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
   const scope = { orgId: c.get("orgId"), spaceId: c.get("spaceId") };
+  const actor = getActor(c);
   const prior = await getRun(scope, rerunFrom);
-  if (!prior || !continuesRun(callerPermissions(c), getActor(c), prior)) {
+  if (!prior || !continuesRun(callerPermissions(c), actor, prior)) {
     throw notFound("Run not found");
   }
   if (prior.packageId !== agentPackageId) {
@@ -432,6 +437,7 @@ export async function resolveReplayedRun(
   return {
     runId: rerunFrom,
     input: answeredAlone ? undefined : ((input as Record<string, unknown> | null) ?? {}),
+    authoredFields: ownsRun(actor, prior) ? prior.authoredFields : [],
     answer,
     continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
   };
@@ -475,6 +481,8 @@ export interface RunInputOptions {
   lockedFields?: readonly string[];
   /** The input of the run being replayed ({@link resolveReplayedRun}), in place of the body's. */
   replayed?: Record<string, unknown>;
+  /** The fields the person gave themselves, of `input` or `replayed`; `null` = not recorded. */
+  authoredFields?: readonly string[] | null | undefined;
   /** The conversation the run joins: it is given its files back. */
   continuation?: RunContinuation | undefined;
 }
@@ -513,6 +521,8 @@ export async function resolveRunInput(
   let input = opts?.replayed
     ? withoutLockedFields(opts.replayed, opts.lockedFields)
     : (body.input ?? {});
+  // Before any layer is added: a field locked since the replayed run now holds the space's value.
+  const authoredFields = opts?.authoredFields?.filter((field) => Object.hasOwn(input, field));
   // Server-synthesized fields last: they are platform-owned reserved names the
   // caller cannot legitimately hold (the route 400s on a collision before we
   // get here), and a fresh object keeps the request body untouched.
@@ -894,6 +904,7 @@ export async function resolveRunInput(
 
   return {
     input: normalizedInput,
+    authoredFields: authoredFields ?? null,
     uploadedFiles: uploadedFiles.length > 0 ? uploadedFiles : undefined,
     pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
     consumedFiles: consumedFiles.length > 0 ? consumedFiles : undefined,

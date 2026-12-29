@@ -93,7 +93,8 @@ continue a run of any tree, or of none.
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
   given, for a run that is not its own. An API key acts for its creator, so the runs of its creator are
   its own, whatever launched them. This is where continuing says more than reading: without
-  `agents:read`, a caller is not shown the input of its own runs, and one it did not write (a schedule
+  `agents:read`, a caller is shown of the input of its own runs only what its person gave from the
+  dashboard, and an input it did not write (a schedule
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.

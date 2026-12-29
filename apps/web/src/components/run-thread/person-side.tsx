@@ -40,7 +40,7 @@ export function PersonSide({
   /** The answer it opens on. */
   answer: QuestionOutcome | undefined;
   files: ReturnType<typeof useFiles>;
-  /** Whether what the reader's role does not show is said to be; else nothing stands for it. */
+  /** Whether to say that the reader's role may not show it all; else nothing stands for it. */
   saysRefusal: boolean;
   /** Left out where the run's page does not open. */
   onOpenFile: OpenFile | undefined;
@@ -51,7 +51,7 @@ export function PersonSide({
   const reply = answer && !("in_message" in answer) ? answer : undefined;
   const ofChat = run.message_session_id !== null;
   // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
-  const said = ofChat || (reply && run.package_ephemeral) ? null : runSaid(run, canReadAgent);
+  const said = ofChat || (reply && run.package_ephemeral) ? null : runSaid(run);
   const given = useGivenAnswerFacts(run, !!reply);
   const withheld = !ofChat && runInputWithheld(run, canReadAgent) && saysRefusal && !reply;
   const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
@@ -85,7 +85,7 @@ export function PersonSide({
         <SentMessage sessionId={run.message_session_id} parts={sent} onOpenFile={onOpenFile} />
       )}
       {said?.text && <UserBubble>{said.text}</UserBubble>}
-      {said?.gone === "expired" && (
+      {said?.expired && (
         <UserBubble>
           <span className="text-muted-foreground">{t("run.thread.expired")}</span>
         </UserBubble>

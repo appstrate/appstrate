@@ -716,6 +716,11 @@ describe("the person's side", () => {
     expect(await asked({ ...TASK, input: null }, ["runs:read"])).toContain("Indisponible");
   });
 
+  it("is shown to the reader it is served to, whose role may hide other values", async () => {
+    const page = await view([message(1, null)], { permissions: ["runs:read"] });
+    expect(page.said()).toMatch(/Question 1.*Indisponible.*Réponse 1/);
+  });
+
   it("says above the page's run too which run brought the result of an external tool", async () => {
     const call = { type: "tool_call", id: "c1", name: "ask", arguments: {}, client: true };
     const page = await view([message(1, null), message(2, 1, { client_tools: [] })], {

@@ -2094,7 +2094,7 @@ export const schemas = {
         type: ["object", "null"],
         additionalProperties: true,
         description:
-          "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way.",
+          "The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way.",
       },
       client_tools: {
         type: ["array", "null"],
