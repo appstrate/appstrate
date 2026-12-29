@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "sdk_version": "1.10.0",
-  "source_version": "sha256-8809c3e00905ac08d0e15aff5077e19b8843b5561421bf8f266523aecf8ad6b8",
-  "serial": 1798497104,
+  "source_version": "sha256-ffb3e8de5621d5ed7ae434a522403237678c9e147bf5fd1d4ae546689c68a78c",
+  "serial": 1798574455,
   "records": [
     {
       "provider": "amazon-bedrock",
@@ -1080,6 +1080,40 @@
     },
     {
       "provider": "fireworks",
+      "api": "openai-completions",
+      "id": "accounts/fireworks/routers/glm-5p4-spot",
+      "name": "GLM-5.4 Spot",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.7,
+        "output": 2.2,
+        "cacheRead": 0.13,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsStore": false,
+        "sendSessionAffinityHeaders": true,
+        "supportsLongCacheRetention": false
+      }
+    },
+    {
+      "provider": "fireworks",
       "api": "anthropic-messages",
       "id": "accounts/fireworks/routers/minimax-m3p1-flash-spot",
       "name": "MiniMax-M3.1-Flash Spot",
@@ -1434,8 +1468,8 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
+        "input": 0.05,
+        "output": 0.15,
         "cacheRead": 0.018,
         "cacheWrite": 0
       },
@@ -1465,9 +1499,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.27,
+        "input": 0.26,
         "output": 1.08,
-        "cacheRead": 0.036,
+        "cacheRead": 0.035,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -1824,6 +1858,82 @@
         "high": "high",
         "xhigh": null,
         "max": "max"
+      }
+    },
+    {
+      "provider": "moonshotai",
+      "api": "openai-completions",
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStore": false,
+        "supportsReasoningEffort": true,
+        "maxTokensField": "max_tokens",
+        "supportsStrictMode": false,
+        "thinkingFormat": "openai",
+        "requiresReasoningContentOnAssistantMessages": true,
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
+      }
+    },
+    {
+      "provider": "moonshotai-cn",
+      "api": "openai-completions",
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.2991,
+        "output": 1.1966,
+        "cacheRead": 0.006,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStore": false,
+        "supportsReasoningEffort": true,
+        "maxTokensField": "max_tokens",
+        "supportsStrictMode": false,
+        "thinkingFormat": "openai",
+        "requiresReasoningContentOnAssistantMessages": true,
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
       }
     },
     {
@@ -2744,13 +2854,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
-        "cacheRead": 0.018,
+        "input": 0.015,
+        "output": 0.06,
+        "cacheRead": 0.0003,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 943718,
+      "maxTokens": 393216,
       "thinkingLevelMap": {
         "off": "none",
         "minimal": null,
@@ -2778,9 +2888,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.024,
-        "output": 0.143,
-        "cacheRead": 0.001,
+        "input": 0.038,
+        "output": 0.135,
+        "cacheRead": 0.002,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
