@@ -560,8 +560,8 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
 - **Which call asks is recorded, never inferred.** The loop hands over the call it accepted, with the
   entry that holds it. `finalizeRun` checks that this entry is stored, and records a `question_asked`
   step (`entry_id`, `tool_call_id`) in the transaction that ends the run. Every reader takes the
-  question from that step (`questionAsked`, `@appstrate/core/transcript`): the doors that answer, the
-  chat, the Journal and the Trace. A question call without it was never asked, whether or not its
+  question from that step: the doors that answer, the chat, the Journal and the Traces (`questionAsked`,
+  `@appstrate/core/transcript`), and `appstrate run`. A question call without it was never asked, whether or not its
   refusal was stored. The step names the entry too, since a provider may give calls of two messages one
   id.
 - **What launched the run** with `start_run` reads the questions in its result, never an error, with

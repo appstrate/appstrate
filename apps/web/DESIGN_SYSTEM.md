@@ -1697,8 +1697,9 @@ questions with their answers, never the text the model reads.
 
 The question asked is the one the run's `question_asked` step names. Any other was never asked:
 refused, cut with its message, or whose refusal was lost. Neither the thread nor the Journal draws it
-(`transcriptBlocks`), and both Traces keep its call, failed or interrupted. A question on screen stays
-there until its run's transcript is read to its end, which is what tells.
+(`transcriptBlocks`), and both Traces keep its call, failed or interrupted. Before that step is read,
+only the last message of a run may show a question, out of use: the loop goes on from a question it
+refused, never from the one it asks.
 
 The question of an agent the assistant launched is the same card, under the agent's line: its title
 names the agent, and a note above the buttons says that the agent wrote it, never to be answered with

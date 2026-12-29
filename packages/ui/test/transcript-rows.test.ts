@@ -824,6 +824,13 @@ describe("where a running transcript shows that its agent works", () => {
     }
   });
 
+  it("is not on a question it went on from, its refusal lost", () => {
+    const search = call("91", "c", "search");
+    expect(at([asks, search])).toBe("line");
+    expect(at([asks, search, response("92", "c")])).toBe("line");
+    expect(at([asks], [{ type: "text", content: "Finally" }])).toBe("text");
+  });
+
   it("is nowhere while it waits for a run, an answer or an external tool", () => {
     expect(at([call("1", "r", "start_run")])).toBe("none");
     expect(at([asks])).toBe("none");

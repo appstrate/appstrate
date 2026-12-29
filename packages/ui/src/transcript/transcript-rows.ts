@@ -220,15 +220,18 @@ interface TranscriptProgress {
 
 function callState(
   call: Pick<ToolCallItem, "client" | "question">,
-  /** The run ended on it. */
-  asked: boolean,
+  /** Whether its run ended on the question it asks; `undefined`: nothing tells yet. */
+  asked: boolean | undefined,
   response: ToolResponsePart | undefined,
   { running, handsOver, unread }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
+    if (call.question) {
+      if (asked) return running ? "running" : "handed_over";
+      return asked === undefined && (running || unread) ? "running" : "interrupted";
+    }
     if (running) return "running";
-    if (asked || (call.client && handsOver)) return "handed_over";
-    return call.question && unread ? "running" : "interrupted";
+    return call.client && handsOver ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
@@ -325,8 +328,19 @@ export function transcriptItems(
   progress: TranscriptProgress,
 ): TranscriptItem[] {
   const question = questionAsked(entries);
-  const isAsked = (call: Pick<ToolCallPart, "id" | "question">, entryId: string) =>
-    !!call.question && entryId === question?.entryId && call.id === question.callId;
+  // The loop goes on from a question it refused, never from the one it asks: without the step, only
+  // the last message may hold it.
+  let mayAsk: string | undefined;
+  if (live.length === 0) {
+    for (const entry of entries) {
+      if (entry.kind === "message" && entry.role === "assistant") mayAsk = entry.id;
+    }
+  }
+  const isAsked = (call: Pick<ToolCallPart, "id" | "question">, entryId: string) => {
+    if (!call.question) return false;
+    if (question) return entryId === question.entryId && call.id === question.callId;
+    return entryId === mayAsk ? undefined : false;
+  };
   const held = new Map<string, HeldCall>();
   /** By call id: a provider may give several calls one. */
   const bearers = new Map<string, HeldCall[]>();

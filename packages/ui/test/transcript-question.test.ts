@@ -141,12 +141,31 @@ describe("a question in a transcript", () => {
     }
   });
 
+  it("without the step, is only in the last message: the loop goes on from a refused one", () => {
+    const again = [calling("1", QUESTION), calling("2", QUESTION)];
+    for (const progress of [{ running: true }, { running: false, unread: true }]) {
+      expect(states(again, progress)).toEqual(["1:0 interrupted", "2:0 running"]);
+      expect(drawn(again, progress)).toEqual(["2:0"]);
+    }
+    const said = { ...asking, id: "2", parts: [{ type: "text", content: "Finalement" }] };
+    expect(drawn([calling("1", QUESTION), said], { running: true })).toEqual([]);
+    const writes = [{ turn_id: "trn_1", message: "m", seq: 1, parts: [] }];
+    const [, question] = transcriptItems(parseTranscriptEntries([asking]), writes, {
+      running: true,
+    });
+    expect(question).toMatchObject({ callId: "c1", state: "interrupted" });
+  });
+
   it("stays as it was until its transcript is read to its end, and no other call does", () => {
     const unread = { running: false, unread: true };
     const other = calling("1", { id: "c0", name: "search" });
     expect(states([other, asking], unread)).toEqual(["1:0 interrupted", "2:1 running"]);
     expect(drawn([other, asking], unread)).toEqual(["2:1"]);
     expect(states([asking, asked], unread)).toEqual(["2:1 handed_over"]);
+    // The step read, it says it all: the end adds nothing.
+    const twice = calling("2", QUESTION, { ...QUESTION, id: "c2" });
+    expect(drawn([twice], unread)).toEqual(["2:0", "2:1"]);
+    expect(drawn([twice, asked], unread)).toEqual(["2:0"]);
   });
 
   it("is a block of its own, never a step of an activity", () => {
