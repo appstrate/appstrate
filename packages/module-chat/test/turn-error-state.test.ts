@@ -427,6 +427,22 @@ describe("turnErrorState", () => {
     );
   });
 
+  it("keeps the message of a send no model could answer: the fix opens beside it, the retry stays", () => {
+    const refusal = failed(problem({ status: 409, code: "no_enabled_model" }));
+    const resendable = { retryable: true, requestId: undefined };
+    expect(turnErrorState(refusal, t, modelAdmin, undefined)).toEqual({
+      ...resendable,
+      text: "turn.error.noEnabledModel",
+      action: { ...MODELS, newTab: true },
+    });
+    for (const reader of [member, credentialsOnly]) {
+      expect(turnErrorState(refusal, t, reader, undefined)).toEqual({
+        ...resendable,
+        text: "turn.error.noEnabledModelMember",
+      });
+    }
+  });
+
   describe("a revoked subscription, the organization's or the caller's own", () => {
     // The refusal does not say whose subscription died.
     const reconnect = failed(problem({ status: 409, code: "needs_reconnection" }));

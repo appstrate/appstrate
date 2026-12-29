@@ -33184,7 +33184,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No enabled model configured, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -33205,6 +33205,8 @@ export interface operations {
              *     Or `needs_reconnection` — the selected model's subscription credential is dead (revoked, or expired beyond refresh), so the message is refused before inference starts rather than failing upstream. RFC 9457 problem+json.
              *
              *     Or `model_credential_required`: the selected model has no organization credential and the caller has no usable personal credential for it.
+             *
+             *     Or `no_enabled_model`: the organization has no model, or gives access to none.
              *
              *     Or `chat_turn_scope_changed`: the conversation's limit (or its origin space) or the person's assistant changed while the message was starting; nothing was written, and sending it again starts it on what they are now. Or `chat_turn_in_flight`: another message of the conversation is being answered (one at a time); nothing was written, and this one can be sent again once that answer ends.
              *
