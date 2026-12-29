@@ -362,6 +362,14 @@ describe("a thread opened on a run", () => {
     expect(scrollTop).toBe(1700);
   });
 
+  it("goes on following the end it opened on once another run comes after it", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    heights.c = 400;
+    scroll.open("b", null, "run");
+    expect(scrollTop).toBe(1900);
+  });
+
   it("does not move for the same run opened again, nor for the thread's own run going on", () => {
     const scroll = attached({ a: 1000, b: 1000 });
     scroll.open("b", null, "head");
@@ -420,45 +428,39 @@ describe("a thread opened on a run", () => {
 });
 
 describe("a thread opened on a run among others", () => {
-  it("stands on it, however tall those above turn out, and little what follows it", () => {
+  it("stands as high as the thread allows, whatever is read above it, then stays under the top", () => {
     const scroll = attached({ "~": 300 });
     scroll.open("c", null, "run");
     expect(scrollTop).toBe(0);
     // Its exchange is read, then the runs near the screen, in any order.
     heights = { a: 300, b: 300, c: 300 };
     resized();
-    expect([scrollTop, card.scrollHeight]).toEqual([592, 1092]);
-    grow("b", 1000);
-    expect([scrollTop, card.scrollHeight]).toEqual([1292, 1792]);
-    grow("c", 450);
-    grow("a", 700);
-    expect([scrollTop, card.scrollHeight]).toEqual([1692, 2192]);
-    grow("c", 900);
-    expect([scrollTop, card.scrollHeight]).toEqual([1692, 2600]);
+    const stands: number[] = [];
+    // Its scroll stopped by the end of the thread is told as any other, and is not the reader's.
+    const read = (id: string, height: number) => {
+      listeners.get("scroll")!({});
+      grow(id, height);
+      stands.push(scrollTop, card.scrollHeight - total());
+    };
+    read("b", 1000);
+    read("c", 450);
+    read("a", 700);
+    expect(stands).toEqual([1100, 0, 1250, 0, 1650, 0]);
+    read("c", 900);
+    read("c", 1400);
+    read("a", 800);
+    expect(stands.slice(6)).toEqual([1692, 0, 1692, 0, 1792, 0]);
   });
 
   it("shows all that is above the first one, and that one alone once others come over it", () => {
     const scroll = attached({ "~": 40, b: 100 });
     scroll.open("b", null, "run");
     expect([scrollTop, card.scrollHeight]).toEqual([0, 500]);
-    // No room is made for it, and to be stopped there is not a scroll of the reader's.
-    expect(column.style.marginBottom).toBe("");
+    // To be stopped there is not a scroll of the reader's.
     listeners.get("scroll")!({});
-    heights = { a: 1000, b: 100 };
+    heights = { a: 1000, b: 600 };
     resized();
     expect(scrollTop).toBe(992);
-  });
-
-  it("gives what comes at its end the room under it, whoever scrolled there included", () => {
-    const scroll = attached({ a: 1000, b: 100 });
-    scroll.open("b", null, "run");
-    scrollTo(900);
-    scrollTo(992);
-    heights.c = 300;
-    resized();
-    expect([scrollTop, card.scrollHeight]).toEqual([992, 1492]);
-    scroll.follow(true);
-    expect([scrollTop, card.scrollHeight]).toEqual([900, 1400]);
   });
 
   it("offers no way back to an end that is in view", () => {
@@ -729,6 +731,21 @@ describe("a version taking the place of another", () => {
     expect(scrollTop).toBe(1200);
     grow("a", 1100);
     expect(scrollTop).toBe(1300);
+  });
+
+  it("gives what comes at its end the room under it, whoever scrolled there included", () => {
+    const scroll = attached({ a: 1000, b: 700 });
+    scroll.open("b", null, "end");
+    scroll.hold("b", "c", "next");
+    heights = { a: 1000, c: 100 };
+    scroll.open("c", null, "end");
+    scrollTo(1100);
+    scrollTo(1200);
+    heights.d = 300;
+    resized();
+    expect([scrollTop, card.scrollHeight]).toEqual([1200, 1700]);
+    scroll.follow(true);
+    expect([scrollTop, card.scrollHeight]).toEqual([900, 1400]);
   });
 
   it("stays where it is until the run is read, whatever the address says meanwhile", () => {

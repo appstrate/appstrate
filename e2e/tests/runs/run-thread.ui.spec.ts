@@ -120,8 +120,9 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   // The latest of the runs that compete, then what follows it.
   await expect(shown(page)).toHaveCount(4);
   await expect(part(page, "dernier").getByText("Avec plaisir.")).toBeInViewport();
-  // Short as it is, the last run is where the thread opens; the deleted one is said.
-  await expectOpenedOn(page, "dernier", part(page, "quatrieme").getByRole("table"));
+  // On its last run, the thread opens at its end; the deleted one is said.
+  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
   await expect(part(page, "dernier").getByText("Run supprimé", { exact: true })).toBeVisible();
   await expect(page.getByText("Run supprimé", { exact: true })).toHaveCount(1);
   for (const [id, text] of [
@@ -211,6 +212,50 @@ test("a thread opened on its first run stands at its very top, those read under 
   await thread(page).hover();
   await page.mouse.wheel(0, 300);
   await expect.poll(async () => (await standing(page, "premier")).scrolled).toBe(300);
+});
+
+test("a run near the end stands as high as the thread allows, and rises to its place as what follows is read", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { studio } = addressesOf(browserCtx.org);
+  await stubConversation(page, browserCtx.org.defaultSpaceId);
+  await mockRunTranscript(page, "quatrieme", [
+    userEntry(1, "Ajoute"),
+    assistantText(2, "C’est ajouté."),
+  ]);
+  await mockRunTranscript(page, "dernier", [
+    userEntry(1, "Merci"),
+    assistantText(2, long("Avec plaisir.")),
+  ]);
+  const read = Promise.withResolvers<void>();
+  await page.route(
+    ({ pathname }) => pathname === "/api/runs/dernier/transcript",
+    async (route) => {
+      await read.promise;
+      await route.fallback();
+    },
+  );
+  await page.goto(studio(runPage("quatrieme")));
+  await expect(part(page, "quatrieme").getByText("C’est ajouté.")).toBeAttached();
+  await expect(part(page, "variante").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "quatrieme")).left).toBeLessThanOrEqual(1);
+  expect((await standing(page, "quatrieme")).offset).toBeGreaterThan(9);
+
+  // Frame by frame, it only ever goes up.
+  await part(page, "quatrieme").evaluate((el) => {
+    const offsets: number[] = [];
+    Object.assign(window, { offsets });
+    const look = () => {
+      offsets.push(el.getBoundingClientRect().top);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  read.resolve();
+  await expectOpenedOn(page, "quatrieme", part(page, "dernier").getByText("Paragraphe 24"));
+  const offsets = await page.evaluate(() => (window as unknown as { offsets: number[] }).offsets);
+  expect(offsets.every((at, i) => i === 0 || at <= offsets[i - 1]! + 1)).toBe(true);
 });
 
 test("a thread opens on its run, which those read above it do not move", async ({

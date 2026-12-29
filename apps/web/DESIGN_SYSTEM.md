@@ -1021,10 +1021,11 @@ picks a model uses this component.
     person's side, in its row and always in view, for a message or an answer, and opens the version
     chosen itself. It replaces the address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread opens on the card of the question its run waits on (its title at the top when it is
-    taller than the view), else at its end when its run goes on, else on its run, whose top stands
-    under the top of the screen, with nothing of the row above it (the thread at its very top for its
-    first run), room being made under a thread that ends too early for it; and where it is when that top
-    is already on screen. The reader's own scroll takes over (`createThreadScroll`,
+    taller than the view), else at its end, as in the chat. When other runs follow its run, it opens on
+    that run, whose top stands under the top of the screen, with nothing of the row above it, or as high
+    as the end of the thread allows (the thread at its very top for its first run); and where it is when
+    that top is already on screen. `ThreadSkeleton` stands there while the runs it continues are read:
+    nothing is drawn before where it opens is known. The reader's own scroll takes over (`createThreadScroll`,
     the one controller of its scroll). Until a part comes near the screen its two sides are
     skeletons, and its row already says which run it is; the runs read above, of any height, move
     nothing in view. The focus
@@ -1617,7 +1618,7 @@ What one shows of a thread, the other shows, but for this list:
 | ----------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
 | « sous-run » / « sous-agent »                                                             | Journal / chat | Each page's own word                                                                              |
 | « Run #58 », after its duration and status, at the right end of the row under a reply     | Journal        | A thread there is made of runs                                                                    |
-| The thread opened on the run of the address, its number in `text-primary`                 | Journal        | Its address is that of one run, the chat's that of the conversation                               |
+| The thread opened on a run others follow, the number of the page's in `text-primary`      | Journal        | Its address is that of one run, the chat's that of the conversation                               |
 | An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal  | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
@@ -1637,7 +1638,7 @@ A conversation with an agent is one thread in two places: the chat page draws it
 | ----------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
 | Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                |
 | Sidebar                       | The list of conversations                                | The Studio's                                                            |
-| Opens on                      | Its end, on the branch of the last run its person sent   | The run of the address                                                  |
+| Opens on                      | Its end, on the branch of the last run its person sent   | Its end, or the run of the address when others follow it                |
 | Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                            |
 | « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                              |
 | The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat », for its person, once the conversation is named |

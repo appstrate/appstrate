@@ -34,8 +34,8 @@ const PARTS = `[id^="${threadPartId("")}"]`;
 
 /**
  * What a run opens on: its end, the head of its part, the card of the question it waits on, or the first
- * line of the thread. `run`: its part under the top of the screen, however little follows it, or all
- * that is above when it is the first one.
+ * line of the thread. `run`: its part under the top of the screen, or as near it as the thread's end
+ * allows, and all that is above when it is the first one.
  */
 export type ThreadStart = "end" | "head" | "question" | "top" | "run";
 
@@ -278,7 +278,7 @@ export function createThreadScroll() {
           }
         }
       } else if (another ? !version && !seen : stops) {
-        place(standOf(start, runId), start === "run");
+        place(standOf(start, runId));
       }
       settle();
       if (version) focusVersionStep(version.in(), version.step);

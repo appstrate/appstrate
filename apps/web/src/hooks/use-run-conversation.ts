@@ -57,6 +57,8 @@ export interface Exchange {
   failure: { error: unknown; retry: () => void } | null;
   /** They were read: what the run continues and what continues it are known. */
   known: boolean;
+  /** Until then, others follow the run, or may: it is not taken for the last one. */
+  followed: boolean;
 }
 
 /**
@@ -84,5 +86,6 @@ export function useExchange(run: EnrichedRun): Exchange {
     loading: continues && !alone && !data && !error,
     failure: !data && error ? { error, retry: () => void refetch() } : null,
     known: !!data,
+    followed: !data && (!!error || (run.conversation?.total ?? 1) > 1),
   };
 }

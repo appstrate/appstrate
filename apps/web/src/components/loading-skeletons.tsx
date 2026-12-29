@@ -350,20 +350,16 @@ export function ThreadAnswerSkeleton() {
   return <AgentTurnSkeleton {...ANSWER} />;
 }
 
-/** A run on its own page, on its way; the end of its row says which it is. */
-function RunSkeleton() {
-  return (
-    <ExchangeSkeleton said="w-2/5" {...ANSWER}>
-      <SkeletonLine className="ml-auto w-24 text-xs" />
-    </ExchangeSkeleton>
-  );
-}
-
-/** A run that continues others, while they are being read. */
+/** A run's thread, on its way, in `ThreadScroller`'s box, which keeps the room of its scrollbar. */
 export function ThreadSkeleton() {
   return (
-    <Waiting>
-      <RunSkeleton />
+    <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
+      <ThreadColumn>
+        <ExchangeSkeleton said="w-2/5" {...ANSWER}>
+          {/* Which run it is. */}
+          <SkeletonLine className="ml-auto w-24 text-xs" />
+        </ExchangeSkeleton>
+      </ThreadColumn>
     </Waiting>
   );
 }
@@ -508,12 +504,7 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}
       />
-      {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
-      <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
-        <ThreadColumn>
-          <RunSkeleton />
-        </ThreadColumn>
-      </Waiting>
+      <ThreadSkeleton />
       <RunPanelFrame
         panel={panel}
         subject={

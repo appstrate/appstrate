@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
@@ -31,7 +31,7 @@ export interface JournalPanel {
 }
 
 /**
- * The runs of `thread`, opened on the one `selected`, or on its end when none is.
+ * The runs of `thread`, opened on its end, or on the one `selected` when others follow it.
  * Their transcripts are drawn as far as they are near the screen, and its scroll alone moves it.
  */
 export function RunThread({
@@ -63,7 +63,7 @@ export function RunThread({
     [],
   );
 
-  const { runs, loading, failure, known, turns, last } = thread;
+  const { runs, loading, failure, known, followed, turns, last } = thread;
   const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
   const { spaceId, status, answered } = opened;
   const refused = turns.find(({ message }) => withheld.includes(message.id))?.message.id;
@@ -77,79 +77,75 @@ export function RunThread({
     show();
   };
 
-  let content: ReactNode;
-  if (loading) content = <ThreadSkeleton />;
-  else {
-    content = (
-      <>
-        {failure && <RunsReadError message={t("run.thread.exchangeError")} {...failure} />}
-        {turns.map((turn, index) => {
-          const { message } = turn;
-          const { id } = message;
-          const current = id === selected;
-          const pick = () => {
-            if (!current) scroll.pick(id);
-          };
-          const openPage = panel.onOpen(message);
-          const openResults = panel.onOpenTab(message, "results");
-          const shown = id === panel.runId;
-          const part: PartPanel = {
-            href: selected && runPage(message),
-            traceHref: selected && runPage(message, "trace"),
-            onOpenTrace: selected ? undefined : panel.onOpenTab(message, "trace"),
-            onPick: pick,
-            tab: shown ? panel.tab : null,
-            page: shown ? panel.page : null,
-            onOpen:
-              openPage &&
-              ((page) => {
-                pick();
-                openPage(page);
-              }),
-            onOpenResults:
-              openResults &&
-              (() => {
-                pick();
-                openResults();
-              }),
-          };
-          return (
-            <ThreadPart
-              key={id}
-              turn={turn}
-              answers={!turn.gap && turns[index - 1]?.message.status === "input_required"}
-              first={index === 0}
-              current={current}
-              numbered={!!selected}
-              panel={part}
-              last={message === last}
-              saysRefusal={id === refused}
-              onWithheld={onWithheld}
-              following={
-                known ? runs.filter((each) => each.previous_response_id === id) : undefined
-              }
-              onChoose={choose}
-            />
-          );
-        })}
-      </>
-    );
-  }
+  // Where it opens is known with the runs of its exchange.
+  if (loading) return <ThreadSkeleton />;
 
   const waits = status === "input_required" && !answered;
-  const goes = !isTerminalRunStatus(status);
+  // As in the chat, but for a run that others follow, or may.
+  const passed = !!selected && (opened !== last || followed);
 
   return (
     <ThreadScroller
       runId={opened.id}
       scroll={scroll}
       itemId={null}
-      start={waits ? "question" : goes || !selected ? "end" : "run"}
+      start={waits ? "question" : passed ? "run" : "end"}
       follows={!selected}
       grows={waits || !isTerminalRunStatus(last.status)}
     >
       <TranscriptTextContext value={words}>
-        <NestedRunHostContext value={host}>{content}</NestedRunHostContext>
+        <NestedRunHostContext value={host}>
+          {failure && <RunsReadError message={t("run.thread.exchangeError")} {...failure} />}
+          {turns.map((turn, index) => {
+            const { message } = turn;
+            const { id } = message;
+            const current = id === selected;
+            const pick = () => {
+              if (!current) scroll.pick(id);
+            };
+            const openPage = panel.onOpen(message);
+            const openResults = panel.onOpenTab(message, "results");
+            const shown = id === panel.runId;
+            const part: PartPanel = {
+              href: selected && runPage(message),
+              traceHref: selected && runPage(message, "trace"),
+              onOpenTrace: selected ? undefined : panel.onOpenTab(message, "trace"),
+              onPick: pick,
+              tab: shown ? panel.tab : null,
+              page: shown ? panel.page : null,
+              onOpen:
+                openPage &&
+                ((page) => {
+                  pick();
+                  openPage(page);
+                }),
+              onOpenResults:
+                openResults &&
+                (() => {
+                  pick();
+                  openResults();
+                }),
+            };
+            return (
+              <ThreadPart
+                key={id}
+                turn={turn}
+                answers={!turn.gap && turns[index - 1]?.message.status === "input_required"}
+                first={index === 0}
+                current={current}
+                numbered={!!selected}
+                panel={part}
+                last={message === last}
+                saysRefusal={id === refused}
+                onWithheld={onWithheld}
+                following={
+                  known ? runs.filter((each) => each.previous_response_id === id) : undefined
+                }
+                onChoose={choose}
+              />
+            );
+          })}
+        </NestedRunHostContext>
       </TranscriptTextContext>
     </ThreadScroller>
   );

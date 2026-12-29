@@ -531,13 +531,17 @@ test("a long conversation opens at its end in the chat, and stays where its read
       await page.mouse.wheel(0, -2000);
       await expect(parts(page).last()).not.toBeInViewport();
       const read = await lineRead(page);
-      await runOnce(apiClient, agent, { message: "Demande six" }, last);
+      last = await runOnce(apiClient, agent, { message: "Demande six" }, last);
       await expect(rowOf(page, "Demande un")).toBeVisible();
       await expect(parts(page)).toHaveCount(6);
       await expect(parts(page).last()).toContainText("Paragraphe 30.");
       await expectUnmoved(page, read);
 
-      // On the runs' page, the same exchange opens on the run of the address.
+      // On the runs' page, the same exchange opens at its end, or on an older run of the address.
+      await page.goto(at.studio(runRest(agent, last)));
+      await expect(parts(page)).toHaveCount(6);
+      await expect(parts(page).last()).toContainText("Paragraphe 30.");
+      await expectAtEnd(page);
       await page.goto(at.studio(runRest(agent, ids[2]!)));
       await expect(parts(page).nth(2)).toHaveAttribute("aria-current", "true");
       await expect(parts(page).nth(2)).toContainText("Réponse trois");
@@ -546,6 +550,81 @@ test("a long conversation opens at its end in the chat, and stays where its read
     30,
   );
 });
+
+for (const [screen, viewport] of [
+  ["desktop", { width: 1280, height: 900 }],
+  ["phone", { width: 390, height: 844 }],
+] as const) {
+  test(`the chat and the page of the last run show the same rows at the same place: ${screen}`, async ({
+    authedPage: page,
+    apiClient,
+    browserCtx: { org },
+  }) => {
+    test.slow();
+    await page.setViewportSize(viewport);
+    // How far from its end the thread is once each frame is shown, from the first one that draws it.
+    await page.addInitScript(() => {
+      const left: number[] = [];
+      Object.assign(window, { left });
+      const look = () => {
+        const log = document.querySelector("main [role=log]");
+        if (log?.querySelector("article")) {
+          left.push(log.scrollHeight - log.scrollTop - log.clientHeight);
+        }
+      };
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = look;
+      const next = () => {
+        port2.postMessage(null);
+        requestAnimationFrame(next);
+      };
+      requestAnimationFrame(next);
+    });
+    await withModel(
+      apiClient,
+      async () => {
+        const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+        const first = await runOnce(apiClient, agent, { message: "Demande un" });
+        let last = first;
+        for (const asked of ["deux", "trois", "quatre"]) {
+          last = await runOnce(apiClient, agent, { message: `Demande ${asked}` }, last);
+        }
+        const at = addressesOf(org);
+        const drawn: number[][] = [];
+        for (const address of [
+          at.chat(org.defaultSpaceId, await conversationOf(apiClient, first)),
+          at.studio(runRest(agent, last)),
+        ]) {
+          await page.goto(address);
+          await expect(parts(page)).toHaveCount(4);
+          await expect(box(page)).toBeVisible();
+          // Each answer in paragraphs: its Markdown is drawn.
+          for (const part of await parts(page).all()) {
+            await expect(part.getByText("Paragraphe 6.", { exact: true })).toBeAttached();
+          }
+          await expectAtEnd(page);
+          const [thread, ...rows] = await Promise.all(
+            [
+              threadOf(page),
+              parts(page).last().getByText("Demande quatre", { exact: true }),
+              parts(page).last().getByText("Réponse quatre", { exact: true }),
+              parts(page).last().getByText("Paragraphe 6.", { exact: true }),
+              parts(page).last().locator("a, button").filter({ hasText: "Trace" }),
+            ].map(async (of) => (await of.boundingBox())!),
+          );
+          expect(await threadOf(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+          drawn.push([thread!.y, thread!.height, ...rows.map(({ y }) => y)]);
+          const left = await page.evaluate(() => (window as unknown as { left: number[] }).left);
+          expect(left.length).toBeGreaterThan(0);
+          expect(Math.max(...left)).toBeLessThanOrEqual(1);
+        }
+        const [chat, run] = drawn;
+        for (const [i, y] of chat!.entries()) expect(Math.abs(run![i]! - y)).toBeLessThanOrEqual(1);
+      },
+      6,
+    );
+  });
+}
 
 test("a line read stays in place as the runs above it are read, however the reader got there", async ({
   authedPage: page,

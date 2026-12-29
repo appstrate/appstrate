@@ -158,17 +158,33 @@ describe("the parts of a thread", () => {
     },
   );
 
-  it("open on the run of the address, on what it waits for, or at the end it goes on from", async () => {
+  it("open at their end, on what the run of the address waits for, or on it when others follow", async () => {
     const above = [message(1, null), message(2, 1)];
     for (const [last, at, start] of [
+      [message(3, 2), "run_3", "end"],
       [message(3, 2), "run_2", "run"],
+      [message(3, 1), "run_2", "end"],
       [message(3, 2, { status: "running" }), "run_2", "run"],
       [message(3, 2, { status: "running" }), "run_3", "end"],
       [asking({}, 3, 2), "run_3", "question"],
-      [asking(settled, 3, 2), "run_3", "run"],
+      [asking(settled, 3, 2), "run_3", "end"],
     ] as const) {
       const page = await view([...above, last], { at });
       expect(page.propsOf(ThreadScroller)[0]).toMatchObject({ runId: at, start });
+    }
+  });
+
+  it("open nowhere before it is known whether others follow the run of the address", async () => {
+    const opener = (total: number) =>
+      message(1, null, { conversation: makeConversation({ total }) });
+    for (const [first, at, exchange, start] of [
+      [opener(1), "run_1", "held", "end"],
+      [opener(2), "run_1", "held", "run"],
+      [opener(2), "run_2", "held", undefined],
+      [opener(2), "run_2", "failed", "run"],
+    ] as const) {
+      const page = await view([first, message(2, 1)], { at, exchange });
+      expect(page.propsOf(ThreadScroller)[0]?.start).toBe(start);
     }
   });
 
