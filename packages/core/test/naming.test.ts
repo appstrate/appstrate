@@ -350,6 +350,14 @@ describe("extensionForMime", () => {
     expect(extensionForMime("image/bmp")).toBe("bmp");
   });
 
+  it("maps the Office formats, which a Drive export names without an extension", () => {
+    const office = (kind: string) =>
+      extensionForMime(`application/vnd.openxmlformats-officedocument.${kind}`);
+    expect(office("wordprocessingml.document")).toBe("docx");
+    expect(office("spreadsheetml.sheet")).toBe("xlsx");
+    expect(office("presentationml.presentation")).toBe("pptx");
+  });
+
   it("maps image/svg+xml to svg, not the +xml suffix rule", () => {
     expect(extensionForMime("image/svg+xml")).toBe("svg");
     expect(extensionForMime("application/atom+xml")).toBe("xml");

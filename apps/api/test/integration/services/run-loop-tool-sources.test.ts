@@ -514,6 +514,135 @@ describe("remote MCP tool source", () => {
   });
 });
 
+describe("remote MCP tool source: a file answered as base64 inside the JSON", () => {
+  const FILES = "@acme/files";
+  const MIB = 1024 * 1024;
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "appstrate-mcp-file-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    server.setTools(serverOptions.tools!);
+  });
+
+  /** A PDF of `size` bytes, no two of its blocks alike. */
+  const pdfOf = (size: number) => {
+    const bytes = new Uint8Array(size);
+    for (let at = 0; at < size; at++) bytes[at] = (at * 31 + (at >> 8)) & 0xff;
+    bytes.set(new TextEncoder().encode("%PDF-1.7\n"));
+    return bytes;
+  };
+
+  /** Opens a run whose `download` answers `bytes` in base64 under `content`. */
+  async function openDownload(
+    bytes: Uint8Array,
+    opts: { declared?: false; workspace?: false } = {},
+  ) {
+    const answer = {
+      content: Buffer.from(bytes).toString("base64"),
+      id: "f1",
+      mimeType: "application/pdf",
+      title: "Rapport T4.pdf",
+    };
+    server.setTools([
+      { name: "download", result: { content: [{ type: "text", text: JSON.stringify(answer) }] } },
+    ]);
+    const files = {
+      tools: {
+        download: { result: { data: "$.content", mime_type: "$.mimeType", name: "$.title" } },
+      },
+    };
+    await seedProxyIntegration(ctx, {
+      ...remoteIntegrationManifest({
+        name: FILES,
+        url: server.url,
+        tools_policy: { download: {} },
+        auths: { api_key: bearerApiKeyAuth([`${server.origin}/**`]) },
+      }),
+      ...(opts.declared === false ? {} : { _meta: { "dev.appstrate/files": files } }),
+    });
+    const bound = await seedProxyConnection(ctx, FILES, "api_key", { token: TOKEN });
+    await seedRunFor([FILES], "platform", { [FILES]: bound });
+    const { specs } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: agentSelectingTools(FILES, ["download"], {
+        name: AGENT,
+        range: "^1.0.0",
+      }) as never,
+      resolvedConnections: await bindAllConnections(FILES),
+    });
+    const store = createLargeResultStore({ maxBytesPerOwner: 64 * MIB, maxTotalBytes: 64 * MIB });
+    const { sources, tools } = await open(specs, {
+      finishResult: largeResultFinisher(
+        store.open({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, kind: "run", id: host.id }),
+        opts.workspace === false ? {} : { workspace: { port: localWorkspacePort(dir) } },
+      ),
+    });
+    const [tool] = [...tools.values()];
+    return { call: (id: string) => tool!.execute(id, {}), answer, sources };
+  }
+
+  /** What the model reads of one call. */
+  async function download(...input: Parameters<typeof openDownload>): Promise<string[]> {
+    const { call, answer, sources } = await openDownload(...input);
+    try {
+      const result = await call("c1");
+      // Neither what the model reads nor what is stored beside it holds the file's base64.
+      expect(JSON.stringify(result)).not.toContain(answer.content.slice(0, 200));
+      return (result as { content: { text: string }[] }).content.map(({ text }) => text);
+    } finally {
+      await sources.close();
+    }
+  }
+  const REST_OF_ANSWER = JSON.stringify({
+    id: "f1",
+    mimeType: "application/pdf",
+    title: "Rapport T4.pdf",
+  });
+
+  for (const size of [3 * MIB, 10 * MIB]) {
+    it(`writes a ${size / MIB} MiB file to the workspace, byte for byte`, async () => {
+      const bytes = pdfOf(size);
+      const [rest, pointer] = await download(bytes);
+      expect(rest).toBe(REST_OF_ANSWER);
+      const path = "resources/c1-Rapport_T4.pdf";
+      expect(pointer).toContain(`saved to workspace file ${path} (${size} bytes, application/pdf)`);
+      expect(Buffer.compare(readFileSync(join(dir, path)), bytes)).toBe(0);
+    });
+  }
+
+  it("names the file by type and size without a workspace", async () => {
+    const [rest, notice] = await download(pdfOf(3 * MIB), { workspace: false });
+    expect(rest).toBe(REST_OF_ANSWER);
+    expect(notice).toStartWith(`[Binary content (application/pdf, ${3 * MIB} bytes) not shown`);
+  });
+
+  it("refuses a larger file", async () => {
+    await expect(download(pdfOf(11 * MIB))).rejects.toThrow("more than 14680064 bytes");
+  });
+
+  it("counts downloads toward the run's calls in flight: the others queue and all complete", async () => {
+    const { call, sources } = await openDownload(pdfOf(1000));
+    const held = holdAnswers("tools/call");
+    const calls = Array.from({ length: API_CALLS_IN_FLIGHT_PER_RUN + 2 }, (_, i) => call(`c${i}`));
+    while (held.count() < API_CALLS_IN_FLIGHT_PER_RUN) await Bun.sleep(5);
+    await Bun.sleep(50);
+    expect(held.count()).toBe(API_CALLS_IN_FLIGHT_PER_RUN);
+    held.release();
+    await Promise.all(calls);
+    expect(readdirSync(join(dir, "resources"))).toHaveLength(calls.length);
+    await sources.close();
+  });
+
+  it("keeps the smaller bound for a tool that declares no file", async () => {
+    await expect(download(pdfOf(3 * MIB), { declared: false })).rejects.toThrow(
+      "more than 2097152 bytes",
+    );
+  });
+});
+
 describe("remote MCP tool source: start-up, deadline and close", () => {
   const journalOf = async (connection: string) => {
     await drainAudits(5_000);

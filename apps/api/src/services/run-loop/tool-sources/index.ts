@@ -439,6 +439,7 @@ async function openSources(
       run: host,
       connectDeadlineMs: input.connectDeadlineMs,
       snapshot: snapshot ?? null,
+      inFlight,
       ...(served ? { servedWithoutConnection: served } : {}),
     });
     sessions.push(source);

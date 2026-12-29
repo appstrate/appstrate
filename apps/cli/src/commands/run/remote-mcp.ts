@@ -63,6 +63,11 @@ import {
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import {
+  embedResultFile,
+  resultFileTools,
+  type ResultFilePaths,
+} from "@appstrate/core/mcp-result-file";
+import {
   createMcpHttpClient,
   exposeTool,
   mcpFetch,
@@ -216,7 +221,7 @@ export async function buildRemoteMcpExtensions(
         }
         factories.push(
           mcpToolForwardFactory({
-            mcp: client,
+            mcp: fileAnswering(client, target.resultFiles.get(tool.name)),
             tool: exposure.descriptor,
             upstreamName: tool.name,
             workspace: opts.workspace,
@@ -276,8 +281,22 @@ type RemoteTarget =
       signRequest?: RequestSigner;
       allowlist: ReadonlySet<string> | null;
       hidden: ReadonlySet<string>;
+      /** The tools that answer a file inside their JSON. */
+      resultFiles: ReadonlyMap<string, ResultFilePaths>;
     }
   | Unavailability;
+
+/** `client`, the file its answers carry at `paths` given in the MCP form. */
+function fileAnswering(
+  client: AppstrateMcpClient,
+  paths: ResultFilePaths | undefined,
+): AppstrateMcpClient {
+  if (!paths) return client;
+  return {
+    ...client,
+    callTool: async (...args) => embedResultFile(await client.callTool(...args), paths),
+  };
+}
 
 /**
  * The server, request signer and tool filters of `ref` when it is an unauthenticated remote
@@ -300,6 +319,7 @@ function remoteTarget(
   const filters = {
     allowlist: wildcard ? null : new Set(selection),
     hidden: new Set(manifest.hidden_tools ?? []),
+    resultFiles: new Map(Object.entries(resultFileTools(manifest) ?? {})),
   };
 
   if (isRuntimeBoundIntegration(manifest)) {

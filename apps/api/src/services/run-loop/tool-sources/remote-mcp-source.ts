@@ -14,6 +14,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Tool } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { embedResultFile } from "@appstrate/core/mcp-result-file";
 import {
   httpStatusOf,
   isMcpProtocolError,
@@ -44,7 +45,12 @@ import {
   assertRunDeclaresIntegration,
   requireRunBoundConnection,
 } from "../../run-integration-access.ts";
-import { connectionOf, RUN_LOOP_AUTH_METHOD, type ApiCallRun } from "./api-source.ts";
+import {
+  connectionOf,
+  RUN_LOOP_AUTH_METHOD,
+  type ApiCallRun,
+  type RunCallGate,
+} from "./api-source.ts";
 import {
   exposeSpecTools,
   upstreamTool,
@@ -54,8 +60,11 @@ import {
   type UpstreamTool,
 } from "./exposure.ts";
 
-/** The model's tool call an exchange belongs to: journaled on its call, the origin of a run it launches. */
-const toolCallOfExchange = new AsyncLocalStorage<string | null>();
+/**
+ * The model's tool call an exchange belongs to: its id, journaled on the call and the origin of a run
+ * it launches, and whether its tool answers a file.
+ */
+const toolCallOfExchange = new AsyncLocalStorage<{ id: string | null; answersFile: boolean }>();
 
 /**
  * The attempts that open a run's session, and the backoff between them: full jitter, exponential,
@@ -113,10 +122,13 @@ export function remoteMcpToolSource(input: {
   snapshot: ToolSnapshot | null;
   /** Set when the run serves the integration without a credential it could have had. */
   servedWithoutConnection?: ServedWithoutConnection;
+  /** The run's ceiling on its calls in flight, which one that answers a file counts toward. */
+  inFlight: RunCallGate;
 }): RemoteMcpToolSource {
   const { spec, run } = input;
   const integrationId = spec.integrationId;
   const url = spec.manifest.server?.url ?? "";
+  const fileTools = new Map(Object.entries(spec.resultFiles ?? {}));
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
   const base = {
     scope,
@@ -129,7 +141,8 @@ export function remoteMcpToolSource(input: {
       requestId: null,
     },
     runId: run.id,
-    toolCallId: () => toolCallOfExchange.getStore() ?? null,
+    toolCallId: () => toolCallOfExchange.getStore()?.id ?? null,
+    answersFile: () => toolCallOfExchange.getStore()?.answersFile ?? false,
   };
   // A server asking for a credential is answered after what the run lacks: a connection to
   // make (an optional one served without), or an authentication the integration never declared.
@@ -412,21 +425,30 @@ export function remoteMcpToolSource(input: {
         if (why) throw new Error(why);
       };
       refuseWithdrawn();
-      const { operation, client } = await current();
-      // The reopening `current()` awaited may have withdrawn this very tool.
-      refuseWithdrawn();
       const caller = signal ? AbortSignal.any([stopped, signal]) : stopped;
+      const file = fileTools.get(upstream);
+      const slot = file && (await input.inFlight.acquire(caller));
       try {
-        return await operation.guard(
-          toolCallOfExchange.run(toolCallId ?? null, () =>
-            client!.callTool(
-              { name: upstream, arguments: args },
-              { signal: AbortSignal.any([operation.signal, caller]) },
+        const { operation, client } = await current();
+        // The reopening `current()` awaited may have withdrawn this very tool.
+        refuseWithdrawn();
+        try {
+          const result = await operation.guard(
+            toolCallOfExchange.run(
+              { id: toolCallId ?? null, answersFile: file !== undefined },
+              () =>
+                client!.callTool(
+                  { name: upstream, arguments: args },
+                  { signal: AbortSignal.any([operation.signal, caller]) },
+                ),
             ),
-          ),
-        );
-      } catch (err) {
-        throw callFailure(operation, err, caller);
+          );
+          return file ? embedResultFile(result, file) : result;
+        } catch (err) {
+          throw callFailure(operation, err, caller);
+        }
+      } finally {
+        slot?.release();
       }
     },
     close: async () => {
