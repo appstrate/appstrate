@@ -1,0 +1,192 @@
+{
+  "name": "@appstrate/google-chat-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Google Chat",
+  "icon": "thesvg-color:google-chat-2026",
+  "description": "Google Chat through Google's hosted MCP server (chatmcp.googleapis.com). It connects to `/mcp/v1self`, the endpoint Google provides for clients that cannot answer its approval prompts (MCP elicitation), as Appstrate cannot. This endpoint has no tool to send a message, add a reaction, create a conversation or change its members. Google refuses a call that needs the user's approval, such as reading messages from outside the organization. The default selection reads conversations, messages and members; the tools for the read state and the notification settings are selected per agent.",
+  "keywords": ["messaging", "productivity"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://chatmcp.googleapis.com/mcp/v1self",
+      "transport": "streamable-http"
+    }
+  },
+  "setup_guide": {
+    "steps": [
+      {
+        "label": "Créer ou sélectionner un projet Google Cloud",
+        "url": "https://console.cloud.google.com/projectcreate"
+      },
+      {
+        "label": "Activer l'API Google Chat",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=chat.googleapis.com"
+      },
+      {
+        "label": "Activer le service MCP de Google Chat",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=chatmcp.googleapis.com"
+      },
+      {
+        "label": "Pour les outils qui modifient (messages lus ou non lus, notifications) : configurer une application Chat, sans fonctionnalités interactives",
+        "url": "https://console.cloud.google.com/apis/api/chat.googleapis.com/hangouts-chat"
+      },
+      {
+        "label": "Configurer l'écran de consentement OAuth",
+        "url": "https://console.cloud.google.com/auth/overview"
+      },
+      {
+        "label": "Créer un ID client OAuth de type « Application Web » en cochant « Use this client for an AI-powered agent » (exigé par Google pour ses serveurs MCP)",
+        "url": "https://console.cloud.google.com/auth/clients"
+      }
+    ]
+  },
+  "auths": {
+    "primary": {
+      "type": "oauth2",
+      "issuer": "https://accounts.google.com",
+      "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_endpoint": "https://oauth2.googleapis.com/token",
+      "userinfo_endpoint": "https://openidconnect.googleapis.com/v1/userinfo",
+      "required_scopes": ["openid", "email", "https://www.googleapis.com/auth/userinfo.email"],
+      "token_endpoint_auth_method": "client_secret_post",
+      "authorization_params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "identity_claims": {
+        "account_id": "$.email",
+        "sub": "$.sub",
+        "email": "$.email",
+        "name": "$.name",
+        "picture": "$.picture"
+      },
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "Identity (OpenID)",
+          "description": "Identifies the connected Google account."
+        },
+        {
+          "value": "email",
+          "label": "Email address",
+          "description": "The connected account's email address."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/userinfo.email",
+          "label": "Email address (Google canonical scope)",
+          "description": "Google's canonical form of the OIDC `email` scope — returned in token responses in place of `email`.",
+          "implies": ["email"]
+        },
+        {
+          "value": "https://www.googleapis.com/auth/chat.messages.readonly",
+          "label": "Read messages",
+          "description": "Read the messages of the conversations the user belongs to."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/chat.spaces.readonly",
+          "label": "Read conversations",
+          "description": "List and search the conversations the user belongs to."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/chat.memberships.readonly",
+          "label": "Read members",
+          "description": "List the members of a conversation."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/chat.users.readstate.readonly",
+          "label": "Read the read state",
+          "description": "See what the user has read, needed to search unread messages."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/chat.users.readstate",
+          "label": "Change the read state",
+          "description": "Mark conversations and threads as read or unread.",
+          "implies": ["https://www.googleapis.com/auth/chat.users.readstate.readonly"]
+        },
+        {
+          "value": "https://www.googleapis.com/auth/chat.users.spacesettings",
+          "label": "Notification settings",
+          "description": "Read and change the notification settings of a conversation."
+        }
+      ],
+      "authorized_uris": ["https://chatmcp.googleapis.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": ["search_conversations", "search_messages", "list_messages", "list_memberships"],
+  "tools_policy": {
+    "search_conversations": {
+      "required_scopes": {
+        "primary": [
+          "https://www.googleapis.com/auth/chat.spaces.readonly",
+          "https://www.googleapis.com/auth/chat.memberships.readonly"
+        ]
+      }
+    },
+    "search_messages": {
+      "required_scopes": {
+        "primary": [
+          "https://www.googleapis.com/auth/chat.messages.readonly",
+          "https://www.googleapis.com/auth/chat.spaces.readonly",
+          "https://www.googleapis.com/auth/chat.users.readstate.readonly"
+        ]
+      }
+    },
+    "list_messages": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/chat.messages.readonly"]
+      }
+    },
+    "list_memberships": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/chat.memberships.readonly"]
+      }
+    },
+    "mark_as_read": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/chat.users.readstate"]
+      }
+    },
+    "mark_as_unread": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/chat.users.readstate"]
+      }
+    },
+    "get_notification_settings": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/chat.users.spacesettings"]
+      }
+    },
+    "update_notification_settings": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/chat.users.spacesettings"]
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

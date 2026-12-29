@@ -193,13 +193,43 @@ const CASES: Record<string, Case> = {
     accountId: "user@gmail.com",
     source_doc: "accounts.google.com/.well-known/openid-configuration",
   },
+  "@appstrate/google-chat-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
+  "@appstrate/google-docs-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
   "@appstrate/google-drive-mcp": {
     authKey: "primary",
     source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
     accountId: "user@gmail.com",
     source_doc: "accounts.google.com/.well-known/openid-configuration",
   },
+  "@appstrate/google-people-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
   "@appstrate/google-sheets-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
+  "@appstrate/google-slides-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
+  "@appstrate/google-tasks-mcp": {
     authKey: "primary",
     source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
     accountId: "user@gmail.com",

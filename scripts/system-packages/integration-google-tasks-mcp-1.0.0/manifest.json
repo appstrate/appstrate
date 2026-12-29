@@ -1,0 +1,172 @@
+{
+  "name": "@appstrate/google-tasks-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Google Tasks",
+  "icon": "thesvg-color:google-tasks-2026",
+  "description": "Google Tasks through Google's hosted MCP server (tasksmcp.googleapis.com). It connects to `/mcp/v1self`, the endpoint Google provides for clients that cannot answer its approval prompts (MCP elicitation), as Appstrate cannot. This endpoint has no tool to delete a task, and Google refuses a call that needs the user's approval. The default selection only reads; the tools that create, change, move or complete a task and those that write task lists are selected per agent.",
+  "keywords": ["tasks", "productivity"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://tasksmcp.googleapis.com/mcp/v1self",
+      "transport": "streamable-http"
+    }
+  },
+  "setup_guide": {
+    "steps": [
+      {
+        "label": "Créer ou sélectionner un projet Google Cloud",
+        "url": "https://console.cloud.google.com/projectcreate"
+      },
+      {
+        "label": "Activer le service MCP de Google Tasks",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=tasksmcp.googleapis.com"
+      },
+      {
+        "label": "Configurer l'écran de consentement OAuth",
+        "url": "https://console.cloud.google.com/auth/overview"
+      },
+      {
+        "label": "Créer un ID client OAuth de type « Application Web » en cochant « Use this client for an AI-powered agent » (exigé par Google pour ses serveurs MCP)",
+        "url": "https://console.cloud.google.com/auth/clients"
+      }
+    ]
+  },
+  "auths": {
+    "primary": {
+      "type": "oauth2",
+      "issuer": "https://accounts.google.com",
+      "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_endpoint": "https://oauth2.googleapis.com/token",
+      "userinfo_endpoint": "https://openidconnect.googleapis.com/v1/userinfo",
+      "required_scopes": ["openid", "email", "https://www.googleapis.com/auth/userinfo.email"],
+      "token_endpoint_auth_method": "client_secret_post",
+      "authorization_params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "identity_claims": {
+        "account_id": "$.email",
+        "sub": "$.sub",
+        "email": "$.email",
+        "name": "$.name",
+        "picture": "$.picture"
+      },
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "Identity (OpenID)",
+          "description": "Identifies the connected Google account."
+        },
+        {
+          "value": "email",
+          "label": "Email address",
+          "description": "The connected account's email address."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/userinfo.email",
+          "label": "Email address (Google canonical scope)",
+          "description": "Google's canonical form of the OIDC `email` scope — returned in token responses in place of `email`.",
+          "implies": ["email"]
+        },
+        {
+          "value": "https://www.googleapis.com/auth/tasks.readonly",
+          "label": "Read-only access",
+          "description": "Read the task lists and tasks."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/tasks",
+          "label": "Full task access",
+          "description": "Read and change the task lists and tasks.",
+          "implies": ["https://www.googleapis.com/auth/tasks.readonly"]
+        }
+      ],
+      "authorized_uris": ["https://tasksmcp.googleapis.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": ["list_task_lists", "list_tasks", "get_task"],
+  "tools_policy": {
+    "list_task_lists": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks.readonly"]
+      }
+    },
+    "list_tasks": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks.readonly"]
+      }
+    },
+    "get_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks.readonly"]
+      }
+    },
+    "create_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "update_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "complete_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "uncomplete_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "move_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "undelete_task": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "create_task_list": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    },
+    "update_task_list": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/tasks"]
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
